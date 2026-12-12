@@ -5,7 +5,7 @@ pub(crate) fn bind(
     lua: &mlua::Lua,
     directory: PathBuf,
     open: fn(&Path) -> Result<(), String>,
-) -> mlua::Result<mlua::Function<'_>> {
+) -> mlua::Result<mlua::Function> {
     lua.create_function(move |_, (): ()| {
         let result = if directory.is_absolute() && directory.is_dir() {
             open(&directory)
@@ -66,12 +66,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            callback.call::<_, Response>("another-folder").unwrap(),
+            callback.call::<Response>("another-folder").unwrap(),
             (Some(true), None)
         );
         let failure = bind(&lua, folder, |_| Err("denied".into())).unwrap();
         assert_eq!(
-            failure.call::<_, Response>(()).unwrap(),
+            failure.call::<Response>(()).unwrap(),
             (None, Some("denied".into()))
         );
     }

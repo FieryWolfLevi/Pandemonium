@@ -417,7 +417,7 @@ fn start_output(
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let device_info = DeviceInfo {
-        sample_rate: config.sample_rate.0,
+        sample_rate: config.sample_rate,
         channels: usize::from(config.channels),
     };
     let shared = Arc::new(Shared {
@@ -428,7 +428,7 @@ fn start_output(
 
     macro_rules! build {
         ($sample:ty) => {
-            build_output_stream::<$sample>(&device, &config, shared, receiver)
+            build_output_stream::<$sample>(&device, config, shared, receiver)
         };
     }
 
@@ -454,7 +454,7 @@ fn start_output(
 
 fn build_output_stream<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     shared: Arc<Shared>,
     commands: Receiver<Command>,
 ) -> Result<Stream, String>
@@ -474,7 +474,7 @@ where
                     *destination = T::from_sample(*source);
                 }
             },
-            |_error: cpal::StreamError| {
+            |_error| {
                 // The device disappeared.  The next play probes again; there is
                 // nothing useful to log from the real-time thread here.
             },
