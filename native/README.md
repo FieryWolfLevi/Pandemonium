@@ -20,7 +20,8 @@ Wine prefix needs the `version` DLL override set to `native,builtin` (the instal
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
-sudo apt install mingw-w64            # or your distribution's MinGW package
+# or your distribution's equivalents
+sudo apt install mingw-w64 pkg-config libasound2-dev
 ./tools/build_native.sh               # writes both DLLs to dist/native/
 ```
 
