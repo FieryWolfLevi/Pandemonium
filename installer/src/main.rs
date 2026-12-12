@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 //! PandemoniumInstaller: find a PUKEY GODDESS SHOT TRICK install, then
 //! install, update, repair or uninstall Pandemonium.
 //!
@@ -34,6 +36,14 @@ fn main() -> ExitCode {
         })
         .unwrap_or_default();
     let invoked_as_pndm = exe_name.eq_ignore_ascii_case("pndm");
+    #[cfg(windows)]
+    if invoked_as_pndm || !args.is_empty() {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // GUI subsystem avoids creating a console. CLI calls reuse the shell if present.
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
     if invoked_as_pndm || args.first().is_some_and(|arg| arg == "pndm") {
         if !invoked_as_pndm {
             args.remove(0);
@@ -56,9 +66,15 @@ fn main() -> ExitCode {
     };
 
     if options.command == cli::Command::Gui {
+        // GUI mode can also be selected by options without a CLI action.
+        // Detach this process only, leaving the launching shell untouched.
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::System::Console::FreeConsole();
+        }
+
         #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none()
-        {
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
             eprintln!(
                 "No graphical session detected. Use --status, --install --yes or --uninstall."
             );

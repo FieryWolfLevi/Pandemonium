@@ -2,12 +2,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{
-    self, Color32, FontFamily, FontId, Response, RichText, Stroke, StrokeKind, Ui,
-};
+use eframe::egui::{self, Color32, FontFamily, FontId, Response, RichText, Stroke, StrokeKind, Ui};
 
 // The brand fonts are embedded so the single binary is self-contained.
-const CINZEL: &[u8] = include_bytes!("../../../brand/fonts/CinzelDecorative-Black.ttf");
 const OSWALD: &[u8] = include_bytes!("../../../brand/fonts/Oswald.ttf");
 const OSWALD_SEMIBOLD: &[u8] = include_bytes!("../../../brand/fonts/Oswald-SemiBold.ttf");
 
@@ -17,24 +14,13 @@ pub const PINK_DIM: Color32 = Color32::from_rgb(0x8a, 0x1e, 0x50);
 pub const BG: Color32 = Color32::from_rgb(0x0d, 0x0b, 0x10);
 pub const BG_SOFT: Color32 = Color32::from_rgb(0x13, 0x10, 0x16);
 pub const CARD: Color32 = Color32::from_rgb(0x18, 0x14, 0x1d);
-pub const BORDER: Color32 = Color32::from_rgb(0x3a, 0x2a, 0x36);
+pub const BORDER: Color32 = Color32::from_rgb(0x56, 0x44, 0x50);
 pub const TEXT: Color32 = Color32::from_rgb(0xe9, 0xe1, 0xe8);
-pub const MUTED: Color32 = Color32::from_rgb(0x9c, 0x8e, 0x9a);
+pub const MUTED: Color32 = Color32::from_rgb(0xbc, 0xaf, 0xba);
 pub const GOOD: Color32 = Color32::from_rgb(0x7a, 0xd6, 0x9a);
 pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x6b, 0x7a);
 
-const CINZEL_FAMILY: &str = "Cinzel Decorative";
 const SEMIBOLD_FAMILY: &str = "Oswald SemiBold";
-
-pub fn cinzel_family() -> FontFamily {
-    FontFamily::Name(CINZEL_FAMILY.into())
-}
-
-pub fn heading(text: impl Into<String>, size: f32) -> RichText {
-    RichText::new(text)
-        .font(FontId::new(size, cinzel_family()))
-        .color(TEXT)
-}
 
 pub fn body(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text)
@@ -91,7 +77,7 @@ pub fn setup(ctx: &egui::Context) {
     style.spacing.button_padding = egui::vec2(16.0, 9.0);
     style.text_styles.insert(
         egui::TextStyle::Heading,
-        FontId::new(32.0, cinzel_family()),
+        FontId::new(32.0, FontFamily::Name(SEMIBOLD_FAMILY.into())),
     );
     style.text_styles.insert(
         egui::TextStyle::Body,
@@ -116,10 +102,6 @@ pub fn setup(ctx: &egui::Context) {
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
-        "cinzel".to_owned(),
-        Arc::new(egui::FontData::from_static(CINZEL)),
-    );
-    fonts.font_data.insert(
         "oswald".to_owned(),
         Arc::new(egui::FontData::from_static(OSWALD)),
     );
@@ -128,10 +110,6 @@ fn install_fonts(ctx: &egui::Context) {
         Arc::new(egui::FontData::from_static(OSWALD_SEMIBOLD)),
     );
 
-    fonts.families.insert(
-        FontFamily::Name(CINZEL_FAMILY.into()),
-        vec!["cinzel".to_owned(), "oswald".to_owned()],
-    );
     fonts.families.insert(
         FontFamily::Name(SEMIBOLD_FAMILY.into()),
         vec!["oswald-semibold".to_owned(), "oswald".to_owned()],
@@ -145,61 +123,104 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+#[derive(Clone, Copy)]
+enum ButtonKind {
+    Primary,
+    Secondary,
+    Danger,
+}
+
+// The --brush outline in site/style.css, in its original 200 × 50 viewBox.
+const BRUSH: &[(u8, u8)] = &[
+    (6, 4),
+    (30, 2),
+    (58, 4),
+    (90, 1),
+    (122, 3),
+    (150, 1),
+    (176, 3),
+    (195, 2),
+    (197, 9),
+    (193, 15),
+    (199, 22),
+    (194, 30),
+    (198, 38),
+    (195, 46),
+    (170, 48),
+    (140, 46),
+    (110, 49),
+    (80, 47),
+    (50, 49),
+    (22, 47),
+    (4, 48),
+    (6, 41),
+    (1, 34),
+    (5, 26),
+    (1, 18),
+    (5, 11),
+];
+
+fn brush_button(ui: &mut Ui, label: &str, kind: ButtonKind, enabled: bool) -> Response {
+    // Let egui handle keyboard navigation, disabled text, sizing and accessibility.
+    let background = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new(semibold(label, 16.).color(Color32::WHITE))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .min_size(egui::vec2(150., 46.)),
+    );
+    let active = response.hovered() || response.has_focus();
+    let colors = match (kind, active) {
+        _ if !enabled => [0x463843, 0x382934, 0x271c25],
+        (ButtonKind::Primary, false) => [0xff3d7f, 0xec1561, 0xb80b49],
+        (ButtonKind::Primary, true) => [0xff5c94, 0xff2a71, 0xd0105a],
+        (ButtonKind::Secondary, false) => [0x594652, 0x392c38, 0x281e28],
+        (ButtonKind::Secondary, true) => [0x98516f, 0x75334f, 0x552138],
+        (ButtonKind::Danger, false) => [0xad364c, 0x87243a, 0x591326],
+        (ButtonKind::Danger, true) => [0xda4457, 0xb02240, 0x891129],
+    };
+    let [top, mid, bottom] =
+        colors.map(|rgb: u32| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+    let rect = response.rect;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.lerp_inside(egui::vec2(0.5, 0.55)), mid);
+    for (i, &(x, y)) in BRUSH.iter().enumerate() {
+        let t = egui::vec2(x as f32 / 200., y as f32 / 50.);
+        let color = if t.y < 0.55 {
+            top.lerp_to_gamma(mid, t.y / 0.55)
+        } else {
+            mid.lerp_to_gamma(bottom, (t.y - 0.55) / 0.45)
+        };
+        mesh.colored_vertex(rect.lerp_inside(t), color);
+        mesh.add_triangle(0, i as u32 + 1, ((i + 1) % BRUSH.len()) as u32 + 1);
+    }
+    ui.painter().set(background, mesh);
+    response
+}
+
 pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(label)
-                .font(FontId::new(17.0, FontFamily::Proportional))
-                .color(Color32::from_rgb(0x1a, 0x06, 0x10)),
-        )
-        .fill(PINK)
-        .stroke(Stroke::new(1.0, PINK_SOFT))
-        .corner_radius(egui::CornerRadius::same(5))
-        .min_size(egui::vec2(190.0, 42.0)),
-    )
+    primary_button_enabled(ui, label, true)
 }
 
 pub fn primary_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(
-            RichText::new(label)
-                .font(FontId::new(17.0, FontFamily::Proportional))
-                .color(Color32::from_rgb(0x1a, 0x06, 0x10)),
-        )
-        .fill(PINK)
-        .stroke(Stroke::new(1.0, PINK_SOFT))
-        .corner_radius(egui::CornerRadius::same(5))
-        .min_size(egui::vec2(190.0, 42.0)),
-    )
+    brush_button(ui, label, ButtonKind::Primary, enabled)
 }
 
 pub fn secondary_button(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(body(label, 16.0))
-            .fill(BG_SOFT)
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(egui::CornerRadius::same(5))
-            .min_size(egui::vec2(150.0, 38.0)),
-    )
+    brush_button(ui, label, ButtonKind::Secondary, true)
 }
 
 pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(body(label, 16.0).color(DANGER))
-            .fill(Color32::from_rgb(0x24, 0x12, 0x18))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(0x6a, 0x28, 0x34)))
-            .corner_radius(egui::CornerRadius::same(5))
-            .min_size(egui::vec2(150.0, 38.0)),
-    )
+    brush_button(ui, label, ButtonKind::Danger, true)
 }
 
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(22, 18))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -253,32 +274,16 @@ pub fn paint_backdrop(ui: &Ui) {
         );
     }
 
-    // Soft vignette strips.
-    let strip = rect.height() * 0.16;
-    painter.rect_filled(
-        egui::Rect::from_min_size(rect.left_top(), egui::vec2(rect.width(), strip)),
-        0.0,
-        Color32::from_rgba_unmultiplied(0, 0, 0, 60),
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_size(
-            egui::pos2(rect.left(), rect.bottom() - strip),
-            egui::vec2(rect.width(), strip),
-        ),
-        0.0,
-        Color32::from_rgba_unmultiplied(0, 0, 0, 90),
-    );
-
     paint_frame(ui);
 }
 
 fn paint_frame(ui: &Ui) {
-    let rect = ui.max_rect().shrink(16.0);
+    let rect = ui.max_rect().shrink(10.0);
     let painter = ui.painter();
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(8),
-        Stroke::new(1.0, Color32::from_rgb(0x4a, 0x32, 0x42)),
+        Stroke::new(1.0, Color32::from_rgb(0x76, 0x60, 0x6a)),
         StrokeKind::Inside,
     );
     painter.rect_stroke(
@@ -296,4 +301,13 @@ fn paint_frame(ui: &Ui) {
         painter.circle_filled(corner, 2.2, PINK_DIM);
         painter.circle_filled(corner, 1.0, PINK_SOFT);
     }
+}
+
+pub fn section(ui: &mut Ui, title: &str) {
+    ui.vertical_centered(|ui| {
+        ui.label(semibold(title.to_uppercase(), 18.));
+    });
+    let (line, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.), egui::Sense::hover());
+    ui.painter().rect_filled(line, 0., PINK_DIM);
 }

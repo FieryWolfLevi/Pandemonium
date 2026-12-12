@@ -26,6 +26,21 @@ The Linux build expects the usual X11/Wayland and OpenGL runtime libraries.
 Fonts from `../brand/fonts/` are embedded with `include_bytes!`, so the binary
 is self-contained.
 
+The installer embeds the 1200 px export of `brand/wordmark-installer.svg`. The liquid
+fill uses the title band at rows 192–449. Check those bounds if the artwork
+changes. Windows GNU builds require MinGW windres for the executable icon.
+
+Windows GUI launches do not open a console. CLI commands attach to the
+calling console. In interactive cmd.exe, use `start /wait "" PandemoniumInstaller.exe --status`
+to wait for the GUI-subsystem executable before returning to the prompt.
+
+X11 gets the icon directly from the window. On Wayland the GUI also creates
+a hidden `applications/PandemoniumInstaller.desktop` entry and
+`icons/hicolor/256x256/apps/PandemoniumInstaller.png` beneath
+`$XDG_DATA_HOME` (default `~/.local/share`) for shell icon lookup.
+Existing files are preserved. If the executable moves, remove the generated
+desktop entry and launch again to refresh its path.
+
 ## CLI
 
 ```
