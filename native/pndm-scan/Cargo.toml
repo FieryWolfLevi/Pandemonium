@@ -24,7 +24,7 @@ sha2 = "0.10"
 
 # Live-module support (`MemoryImage::from_loaded_module`, guarded reads).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Memory",
 ] }
