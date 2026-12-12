@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Pandemonium does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: loader_version
+    attributes:
+      label: Loader version
+      placeholder: e.g. 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: game_build
+    attributes:
+      label: Game build
+      description: Steam build id or game version
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - Linux (Proton)
+        - Steam Deck
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mod list
+      description: Installed mods and their versions
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Remove private information before attaching PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log (drag the file into this box).

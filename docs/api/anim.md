@@ -1,0 +1,35 @@
+# Animation montages
+
+`Mod.anim` provides a small wrapper around Unreal's `UAnimInstance:Montage_Play` and
+`UAnimInstance:Montage_Stop`. It applies to skeletal animation montages, not the game's
+Femme/player `.mp4` animations (use `Mod.media` for those).
+
+```lua
+local instance = Mod.find("AnimInstance") -- choose the intended live component explicitly
+local montage = Mod.findByName("AM_Example") -- or pass a full cooked object path
+local playback, err = Mod.anim.play(instance, montage, { rate = 1, blendOut = 0.2 })
+if not playback then Mod.log.warn("Montage did not start: %s", err) end
+
+-- Stop this playback early:
+if playback then playback:stop() end
+
+-- Or stop a particular montage / all montages on the instance:
+Mod.anim.stop(instance, montage, 0.2)
+Mod.anim.stop(instance) -- Montage_Stop's null montage default stops all montages
+```
+
+`instance` must be a valid live `UAnimInstance`. `montage` must be a valid
+`UAnimMontage`, or a full cooked object path such as
+`/Game/Characters/Example/AM_Example.AM_Example`. A path is resolved with
+`StaticFindObject`, so its object must already be loaded; this call does not load pak
+content. `rate` defaults to 1 and must be positive. The return value from `Montage_Play`
+is exposed as `playback.duration`; a failed or zero-length start returns `nil, error`.
+
+Playback handles support `:stop(blendOut?)`. `Mod.anim.stop(instance, montage?, blendOut?)`
+calls `Montage_Stop`; omitting the montage uses Unreal's null-montage default. A blend
+out defaults to 0.2 seconds. Every playback started through this API is stopped with its
+configured blend out when the owning mod is disabled, if its AnimInstance is still valid.
+
+This slice does not provide completion callbacks, montage chaining, actor discovery,
+game-specific turn control, or validation in a running game. Unreal function names and
+parameter behavior should be confirmed in-game before a mod depends on them.

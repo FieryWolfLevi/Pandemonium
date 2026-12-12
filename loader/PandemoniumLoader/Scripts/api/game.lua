@@ -1,0 +1,837 @@
+-- Public PandemoniumAPI - semver + deprecation policy apply.
+-- api.game: the Mod.game / Mod.assets API. Wraps the fragile engine details of the game's data-asset driven
+-- systems (see docs/GAME_SYSTEMS.md). Every UObject access is IsValid-checked and pcall-protected; failures
+-- are logged and returned as `false, err`, never thrown into the mod.
+-- Pure parts live in api.game_defs / api.game_events (unit tested); everything below needs the running game.
+local log = require("core.log")
+local defs = require("api.game_defs")
+local events = require("api.game_events")
+local phasesMod = require("api.game_phases")
+
+local M = {}
+M.apiVersion = require("core.version") -- the loader/mod API semver (kept identical to Mod.apiVersion)
+
+local DRINK_CLASS = "/Script/Bacchus.BCS_DrinkDataAsset"
+local TRICK_CLASS = "/Script/Bacchus.BCS_SkillItemDataAsset"
+local RF_PUBLIC_STANDALONE = 3 -- keeps created assets from being garbage collected
+local MAX_PENDING_DRINK_CALLS = 16
+
+local S = {
+    drinks = {},   -- id -> { def, obj }   (custom drinks)
+    tricks = {},   -- id -> { def, obj }
+    drinkPatches = {}, trickPatches = {},
+    rules = {},    -- name -> value
+    hooked = {},   -- hook path -> true|false
+    tex = {},      -- absolute path -> texture
+    realized = false,
+}
+
+---------------------------------------------------------------------------------------------------
+-- helpers
+---------------------------------------------------------------------------------------------------
+local function valid(o)
+    if o == nil or type(o) ~= "userdata" then return false end
+    local ok, v = pcall(function() return o:IsValid() end)
+    return ok and v == true
+end
+
+local function fullName(o)
+    if not valid(o) then return nil end
+    local ok, n = pcall(function() return o:GetFullName() end)
+    return ok and n or nil
+end
+
+local function text(ft)
+    if ft == nil then return "" end
+    local ok, s = pcall(function() return ft:ToString() end)
+    return ok and s or ""
+end
+
+local function warn(fmt, ...) log.warn("[game] " .. fmt, ...) end
+
+local function gameThread(fn)
+    if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(fn) else fn() end
+end
+
+local function progress() local o = FindFirstOf and FindFirstOf("BCS_PlayerProgressSubsystem"); return valid(o) and o or nil end
+local function mainGame() local o = FindFirstOf and FindFirstOf("BCS_MainGameSubsystem"); return valid(o) and o or nil end
+
+local function mapHas(map, key)
+    local ok, v = pcall(function() return map:Find(key) end)
+    return ok and v ~= nil
+end
+
+local function arrayContains(arr, obj)
+    local ok, found = pcall(function()
+        local addr = obj:GetAddress()
+        for i = 1, arr:GetArrayNum() do
+            local e = arr[i]
+            if valid(e) and e:GetAddress() == addr then return true end
+        end
+        return false
+    end)
+    return ok and found
+end
+
+---------------------------------------------------------------------------------------------------
+-- assets: PNG import with caching
+---------------------------------------------------------------------------------------------------
+M.assets = {}
+
+-- Imports a PNG (absolute, or relative to the game's working directory) as a Texture2D. Cached; the returned
+-- texture is also kept referenced from Lua. Assign it to a property of a standalone asset to keep it alive.
+function M.assets.texture(path)
+    if type(path) ~= "string" or path == "" then return nil, "no path" end
+    local cached = S.tex[path]
+    if cached and valid(cached) then return cached end
+    local tex, err
+    local ok, e = pcall(function()
+        local BPL = StaticFindObject("/Script/Engine.Default__BlueprintPathsLibrary")
+        local full = BPL:ConvertRelativePathToFull(path, "")
+        if type(full) ~= "string" then full = full:ToString() end
+        local KRL = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        local world = FindFirstOf("World")
+        tex = KRL:ImportFileAsTexture2D(world, full)
+        if not valid(tex) then tex = nil; err = "could not import " .. full end
+    end)
+    if not ok then return nil, tostring(e) end
+    if not tex then return nil, err end
+    S.tex[path] = tex
+    return tex
+end
+
+---------------------------------------------------------------------------------------------------
+-- drinks
+---------------------------------------------------------------------------------------------------
+local function allDrinks()
+    local out = {}
+    local list = FindAllOf("BCS_DrinkDataAsset") or {}
+    for _, d in ipairs(list) do
+        if valid(d) then out[#out + 1] = d end
+    end
+    return out
+end
+
+-- The game's own drink asset for an id (not the per-battle duplicates).
+local function findDrink(id)
+    local c = S.drinks[id]
+    if c and valid(c.obj) then return c.obj end
+    for _, d in ipairs(allDrinks()) do
+        local okId, did = pcall(function() return d.DrinkID end)
+        if okId and did == id then
+            local n = fullName(d) or ""
+            if n:find("/Gameplay/MainGame/Drink/", 1, true) then return d end
+        end
+    end
+    return nil
+end
+
+local function applyDrinkFields(obj, f, modDir)
+    if f.name then obj.DrinkName = FText(f.name) end
+    if f.description then obj.Description = FText(f.description) end
+    if f.alcohol then obj.Alcohol = f.alcohol; obj.DefaultAlcohol = f.alcohol end
+    if f.tp then obj.TP = f.tp end
+    if f.special ~= nil then obj.bIsSpecial = f.special end
+    if f.onlyByTransform ~= nil then obj.bDrawOnlyByTransform = f.onlyByTransform end
+    if f.followsBartender ~= nil then obj.bAlcoholFollowsBartender = f.followsBartender end
+    if f.ignorePerGlassEffects ~= nil then obj.bIgnorePerGlassAlcoholEffects = f.ignorePerGlassEffects end
+    if f.icon then
+        local path = f.icon
+        if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then path = modDir .. path end
+        local tex, err = M.assets.texture(path)
+        if tex then obj.Icon = tex else warn("drink icon: %s", tostring(err)) end
+    end
+end
+
+local function realizeDrink(id, entry)
+    local pp = progress()
+    if not pp then return false, "game not ready" end
+    -- Two steps, each retried on the next realize: the asset is built once; adding it to the
+    -- progress cache can fail while the game has not filled DrinkCache yet (empty map, no hash
+    -- table), and must be redone when the progress object is replaced (new game / load).
+    if not (entry.obj and valid(entry.obj)) then
+        local tmpl = findDrink(entry.def.template)
+        if not tmpl then return false, "template drink " .. tostring(entry.def.template) .. " not found" end
+        local ok, err = pcall(function()
+            local cls = StaticFindObject(DRINK_CLASS)
+            local obj = StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Drink_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
+            if not valid(obj) then error("StaticConstructObject returned nothing") end
+            obj.DrinkID = id
+            obj.bIsEnabled = true
+            applyDrinkFields(obj, entry.def, entry.modDir)
+            -- A duplicated asset starts with an empty card pool (AdditionalSkills); an empty pool makes
+            -- the game draw a blank card on drinking.  Copy the template's entries one by one (whole
+            -- array writes are not supported).
+            pcall(function()
+                local from, to = tmpl.AdditionalSkills, obj.AdditionalSkills
+                if to:GetArrayNum() == 0 then
+                    for i = 1, from:GetArrayNum() do to:Add(from[i]) end
+                end
+            end)
+            entry.obj = obj
+        end)
+        if not ok then return false, tostring(err) end
+    end
+    local ok, err = pcall(function()
+        if not mapHas(pp.DrinkCache, id) then pp.DrinkCache:Add(id, entry.obj) end
+    end)
+    if not ok then return false, tostring(err) end
+    return true
+end
+
+local function unlockDrink(entry)
+    local pp = progress()
+    if not pp or not valid(entry.obj) then return false end
+    if not entry.def.unlock then return true end
+    local ok = pcall(function()
+        if not pp:IsDrinkUnlocked(entry.obj) then pp:UnlockDrink(entry.obj) end
+    end)
+    return ok
+end
+
+---------------------------------------------------------------------------------------------------
+-- tricks (the game calls them "skill items"; the player-facing name is "trick"/"card")
+---------------------------------------------------------------------------------------------------
+local function findTrick(id)
+    local c = S.tricks[id]
+    if c and valid(c.obj) then return c.obj end
+    for _, d in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
+        if valid(d) then
+            local okId, sid = pcall(function() return d.SkillItemID end)
+            if okId and sid == id then
+                local n = fullName(d) or ""
+                local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
+                if pkg and pkg == nm then return d end
+            end
+        end
+    end
+    return nil
+end
+
+-- Walks SkillDataMap -> RankDataMap and calls fn(rankNumber(1-based), rankData, skillData).
+local function eachRank(obj, fn)
+    obj.SkillDataMap:ForEach(function(_, v)
+        local sd = v:get()
+        sd.RankDataMap:ForEach(function(rk, rv)
+            fn(rk:get() + 1, rv:get(), sd)
+        end)
+    end)
+end
+
+local function applyTrickFields(obj, f, modDir)
+    if f.name then
+        obj.ItemName = FText(f.name)
+        obj.SkillDataMap:ForEach(function(_, v) v:get().SkillName = FText(f.name) end)
+    end
+    if f.drawRate then obj.RandomDrawRate = f.drawRate end
+    if f.special ~= nil then obj.bIsSpecial = f.special end
+    if f.requiredAlcohol ~= nil then
+        local base = defs.requiredAlcoholForRank(f.requiredAlcohol, 1)
+        if base then obj.RequiredAlcohol = base end
+        local n = obj.RankRequiredAlcohol:GetArrayNum()
+        for i = 1, n do
+            local v = defs.requiredAlcoholForRank(f.requiredAlcohol, i)
+            if v then obj.RankRequiredAlcohol[i] = v end
+        end
+    end
+    if f.icon then
+        local path = f.icon
+        if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then path = modDir .. path end
+        local tex, err = M.assets.texture(path)
+        if tex then obj.Icon = tex else warn("trick icon: %s", tostring(err)) end
+    end
+    if f.description or f.params or f.rankParams then
+        eachRank(obj, function(rank, rd)
+            if f.description then
+                local d = defs.descriptionForRank(f.description, rank)
+                if d then rd.SkillDescriptionMain = FText(d) end
+            end
+            local n = rd.SkillEffects:GetArrayNum()
+            for i = 1, n do
+                local e = rd.SkillEffects[i]
+                if valid(e) then
+                    for k, v in pairs(f.params or {}) do pcall(function() e[k] = v end) end
+                    local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
+                    for k, v in pairs(rp or {}) do pcall(function() e[k] = v end) end
+                end
+            end
+        end)
+    end
+end
+
+local function realizeTrick(id, entry)
+    local pp = progress()
+    if not pp then return false, "game not ready" end
+    -- Same two retried steps as realizeDrink: build once, (re)add to SkillItemCache when possible.
+    if not (entry.obj and valid(entry.obj)) then
+        local tmpl = findTrick(entry.def.template)
+        if not tmpl then return false, "template trick " .. tostring(entry.def.template) .. " not found" end
+        local ok, err = pcall(function()
+            local cls = StaticFindObject(TRICK_CLASS)
+            -- constructing from a template deep-copies the instanced effect objects, so edits never touch the original
+            local obj = StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Trick_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
+            if not valid(obj) then error("StaticConstructObject returned nothing") end
+            obj.SkillItemID = id
+            obj.bIsEnabled = true
+            applyTrickFields(obj, entry.def, entry.modDir)
+            entry.obj = obj
+        end)
+        if not ok then return false, tostring(err) end
+    end
+    local ok, err = pcall(function()
+        if not mapHas(pp.SkillItemCache, id) then pp.SkillItemCache:Add(id, entry.obj) end
+    end)
+    if not ok then return false, tostring(err) end
+    return true
+end
+
+local function unlockTrick(entry)
+    local pp = progress()
+    if not pp or not valid(entry.obj) then return false end
+    if not entry.def.unlock then return true end
+    local ok = pcall(function()
+        if not arrayContains(pp.UnlockedSkillItems, entry.obj) then
+            pp.UnlockedSkillItems[pp.UnlockedSkillItems:GetArrayNum() + 1] = entry.obj
+        end
+    end)
+    return ok
+end
+
+---------------------------------------------------------------------------------------------------
+-- rules
+---------------------------------------------------------------------------------------------------
+local function applyRules()
+    local assets = FindAllOf("BCS_MainGameRuleDataAsset") or {}
+    local mg = mainGame()
+    for name, value in pairs(S.rules) do
+        local r = defs.RULES[name]
+        for _, a in ipairs(assets) do
+            if valid(a) then
+                local ok, err = pcall(function()
+                    if r.kind == "hard" then
+                        local h = a.HardModifiers
+                        h[r.prop] = value
+                    elseif r.kind ~= "state" then
+                        a[r.prop] = value
+                    end
+                end)
+                if not ok then warn("rule %s: %s", name, tostring(err)) end
+            end
+        end
+        if r.kind == "state" and mg then
+            local ok, err = pcall(function() mg[r.prop] = value end)
+            if not ok then warn("rule %s: %s", name, tostring(err)) end
+        end
+    end
+end
+
+---------------------------------------------------------------------------------------------------
+-- realisation of everything registered so far (idempotent)
+---------------------------------------------------------------------------------------------------
+local function realizeAll()
+    local anyFail = false
+    for id, e in pairs(S.drinks) do
+        local ok, err = realizeDrink(id, e)
+        if ok then unlockDrink(e) else anyFail = true; if not e.warned then e.warned = true; warn("drink %d not ready: %s", id, tostring(err)) end end
+    end
+    for id, e in pairs(S.tricks) do
+        local ok, err = realizeTrick(id, e)
+        if ok then unlockTrick(e) else anyFail = true; if not e.warned then e.warned = true; warn("trick %d not ready: %s", id, tostring(err)) end end
+    end
+    for id, p in pairs(S.drinkPatches) do
+        local d = findDrink(id)
+        if d and not p.done then pcall(applyDrinkFields, d, p.fields, p.modDir) p.done = true end
+    end
+    for id, p in pairs(S.trickPatches) do
+        local t = findTrick(id)
+        if t and not p.done then pcall(applyTrickFields, t, p.fields, p.modDir) p.done = true end
+    end
+    applyRules()
+    return not anyFail
+end
+
+local RETRY_MS, RETRY_MAX = 5000, 120 -- up to 10 minutes of retries while the game has not filled its caches
+
+local scheduleRealize
+local function retryRealize()
+    if S.retrying then return end
+    if (S.retries or 0) >= RETRY_MAX or type(ExecuteWithDelay) ~= "function" then return end
+    S.retrying = true
+    S.retries = (S.retries or 0) + 1
+    ExecuteWithDelay(RETRY_MS, function() S.retrying = false scheduleRealize() end)
+end
+
+scheduleRealize = function()
+    gameThread(function()
+        local ok, all = pcall(realizeAll)
+        if not ok then warn("realize failed: %s", tostring(all)) return end
+        if all then S.retries = 0 else retryRealize() end
+    end)
+end
+
+---------------------------------------------------------------------------------------------------
+-- central hooks -> events
+---------------------------------------------------------------------------------------------------
+local bus
+local HOOKS -- defined below
+local phases -- api.game_phases tracker, created on the first phase/status subscription
+
+local function ensurePhases()
+    if phases then return phases end
+    if type(RegisterHook) ~= "function" then return nil end
+    phases = phasesMod.new({
+        registerHook = RegisterHook,
+        bus = bus,
+        getState = M.state,
+        warn = warn,
+    })
+    phases:install()
+    return phases
+end
+
+function M.phase()
+    return phases and phases:phase() or nil
+end
+
+local function hookOnce(path, pre, post)
+    if S.hooked[path] ~= nil then return S.hooked[path] end
+    if type(RegisterHook) ~= "function" then S.hooked[path] = false return false end
+    local ok, err = pcall(RegisterHook, path, pre or function() end, post)
+    S.hooked[path] = ok and true or false
+    if not ok then warn("cannot hook %s: %s", path, tostring(err):match("[^\n]*")) end
+    return ok
+end
+
+local function param(p)
+    if p == nil then return nil end
+    local ok, v = pcall(function() return p:get() end)
+    return ok and v or nil
+end
+
+-- object parameters: RemoteUnrealParam:get() may return another wrapper that needs a second get()
+local function objParam(p)
+    local v = param(p)
+    if v ~= nil and not valid(v) then pcall(function() v = v:get() end) end
+    return v
+end
+
+local function drinkInfo(d)
+    if not valid(d) then return nil end
+    local ok, info = pcall(function()
+        return { id = d.DrinkID, name = text(d.DrinkName), alcohol = d.Alcohol, tp = d.TP, special = d.bIsSpecial }
+    end)
+    return ok and info or nil
+end
+
+local function drinkHookObject(value)
+    if valid(value) then return value end
+    return objParam(value)
+end
+
+local function drinkHookList(arg)
+    local value = valid(arg) and arg or param(arg) or arg
+    local single = drinkInfo(valid(value) and value or param(value))
+    if single and type(single.id) == "number" then return { single } end
+
+    local list = {}
+    local ok, count = pcall(function() return value:GetArrayNum() end)
+    if not ok or type(count) ~= "number" or not math.tointeger(count) or count <= 0 then return list end
+    for i = 1, count do
+        local read, item = pcall(function() return value[i] end)
+        local info = read and drinkInfo(drinkHookObject(item))
+        if info and type(info.id) == "number" then list[#list + 1] = info end
+    end
+    return list
+end
+
+local function drinkerAddress(comp)
+    if not valid(comp) then return nil end
+    local ok, addr = pcall(function() return comp:GetAddress() end)
+    return ok and addr or nil
+end
+
+local function isDrinker(address, class)
+    if not address then return false end
+    local ok, matches = pcall(function()
+        local actor = FindFirstOf(class)
+        return valid(actor) and drinkerAddress(actor.DrinkerStatus) == address
+    end)
+    return ok and matches
+end
+
+local function drinkerAlcohol(comp)
+    if not valid(comp) then return nil end
+    local ok, value = pcall(function() return comp.AlcoholCurrent end)
+    if ok and type(value) == "number" then return value end
+end
+
+local function trickInfo(t)
+    if not valid(t) then return nil end
+    local ok, info = pcall(function() return { id = t.SkillItemID, name = text(t.ItemName) } end)
+    return ok and info or nil
+end
+
+function M.state()
+    local st = { inGame = false }
+    local pp = progress()
+    if not pp then return st end
+    local function try(f) local ok, v = pcall(f) if ok then return v end return nil end
+    st.coins = try(function() return pp:GetCoin() end)
+    st.level = try(function() return pp:GetCurrentGameLevel() end)
+    st.round = try(function() return pp:GetCurrentRoundIndex() end)
+    st.lifePoints = try(function() return pp:GetLP() end)
+    st.alcoholMax = try(function() return pp:GetAlcoholMax() end)
+    st.handLimit = try(function() return pp:GetHandLimit() end)
+    st.playerLevel = try(function() return pp:GetPlayerLevel() end)
+    st.difficulty = try(function() local d = pp:GetDifficulty() return d == 1 and "hard" or "normal" end)
+    st.challenge = try(function() return pp:IsInChallengeMode() end)
+    st.tricks = {}
+    pcall(function()
+        local arr = pp.CurrentSkillItems
+        for i = 1, arr:GetArrayNum() do
+            local ti = trickInfo(arr[i])
+            if ti then st.tricks[#st.tricks + 1] = ti end
+        end
+    end)
+    local mg = mainGame()
+    if mg then
+        st.turn = try(function() return mg.CurrentTurn end)
+        st.inGame = try(function() return valid(mg.MainGameRule) end) or false
+        local pl, fam = FindFirstOf("BCS_Drinker_Player"), FindFirstOf("BCS_Drinker_Bartender")
+        if valid(pl) then st.player = try(function() local s = pl.DrinkerStatus return { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } end) end
+        if valid(fam) then st.fam = try(function() local s = fam.DrinkerStatus return { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } end) end
+    end
+    return st
+end
+
+-- Display-side replacement: the dialogue widget (WB_MainGame_DialogueText_C) shows a line when its
+-- OnChangedCurrentDialogueText_Event runs; we run it again with the replacement shortly after the game did.
+function M.showDialogueText(str)
+    local function apply()
+        for _, w in ipairs(FindAllOf("WB_MainGame_DialogueText_C") or {}) do
+            pcall(function()
+                -- only the live instance has its TextBlocks bound (others are templates inside other widgets)
+                if valid(w) and valid(w.TextBlock_1Line) then w:OnChangedCurrentDialogueText_Event(FText(str)) end
+            end)
+        end
+    end
+    if type(ExecuteWithDelay) == "function" then
+        ExecuteWithDelay(150, function() ExecuteInGameThread(apply) end)
+    else
+        apply()
+    end
+end
+
+HOOKS = {
+    gameStart = function()
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", function()
+            scheduleRealize()
+        end, function()
+            applyRules()
+            bus.emit("gameStart", M.state())
+        end)
+    end,
+    roundChange = function()
+        hookOnce("/Script/Bacchus.BCS_PlayerProgressSubsystem:SetCurrentRoundIndex", nil, function(_, idx)
+            bus.emit("roundChange", param(idx))
+        end)
+    end,
+    turnStart = function()
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck", nil, function()
+            bus.emit("turnStart", M.state())
+        end)
+    end,
+    drink = function()
+        -- `BCS_DrinkerStatusComponent:Drink` is called natively by the game (never through the event
+        -- path), so it cannot be hooked.  The main-game subsystem announces every drink with
+        -- On{Player,Bartender}DrinkedForAchievement(LastDrink: TArray<DrinkData>) instead.
+        local function emitter(who)
+            return function(_, lastDrink)
+                local list = {}
+                pcall(function()
+                    local arr = param(lastDrink)
+                    for i = 1, arr:GetArrayNum() do
+                        local di = drinkInfo(arr[i])
+                        if di then list[#list + 1] = di end
+                    end
+                end)
+                bus.emit("drink", { who = who, drinks = list })
+            end
+        end
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:OnPlayerDrinkedForAchievement", emitter("player"))
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:OnBartenderDrinkedForAchievement", emitter("fam"))
+    end,
+    reroll = function()
+        -- the bar's reroll button (Blueprint function; the class loads with the run, so retry until it hooks)
+        local path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_PlayDrinkToBoard.GA_MainGameState_PlayDrinkToBoard_C:Reroll"
+        local attempts = 0
+        local function try()
+            if hookOnce(path, nil, function() bus.emit("reroll", M.state()) end) then return end
+            S.hooked[path] = nil
+            attempts = attempts + 1
+            if attempts < 60 and type(ExecuteWithDelay) == "function" then
+                ExecuteWithDelay(3000, function() gameThread(try) end)
+            end
+        end
+        try()
+    end,
+    coinsChanged = function()
+        hookOnce("/Script/Bacchus.BCS_PlayerProgressSubsystem:AddCoin", nil, function(_, delta)
+            local pp = progress()
+            local total = pp and select(2, pcall(function() return pp:GetCoin() end))
+            local d = param(delta)
+            local source = phases and phases:coinSource(d) or phasesMod.coinSource(d, {})
+            bus.emit("coinsChanged", d, total, source)
+        end)
+    end,
+    dialogue = function()
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:RelayDialogueRequestChanged", function(_, req)
+            local r = param(req)
+            if not r then return end
+            local ok, t, speaker = pcall(function() return text(r.Text), r.Speaker:ToString() end)
+            if not ok then return end
+            local _, replacement = bus.emit("dialogue", t, speaker)
+            if replacement then M.showDialogueText(replacement) end
+        end)
+    end,
+    trickUsed = function()
+        -- object parameters are only readable in the PRE callback (post callbacks get nil)
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:NotifyTrickUsed", function(_, item)
+            local v = param(item)
+            if v ~= nil and not valid(v) then pcall(function() v = v:get() end) end
+            local info = trickInfo(v)
+            if not info then log.warn("[game] trickUsed: unreadable param (%s)", type(v)) end
+            bus.emit("trickUsed", info)
+        end)
+    end,
+    lifeLost = function()
+        hookOnce("/Script/Bacchus.BCS_PlayerProgressSubsystem:DecreaseLP", nil, function()
+            bus.emit("lifeLost", M.state())
+        end)
+    end,
+    levelChange = function()
+        hookOnce("/Script/Bacchus.BCS_PlayerProgressSubsystem:SetCurrentGameLevel", nil, function(_, lv)
+            bus.emit("levelChange", param(lv))
+        end)
+    end,
+    -- phase/status tracker: one shared installer feeds phase, alcoholChanged, cardTierChanged,
+    -- ruleChanged and battleEnd (logic in api.game_phases).
+    phase = function() ensurePhases() end,
+    alcoholChanged = function() ensurePhases() end,
+    cardTierChanged = function() ensurePhases() end,
+    ruleChanged = function() ensurePhases() end,
+    battleEnd = function() ensurePhases() end,
+}
+
+-- [drinks-ext] "lineup" is emitted by api/game_drinks_ext.lua from a SetupDrinkDeck hook (best effort).
+M.EVENTS = { "gameStart", "roundChange", "turnStart", "drink", "coinsChanged", "dialogue", "trickUsed", "lifeLost", "levelChange",
+    "phase", "alcoholChanged", "cardTierChanged", "ruleChanged", "battleEnd", "lineup", "reroll" }
+-- events whose underlying hook has been exercised in a real game session
+M.VERIFIED_EVENTS = { drink = true, gameStart = true, roundChange = true, turnStart = true, coinsChanged = true, dialogue = true, trickUsed = true, lifeLost = true, levelChange = true, reroll = true }
+
+bus = events.new({
+    onError = function(owner, name, err) log.error("[%s] error in game event '%s': %s", tostring(owner), name, tostring(err)) end,
+    onFirst = function(name) if HOOKS[name] then HOOKS[name]() end end,
+})
+M.bus = bus
+
+---------------------------------------------------------------------------------------------------
+-- per-mod facade
+---------------------------------------------------------------------------------------------------
+function M.forMod(modInfo, api)
+    local id, dir = modInfo.id, modInfo.dir
+    local g = { apiVersion = M.apiVersion, events = M.EVENTS, ruleNames = defs.ruleNames }
+    -- Data-conflict registry (core.conflicts): claims are recorded even when the registration is rejected.
+    local conflicts = api and api.shared and api.shared.conflicts
+    local function claim(kind, key)
+        if conflicts then pcall(conflicts.claim, kind, key, id) end
+    end
+
+    local function fail(fmt, ...)
+        local msg = string.format(fmt, ...)
+        log.mod(id, "[game] %s", msg)
+        return false, msg
+    end
+
+    -- Loads and decodes a JSON data file from the mod folder.
+    function g.loadData(rel)
+        local json = require("core.json")
+        local src, err = api.fs.read(dir .. rel)
+        if not src then return nil, "cannot read " .. dir .. rel .. " (" .. tostring(err) .. ")" end
+        local v, jerr = json.decode(src)
+        if v == nil then return nil, rel .. ": " .. tostring(jerr) end
+        return v
+    end
+
+    local function loadList(rel, key)
+        local data, err = g.loadData(rel)
+        if not data then return nil, err end
+        return defs.entriesFromJson(data, key)
+    end
+
+    ---------------- rules
+    g.rules = {}
+    function g.rules.set(name, value)
+        local v, err = defs.checkRule(name, value)
+        if v == nil then return fail("rules.set: %s", err) end
+        claim("rule", name)
+        S.rules[name] = v
+        gameThread(function() pcall(applyRules) end)
+        return true
+    end
+    function g.rules.get(name)
+        if not defs.RULES[name] then return nil, "unknown rule" end
+        if S.rules[name] ~= nil then return S.rules[name] end
+        local a = (FindAllOf("BCS_MainGameRuleDataAsset") or {})[1]
+        if not valid(a) then return nil, "game not ready" end
+        local r = defs.RULES[name]
+        local ok, v = pcall(function()
+            if r.kind == "hard" then return a.HardModifiers[r.prop] end
+            if r.kind == "state" then return 1.0 end
+            return a[r.prop]
+        end)
+        if ok then return v end
+        return nil, tostring(v)
+    end
+    function g.rules.clear(name) S.rules[name] = nil end
+    g.rules.names = defs.ruleNames
+
+    ---------------- drinks
+    g.drinks = {}
+    function g.drinks.add(def)
+        local d, err = defs.normalizeDrink(def)
+        if not d then return fail("drinks.add: %s", err) end
+        claim("drink", d.id)
+        if S.drinks[d.id] and S.drinks[d.id].modId ~= id then return fail("drinks.add: id %d is already used by mod %s", d.id, tostring(S.drinks[d.id].modId)) end
+        S.drinks[d.id] = { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} }
+        if d.onConsumed then HOOKS.drink() end
+        scheduleRealize()
+        if bus.count("gameStart") == 0 then HOOKS.gameStart() end
+        return true
+    end
+    function g.drinks.addFromFile(rel)
+        local list, err = loadList(rel or "drinks.json", "drinks")
+        if not list then return fail("drinks.addFromFile: %s", err) end
+        local n = 0
+        for i, def in ipairs(list) do
+            local ok, e = g.drinks.add(def)
+            if ok then n = n + 1 else log.mod(id, "drinks entry #%d skipped", i) end
+        end
+        return n
+    end
+    function g.drinks.modify(drinkId, patch)
+        local p, err = defs.normalizeDrinkPatch(patch)
+        if not p then return fail("drinks.modify: %s", err) end
+        S.drinkPatches[drinkId] = { fields = p, modDir = dir }
+        scheduleRealize()
+        if bus.count("gameStart") == 0 then HOOKS.gameStart() end
+        return true
+    end
+    function g.drinks.list()
+        local out = {}
+        for _, d in ipairs(allDrinks()) do
+            local n = fullName(d) or ""
+            if n:find("/Gameplay/MainGame/Drink/", 1, true) then
+                local info = drinkInfo(d)
+                if info then info.custom = S.drinks[info.id] ~= nil; out[#out + 1] = info end
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        return out
+    end
+    function g.drinks.get(drinkId) local d = findDrink(drinkId); return d and drinkInfo(d) or nil end
+    function g.drinks.unlock(drinkId)
+        local d = findDrink(drinkId)
+        local pp = progress()
+        if not d or not pp then return false, "not found / game not ready" end
+        local ok, err = pcall(function() pp:UnlockDrink(d) end)
+        return ok, err and tostring(err) or nil
+    end
+
+    ---------------- tricks
+    g.tricks = {}
+    function g.tricks.add(def)
+        local t, err = defs.normalizeTrick(def)
+        if not t then return fail("tricks.add: %s", err) end
+        claim("card", t.id)
+        if S.tricks[t.id] and S.tricks[t.id].modId ~= id then return fail("tricks.add: id %d is already used by mod %s", t.id, tostring(S.tricks[t.id].modId)) end
+        S.tricks[t.id] = { def = t, modId = id, modDir = dir }
+        scheduleRealize()
+        if bus.count("gameStart") == 0 then HOOKS.gameStart() end
+        return true
+    end
+    function g.tricks.addFromFile(rel)
+        local list, err = loadList(rel or "cards.json", "cards")
+        if not list then return fail("tricks.addFromFile: %s", err) end
+        local n = 0
+        for i, def in ipairs(list) do
+            local ok = g.tricks.add(def)
+            if ok then n = n + 1 else log.mod(id, "cards entry #%d skipped", i) end
+        end
+        return n
+    end
+    function g.tricks.modify(trickId, patch)
+        local p, err = defs.normalizeTrickPatch(patch)
+        if not p then return fail("tricks.modify: %s", err) end
+        S.trickPatches[trickId] = { fields = p, modDir = dir }
+        scheduleRealize()
+        if bus.count("gameStart") == 0 then HOOKS.gameStart() end
+        return true
+    end
+    function g.tricks.list()
+        local out = {}
+        for _, t in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
+            if valid(t) then
+                local n = fullName(t) or ""
+                local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
+                local custom = n:find("PNDM_Trick_", 1, true) ~= nil
+                if (pkg and pkg == nm) or custom then
+                    local info = trickInfo(t)
+                    if info then info.custom = custom; out[#out + 1] = info end
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        return out
+    end
+    -- Puts a trick (id or custom id) into the player's current hand. Returns ok, err.
+    function g.tricks.give(trickId)
+        local t = findTrick(trickId)
+        local pp = progress()
+        if not t or not pp then return false, "not found / game not ready" end
+        local ok, err = pcall(function() pp:AddCurrentSkillItem(t) end)
+        return ok, err and tostring(err) or nil
+    end
+
+    ---------------- actions
+    function g.addCoins(n)
+        local pp = progress()
+        if not pp then return false, "game not ready" end
+        local ok, err = pcall(function() pp:AddCoin(math.floor(n)) end)
+        return ok, err and tostring(err) or nil
+    end
+    function g.setCoins(n)
+        local pp = progress()
+        if not pp then return false, "game not ready" end
+        local ok, err = pcall(function() pp:SetCoin(math.floor(n)) end)
+        return ok, err and tostring(err) or nil
+    end
+    g.state = M.state
+    -- Name of the battle state ability currently active (nil before the first phase or when the
+    -- GA_MainGameState_* hooks are unavailable).
+    g.phase = M.phase
+
+    ---------------- events
+    function g.on(name, fn)
+        local known = false
+        for _, e in ipairs(M.EVENTS) do if e == name then known = true end end
+        if not known then error("Mod.game.on: unknown event '" .. tostring(name) .. "' (known: " .. table.concat(M.EVENTS, ", ") .. ")", 2) end
+        return bus.on(name, fn, id)
+    end
+
+    return g
+end
+
+function M.assetsFor() return M.assets end
+
+return M

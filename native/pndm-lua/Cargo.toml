@@ -1,0 +1,17 @@
+[package]
+name = "pndm-lua"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+description = "Lua 5.4 host and standard scripting API layer for PandemoniumLoader"
+
+[lib]
+name = "pndm_lua"
+path = "src/lib.rs"
+
+[dependencies]
+pndm-common = { path = "../pndm-common" }
+mlua = { version = "0.9", features = ["lua54", "vendored"] }
+pndm-hook = { path = "../pndm-hook" }

@@ -1,0 +1,889 @@
+//! Signed, staged self-update for `PandemoniumLoader.dll`.
+//!
+//! This crate implements a background HTTPS
+//! check against GitHub Releases, a 6-hour ETag cache, minisign verification
+//! of `release.json`, SHA-256 verification of every asset, and atomic staging
+//! into `<Win64>/PandemoniumLoader/update/pending/` for the `version.dll` shim
+//! to apply before the loader DLL is mapped.
+//!
+//! Everything is best-effort: network failures, bad signatures, full disks
+//! and malformed JSON are logged to `update/update.log` and reported in
+//! `update/update-status.json`; none of them abort the game.
+//!
+//! # pndm-loader integration
+//!
+//! Call [`start`] once on the loader worker after the loader paths are known.
+//! It loads `update/update.json`, reads the user's mode/channel/network
+//! settings and returns immediately with a background thread:
+//!
+//! ```ignore
+//! // In pndm-loader, after `LoaderPaths` has been computed and the worker
+//! // thread is outside `DllMain`:
+//! let _update_thread = pndm_update::start(
+//!     &paths,
+//!     env!("CARGO_PKG_VERSION"),
+//!     game_build,                  // Option<u64>, from appmanifest/ACF
+//! );
+//! ```
+//!
+//! The thread writes `update/update-status.json` (state, versions, notes, error) for
+//! the Lua Mods panel. To run a user-requested "Check now", use [`check_now`]
+//! the same way; to force a particular channel use [`check`].
+//!
+//! After the title screen is reachable, write the boot-success marker. The
+//! shim counts failed boots and restores `update/previous/` after two misses:
+//!
+//! ```ignore
+//! // Call this on a normal game-thread tick once the title screen is up.
+//! // It is cheap: one atomic file write, and it is ignored on failure.
+//! pndm_update::mark_boot_ok(paths.loader_paths());
+//! ```
+//!
+//! No part of this crate may be called from `DllMain`: it does file and
+//! network I/O.
+
+mod cache;
+mod error;
+mod http;
+mod paths;
+mod release;
+mod settings;
+mod signature;
+mod stage;
+
+use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use std::thread::{self, JoinHandle};
+
+use serde::Serialize;
+
+use pndm_common::LoaderPaths;
+
+pub use cache::{now_unix, CHECK_INTERVAL_SECS};
+pub use error::{Error, Result};
+pub use paths::Paths;
+pub use release::{
+    eligible_for_channel, is_newer, parse_version, select_update, BuildValue, GameCompat, Release,
+    ReleaseFile, GAME_APPID,
+};
+pub use settings::{Channel, Mode, Settings};
+pub use stage::{sha256_hex, PendingFile, PendingManifest};
+
+use cache::Cache;
+use http::{Fetched, Http, HttpClient};
+use release::{newest_prerelease, ApiRelease};
+
+/// Stable-channel manifest (`/releases/latest` excludes prereleases).
+pub const STABLE_RELEASE_JSON: &str =
+    "https://github.com/FieryWolfLevi/Pandemonium/releases/latest/download/release.json";
+
+/// Beta-channel discovery endpoint. The unauthenticated limit is 60/h; the
+/// 6-hour interval keeps us far below it.
+pub const RELEASES_API: &str =
+    "https://api.github.com/repos/FieryWolfLevi/Pandemonium/releases?per_page=20";
+
+const RELEASE_JSON: &str = "release.json";
+const RELEASE_SIGNATURE: &str = "release.json.minisig";
+
+/// Outcome category shown in the Mods panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum State {
+    /// `mode: "off"` or the network switch is off with no cached offer.
+    Disabled,
+    /// Network is disabled and there is no cached offer.
+    Offline,
+    /// Running the newest release for this channel.
+    UpToDate,
+    /// A newer, compatible release is available (or already staged).
+    Available,
+    /// Verified files are waiting in `pending/`.
+    Staged,
+    /// A newer release exists but does not support this game build.
+    Incompatible,
+    /// Something failed; the game keeps running and the error is logged.
+    Error,
+}
+
+/// Result of one check, also serialized to `update/update-status.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateStatus {
+    pub state: State,
+    pub current_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    pub channel: Channel,
+    pub mode: Mode,
+    /// `release.json` had a valid minisign signature from the embedded key.
+    pub verified: bool,
+    /// Auto mode may stage this release (key present and signature valid).
+    pub can_apply: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Unix time of the check.
+    pub checked_at: u64,
+    /// Answered without a network request.
+    pub from_cache: bool,
+}
+
+impl UpdateStatus {
+    fn base(current: &str, channel: Channel, mode: Mode, now: u64, from_cache: bool) -> Self {
+        Self {
+            state: State::UpToDate,
+            current_version: current.to_string(),
+            latest_version: None,
+            channel,
+            mode,
+            verified: false,
+            can_apply: false,
+            notes: None,
+            api: None,
+            warning: None,
+            error: None,
+            checked_at: now,
+            from_cache,
+        }
+    }
+}
+
+/// Check for an update on the calling thread (which must not be the game
+/// thread). This is the function behind the background worker.
+///
+/// `game_build` is the Steam build id when known; releases with a higher
+/// `game.min_build` are reported as [`State::Incompatible`].
+pub fn check(
+    paths: &Paths,
+    channel: Channel,
+    current_version: &str,
+    game_build: Option<u64>,
+) -> UpdateStatus {
+    check_impl(paths.clone(), channel, current_version, game_build, false)
+}
+
+/// Like [`check`] but ignores the 6-hour interval (the "Check now" button).
+pub fn check_now(
+    paths: &Paths,
+    channel: Channel,
+    current_version: &str,
+    game_build: Option<u64>,
+) -> UpdateStatus {
+    check_impl(paths.clone(), channel, current_version, game_build, true)
+}
+
+/// Start the update check on a named background thread.
+///
+/// Settings are read from `update/update.json`. Returns `None` when the
+/// mode is `Off` or the thread could not be created; this function never
+/// blocks and never panics the game.
+pub fn start(
+    paths: &Paths,
+    current_version: &str,
+    game_build: Option<u64>,
+) -> Option<JoinHandle<UpdateStatus>> {
+    let paths = paths.clone();
+    let (settings, settings_error) = Settings::try_load(&paths.settings());
+    if let Some(error) = settings_error {
+        log(&paths, "warn", &format!("settings: {error}"));
+    }
+    if settings.mode == Mode::Off {
+        return None;
+    }
+
+    let channel = settings.channel;
+    let current = current_version.to_string();
+    let worker_paths = paths.clone();
+    match thread::Builder::new()
+        .name("pndm-update".into())
+        .spawn(move || check_impl(worker_paths, channel, &current, game_build, false))
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            log(
+                &paths,
+                "error",
+                &format!("cannot start update thread: {error}"),
+            );
+            None
+        }
+    }
+}
+
+/// Write `update/boot-ok` after the title screen is reached.
+///
+/// The shim deletes this marker when it applies an update and restores the
+/// previous DLLs if the marker does not appear within two boots. A failure to
+/// write is not fatal and is returned only for diagnostics.
+pub fn mark_boot_ok(paths: &LoaderPaths) -> std::io::Result<()> {
+    let path = paths.update_boot_ok();
+    fs::create_dir_all(path.parent().unwrap_or(paths.loader_dir()))?;
+    let body = format!("{}\n", now_unix());
+    let tmp = path.with_extension("ok.tmp");
+    fs::write(&tmp, body)?;
+    match fs::rename(&tmp, &path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            let _ = fs::remove_file(&path);
+            match fs::rename(&tmp, &path) {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    let _ = fs::remove_file(&tmp);
+                    Err(first)
+                }
+            }
+        }
+    }
+}
+
+/// Append one line to `update/update.log`. Errors are ignored.
+pub fn log(paths: &Paths, level: &str, message: &str) {
+    let _ = fs::create_dir_all(paths.loader_dir());
+    let line = format!("[{}] {level}: {message}\n", now_unix());
+    use std::io::Write;
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths.log())
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+fn check_impl(
+    paths: Paths,
+    channel: Channel,
+    current_version: &str,
+    game_build: Option<u64>,
+    force: bool,
+) -> UpdateStatus {
+    let now = now_unix();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        check_inner(&paths, channel, current_version, game_build, force, now)
+    }));
+    let status = match outcome {
+        Ok(status) => status,
+        Err(_) => {
+            log(
+                &paths,
+                "error",
+                "update check panicked; continuing without updates",
+            );
+            let mut status = UpdateStatus::base(current_version, channel, Mode::Notify, now, false);
+            status.state = State::Error;
+            status.error = Some("internal error in update check".into());
+            status
+        }
+    };
+    write_status(&paths, &status);
+    status
+}
+
+fn check_inner(
+    paths: &Paths,
+    channel: Channel,
+    current_version: &str,
+    game_build: Option<u64>,
+    force: bool,
+    now: u64,
+) -> UpdateStatus {
+    let (settings, settings_error) = Settings::try_load(&paths.settings());
+    if let Some(error) = settings_error {
+        log(paths, "warn", &format!("settings: {error}"));
+    }
+    if settings.mode == Mode::Off {
+        let mut status = UpdateStatus::base(current_version, channel, settings.mode, now, true);
+        status.state = State::Disabled;
+        return status;
+    }
+
+    let cache = Cache::load(&paths.cache());
+    let key_present = signature::embedded_key().is_some();
+
+    if !settings.network {
+        if let Some(release) = cache.release.clone() {
+            let mut status = evaluate(
+                paths,
+                channel,
+                current_version,
+                game_build,
+                settings.mode,
+                release,
+                cache.signature_ok,
+                true,
+                now,
+                None,
+            );
+            status.warning = Some("network checks are turned off; showing cached result".into());
+            return status;
+        }
+        let mut status = UpdateStatus::base(current_version, channel, settings.mode, now, true);
+        status.state = State::Offline;
+        return status;
+    }
+
+    if !force && cache.is_fresh(now, channel) {
+        if let Some(release) = cache.release.clone() {
+            let client = HttpClient::new();
+            return evaluate(
+                paths,
+                channel,
+                current_version,
+                game_build,
+                settings.mode,
+                release,
+                cache.signature_ok,
+                true,
+                now,
+                Some(&client),
+            );
+        }
+        let mut status = UpdateStatus::base(current_version, channel, settings.mode, now, true);
+        status.state = State::Offline;
+        status.warning =
+            Some("the last update check failed; retrying after the 6-hour interval".into());
+        return status;
+    }
+
+    let client = HttpClient::new();
+    match fetch_release(&client, channel, &cache, key_present) {
+        Ok(fetched) => {
+            let updated_cache = Cache {
+                checked_at: now,
+                channel: Some(channel),
+                etag: fetched.etag.clone(),
+                api_etag: fetched.api_etag.clone(),
+                release_url: fetched.release_url.clone(),
+                signature_url: fetched.signature_url.clone(),
+                signature_ok: fetched.signature_ok,
+                release: Some(fetched.release.clone()),
+            };
+            if let Err(error) = updated_cache.save(&paths.cache()) {
+                log(
+                    paths,
+                    "warn",
+                    &format!("cannot save update-cache.json: {error}"),
+                );
+            }
+
+            let mut status = evaluate(
+                paths,
+                channel,
+                current_version,
+                game_build,
+                settings.mode,
+                fetched.release,
+                fetched.signature_ok,
+                !fetched.from_network,
+                now,
+                Some(&client),
+            );
+            if !key_present {
+                status.warning = Some(
+                    "no release public key in this build; automatic updates are disabled".into(),
+                );
+            }
+            status
+        }
+        Err(error) => {
+            log(paths, "warn", &format!("check failed: {error}"));
+            // Record the attempt so a broken connection is not retried on
+            // every single launch. "Check now" still bypasses this.
+            let failed = Cache {
+                checked_at: now,
+                channel: Some(channel),
+                etag: cache.etag.clone(),
+                api_etag: cache.api_etag.clone(),
+                release_url: cache.release_url.clone(),
+                signature_url: cache.signature_url.clone(),
+                signature_ok: cache.signature_ok,
+                release: cache.release.clone(),
+            };
+            if let Err(error) = failed.save(&paths.cache()) {
+                log(
+                    paths,
+                    "warn",
+                    &format!("cannot save update-cache.json: {error}"),
+                );
+            }
+            if let Some(release) = cache.release.clone() {
+                let mut status = evaluate(
+                    paths,
+                    channel,
+                    current_version,
+                    game_build,
+                    settings.mode,
+                    release,
+                    cache.signature_ok,
+                    true,
+                    now,
+                    None,
+                );
+                status.warning = Some(format!("network check failed: {error}"));
+                return status;
+            }
+            let mut status =
+                UpdateStatus::base(current_version, channel, settings.mode, now, false);
+            status.state = State::Error;
+            status.error = Some(error.to_string());
+            status
+        }
+    }
+}
+
+struct FetchedRelease {
+    release: Release,
+    release_url: String,
+    signature_url: String,
+    etag: Option<String>,
+    api_etag: Option<String>,
+    signature_ok: bool,
+    /// False when a 304 let us reuse the cached manifest.
+    from_network: bool,
+}
+
+fn fetch_release(
+    client: &HttpClient,
+    channel: Channel,
+    cache: &Cache,
+    key_present: bool,
+) -> Result<FetchedRelease> {
+    let mut api_etag = cache.api_etag.clone();
+    let mut manifest_url = STABLE_RELEASE_JSON.to_string();
+    let mut manifest_sig = format!("{manifest_url}.minisig");
+
+    if channel == Channel::Beta {
+        let api_response = client.get(RELEASES_API, cache.api_etag.as_deref())?;
+        match api_response {
+            Fetched::NotModified => {
+                if let Some(release) = cache.release.clone() {
+                    return Ok(FetchedRelease {
+                        release,
+                        release_url: cache.release_url.clone(),
+                        signature_url: if cache.signature_url.is_empty() {
+                            format!("{}.minisig", cache.release_url)
+                        } else {
+                            cache.signature_url.clone()
+                        },
+                        etag: cache.etag.clone(),
+                        api_etag,
+                        signature_ok: cache.signature_ok,
+                        from_network: false,
+                    });
+                }
+            }
+            Fetched::Ok { body, etag } => {
+                api_etag = etag;
+                let releases: Vec<ApiRelease> = serde_json::from_slice(&body).map_err(|error| {
+                    Error::new(format!("invalid GitHub releases list: {error}"))
+                })?;
+                if let Some(prerelease) = newest_prerelease(&releases) {
+                    let Some(url) = prerelease.asset(RELEASE_JSON) else {
+                        return Err(Error::new(format!(
+                            "beta release {} has no release.json asset",
+                            prerelease.tag_name
+                        )));
+                    };
+                    manifest_url = url.to_string();
+                    manifest_sig = prerelease
+                        .asset(RELEASE_SIGNATURE)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("{manifest_url}.minisig"));
+                }
+            }
+        }
+    }
+
+    let same_manifest = cache.release_url == manifest_url;
+    let etag = if same_manifest {
+        cache.etag.as_deref()
+    } else {
+        None
+    };
+    match client.get(&manifest_url, etag)? {
+        Fetched::NotModified => {
+            let Some(release) = cache.release.clone() else {
+                // The ETag matched but the cache body is gone (for example the
+                // user deleted update-cache.json between requests). Ask again
+                // without the conditional header.
+                let Fetched::Ok { body, etag } = client.get(&manifest_url, None)? else {
+                    return Err(Error::new(format!("unexpected 304 for {manifest_url}")));
+                };
+                let signature_ok =
+                    verify_manifest_signature(client, &manifest_sig, &body, key_present)?;
+                return Ok(FetchedRelease {
+                    release: Release::parse(&body)?,
+                    release_url: manifest_url,
+                    signature_url: manifest_sig,
+                    etag,
+                    api_etag,
+                    signature_ok,
+                    from_network: true,
+                });
+            };
+            Ok(FetchedRelease {
+                release,
+                release_url: manifest_url,
+                signature_url: manifest_sig,
+                etag: cache.etag.clone(),
+                api_etag,
+                signature_ok: cache.signature_ok,
+                from_network: false,
+            })
+        }
+        Fetched::Ok { body, etag } => {
+            let signature_ok =
+                verify_manifest_signature(client, &manifest_sig, &body, key_present)?;
+            Ok(FetchedRelease {
+                release: Release::parse(&body)?,
+                release_url: manifest_url,
+                signature_url: manifest_sig,
+                etag,
+                api_etag,
+                signature_ok,
+                from_network: true,
+            })
+        }
+    }
+}
+
+fn verify_manifest_signature(
+    client: &HttpClient,
+    signature_url: &str,
+    body: &[u8],
+    key_present: bool,
+) -> Result<bool> {
+    if !key_present {
+        return Ok(false);
+    }
+    let signature_bytes = client.get_bytes(signature_url)?;
+    let signature_text = String::from_utf8(signature_bytes)
+        .map_err(|error| Error::new(format!("release.json.minisig is not UTF-8: {error}")))?;
+    signature::verify_embedded(&signature_text, body)?;
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate(
+    paths: &Paths,
+    channel: Channel,
+    current_version: &str,
+    game_build: Option<u64>,
+    mode: Mode,
+    release: Release,
+    signature_ok: bool,
+    from_cache: bool,
+    now: u64,
+    client: Option<&HttpClient>,
+) -> UpdateStatus {
+    let mut status = UpdateStatus::base(current_version, channel, mode, now, from_cache);
+    status.verified = signature_ok;
+    status.latest_version = Some(release.version.clone());
+    status.notes = (!release.notes.is_empty()).then(|| release.notes.clone());
+    status.api = (!release.api.is_empty()).then(|| release.api.clone());
+
+    // The shim writes the rolled-back version into `rollback.txt`.  Never
+    // stage or offer that exact version again: doing so would apply it on the
+    // next boot, fail again, and roll back forever.
+    if rolled_back_versions(paths)
+        .iter()
+        .any(|version| version == &release.version)
+    {
+        status.state = State::UpToDate;
+        status.warning = Some(format!(
+            "version {} was rolled back after a failed boot; skipping it",
+            release.version
+        ));
+        return status;
+    }
+
+    let key_present = signature::embedded_key().is_some();
+    status.can_apply = signature::can_auto_apply(key_present, signature_ok);
+
+    if !eligible_for_channel(&release, channel) {
+        status.state = State::UpToDate;
+        return status;
+    }
+    if !is_newer(current_version, &release.version) {
+        status.state = State::UpToDate;
+        return status;
+    }
+    if let Some(reason) = release.incompatibility(game_build) {
+        status.state = State::Incompatible;
+        status.error = Some(reason);
+        return status;
+    }
+
+    if pending_version(paths).as_deref() == Some(release.version.as_str()) {
+        status.state = State::Staged;
+        return status;
+    }
+
+    if mode == Mode::Auto && status.can_apply {
+        if let Some(client) = client {
+            match stage::stage(paths, &release, |file| client.get_bytes(&file.url)) {
+                Ok(manifest) => {
+                    log(
+                        paths,
+                        "info",
+                        &format!("staged {} for the next launch", manifest.version),
+                    );
+                    status.state = State::Staged;
+                }
+                Err(error) => {
+                    log(paths, "error", &format!("staging failed: {error}"));
+                    status.state = State::Error;
+                    status.error = Some(format!("staging failed: {error}"));
+                }
+            }
+            return status;
+        }
+    }
+
+    status.state = State::Available;
+    if mode == Mode::Auto && !status.can_apply {
+        status.warning =
+            Some("automatic update refused: release.json is not signed by the embedded key".into());
+    }
+    status
+}
+
+fn pending_version(paths: &Paths) -> Option<String> {
+    let bytes = fs::read(paths.pending_manifest()).ok()?;
+    let manifest: PendingManifest = serde_json::from_slice(&bytes).ok()?;
+    Some(manifest.version)
+}
+
+/// Versions named in `update/denylist` (one per line) or in the shim's
+/// `update/rollback.txt` report.
+///
+/// The report starts with `version: <semver>`; unknown lines are ignored so a
+/// human-edited file cannot break update checks.
+fn rolled_back_versions(paths: &Paths) -> Vec<String> {
+    let mut versions = Vec::new();
+    if let Ok(text) = fs::read_to_string(paths.denylist()) {
+        versions.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string),
+        );
+    }
+    if let Ok(text) = fs::read_to_string(paths.rollback_report()) {
+        versions.extend(
+            text.lines()
+                .filter_map(|line| line.trim().strip_prefix("version:"))
+                .map(str::trim)
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+        );
+    }
+    versions
+}
+
+fn write_status(paths: &Paths, status: &UpdateStatus) {
+    if fs::create_dir_all(paths.loader_dir()).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec_pretty(status) else {
+        return;
+    };
+    let path = paths.status();
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, bytes).is_err() {
+        return;
+    }
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&path);
+        let _ = fs::rename(&tmp, &path);
+    }
+}
+
+/// True when `update/boot-ok` exists.
+///
+/// Exposed for tests and for the loader if it wants to check before writing;
+/// the shim does not depend on this crate.
+pub fn boot_marker_exists(paths: &LoaderPaths) -> bool {
+    paths.update_boot_ok().is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "pndm-update-lib-{}-{tag}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn test_paths(root: &Path) -> Paths {
+        Paths::new(
+            root,
+            root.join("PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader"),
+        )
+    }
+
+    fn release(version: &str) -> Release {
+        Release {
+            version: version.into(),
+            channel: "stable".into(),
+            api: "2.0.0".into(),
+            game: Some(GameCompat {
+                appid: Some(GAME_APPID),
+                min_build: None,
+            }),
+            files: vec![ReleaseFile {
+                name: "PandemoniumLoader.dll".into(),
+                url: "https://github.com/FieryWolfLevi/Pandemonium/releases/download/v1/PandemoniumLoader.dll".into(),
+                sha256: sha256_hex(b"dll"),
+                size: 3,
+                dest: "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/".into(),
+                unzip: false,
+            }],
+            notes: "hello".into(),
+        }
+    }
+
+    #[test]
+    fn off_mode_never_touches_the_network() {
+        let root = temp_root("off");
+        let paths = test_paths(&root);
+        Settings {
+            mode: Mode::Off,
+            ..Settings::default()
+        }
+        .save(&paths.settings())
+        .unwrap();
+        let status = check(&paths, Channel::Stable, "0.1.0", None);
+        assert_eq!(status.state, State::Disabled);
+        assert!(status.from_cache);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn network_off_without_cache_is_offline() {
+        let root = temp_root("offline");
+        let paths = test_paths(&root);
+        Settings {
+            network: false,
+            ..Settings::default()
+        }
+        .save(&paths.settings())
+        .unwrap();
+        let status = check(&paths, Channel::Stable, "0.1.0", None);
+        assert_eq!(status.state, State::Offline);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cached_release_is_reused_without_network() {
+        let root = temp_root("cached");
+        let paths = test_paths(&root);
+        Settings {
+            network: false,
+            ..Settings::default()
+        }
+        .save(&paths.settings())
+        .unwrap();
+        Cache {
+            checked_at: now_unix(),
+            channel: Some(Channel::Stable),
+            release: Some(release("9.0.0")),
+            signature_ok: false,
+            ..Cache::default()
+        }
+        .save(&paths.cache())
+        .unwrap();
+
+        let status = check(&paths, Channel::Stable, "0.1.0", None);
+        assert_eq!(status.state, State::Available);
+        assert!(status.from_cache);
+        assert_eq!(status.latest_version.as_deref(), Some("9.0.0"));
+        assert!(status.warning.unwrap().contains("network"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rolled_back_versions_are_never_offered_again() {
+        let root = temp_root("denylist");
+        let paths = test_paths(&root);
+        Settings::default().save(&paths.settings()).unwrap();
+        Cache {
+            checked_at: now_unix(),
+            channel: Some(Channel::Stable),
+            release: Some(release("9.0.0")),
+            signature_ok: false,
+            ..Cache::default()
+        }
+        .save(&paths.cache())
+        .unwrap();
+        fs::write(
+            paths.rollback_report(),
+            "PandemoniumLoader update rolled back\nversion: 9.0.0\nreason: test\n",
+        )
+        .unwrap();
+
+        let status = check(&paths, Channel::Stable, "0.1.0", None);
+        assert_eq!(status.state, State::UpToDate);
+        assert!(status.warning.unwrap().contains("rolled back"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pending_version_is_reported_as_staged() {
+        let root = temp_root("staged");
+        let paths = test_paths(&root);
+        fs::create_dir_all(paths.pending_dir()).unwrap();
+        let manifest = PendingManifest {
+            version: "9.0.0".into(),
+            channel: Channel::Stable,
+            created_at: 0,
+            files: Vec::new(),
+        };
+        fs::write(
+            paths.pending_manifest(),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        Cache {
+            checked_at: now_unix(),
+            channel: Some(Channel::Stable),
+            release: Some(release("9.0.0")),
+            signature_ok: false,
+            ..Cache::default()
+        }
+        .save(&paths.cache())
+        .unwrap();
+        Settings {
+            network: false,
+            ..Settings::default()
+        }
+        .save(&paths.settings())
+        .unwrap();
+
+        let status = check(&paths, Channel::Stable, "0.1.0", None);
+        assert_eq!(status.state, State::Staged);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn boot_marker_round_trip() {
+        let root = temp_root("boot");
+        let paths = test_paths(&root);
+        assert!(!boot_marker_exists(paths.loader_paths()));
+        mark_boot_ok(paths.loader_paths()).unwrap();
+        assert!(boot_marker_exists(paths.loader_paths()));
+        fs::remove_dir_all(root).unwrap();
+    }
+}

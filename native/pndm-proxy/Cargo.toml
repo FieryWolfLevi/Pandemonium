@@ -1,0 +1,24 @@
+[package]
+name = "pndm-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+
+[lib]
+name = "version"
+crate-type = ["cdylib"]
+
+[dependencies]
+pndm-common = { path = "../pndm-common" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }

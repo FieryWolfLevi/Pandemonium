@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PandemoniumLoader mod.json",
+  "description": "Manifest of a PandemoniumLoader mod (PandemoniumAPI 1.x).",
+  "type": "object",
+  "required": ["format", "id", "name", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1, "description": "Always 1." },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "Letters, digits, underscore. Must equal the folder name." },
+    "name": { "type": "string" },
+    "version": { "type": "string", "minLength": 1, "description": "Mod version text, e.g. 1.0.0 (semver recommended; the loader accepts any non-empty text)." },
+    "api": { "type": "string", "description": "Semver range of the mod API, e.g. ^1.0, ~1.1, >=1.1 <2, 1.x." },
+    "game": { "type": "string", "description": "Game version the mod was tested on, e.g. 1.0.0." },
+    "author": { "type": "string" },
+    "description": { "type": "string" },
+    "icon": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+$", "description": "Relative path of a square PNG (128x128 recommended). Default icon.png." },
+    "lua": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+$", "description": "Entry script. Default main.lua." },
+    "paks": { "type": "boolean", "description": "false ignores the paks/ folder." },
+    "dependencies": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }, "uniqueItems": true, "description": "Mod ids that must be enabled and load first." },
+    "settings": { "type": "array", "items": { "$ref": "#/definitions/setting" } },
+    "update": { "$ref": "#/definitions/update" },
+    "homepage": { "type": "string", "pattern": "^https://[^\\s@]+$", "description": "Project page (https:// only)." },
+    "issues": { "type": "string", "pattern": "^https://[^\\s@]+$", "description": "Issue tracker (https:// only)." },
+    "license": { "type": "string", "description": "SPDX license identifier or a short license name, e.g. MIT." },
+    "authors": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "People who made the mod." },
+    "touchesSave": { "type": "boolean", "description": "True when the mod changes data stored in the game's save file. The loader copies the save files before the mod's first run." },
+    "permissions": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" }, "uniqueItems": true, "description": "Reserved capability names the mod uses, e.g. network. Informational only: mods are trusted code." }
+  },
+  "definitions": {
+    "update": {
+      "description": "Where the loader looks for new versions. Use exactly one of github or url.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["github"],
+          "additionalProperties": false,
+          "properties": {
+            "github": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]+$",
+              "description": "GitHub repository as owner/repo; releases are read from its latest GitHub release."
+            },
+            "asset": {
+              "type": "string",
+              "pattern": "^[^/\\\\]+$",
+              "description": "Glob of the release asset to download. Default <id>-*.zip."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https://[^\\s/]+",
+              "description": "https:// URL of a JSON manifest with version, download, sha256, notes, api and game."
+            }
+          }
+        }
+      ]
+    },
+    "setting": {
+      "type": "object",
+      "required": ["key", "type"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "type": { "enum": ["bool", "number", "choice", "key", "string"] },
+        "default": {},
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number" },
+        "choices": { "type": "array", "items": { "type": "string" } },
+        "maxLength": { "type": "integer", "minimum": 1 }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "bool" } } }, "then": { "properties": { "default": { "type": "boolean" } } } },
+        { "if": { "properties": { "type": { "const": "number" } } }, "then": { "properties": { "default": { "type": "number" } } } },
+        { "if": { "properties": { "type": { "const": "choice" } } }, "then": { "required": ["choices"], "properties": { "default": { "type": "string" } } } },
+        { "if": { "properties": { "type": { "const": "key" } } }, "then": { "required": ["default"] } },
+        { "if": { "properties": { "type": { "enum": ["key", "string"] } } }, "then": { "properties": { "default": { "type": "string" } } } }
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "drinks": [
+    {
+      "id": 2001,
+      "name": "Sinoff Ice",
+      "alcohol": 1,
+      "tp": 1,
+      "template": 20,
+      "icon": "art/sinoff_ice.png",
+      "description": "A freezing shot that chills the body."
+    },
+    {
+      "id": 2002,
+      "name": "Sinoff Classic",
+      "alcohol": 4,
+      "tp": 1,
+      "template": 20,
+      "icon": "art/sinoff_classic.png",
+      "description": "The classic shot."
+    }
+  ]
+}

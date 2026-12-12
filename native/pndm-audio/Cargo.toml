@@ -1,0 +1,26 @@
+[package]
+name = "pndm-audio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+description = "Native audio decoding, mixing and output for PandemoniumLoader"
+
+[lib]
+name = "pndm_audio"
+path = "src/lib.rs"
+
+[dependencies]
+# MPL-2.0: compatible with the loader's LGPL-3.0-or-later runtime; the
+# decoder crates are linked, not modified.
+symphonia = { version = "0.5.5", default-features = false, features = [
+    "wav",
+    "ogg",
+    "vorbis",
+    "mp3",
+    "flac",
+    "pcm",
+] }
+cpal = "0.15.3"
+crossbeam-channel = "0.5"

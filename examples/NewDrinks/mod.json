@@ -1,0 +1,12 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "NewDrinks",
+  "name": "New Drinks",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "game": "1.0.1",
+  "author": "FieryWolfLevi",
+  "description": "Adds Sinoff Ice, a custom drink with a freezing screen effect and sound and varying alcohol levels, as well as Sinoff Classic, a classic shot.",
+  "lua": "main.lua"
+}

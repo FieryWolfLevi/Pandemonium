@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PandemoniumAPI drinks.json",
+  "description": "Definitions accepted by Mod.game.drinks.addFromFile. A file may be a bare array or an object containing a drinks array.",
+  "oneOf": [
+    { "$ref": "#/definitions/drinks" },
+    {
+      "type": "object",
+      "required": ["drinks"],
+      "properties": { "drinks": { "$ref": "#/definitions/drinks" } }
+    }
+  ],
+  "definitions": {
+    "drinks": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/drink" }
+    },
+    "drink": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1000, "maximum": 99999 },
+        "name": { "$ref": "#/definitions/localizedName" },
+        "description": { "$ref": "#/definitions/localizedDescription" },
+        "template": { "type": "integer" },
+        "alcohol": { "type": "integer", "minimum": -99, "maximum": 99 },
+        "tp": { "type": "integer", "minimum": 0, "maximum": 99 },
+        "special": { "type": "boolean" },
+        "onlyByTransform": { "type": "boolean" },
+        "followsBartender": { "type": "boolean" },
+        "ignorePerGlassEffects": { "type": "boolean" },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "unlock": { "type": "boolean" },
+        "unlockedBySoul": { "type": "integer", "minimum": 1 },
+        "pool": { "enum": ["start", "special", "rule", "card"] },
+        "cards": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[1-9][0-9]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        },
+        "reaction": {
+          "oneOf": [
+            { "type": "string", "minLength": 1, "maxLength": 260 },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 260 }
+            }
+          ]
+        }
+      }
+    },
+    "localizedName": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 64 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      ]
+    },
+    "localizedDescription": {
+      "oneOf": [
+        { "type": "string", "maxLength": 4096 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        }
+      ]
+    }
+  }
+}

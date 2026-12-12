@@ -1,0 +1,517 @@
+local ext = require("api.game_drinks_ext")
+local test, eq = T.test, T.eq
+
+-- ---------------------------------------------------------------------------------------------
+-- fakes
+-- ---------------------------------------------------------------------------------------------
+local function resetEngine()
+    rawset(_G, "RegisterHook", nil)
+    rawset(_G, "FindFirstOf", nil)
+    rawset(_G, "FindAllOf", nil)
+    rawset(_G, "ExecuteInGameThread", nil)
+    ext._reset()
+end
+
+local function fakeMap()
+    local m = { data = {} }
+    function m:Add(k, v) self.data[k] = v end
+    function m:Find(k) return self.data[k] end
+    return m
+end
+
+local function fakeDrink(id, fields)
+    local d = { DrinkID = id }
+    for k, v in pairs(fields or {}) do d[k] = v end
+    function d:GetClass() return "FakeDrink" end
+    function d:GetFullName() return "/Game/Bacchus/Gameplay/MainGame/Drink/DA_Drink_" .. tostring(id) end
+    return d
+end
+
+local function makeBase(opts)
+    opts = opts or {}
+    local base = { calls = {}, rule = {} }
+    function base.loadData(rel) if opts.data then return opts.data end return nil, "cannot read " .. tostring(rel) end
+    base.drinks = {}
+    function base.drinks.add(def)
+        if opts.validate ~= false and not ((type(def.id) == "number") and def.id == math.floor(def.id) and def.id >= 1000) then
+            return false, "bad id"
+        end
+        base.calls[#base.calls + 1] = { kind = "add", def = def }; return opts.addOk ~= false
+    end
+    function base.drinks.modify(id, patch) base.calls[#base.calls + 1] = { kind = "modify", id = id, patch = patch }; return true end
+    function base.drinks.get(id)
+        if opts.get then return opts.get(id) end
+        return { id = id, name = "base", alcohol = 5, tp = 1 }
+    end
+    function base.drinks.list() return opts.list or {} end
+    function base.drinks.unlock() return true end
+    base.rules = {}
+    function base.rules.set(name, value) base.rule.set = { name, value }; return true end
+    function base.rules.get(name) return base.rule.value end
+    function base.rules.names() return { "initialCoins" } end
+    function base.rules.clear(name) base.rule.cleared = name end
+    return base
+end
+
+local function makeMod(base, extra)
+    local Mod = { game = base, lang = { current = function() return extra and extra.lang or "en" end } }
+    if extra and extra.text then Mod.text = extra.text end
+    if extra and extra.timer then Mod.timer = extra.timer end
+    return Mod
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- pure definition helpers
+-- ---------------------------------------------------------------------------------------------
+test("drinks-ext: localized name/description tables, pool and extras", function()
+    local core, extra = assert(ext.splitDrink({
+        id = 2001,
+        name = { en = "Brew", ja = "ブロウ" },
+        description = { en = "A drink", ja = "飲み物" },
+        alcohol = function(ctx) return ctx.fam.alcohol end,
+        tp = 3,
+        pool = "special",
+        cards = { [1] = 50, ["3001"] = 5 },
+        reaction = { "MYMOD_REACT_A" },
+    }, { lang = "ja-JP" }))
+    eq(core.id, 2001)
+    eq(core.name, "ブロウ")
+    eq(core.description, "飲み物")
+    eq(core.alcohol, nil)
+    eq(core.tp, 3)
+    eq(core.special, true)
+    eq(core.onlyByTransform, false)
+    eq(type(extra.dynamicAlcohol), "function")
+    eq(extra.pool, "special")
+    eq(extra.cards[1], 50)
+    eq(extra.cards[3001], 5)
+    eq(extra.reaction[1], "MYMOD_REACT_A")
+    eq(extra.nameByLang.en, "Brew")
+    eq(extra.descriptionByLang.ja, "飲み物")
+end)
+
+test("drinks-ext: pool mapping and explicit flags win", function()
+    local core, extra = assert(ext.splitDrink({ id = 2001, name = "x", pool = "rule" }, { lang = "en" }))
+    eq(core.onlyByTransform, true)
+    eq(core.special, false)
+    eq(extra.pool, "rule")
+    local c2 = assert(ext.splitDrink({ id = 2001, name = "x", pool = "start", special = true }, { lang = "en" }))
+    eq(c2.special, true)
+    local c3 = assert(ext.splitDrink({ id = 2001, name = "x", pool = "card" }, { lang = "en" }))
+    eq(c3.onlyByTransform, true)
+end)
+
+test("drinks-ext: rejects bad pool, cards, reaction and names", function()
+    local _, _, e1 = ext.splitDrink({ id = 2001, name = "x", pool = "bogus" }, { lang = "en" })
+    T.contains(e1, "pool")
+    local _, _, e2 = ext.splitDrink({ id = 2001, name = "x", cards = { [1] = -1 } }, { lang = "en" })
+    T.contains(e2, "cards[1]")
+    local _, _, e3 = ext.splitDrink({ id = 2001, name = "x", cards = { [0] = 5 } }, { lang = "en" })
+    T.contains(e3, "keys")
+    local _, _, e4 = ext.splitDrink({ id = 2001, name = "x", reaction = { 5 } }, { lang = "en" })
+    T.contains(e4, "reaction entries")
+    local _, _, e5 = ext.splitDrink({ id = 2001, name = "x", reaction = { "A", "A" } }, { lang = "en" })
+    T.contains(e5, "duplicate")
+    local _, _, e6 = ext.splitDrink({ id = 2001, name = {} }, { lang = "en" })
+    T.contains(e6, "no non-empty string")
+    local _, _, e7 = ext.splitDrink({ id = 2001, name = "x", alcohol = 1.5 }, { lang = "en" })
+    T.contains(e7, "alcohol")
+end)
+
+test("drinks-ext: unlockedBySoul sets the initial unlock and validates add-only usage", function()
+    local core, extra = ext.splitDrink({ id = 2001, name = "x", unlockedBySoul = 3001 })
+    eq(core.unlock, false)
+    eq(core.unlockedBySoul, nil)
+    eq(extra.unlockedBySoul, 3001)
+    for _, soulId in ipairs({ 0, 1.5, math.huge, "3001" }) do
+        local _, _, err = ext.splitDrink({ id = 2001, name = "x", unlockedBySoul = soulId })
+        T.contains(err, "positive integer soul id")
+    end
+    local _, _, conflict = ext.splitDrink({ id = 2001, name = "x", unlockedBySoul = 3001, unlock = true })
+    T.contains(conflict, "unlock to be omitted or false")
+    local _, _, patch = ext.splitDrink({ unlockedBySoul = 3001 }, { patch = true })
+    T.contains(patch, "only supported by drinks.add")
+end)
+
+test("drinks-ext: language fallbacks and text API", function()
+    eq(ext.pickLocalized({ en = "E", ja = "J" }, "ja-JP"), "J")
+    eq(ext.pickLocalized({ en = "E", ja = "J" }, "de-DE"), "E")
+    eq(ext.pickLocalized({ fr = "F" }, "de-DE"), "F")
+    eq(ext.pickLocalized({ en = "E" }, "ja", { pick = function(_, lang) if lang == "ja" then return "PICKED" end end }), "PICKED")
+    eq(ext.pickLocalized({}, "ja"), nil)
+end)
+
+test("drinks-ext: card defaults, context and dynamic ABV", function()
+    local cards = ext.resolveCards({ [1] = 40, [3001] = 15 })
+    eq(cards[1], 40); eq(cards[2], 20); eq(cards[3], 10); eq(cards[3001], 15)
+
+    local ctx = ext.makeContext({
+        player = { alcohol = 5, max = 20 },
+        fam = { alcohol = 9, max = 18 },
+        level = "4", round = 2, turn = 1,
+        rules = { 18, "junk", 7 }, challenge = true,
+    })
+    eq(ctx.player.alcohol, 5); eq(ctx.player.max, 20)
+    eq(ctx.fam.alcohol, 9); eq(ctx.level, 4); eq(ctx.round, 2)
+    eq(#ctx.rules, 2); eq(ctx.rules[1], 18); eq(ctx.rules[2], 7)
+    eq(ctx.challenge, true)
+
+    eq(ext.evalAlcohol(function(c) return c.fam.alcohol / 2 end, ctx), 5) -- 4.5 rounds to 5
+    eq(ext.evalAlcohol(function() return -2.6 end, ctx), -3)
+    eq(ext.evalAlcohol(function() return 200 end, ctx), 99)
+    eq(ext.evalAlcohol(function() return "9" end, ctx), nil)
+    local v, err = ext.evalAlcohol(function() error("boom") end, ctx)
+    eq(v, nil); T.contains(err, "boom")
+end)
+
+-- ---------------------------------------------------------------------------------------------
+-- facade merging
+-- ---------------------------------------------------------------------------------------------
+test("drinks-ext: onConsumed runs for the matching drink only, with who and the drink info", function()
+    resetEngine()
+    local base = makeBase()
+    local handlers = {}
+    base.on = function(name, fn) handlers[name] = handlers[name] or {}; table.insert(handlers[name], fn); return function() end end
+    local Mod = makeMod(base)
+    local x = ext.forMod({ id = "Test" }, {}, Mod)
+    local seen = {}
+    assert(x.drinks.add({ id = 2001, name = "Ice", onConsumed = function(ctx) seen[#seen + 1] = ctx end }))
+    eq(base.calls[1].def.onConsumed, nil, "onConsumed is not passed to the base layer")
+    eq(#handlers.drink, 1)
+
+    handlers.drink[1]({ who = "player", drinks = { { id = 10, name = "other" } } })
+    eq(#seen, 0, "other drinks do not trigger it")
+    handlers.drink[1]({ who = "player", drinks = { { id = 10 }, { id = 2001, name = "Ice" } } })
+    eq(#seen, 1)
+    eq(seen[1].id, 2001)
+    eq(seen[1].who, "player")
+    eq(seen[1].drink.name, "Ice")
+    eq(seen[1].drink, seen[1].drinks[2])
+    local batch = { { id = 2001, alcohol = 2 }, { id = 2001, alcohol = 4 } }
+    handlers.drink[1]({ who = "fam", drinks = batch })
+    eq(#seen, 3)
+    eq(seen[2].drink.alcohol, 2)
+    eq(seen[3].drink.alcohol, 4)
+    eq(seen[3].who, "fam")
+    eq(seen[3].drinks, batch)
+
+    -- re-adding replaces the subscription instead of stacking a second one
+    assert(x.drinks.add({ id = 2001, name = "Ice", onConsumed = function() end }))
+    local _, _, e = ext.splitDrink({ id = 2001, name = "x", onConsumed = 5 }, { lang = "en" })
+    T.contains(e, "onConsumed")
+end)
+
+test("drinks-ext: add stores extras and get exposes them", function()
+    resetEngine()
+    local base = makeBase()
+    local Mod = makeMod(base)
+    local x = ext.forMod({ id = "Test" }, {}, Mod)
+
+    local ok = assert(x.drinks.add({
+        id = 2001, name = { en = "Brew", ja = "ブロウ" }, alcohol = function() return 3 end,
+        tp = 3, pool = "special", cards = { [1] = 50 }, reaction = { "KEY_A", "KEY_B" },
+        description = { en = "desc" },
+    }))
+    eq(ok, true)
+    local call = base.calls[1]
+    eq(call.kind, "add")
+    eq(call.def.name, "Brew")
+    eq(call.def.alcohol, nil)
+    eq(call.def.tp, 3)
+    eq(call.def.special, true)
+    eq(call.def.cards, nil)
+
+    local info = assert(x.drinks.get(2001))
+    eq(info.id, 2001)
+    eq(info.reaction[1], "KEY_A")
+    eq(info.reaction[2], "KEY_B")
+    eq(info.pool, "special")
+    eq(info.cards[1], 50)
+    eq(info.alcoholDynamic, true)
+    eq(info.nameByLang.ja, "ブロウ")
+    eq(info.descriptionByLang.en, "desc")
+end)
+
+test("drinks-ext: localized name follows Mod.lang.current", function()
+    resetEngine()
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base, { lang = "ja" }))
+    assert(x.drinks.add({ id = 2002, name = { en = "Brew", ja = "ブロウ" } }))
+    eq(base.calls[1].def.name, "ブロウ")
+end)
+
+test("drinks-ext: addFromFile goes through the extended add", function()
+    resetEngine()
+    local base = makeBase({ data = { drinks = {
+        { id = 2001, name = { en = "A" }, pool = "special", reaction = "R" },
+        { id = 5, name = "bad id" },
+        { id = 2002, name = "B", cards = { [2] = 30 } },
+    } } })
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    eq(x.drinks.addFromFile("drinks.json"), 2)
+    eq(#base.calls, 2)
+    eq(base.calls[1].def.special, true)
+    eq(base.calls[2].def.cards, nil)
+    eq(x.drinks.get(2001).reaction[1], "R")
+    eq(x.drinks.get(2002).cards[2], 30)
+end)
+
+test("drinks-ext: modify with only extra fields skips the base validator", function()
+    resetEngine()
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    eq(x.drinks.modify(2001, { reaction = { "KEY_C" } }), true)
+    eq(#base.calls, 0)
+    eq(x.drinks.get(2001).reaction[1], "KEY_C")
+
+    eq(x.drinks.modify(2001, { alcohol = 4, cards = { [1] = 10 } }), true)
+    eq(#base.calls, 1)
+    eq(base.calls[1].kind, "modify")
+    eq(base.calls[1].patch.alcohol, 4)
+    eq(base.calls[1].patch.cards, nil)
+
+    -- partial card maps merge with earlier overrides; defaults are added when applied
+    eq(x.drinks.get(2001).cards[1], 10)
+    eq(x.drinks.get(2001).cards[2], 20)
+    eq(x.drinks.get(2001).cardOverrides[2], nil)
+end)
+
+test("drinks-ext: numeric alcohol patch clears a dynamic function", function()
+    resetEngine()
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    assert(x.drinks.add({ id = 2003, name = "Dyn", alcohol = function() return 3 end }))
+    eq(x.drinks.get(2003).alcoholDynamic, true)
+    assert(x.drinks.modify(2003, { alcohol = 4 }))
+    eq(x.drinks.get(2003).alcoholDynamic, nil)
+    eq(base.calls[#base.calls].patch.alcohol, 4)
+end)
+
+test("drinks-ext: list merges extras by id", function()
+    resetEngine()
+    local base = makeBase({ list = { { id = 2001, name = "A" }, { id = 10, name = "Water" } } })
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    assert(x.drinks.add({ id = 2001, name = "A", pool = "start", reaction = "R" }))
+    local list = x.drinks.list()
+    eq(list[1].pool, "start"); eq(list[1].reaction[1], "R")
+    eq(list[2].pool, nil)
+end)
+
+-- ---------------------------------------------------------------------------------------------
+-- lineup event + dynamic ABV + cards
+-- ---------------------------------------------------------------------------------------------
+local function lineupWorld(opts)
+    opts = opts or {}
+    local custom = fakeDrink(1001, { Alcohol = 5, DefaultAlcohol = 5, CardWeights = fakeMap() })
+    local d1 = fakeDrink(10, { Alcohol = 1 })
+    local d2 = fakeDrink(20, { Alcohol = 5 })
+    local d3 = fakeDrink(30, { Alcohol = 1 })
+    local mg = {
+        DrinkDeck = { d1, d2, d3 },
+        CurrentTurn = 2,
+        FamRules = { { FamSkillItemID = 18 } },
+    }
+    local pp = {
+        GetCurrentGameLevel = function() return 4 end,
+        GetCurrentRoundIndex = function() return 7 end,
+        IsInChallengeMode = function() return false end,
+        GetDifficulty = function() return 0 end,
+    }
+    local player = { DrinkerStatus = { AlcoholCurrent = 5, AlcoholMax = 20 } }
+    local fam = { DrinkerStatus = { AlcoholCurrent = 9, AlcoholMax = 18 } }
+    local hooks = {}
+    rawset(_G, "RegisterHook", function(path, pre, post) hooks[path] = { pre = pre, post = post }; return 1, 2 end)
+    rawset(_G, "FindFirstOf", function(cls)
+        if cls == "BCS_MainGameSubsystem" then return mg end
+        if cls == "BCS_PlayerProgressSubsystem" then return pp end
+        if cls == "BCS_Drinker_Player" then return player end
+        if cls == "BCS_Drinker_Bartender" then return fam end
+        return nil
+    end)
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BCS_DrinkDataAsset" then return { d1, d2, d3, custom } end
+        if cls == "BCS_MainGameRuleDataAsset" then return opts.ruleAssets or {} end
+        return {}
+    end)
+    return { mg = mg, custom = custom, hooks = hooks, d1 = d1, d2 = d2, d3 = d3 }
+end
+
+test("drinks-ext: lineup handlers edit the three ids and dynamic ABV/cards apply", function()
+    resetEngine()
+    local w = lineupWorld()
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    assert(x.drinks.add({
+        id = 1001, name = "Dynamic", alcohol = function(ctx) return math.floor(ctx.fam.alcohol / 2) end,
+        cards = { [1] = 55 }, pool = "start",
+    }))
+
+    local seen
+    local game = require("api.game")
+    local off = game.bus.on("lineup", function(ids, ctx)
+        seen = { ids = { ids[1], ids[2], ids[3] }, ctx = ctx }
+        ids[3] = 1001
+    end, "TestMod")
+    local hook = w.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck"]
+    T.truthy(hook)
+    hook.pre({ get = function() return w.mg end })
+    off()
+
+    eq(seen.ids[1], 10); eq(seen.ids[2], 20); eq(seen.ids[3], 30)
+    eq(seen.ctx.player.alcohol, 5); eq(seen.ctx.player.max, 20)
+    eq(seen.ctx.fam.alcohol, 9); eq(seen.ctx.fam.max, 18)
+    eq(seen.ctx.level, 4); eq(seen.ctx.round, 7)
+    eq(seen.ctx.rules[1], 18)
+
+    eq(w.mg.DrinkDeck[3], w.custom)
+    eq(w.custom.Alcohol, 4)             -- floor(9 / 2)
+    eq(w.custom.DefaultAlcohol, 4)
+    eq(w.custom.CardWeights.data[1], 55)
+    eq(w.custom.CardWeights.data[2], 20) -- default retained
+    eq(w.custom.CardWeights.data[3], 10)
+    eq(x.drinks.lineup()[1], 10); eq(x.drinks.lineup()[3], 1001)
+
+    local info = x.drinks.get(1001)
+    eq(info.alcoholDynamic, true)
+    eq(info.alcohol, 4) -- reported from the last computed value
+end)
+
+test("drinks-ext: lineup writeback rejects unknown ids", function()
+    resetEngine()
+    local w = lineupWorld()
+    local game = require("api.game")
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    ext._installHook()
+    local off = game.bus.on("lineup", function(ids) ids[1] = 999999 end, "TestMod")
+    w.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck"].pre({ get = function() return w.mg end })
+    off()
+    eq(w.mg.DrinkDeck[1], w.d1) -- unchanged
+    eq(x.drinks.lineup()[1], 10)
+end)
+
+test("drinks-ext: numeric lineup arrays are written back as ids", function()
+    resetEngine()
+    local w = lineupWorld()
+    w.mg.DrinkDeck = { 10, 20, 30 }
+    local game = require("api.game")
+    ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    ext._installHook()
+    local off = game.bus.on("lineup", function(ids) ids[2] = 1001 end, "TestMod")
+    w.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck"].pre({ get = function() return w.mg end })
+    off()
+    eq(w.mg.DrinkDeck[2], 1001)
+end)
+
+test("drinks-ext: struct lineup entries are edited through DrinkID", function()
+    resetEngine()
+    local w = lineupWorld()
+    w.mg.DrinkDeck = { { DrinkID = 10 }, { DrinkID = 20 }, { DrinkID = 30 } }
+    local game = require("api.game")
+    ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    ext._installHook()
+    local off = game.bus.on("lineup", function(ids) ids[2] = 1001 end, "TestMod")
+    w.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck"].pre({ get = function() return w.mg end })
+    off()
+    eq(w.mg.DrinkDeck[1].DrinkID, 10)
+    eq(w.mg.DrinkDeck[2].DrinkID, 1001)
+    eq(w.mg.DrinkDeck[3].DrinkID, 30)
+end)
+
+test("drinks-ext: card weights update array-of-struct entries", function()
+    resetEngine()
+    local w = lineupWorld()
+    local arr = {
+        { SkillItemID = 1, Weight = 1 },
+        { SkillItemID = 2, Weight = 2 },
+    }
+    function arr:GetArrayNum() return #self end
+    function arr:Add() error("TArray.Add must not be used for weight structs") end
+    w.custom.CardWeights = arr
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    assert(x.drinks.add({ id = 1001, name = "Cards", cards = { [1] = 55 } }))
+    eq(arr[1].Weight, 55)
+    eq(arr[2].Weight, 20) -- default for card 2
+end)
+
+test("drinks-ext: post hook re-applies dynamic ABV when the lineup is already built", function()
+    resetEngine()
+    local w = lineupWorld()
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    assert(x.drinks.add({ id = 1001, name = "Dynamic", alcohol = function(ctx) return ctx.fam.alcohol - 3 end }))
+    -- put the custom drink in the lineup by hand, then change Fam intoxication
+    w.mg.DrinkDeck[3] = w.custom
+    rawset(_G, "FindFirstOf", (function(orig)
+        return function(cls)
+            if cls == "BCS_Drinker_Bartender" then return { DrinkerStatus = { AlcoholCurrent = 12, AlcoholMax = 18 } } end
+            return orig(cls)
+        end
+    end)(_G.FindFirstOf))
+    w.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck"].post({ get = function() return w.mg end })
+    eq(w.custom.Alcohol, 9)
+end)
+
+test("drinks-ext: probe reports candidate properties", function()
+    resetEngine()
+    local w = lineupWorld()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    w.custom.CardWeights = fakeMap()
+    local info = assert(x.drinks.probe(1001))
+    eq(info.id, 1001)
+    local all = x.drinks.probe()
+    T.truthy(all.lineupProps)
+    T.truthy(all.rules)
+    local foundLineup = false
+    for _, e in ipairs(info.lineupProps) do if e.name == "DrinkDeck" and e.found then foundLineup = true end end
+    T.truthy(foundLineup)
+    local foundCards = false
+    for _, e in ipairs(info.cardProps) do if e.name == "CardWeights" and e.found then foundCards = true end end
+    T.truthy(foundCards)
+end)
+
+-- ---------------------------------------------------------------------------------------------
+-- rules helpers
+-- ---------------------------------------------------------------------------------------------
+test("drinks-ext: freeChanges/changeCost write discovered rule fields", function()
+    resetEngine()
+    local rule = { DrinkRerollCost = 10, FreeDrinkChangeCount = 1 }
+    rawset(_G, "FindAllOf", function(cls) if cls == "BCS_MainGameRuleDataAsset" then return { rule } end return {} end)
+    rawset(_G, "FindFirstOf", function() return nil end)
+    local base = makeBase()
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(base))
+    eq(x.rules.set("changeCost", 25), true)
+    eq(rule.DrinkRerollCost, 25)
+    eq(x.rules.set("freeChanges", 2), true)
+    eq(rule.FreeDrinkChangeCount, 2)
+    eq(x.rules.get("changeCost"), 25)
+    local probe = x.rules.probe()
+    local foundCost = false
+    for _, e in ipairs(probe.fields.changeCost) do if e.name == "DrinkRerollCost" and e.found then foundCost = true end end
+    T.truthy(foundCost)
+    -- other names delegate to the base rules
+    eq(x.rules.set("initialCoins", 500), true)
+    eq(base.rule.set[1], "initialCoins"); eq(base.rule.set[2], 500)
+    local names = x.rules.names()
+    local hasCost, hasBase = false, false
+    for _, n in ipairs(names) do
+        if n == "changeCost" then hasCost = true end
+        if n == "initialCoins" then hasBase = true end
+    end
+    T.truthy(hasCost); T.truthy(hasBase)
+end)
+
+test("drinks-ext: unknown freeChanges/changeCost fields fail soft with probe hint", function()
+    resetEngine()
+    rawset(_G, "FindAllOf", function() return {} end)
+    rawset(_G, "FindFirstOf", function() return nil end)
+    local x = ext.forMod({ id = "Test" }, {}, makeMod(makeBase()))
+    local ok, err = x.rules.set("changeCost", 5)
+    eq(ok, false)
+    T.contains(err, "field not found")
+    local v, gerr = x.rules.get("freeChanges")
+    eq(v, nil)
+    T.contains(gerr, "field not found")
+    eq(#T.logs > 0, true)
+end)
+
+resetEngine()

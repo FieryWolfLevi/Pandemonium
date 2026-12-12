@@ -1,0 +1,414 @@
+-- api.text: pure validation + a fake engine that mimics the live TArray/TMap/TStruct userdata.
+local test, eq, truthy, falsy, contains = T.test, T.eq, T.truthy, T.falsy, T.contains
+
+local LANGS = require("api.text").LANGUAGES
+
+local function langRow(en, overrides)
+    local row = {}
+    for _, code in ipairs(LANGS) do row[code] = code == "en" and en or (en .. "[" .. code .. "]") end
+    -- false means "this language is missing" (rowText falls back to en)
+    for code, value in pairs(overrides or {}) do row[code] = value == false and "" or value end
+    return row
+end
+
+---------------------------------------------------------------------------------------------------
+-- fake engine values
+---------------------------------------------------------------------------------------------------
+local function param(value)
+    return setmetatable({ get = function() return value end }, {
+        __tostring = function() return "RemoteUnrealParam" end,
+    })
+end
+
+local function fname(name)
+    return setmetatable({ __fname = true, name = name }, {
+        __index = {
+            ToString = function(self) return self.name end,
+            GetName = function(self) return self.name end,
+        },
+        __tostring = function(self) return self.name end,
+    })
+end
+
+local function keyEqual(a, b)
+    if type(a) == "table" and a.__fname then
+        return type(b) == "table" and b.__fname and a.name == b.name
+    end
+    return type(a) == type(b) and a == b
+end
+
+local function fakeArray(values)
+    local methods = {
+        GetArrayNum = function(self) return #self.values end,
+        ForEach = function(self, fn)
+            for i, v in ipairs(self.values) do fn(i, v) end
+        end,
+        Add = function(self, v) self.values[#self.values + 1] = v end,
+    }
+    return setmetatable({ values = values }, {
+        __index = function(self, key)
+            if type(key) == "number" then return self.values[key] end
+            return methods[key]
+        end,
+        __len = function(self) return #self.values end,
+        __tostring = function(self) return "TArray(" .. #self.values .. ")" end,
+    })
+end
+
+local function fakeStruct(fields)
+    return setmetatable({ fields = fields }, {
+        __index = function(self, key) return self.fields[key] end,
+        __tostring = function() return "TStruct" end,
+    })
+end
+
+local function toValue(v)
+    if type(v) == "table" and getmetatable(v) == nil then
+        if #v > 0 then
+            local values = {}
+            for i, x in ipairs(v) do values[i] = toValue(x) end
+            return fakeArray(values)
+        end
+        local fields = {}
+        for k, x in pairs(v) do fields[k] = toValue(x) end
+        return fakeStruct(fields)
+    end
+    return v
+end
+
+local function fakeMap(keyKind, entries)
+    local self = { entries = entries or {}, keyKind = keyKind or "string" }
+    local mt = {
+        __index = {
+            GetArrayNum = function() return #self.entries end,
+            ForEach = function(_, fn)
+                for _, e in ipairs(self.entries) do fn(param(e.k), param(e.v)) end
+            end,
+            Find = function(_, wanted)
+                for _, e in ipairs(self.entries) do
+                    if keyEqual(e.k, wanted) then return param(e.v) end
+                end
+                return nil
+            end,
+            Add = function(_, k, v)
+                if self.keyKind == "name" and not (type(k) == "table" and k.__fname) then
+                    error("expected an FName key")
+                elseif self.keyKind == "string" and type(k) ~= "string" then
+                    error("expected a string key")
+                end
+                for _, e in ipairs(self.entries) do
+                    if keyEqual(e.k, k) then e.v = toValue(v); return end
+                end
+                self.entries[#self.entries + 1] = { k = k, v = toValue(v) }
+            end,
+            get = function() return self end,
+        },
+        __len = function() return #self.entries end,
+        __tostring = function() return "TMap(" .. #self.entries .. ")" end,
+    }
+    return setmetatable(self, mt)
+end
+
+local function textObject(group, map, languages)
+    local name = "DA_LocalizeTextData_" .. group
+    return {
+        Languages = fakeArray(languages or LANGS),
+        LocalizeTexts = map,
+        IsValid = function() return true end,
+        GetName = function() return name end,
+        GetFullName = function() return "/Game/Bacchus/Text/" .. name .. "." .. name end,
+    }
+end
+
+local function arrayRow(en, overrides)
+    local langs = langRow(en, overrides)
+    local values = {}
+    for i, code in ipairs(LANGS) do values[i] = langs[code] end
+    return fakeArray(values)
+end
+
+local function structRow(en, field, overrides)
+    return fakeStruct({ [field or "Texts"] = arrayRow(en, overrides) })
+end
+
+local function withEngine(engine, fn)
+    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread" }
+    local old = {}
+    for _, name in ipairs(names) do old[name] = rawget(_G, name) end
+    _G.FName = fname
+    _G.LoadAsset = function(path)
+        local name = path:match("([^/]+)$")
+        return engine.assets and engine.assets[name] or nil
+    end
+    _G.StaticFindObject = function(path)
+        local name = path:match("([^/]+)$")
+        return engine.assets and engine.assets[name] or nil
+    end
+    _G.NotifyOnNewObject = function(class, cb)
+        engine.notifications = engine.notifications or {}
+        engine.notifications[#engine.notifications + 1] = { class = class, cb = cb }
+        return true
+    end
+    _G.ExecuteInGameThread = function(fn) return fn() end
+    local ok, err = pcall(fn, engine)
+    for _, name in ipairs(names) do _G[name] = old[name] end
+    if not ok then error(err, 0) end
+end
+
+local function newText()
+    package.loaded["api.text"] = nil
+    return require("api.text")
+end
+
+local function makeMod(id, lang)
+    local mod = {
+        id = id, dir = T.tmpdir(),
+        onObject = function(_, cb)
+            _G.__text_on_object = cb
+            return { unhook = function() end }
+        end,
+        lang = { current = function() return lang or "en-US" end },
+    }
+    return mod
+end
+
+local function facade(text, mod)
+    return text.forMod(mod, { fs = require("core.fs") }, mod)
+end
+
+---------------------------------------------------------------------------------------------------
+-- pure helpers
+---------------------------------------------------------------------------------------------------
+test("text: language normalisation", function()
+    local text = require("api.text")
+    eq(text.normalizeLanguage("ja-JP"), "ja")
+    eq(text.normalizeLanguage("ja_JP"), "ja")
+    eq(text.normalizeLanguage("zh-Hans-CN"), "zh-hans")
+    eq(text.normalizeLanguage("zh-CN"), "zh-hans")
+    eq(text.normalizeLanguage("zh-TW"), "zh-hant")
+    eq(text.normalizeLanguage("pt_BR"), "pt-br")
+    eq(text.normalizeLanguage("es-ES"), "es")
+    eq(text.normalizeLanguage("es-419"), "es-419")
+    eq(text.normalizeLanguage("ko-KR"), "ko")
+    eq(text.normalizeLanguage("xx"), nil)
+end)
+
+test("text: canonical groups and key prefix", function()
+    local text = require("api.text")
+    eq(text.canonicalGroup("bartalk"), "BarTalk")
+    eq(text.canonicalGroup("Bar_Femme"), "Bar_Femme")
+    eq(text.canonicalGroup("nope"), nil)
+    eq(text.prefixFor("MyMod"), "MYMOD_")
+    truthy(text.hasModPrefix("MyMod", "MYMOD_HELLO"))
+    falsy(text.hasModPrefix("MyMod", "mymod_HELLO"))
+    falsy(text.hasModPrefix("MyMod", "OTHER_HELLO"))
+end)
+
+test("text: language fallback fills from en", function()
+    local text = require("api.text")
+    local row = assert(text.normalizeLanguages({ en = "Hello", ja = "こんにちは" }))
+    eq(row.en, "Hello"); eq(row.ja, "こんにちは"); eq(row.de, "Hello"); eq(row["zh-hant"], "Hello")
+    local _, err = text.normalizeLanguages({ ja = "x" }); contains(err, "en is required")
+    local _, err2 = text.normalizeLanguages({ en = "x", klingon = "y" }); contains(err2, "unknown language")
+end)
+
+test("text: JSON rows accept array and grouped object", function()
+    local text = require("api.text")
+    local list = assert(text.rowsFromJson({
+        { group = "System", key = "MYMOD_A", en = "A", ja = "あ" },
+        { group = "UI", key = "MYMOD_B", text = { en = "B" } },
+    }))
+    eq(#list, 2); eq(list[1].group, "System"); eq(list[1].langs.ja, "あ"); eq(list[2].langs.en, "B")
+    local grouped = assert(text.rowsFromJson({ System = { MYMOD_C = { en = "C" } } }))
+    eq(#grouped, 1); eq(grouped[1].group, "System"); eq(grouped[1].key, "MYMOD_C")
+    local _, err = text.rowsFromJson({ System = {} }); contains(err, "no text rows")
+end)
+
+---------------------------------------------------------------------------------------------------
+-- live facade against fakes
+---------------------------------------------------------------------------------------------------
+test("text: reads a key in the requested and current language", function()
+    local text = newText()
+    local map = fakeMap("string", {
+        { k = "SYS_HELLO", v = structRow("Hello", "Texts", { ja = "こんにちは" }) },
+    })
+    local obj = textObject("System", map)
+    withEngine({ assets = { DA_LocalizeTextData_System = obj } }, function()
+        local t = facade(text, makeMod("MyMod", "ja-JP"))
+        eq(t.currentLanguage(), "ja")
+        eq(t.get("SYS_HELLO"), "こんにちは")
+        eq(t.get("SYS_HELLO", "en"), "Hello")
+        eq(t.get("SYS_HELLO", "de"), "Hello[de]")
+        eq(t.get("SYS_HELLO", "de-DE"), "Hello[de]")
+        eq(t.get("MISSING"), nil)
+    end)
+end)
+
+test("text: first TMap property is discovered, not a fixed name", function()
+    local text = newText()
+    local map = fakeMap("string", { { k = "UI_HELLO", v = structRow("Hi") } })
+    local obj = textObject("UI", map)
+    obj.LocalizeTexts = nil
+    obj.Texts = map
+    withEngine({ assets = { DA_LocalizeTextData_UI = obj } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        eq(t.get("UI_HELLO"), "Hi")
+    end)
+end)
+
+test("text: row structs with direct language fields are read", function()
+    local text = newText()
+    local row = fakeStruct(langRow("Hello", { ja = "こんにちは" }))
+    local map = fakeMap("string", { { k = "SYS_DIRECT", v = row } })
+    local obj = textObject("System", map)
+    withEngine({ assets = { DA_LocalizeTextData_System = obj } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        eq(t.get("SYS_DIRECT", "ja"), "こんにちは")
+        eq(t.get("SYS_DIRECT", "fr"), "Hello[fr]")
+    end)
+end)
+
+test("text: add writes all languages with en fallback and enforces the prefix", function()
+    local text = newText()
+    local map = fakeMap("string", { { k = "SYS_HELLO", v = structRow("Hello") } })
+    local obj = textObject("System", map)
+    withEngine({ assets = { DA_LocalizeTextData_System = obj } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        local ok, err = t.add("System", "OTHER_HELLO", { en = "nope" })
+        falsy(ok); contains(err, "MYMOD_")
+        local ok2 = t.add("system", "MYMOD_HELLO", { en = "Hi", ja = "やあ" })
+        truthy(ok2)
+        eq(t.get("MYMOD_HELLO", "ja"), "やあ")
+        eq(t.get("MYMOD_HELLO", "de"), "Hi")
+        local row = map:Find("MYMOD_HELLO"):get()
+        eq(#row.Texts.values, #LANGS)
+        eq(row.Texts.values[2], "Hi") -- language order starts ja, en
+        -- overwrite
+        truthy(t.add("System", "MYMOD_HELLO", { en = "Bye" }))
+        eq(t.get("MYMOD_HELLO", "en"), "Bye")
+    end)
+end)
+
+test("text: FName-keyed maps are supported", function()
+    local text = newText()
+    local map = fakeMap("name", { { k = fname("SYS_FNAME"), v = structRow("Named") } })
+    local obj = textObject("System", map)
+    withEngine({ assets = { DA_LocalizeTextData_System = obj } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        eq(t.get("SYS_FNAME"), "Named")
+        truthy(t.add("System", "MYMOD_NAME", { en = "Added" }))
+        eq(t.get("MYMOD_NAME"), "Added")
+    end)
+end)
+
+test("text: find searches keys and English text", function()
+    local text = newText()
+    local map = fakeMap("string", {
+        { k = "DRINK_HELLMOUTH", v = structRow("Hellmouth") },
+        { k = "DRINK_WATER", v = structRow("Water") },
+    })
+    local obj = textObject("Drink", map)
+    withEngine({ assets = { DA_LocalizeTextData_Drink = obj } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        local byText = t.find("hell")
+        eq(#byText, 1); eq(byText[1].key, "DRINK_HELLMOUTH"); eq(byText[1].group, "Drink")
+        local byKey = t.find("WATER")
+        eq(#byKey, 1); eq(byKey[1].text, "Water")
+        eq(#t.find("nothing"), 0)
+    end)
+end)
+
+test("text: addFromFile reads lang/text.json", function()
+    local text = newText()
+    local map = fakeMap("string", { { k = "SYS_HELLO", v = structRow("Hello") } })
+    local obj = textObject("System", map)
+    local mod = makeMod("MyMod")
+    T.write(mod.dir .. "lang/text.json", [[
+{"text":[
+  {"group":"System","key":"MYMOD_FILE_A","en":"File A","ja":"ファイル"},
+  {"group":"UI","key":"MYMOD_FILE_B","en":"File B"}
+]}
+]])
+    withEngine({ assets = {
+        DA_LocalizeTextData_System = obj,
+        DA_LocalizeTextData_UI = textObject("UI", fakeMap("string", { { k = "UI_X", v = structRow("X") } })),
+    } }, function()
+        local t = facade(text, mod)
+        eq(t.addFromFile("lang/text.json"), 2)
+        eq(t.get("MYMOD_FILE_A", "ja"), "ファイル")
+        eq(t.get("MYMOD_FILE_B", "de"), "File B")
+    end)
+end)
+
+test("text: rows are re-applied when the asset object is reloaded", function()
+    local text = newText()
+    local oldMap = fakeMap("string", { { k = "SYS_HELLO", v = structRow("Hello") } })
+    local oldObj = textObject("System", oldMap)
+    local engine = { assets = { DA_LocalizeTextData_System = oldObj } }
+    withEngine(engine, function()
+        local mod = makeMod("MyMod")
+        local t = facade(text, mod)
+        truthy(t.add("System", "MYMOD_RELOAD", { en = "Still here" }))
+        eq(t.get("MYMOD_RELOAD"), "Still here")
+
+        -- a reload creates a fresh object with only the game's rows
+        local newMap = fakeMap("string", { { k = "SYS_HELLO", v = structRow("Hello") } })
+        local newObj = textObject("System", newMap)
+        engine.assets.DA_LocalizeTextData_System = newObj
+        local cb = _G.__text_on_object
+        truthy(cb, "object hook registered")
+        cb(newObj)
+        eq(t.get("MYMOD_RELOAD"), "Still here")
+        eq(#newMap.entries, 2)
+    end)
+end)
+
+test("text: entries returns localized rows with the English fallback", function()
+    local text = newText()
+    local system = textObject("System", fakeMap("string", {
+        { k = "SYS_A", v = structRow("Hello", nil, { ja = "こんにちは" }) },
+        { k = "SYS_B", v = structRow("Bye", nil, { ja = false }) },
+    }))
+    withEngine({ assets = { DA_LocalizeTextData_System = system } }, function()
+        local t = facade(text, makeMod("MyMod"))
+        local rows = t.entries("ja")
+        local byKey = {}
+        for _, row in ipairs(rows) do byKey[row.key] = row end
+        eq(byKey.SYS_A.group, "System")
+        eq(byKey.SYS_A.text, "こんにちは")
+        eq(byKey.SYS_B.text, "Bye") -- missing ja falls back to en
+        eq(type(t.version()), "number")
+        -- the same snapshot is returned while the tables did not change
+        T.truthy(rawequal(t.entries("ja"), rows))
+    end)
+end)
+
+test("text: groups returns the 17 documented groups", function()
+    local text = newText()
+    local t = facade(text, makeMod("MyMod"))
+    local groups = t.groups()
+    eq(#groups, 17)
+    eq(groups[1], "Battle"); eq(groups[17], "DEMO")
+    truthy(#text.GROUPS == 17)
+end)
+
+test("text: reads game localization arrays by key and language order", function()
+    local text = newText()
+    local rows = fakeArray({
+        fakeStruct({ Key = "FIRST", Texts = fakeArray({ "Eins", "One" }) }),
+        fakeStruct({ Key = "SECOND", Texts = fakeArray({ "", "Two" }) }),
+    })
+    local obj = textObject("Battle", rows, { "de", "en" })
+    withEngine({ assets = { DA_LocalizeTextData_Battle = obj } }, function()
+        local t = facade(text, makeMod("MyMod", "de"))
+        eq(text.readHint("Battle", 1, "FIRST", "de"), "Eins")
+        eq(text.readHint("Battle", 1, "SECOND", "de"), nil)
+        eq(text.readHint("Battle", 3, "SECOND", "de"), nil)
+        eq(t.get("SECOND"), "Two")
+        eq(t.get("FIRST"), "Eins")
+        eq(t.get("FIRST", "en"), "One")
+        eq(t.get("UNKNOWN"), nil)
+        eq(t.find("Two")[1].key, "SECOND")
+        eq(t.entries("de")[1].text, "Eins")
+    end)
+end)

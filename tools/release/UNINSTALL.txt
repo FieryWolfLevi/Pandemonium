@@ -1,0 +1,17 @@
+PandemoniumLoader @VERSION@  -  uninstall
+=======================================
+Windows : double-click uninstall.bat
+Linux   : ./uninstall.sh
+
+Removes version.dll, PandemoniumLoader.dll, the PandemoniumLoader folder, install.* /
+uninstall.* / INSTALL.txt / UNINSTALL.txt and the PNDM_* (and legacy PGST_*) files the
+loader created in PUKEY_GODDESS_SHOT_TRICK/Content/Paks/~mods.
+Your Mods folder (mods, settings, mod data) is KEPT. Add --purge (uninstall.sh --purge,
+uninstall.bat purge) to delete it too.
+
+By hand: delete PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/version.dll,
+PandemoniumLoader.dll and the PandemoniumLoader folder next to them, and any PNDM_* files
+in Content/Paks/~mods. On Linux also remove the launch option / the "version" override if
+you added one (the override is harmless without the DLL).
+If your save unlocked custom drinks or cards, the game simply ignores the unknown ids
+without the mods; the base save is not damaged.

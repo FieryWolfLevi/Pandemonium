@@ -1,0 +1,52 @@
+<section class="hero">
+  @WORDMARK@
+  <h1>Mods for PUKEY GODDESS SHOT TRICK</h1>
+  <p class="lead">A Mods menu on the title screen, new drinks and rules, and a Lua API to make your own.</p>
+  <div class="actions">
+    <a class="btn" id="download" href="@REPO@/releases/latest" data-repo="@REPO@">Download</a>
+  </div>
+  <p class="meta">Run the installer, click Install, start the game · <a href="@REPO@/releases/latest">All downloads</a></p>
+  <p class="meta">Windows · Linux and Steam Deck via Proton · Unofficial fan project</p>
+</section>
+
+<section class="choices" aria-label="Get started">
+  <article class="card">
+    <img src="brand/png/pandemonium-loader-128.png" alt="">
+    <div>
+      <p class="eyebrow">PandemoniumLoader</p>
+      <h2>Play with mods</h2>
+      <p>Drop a mod folder into <code>Mods/</code> and switch it on from the title screen.</p>
+      <a href="mods.html">How to add mods →</a>
+    </div>
+  </article>
+  <article class="card">
+    <img src="brand/png/pandemonium-api-128.png" alt="">
+    <div>
+      <p class="eyebrow">PandemoniumAPI</p>
+      <h2>Make your own</h2>
+      <p>Start with a hotkey that shows a message, then explore game events and the API reference.</p>
+      <a href="modding.html">Start scripting →</a>
+    </div>
+  </article>
+</section>
+
+<script>
+  // Point the Download button at the installer for this system; anything else keeps the releases page.
+  (function () {
+    var button = document.getElementById("download");
+    var ua = navigator.userAgent.toLowerCase();
+    var platform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+    var file, label;
+    if (platform.indexOf("win") >= 0 || ua.indexOf("windows") >= 0) {
+      file = "PandemoniumInstaller-windows-x86_64.exe";
+      label = "Windows";
+    } else if ((platform.indexOf("linux") >= 0 || ua.indexOf("linux") >= 0) && ua.indexOf("android") < 0) {
+      file = "PandemoniumInstaller-linux-x86_64";
+      label = "Linux / Steam Deck";
+    }
+    if (file) {
+      button.href = button.dataset.repo + "/releases/latest/download/" + file;
+      button.textContent = "Download for " + label;
+    }
+  })();
+</script>

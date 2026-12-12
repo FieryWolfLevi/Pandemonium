@@ -1,0 +1,28 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "SkipIntro",
+  "name": "Skip Intro",
+  "version": "1.1.0",
+  "api": "^1.0",
+  "game": "1.0.1",
+  "author": "FieryWolfLevi",
+  "description": "Choose which startup screens to skip. Changes take effect next launch.",
+  "lua": "main.lua",
+  "settings": [
+    {
+      "key": "skipNotice",
+      "label": "Skip Notice",
+      "type": "bool",
+      "default": true,
+      "description": "Skip the startup notice. Applies next launch."
+    },
+    {
+      "key": "skipTrailer",
+      "label": "Skip Trailer",
+      "type": "bool",
+      "default": true,
+      "description": "Skip the opening movie. Applies next launch."
+    }
+  ]
+}

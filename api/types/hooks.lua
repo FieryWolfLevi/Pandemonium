@@ -1,0 +1,23 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for hook contexts and `Mod.hook` options.
+-- Guide: docs/api/hooks.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---The extra last argument a hook callback receives.
+---
+---`pre(self, ...params, ctx)` may call `ctx:skip()` to stop the original function.
+---`ctx:setReturn(value)` writes the return slot; in a pre callback it also skips the
+---original. `post(self, ...params, ctx)` can read the original result with
+---`ctx:getReturn()` and replace it with `ctx:setReturn(value)`.
+---@class Pndm.HookContext
+---@field skip fun(self: Pndm.HookContext) do not run the original function (pre only)
+---@field setReturn fun(self: Pndm.HookContext, value: any) write the return value
+---@field getReturn fun(self: Pndm.HookContext): any current return value (usually read in post)
+---@field isPre fun(self: Pndm.HookContext): boolean
+---@field isPost fun(self: Pndm.HookContext): boolean
+
+---Options form of `Mod.hook`.
+---@class Pndm.HookOptions
+---@field pre? fun(self: any, ...: any) called before the original
+---@field post? fun(self: any, ...: any) called after the original (also after a skip)
+---@field block? boolean|fun(self: any, ...: any): boolean `true` always skips the original; a function skips when it returns a truthy value

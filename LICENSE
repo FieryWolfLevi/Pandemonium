@@ -1,0 +1,23 @@
+Pandemonium licensing
+=====================
+
+Copyright (c) 2026 FieryWolfLevi. Different parts of this repository use
+different licences:
+
+| Path                         | Licence               | Text                    |
+|------------------------------|-----------------------|-------------------------|
+| native/, loader/, installer/ | LGPL-3.0-or-later     | LICENSE.LGPL-3.0        |
+| tools/, tests/, site/        | LGPL-3.0-or-later     | LICENSE.LGPL-3.0        |
+| api/ (types, schema, headers)| MIT                   | api/LICENSE             |
+| examples/ (example mods)     | MIT                   | examples/LICENSE        |
+| brand/ (logos, artwork)      | CC BY 4.0             | brand/LICENSE           |
+| brand/fonts/                 | SIL OFL 1.1 (per font)| the OFL files there     |
+
+The LGPL-3.0 is an addition to the GPL-3.0, so the GPL text is included too:
+LICENSE.GPL-3.0. In plain words: you may use, copy and modify the loader; if
+you distribute a modified version of the LGPL parts, share those changes under
+the same licence. Mods that only use the PandemoniumAPI can be under any
+licence you like. The api/ folder is MIT so it can be copied
+into mods and mod-hosting platforms freely.
+
+Third-party components keep their own licences; see tools/release/THIRD-PARTY.md.

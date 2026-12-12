@@ -1,0 +1,812 @@
+local media = require("api.media")
+local fs = require("core.fs")
+local test, eq = T.test, T.eq
+
+local GLOBALS = {
+    "FindAllOf", "FindFirstOf", "StaticFindObject", "LoadAsset",
+    "NotifyOnNewObject", "RegisterHook", "ExecuteWithDelay", "ExecuteInGameThread",
+    "PndmAudio",
+}
+
+local function makeEnv()
+    local env = {
+        delayed = {}, hooks = {}, notifiers = {},
+        sources = {}, players = {}, textures = {}, waves = {},
+        played = {}, sounds = {}, nextAddress = 0,
+    }
+    local function addr()
+        env.nextAddress = env.nextAddress + 1
+        return env.nextAddress
+    end
+    local function makeObj(name, cls, path)
+        local o = { __name = name, __cls = cls or "Object", __path = path, __addr = addr() }
+        function o:IsValid() return self.__valid ~= false end
+        function o:GetFName()
+            local name = self.__name
+            return { ToString = function() return name end }
+        end
+        function o:GetFullName()
+            if self.__full then return self.__full end
+            return self.__cls .. " " .. (self.__path or ("/Game/Test/" .. self.__name)) .. "." .. self.__name
+        end
+        function o:GetAddress() return self.__addr end
+        function o:GetClass() return self.__classObj or env.objectClass end
+        return o
+    end
+    env.makeObj, env.addr = makeObj, addr
+
+    env.world = makeObj("World", "World", "/Game/Maps/World")
+    env.objectClass = makeObj("Object", "Class", "/Script/CoreUObject.Object")
+    env.bpl = makeObj("BlueprintPathsLibrary", "BlueprintPathsLibrary", "/Script/Engine.Default__BlueprintPathsLibrary")
+    function env.bpl:ConvertRelativePathToFull(rel)
+        if rel:sub(1, 1) == "/" or rel:match("^%a:[/\\]") then return rel end
+        return "/cwd/" .. rel
+    end
+    env.gs = makeObj("GameplayStatics", "GameplayStatics", "/Script/Engine.Default__GameplayStatics")
+    function env.gs:PlaySound2D(world, sound, volume, pitch)
+        env.played[#env.played + 1] = { world = world, sound = sound, volume = volume, pitch = pitch }
+        local comp = env.makeObj("AudioComponent" .. #env.played, "AudioComponent")
+        comp.stopped = 0
+        function comp:Stop() self.stopped = self.stopped + 1 end
+        return comp
+    end
+
+    env.findFirst = { World = env.world, PlayerController = env.world, GameInstance = env.world }
+    env.findAll = {
+        FileMediaSource = env.sources, MediaPlayer = env.players,
+        MediaTexture = env.textures, SoundWave = env.waves,
+    }
+
+    return env
+end
+
+local function install(env)
+    env.saved = {}
+    for _, name in ipairs(GLOBALS) do env.saved[name] = rawget(_G, name) end
+
+    _G.FindFirstOf = function(cls) return env.findFirst[cls] end
+    _G.FindAllOf = function(cls) return env.findAll[cls] or {} end
+    _G.StaticFindObject = function(path)
+        if path == "/Script/Engine.Default__BlueprintPathsLibrary" then return env.bpl end
+        if path == "/Script/Engine.Default__GameplayStatics" then return env.gs end
+        return env.sounds[path]
+    end
+    _G.LoadAsset = function(path) return env.sounds[path] end
+    _G.NotifyOnNewObject = function(class, fn) env.notifiers[class] = fn; return true end
+    _G.RegisterHook = function(path, pre) env.hooks[path] = pre; return true end
+    _G.ExecuteWithDelay = function(ms, fn) env.delayed[#env.delayed + 1] = { ms = ms, fn = fn } end
+    _G.ExecuteInGameThread = function(fn) fn() end
+end
+
+local function restore(env)
+    for _, name in ipairs(GLOBALS) do rawset(_G, name, env.saved[name]) end
+end
+
+local function withEnv(env, fn)
+    install(env)
+    local ok, err = xpcall(fn, debug.traceback)
+    restore(env)
+    if not ok then error(err, 0) end
+end
+
+local function pump(env)
+    local q = env.delayed
+    env.delayed = {}
+    for _, item in ipairs(q) do item.fn() end
+end
+
+local function newSource(env, name, filePath)
+    local src = env.makeObj(name, "FileMediaSource", "/Game/Bacchus/Movie/Fam/" .. name)
+    src.FilePath = filePath
+    env.sources[#env.sources + 1] = src
+    return src
+end
+
+local function newPlayer(env, src)
+    local p = env.makeObj("MediaPlayer", "MediaPlayer", "/Game/Bacchus/Movie/MP")
+    p.MediaSource = src
+    p.playing = false
+    p.opened, p.rewinds = 0, 0
+    function p:IsPlaying() return self.playing end
+    function p:OpenSource(s) self.MediaSource = s; self.opened = self.opened + 1 end
+    function p:Play() self.playing = true end
+    function p:Rewind() self.rewinds = self.rewinds + 1 end
+    function p:GetUrl()
+        local s = self.MediaSource
+        return s and s.FilePath or ""
+    end
+    env.players[#env.players + 1] = p
+    return p
+end
+
+local function newTexture(env, name, player)
+    local t = env.makeObj(name, "MediaTexture", "/Game/Bacchus/Movie/Fam/" .. name)
+    t.MediaPlayer = player
+    env.textures[#env.textures + 1] = t
+    return t
+end
+
+local function audioMod(env, id, dir)
+    env.sounds["/Game/Bacchus/Audio/Voice/KEY"] = env.makeObj("KEY", "SoundWave", "/Game/Bacchus/Audio/Voice/KEY")
+    env.sounds["/Game/Custom/SFX"] = env.makeObj("SFX", "SoundWave", "/Game/Custom/SFX")
+    local a = env.makeObj("KEY", "SoundWave", "/Game/Bacchus/Audio/Voice/KEY")
+    a.__full = "SoundWave /Game/Bacchus/Audio/Voice/KEY.KEY"
+    local b = env.makeObj("MENU", "SoundWave", "/Game/Custom/Menu")
+    b.__full = "SoundWave /Game/Custom/Menu.MENU"
+    env.waves = { a, b }
+    env.findAll.SoundWave = env.waves
+    return media.forMod({ id = id or "M", dir = dir or "/cwd/Mods/M/" }, { fs = fs }, nil)
+end
+
+-- Minimal native audio mixer mock. `env.mixer.plays` keeps every play() call (handle + opts).
+local function mockMixer(env)
+    local mx = { loaded = {}, plays = {}, stops = {} }
+    function mx.available() return true end
+    function mx.load(path)
+        local id = { path = path }
+        mx.loaded[#mx.loaded + 1] = id
+        return id
+    end
+    function mx.play(id, opts)
+        local h = { id = id, opts = opts, playing = true }
+        mx.plays[#mx.plays + 1] = h
+        return h
+    end
+    function mx.stop(h)
+        if h then h.playing = false end
+        mx.stops[#mx.stops + 1] = h
+        return true
+    end
+    function mx.isPlaying(h) return h ~= nil and h.playing == true end
+    function mx.setBusVolume() return true end
+    function mx.getBusVolume() return 1 end
+    env.mixer = mx
+    _G.PndmAudio = mx
+    return mx
+end
+
+-- A Mod table with just what api.media needs: a text snapshot and a dialogue event bus.
+local function modWithText(env, entries, id, dir, lang)
+    local handlers, offs = {}, {}
+    local Mod = {
+        id = id or "M",
+        lang = { current = function() return lang or "en" end },
+        text = {
+            entries = function() return entries or {} end,
+            version = function() return 0 end,
+        },
+        game = {
+            on = function(name, fn)
+                handlers[name] = handlers[name] or {}
+                table.insert(handlers[name], fn)
+                local off = function()
+                    for i, f in ipairs(handlers[name] or {}) do
+                        if f == fn then table.remove(handlers[name], i); return true end
+                    end
+                    return false
+                end
+                offs[#offs + 1] = off
+                return off
+            end,
+        },
+    }
+    env.handlers = handlers
+    return Mod
+end
+
+local function emitDialogue(env, text)
+    for _, fn in ipairs((env.handlers and env.handlers.dialogue) or {}) do fn(text, "Femme") end
+end
+
+local function pumpAll(env, limit)
+    local n = 0
+    while #env.delayed > 0 and n < (limit or 50) do
+        local q = env.delayed
+        env.delayed = {}
+        for _, item in ipairs(q) do item.fn() end
+        n = n + 1
+    end
+    return n
+end
+
+-----------------------------------------------------------------------------------------------
+-- pure helpers
+-----------------------------------------------------------------------------------------------
+test("media: basename and name keys", function()
+    eq(media.basename("/a/b/T_X.mp4"), "T_X")
+    eq(media.basename("T_FAM_DRINK_A_TYPEA_01"), "T_FAM_DRINK_A_TYPEA_01")
+    eq(media.basename("C:\\Game\\Movie\\T_X.mp4"), "T_X")
+    eq(media.nameKey("/Game/Movie/Fam/T_X.mp4"), "t_x")
+    eq(media.nameKey(""), "")
+    eq(media.basename(nil), "")
+end)
+
+test("media: sound paths and voice keys", function()
+    eq(media.soundPath("BATTLE_KEY"), "/Game/Bacchus/Audio/Voice/BATTLE_KEY")
+    eq(media.soundPath("/Game/Custom/SFX"), "/Game/Custom/SFX")
+    eq(media.soundPath(""), nil)
+    eq(media.soundPath(nil), nil)
+end)
+
+test("media: native paths and path comparison", function()
+    eq(media.nativePath("Z:/Game/Mods/M/x.mp4", true), "Z:\\Game\\Mods\\M\\x.mp4")
+    eq(media.nativePath("Z:\\Game\\x.mp4", false), "Z:/Game/x.mp4")
+    T.truthy(media.samePath("Z:\\A\\B.mp4", "z:/a/b.mp4"))
+    T.truthy(media.samePath("file:///Z:/a/b.mp4", "Z:/a/b.mp4"))
+    T.falsy(media.samePath("Z:/a/b.mp4", "Z:/a/c.mp4"))
+end)
+
+test("media: voice paths, text normalisation and the reverse index", function()
+    T.truthy(media.isVoicePath("/Game/Bacchus/Audio/Voice/KEY"))
+    T.falsy(media.isVoicePath("/Game/Custom/Menu"))
+    eq(media.normalizeText("  a\r\nb \r\n"), "a\nb")
+    eq(media.normalizeText("   "), nil)
+    local variants = media.textVariants("  one\n two  ")
+    eq(variants[1], "one\n two")
+    eq(variants[2], "one two")
+    local index = media.buildReverseIndex({
+        { key = "A", text = "Same line" },
+        { key = "B", text = "Same line" },
+        { key = "C", text = "" },
+        { key = "D", text = "Other" },
+    })
+    local keys = media.keysForText(index, "  Same   line ")
+    eq(table.concat(keys, ","), "A,B")
+    eq(#media.keysForText(index, "missing"), 0)
+    eq(media.clampVolume(-1), 0)
+    eq(media.clampVolume(9), 2)
+    eq(media.clampVolume("loud"), 1)
+end)
+
+test("media: source matching by name and file", function()
+    local env = makeEnv()
+    local src = newSource(env, "T_FAM_X", "/Game/Bacchus/Movie/Fam/T_FAM_X.mp4")
+    T.truthy(media.sourceMatches(src, "t_fam_x"))
+    T.truthy(media.sourceMatches(src, "T_FAM_X"))
+    T.falsy(media.sourceMatches(src, "other"))
+end)
+
+-----------------------------------------------------------------------------------------------
+-- audio
+-----------------------------------------------------------------------------------------------
+test("audio: play by voice key and asset path", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local mod = audioMod(env)
+        local comp = mod.audio.play("KEY", { volume = 0.5, pitch = 1.25 })
+        T.truthy(comp, "play returns an audio component")
+        eq(#env.played, 1)
+        eq(env.played[1].world, env.world)
+        eq(env.played[1].sound.__name, "KEY")
+        eq(env.played[1].volume, 0.5)
+        eq(env.played[1].pitch, 1.25)
+
+        T.truthy(mod.audio.play("/Game/Custom/SFX"))
+        eq(#env.played, 2)
+        eq(env.played[2].volume, 1)
+        eq(env.played[2].pitch, 1)
+
+        local comp2 = mod.audio.voice("KEY", { volume = 0.2 })
+        T.truthy(comp2)
+        eq(env.played[3].sound.__name, "KEY")
+        eq(env.played[3].volume, 0.2)
+        eq(mod.audio.stopAll(), 3)
+        eq(comp.stopped, 1); eq(comp2.stopped, 1)
+        eq(mod.audio.stopAll(), 0)
+    end)
+end)
+
+test("audio: invalid input fails soft", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local mod = audioMod(env)
+        local a, e = mod.audio.play(nil); eq(a, nil); T.contains(e, "asset path")
+        local b, e2 = mod.audio.play("KEY", { volume = "loud" }); eq(b, nil); T.contains(e2, "volume")
+        local c, e3 = mod.audio.voice(""); eq(c, nil); T.contains(e3, "no key")
+        local d, e4 = mod.audio.play("MISSING"); eq(d, nil); T.contains(e4, "asset not found")
+        eq(#env.played, 0)
+    end)
+end)
+
+test("audio: list enumerates loaded SoundWaves", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local mod = audioMod(env)
+        local all = mod.audio.list()
+        eq(#all, 2)
+        eq(all[1], "/Game/Bacchus/Audio/Voice/KEY.KEY")
+        eq(all[2], "/Game/Custom/Menu.MENU")
+        local voice = mod.audio.list("voice")
+        eq(#voice, 1)
+        eq(voice[1], "/Game/Bacchus/Audio/Voice/KEY.KEY")
+        eq(#mod.audio.list("nope"), 0)
+        eq(#mod.audio.list(""), 2)
+    end)
+end)
+
+test("audio: stopAll also stops re-created components for the same sound", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local mod = audioMod(env)
+        mod.audio.play("KEY")
+        local sound = env.sounds["/Game/Bacchus/Audio/Voice/KEY"]
+        local comp = env.makeObj("AudioComponentRecreated", "AudioComponent")
+        comp.Sound = sound
+        comp.stopped = 0
+        function comp:Stop() self.stopped = self.stopped + 1 end
+        function comp:IsPlaying() return self.stopped == 0 end
+        env.findAll.AudioComponent = { comp }
+        eq(mod.audio.stopAll(), 2)
+        eq(comp.stopped, 1)
+        eq(mod.audio.stopAll(), 0)
+    end)
+end)
+
+test("audio: playFile loads and plays a mod file on the requested bus", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/hello.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        local h = mod.audio.playFile("voice/hello.ogg", { volume = 0.5, loop = true })
+        T.truthy(h)
+        eq(#mx.loaded, 1)
+        eq(mx.loaded[1].path, dir .. "voice/hello.ogg")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].opts.volume, 0.5)
+        eq(mx.plays[1].opts.bus, "sfx")
+        eq(mx.plays[1].opts.loop, true)
+
+        local h2 = mod.audio.playFile("voice/hello.ogg", { bus = "voice", ignoreVoiceVolume = true })
+        T.truthy(h2)
+        eq(mx.plays[2].opts.bus, "voice")
+
+        local a, e = mod.audio.playFile("missing.ogg"); eq(a, nil); T.contains(e, "file not found")
+        local b, e2 = mod.audio.playFile(nil); eq(b, nil); T.contains(e2, "audio file")
+    end)
+end)
+
+test("audio: replace mutes the SoundWave, mirrors the file and restores the volume", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local wave = env.makeObj("KEY", "SoundWave", "/Game/Bacchus/Audio/Voice/KEY")
+        wave.__full = "SoundWave /Game/Bacchus/Audio/Voice/KEY.KEY"
+        wave.Volume = 0.8
+        env.sounds["/Game/Bacchus/Audio/Voice/KEY"] = wave
+        local Mod = modWithText(env, { { key = "KEY", text = "Hello line" } })
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, Mod)
+
+        local h = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h)
+        T.truthy(h:isActive())
+        eq(wave.Volume, 0)
+
+        -- the dialogue event plays the file on the voice bus and remembers the handle
+        emitDialogue(env, "Hello line")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].id.path, dir .. "voice/key.ogg")
+        eq(mx.plays[1].opts.bus, "voice")
+        eq(wave.Volume, 0)
+
+        -- a new line stops the previous mod voice
+        emitDialogue(env, "something else")
+        eq(#mx.stops, 1)
+        eq(mx.stops[1], mx.plays[1])
+
+        local restored = h:restore()
+        eq(restored, true)
+        eq(h:isActive(), false)
+        eq(wave.Volume, 0.8)
+        eq(#mx.stops, 1) -- the voice from the second line was already stopped
+
+        -- restoring while a replacement voice is playing stops it too
+        local h2 = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h2)
+        emitDialogue(env, "Hello line")
+        eq(#mx.plays, 2)
+        h2:restore()
+        eq(#mx.stops, 2)
+        eq(wave.Volume, 0.8)
+    end)
+end)
+
+test("audio: a reloaded SoundWave stays muted while the replacement is active", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        mockMixer(env)
+        local Mod = modWithText(env, { { key = "KEY", text = "Hello" } })
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, Mod)
+        local h = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h)
+
+        local recreated = env.makeObj("KEY", "SoundWave", "/Game/Bacchus/Audio/Voice/KEY")
+        recreated.Volume = 1
+        local observer = env.notifiers["SoundWave"] or env.notifiers["/Script/Engine.SoundWave"]
+        T.truthy(observer, "a SoundWave observer was registered")
+        observer(recreated)
+        eq(recreated.Volume, 0)
+
+        h:restore()
+        eq(recreated.Volume, 1)
+    end)
+end)
+
+test("audio: voice replacement matches the localized line or a bare key", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        env.lang = "ja"
+        local Mod = modWithText(env, nil, "M", dir, "ja")
+        Mod.text.entries = function(lang)
+            if lang == "ja" then return { { key = "KEY", text = "こんにちは" } } end
+            return { { key = "KEY", text = "Hello" } }
+        end
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, Mod)
+        local h = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h)
+
+        emitDialogue(env, "こんにちは")
+        eq(#mx.plays, 1)
+        h:restore()
+
+        local h2 = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h2)
+        emitDialogue(env, "KEY") -- the event may carry the key itself
+        eq(#mx.plays, 2)
+        eq(env.mixer.plays[2].opts.bus, "voice")
+    end)
+end)
+
+test("audio: non-voice replacements mirror an AudioComponent and follow its loop/stop", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "sfx/menu.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local wave = env.makeObj("MENU", "SoundWave", "/Game/Custom/Menu")
+        wave.__full = "SoundWave /Game/Custom/Menu.MENU"
+        wave.Volume = 1
+        wave.bLooping = true
+        env.sounds["/Game/Custom/Menu"] = wave
+        local comp = env.makeObj("AudioComponentMenu", "AudioComponent")
+        comp.Sound = wave
+        comp.playing = true
+        function comp:IsPlaying() return self.playing end
+        env.findAll.AudioComponent = { comp }
+
+        local Mod = modWithText(env, {})
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, Mod)
+        local h = mod.audio.replace("/Game/Custom/Menu", "sfx/menu.ogg")
+        T.truthy(h)
+        eq(wave.Volume, 0)
+        T.truthy(#env.delayed > 0, "a poll timer was armed")
+        eq(env.delayed[1].ms, 100)
+        pumpAll(env, 1)
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].opts.bus, "sfx")
+        eq(mx.plays[1].opts.loop, true)
+
+        -- still playing: no duplicate start
+        pumpAll(env, 1)
+        eq(#mx.plays, 1)
+
+        comp.playing = false
+        pumpAll(env, 1)
+        eq(#mx.stops, 1)
+        eq(mx.stops[1], mx.plays[1])
+
+        h:restore()
+        eq(wave.Volume, 1)
+    end)
+end)
+
+test("audio: the voice volume setting scales file playback", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local sc = env.makeObj("SC_Voice", "SoundClass", "/Game/Bacchus/Sound/SC_Voice")
+        sc.Properties = { Volume = 0.5 }
+        env.findAll.SoundClass = { sc }
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        local h = mod.audio.playFile("voice/key.ogg", { bus = "voice", volume = 1 })
+        T.truthy(h)
+        eq(mx.plays[1].opts.volume, 0.5)
+    end)
+end)
+
+test("audio: replace fails soft without native audio or a file", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local dir = T.tmpdir()
+        T.write(dir .. "voice.ogg", "ogg")
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        local a, e = mod.audio.replace("KEY", "voice.ogg")
+        eq(a, nil); T.contains(e, "native audio")
+        _G.PndmAudio = { available = function() return false, "no device" end }
+        local b, e2 = mod.audio.replace("KEY", "voice.ogg")
+        eq(b, nil); T.contains(e2, "no device")
+    end)
+end)
+
+-----------------------------------------------------------------------------------------------
+-- media replacement
+-----------------------------------------------------------------------------------------------
+test("media: replace redirects FilePath and reloads a playing player", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "videos/fam.mp4", "mp4")
+    withEnv(env, function()
+        media._reset()
+        local src = newSource(env, "T_FAM_X", "/Game/Bacchus/Movie/Fam/T_FAM_X.mp4")
+        local player = newPlayer(env, src)
+        player.playing = true
+        newTexture(env, "T_FAM_X", player)
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+
+        local ok, n = mod.media.replace("T_FAM_X", "videos/fam.mp4")
+        eq(ok, true); eq(n, 1)
+        eq(src.FilePath, dir .. "videos/fam.mp4")
+        eq(player.opened, 1); eq(player.rewinds, 1); eq(player.playing, true)
+
+        local list = mod.media.list()
+        eq(#list, 1)
+        eq(list[1].name, "T_FAM_X")
+        eq(list[1].replaced, true)
+        eq(list[1].replacement, "videos/fam.mp4")
+        eq(list[1].file, dir .. "videos/fam.mp4")
+
+        local ok2, n2 = mod.media.restore("T_FAM_X")
+        eq(ok2, true); eq(n2, 1)
+        eq(src.FilePath, "/Game/Bacchus/Movie/Fam/T_FAM_X.mp4")
+        eq(player.opened, 2)
+        local ok3 = mod.media.restore("T_FAM_X")
+        eq(ok3, false)
+    end)
+end)
+
+test("media: a matching texture can replace its differently named source and restore the exact path", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "videos/alias.mp4", "mp4")
+    withEnv(env, function()
+        media._reset()
+        local original = "C:\\Game\\Content\\Movies\\SourceAsset.mp4"
+        local src = newSource(env, "SourceAsset", original)
+        local player = newPlayer(env, src)
+        newTexture(env, "T_FAM_LOGICAL_NAME", player)
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+
+        local ok, n = mod.media.replace("T_FAM_LOGICAL_NAME", "videos/alias.mp4")
+        eq(ok, true); eq(n, 1)
+        eq(src.FilePath, dir .. "videos/alias.mp4")
+
+        local restored, count = mod.media.restore("T_FAM_LOGICAL_NAME")
+        eq(restored, true); eq(count, 1)
+        eq(src.FilePath, original, "restore preserves the original backslash path exactly")
+    end)
+end)
+
+test("media: a source claimed through one texture alias is not redirected through another", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "videos/first.mp4", "first")
+    T.write(dir .. "videos/second.mp4", "second")
+    withEnv(env, function()
+        media._reset()
+        local original = "C:\\Game\\Content\\Movies\\SharedSource.mp4"
+        local src = newSource(env, "SharedSource", original)
+        local player = newPlayer(env, src)
+        newTexture(env, "T_FAM_ALIAS_A", player)
+        newTexture(env, "T_FAM_ALIAS_B", player)
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+
+        eq(mod.media.replace("T_FAM_ALIAS_A", "videos/first.mp4"), true)
+        eq(src.FilePath, dir .. "videos/first.mp4")
+
+        local secondOk, secondErr = mod.media.replace("T_FAM_ALIAS_B", "videos/second.mp4")
+        eq(secondOk, nil); T.contains(secondErr, "already claimed by replacement T_FAM_ALIAS_A")
+        eq(src.FilePath, dir .. "videos/first.mp4", "the existing replacement keeps ownership")
+
+        local secondRestored, secondRestoredErr = mod.media.restore("T_FAM_ALIAS_B")
+        eq(secondRestored, false); T.contains(secondRestoredErr, "not replaced")
+        eq(src.FilePath, dir .. "videos/first.mp4")
+
+        local firstRestored, firstRestoredCount = mod.media.restore("T_FAM_ALIAS_A")
+        eq(firstRestored, true); eq(firstRestoredCount, 1)
+        eq(src.FilePath, original, "the owning alias restores the exact original path")
+    end)
+end)
+
+test("media: replace keeps the original path in the same source", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "a.mp4", "a")
+    T.write(dir .. "b.mp4", "b")
+    withEnv(env, function()
+        media._reset()
+        local src = newSource(env, "T_FAM_X", "/Game/Movie/T_FAM_X.mp4")
+        newPlayer(env, src)
+        newTexture(env, "T_FAM_X", env.players[1])
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        eq(mod.media.replace("T_FAM_X", "a.mp4"), true)
+        eq(mod.media.replace("T_FAM_X", "b.mp4"), true)
+        eq(src.FilePath, dir .. "b.mp4")
+        eq(mod.media.restore("T_FAM_X"), true)
+        eq(src.FilePath, "/Game/Movie/T_FAM_X.mp4")
+    end)
+end)
+
+test("media: replace rejects a missing file and other mods' names", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "v.mp4", "v")
+    withEnv(env, function()
+        media._reset()
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        local ok, err = mod.media.replace("T_X", "missing.mp4")
+        eq(ok, nil); T.contains(err, "file not found")
+        local ok2, err2 = mod.media.replace("", "v.mp4")
+        eq(ok2, nil); T.contains(err2, "texture")
+        eq(mod.media.replace("T_X", "v.mp4"), true)
+
+        local other = media.forMod({ id = "OTHER", dir = dir }, { fs = fs }, nil)
+        local ok3, err3 = other.media.replace("T_X", "v.mp4")
+        eq(ok3, nil); T.contains(err3, "already replaced")
+        local ok4, err4 = other.media.restore("T_X")
+        eq(ok4, false); T.contains(err4, "M")
+    end)
+end)
+
+test("media: replacement re-applies when a source is recreated", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "v.mp4", "v")
+    withEnv(env, function()
+        media._reset()
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        eq(mod.media.replace("T_X", "v.mp4"), true)
+        T.truthy(env.notifiers["/Script/MediaAssets.FileMediaSource"], "FileMediaSource observer registered")
+
+        local src = newSource(env, "T_X", "/Game/Movie/T_X.mp4")
+        newPlayer(env, src)
+        env.notifiers["/Script/MediaAssets.FileMediaSource"](src)
+        pump(env); pump(env)
+        eq(src.FilePath, dir .. "v.mp4")
+    end)
+end)
+
+test("media: replacement applies before MediaPlayer:OpenSource", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "v.mp4", "v")
+    withEnv(env, function()
+        media._reset()
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        eq(mod.media.replace("T_X", "v.mp4"), true)
+        local pre = env.hooks["/Script/MediaAssets.MediaPlayer:OpenSource"]
+        T.truthy(pre, "OpenSource hook registered")
+        local src = newSource(env, "T_X", "/Game/Movie/T_X.mp4")
+        pre(nil, { get = function() return src end })
+        eq(src.FilePath, dir .. "v.mp4")
+    end)
+end)
+
+test("media: Windows replacement path uses backslashes", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "v.mp4", "v")
+    withEnv(env, function()
+        media._reset()
+        local src = newSource(env, "T_X", "Z:\\Game\\Movie\\T_X.mp4")
+        newPlayer(env, src)
+        newTexture(env, "T_X", env.players[1])
+        local mod = media.forMod({ id = "M", dir = dir }, { fs = fs }, nil)
+        local savedNative = media.nativePath
+        media.nativePath = function(p) return (p:gsub("/", "\\")) end
+        local ok = mod.media.replace("T_X", "v.mp4")
+        media.nativePath = savedNative
+        eq(ok, true)
+        local base = dir:gsub("/", "\\")
+        eq(src.FilePath, base .. "v.mp4")
+        T.truthy(src.FilePath:find("\\", 1, true))
+    end)
+end)
+
+test("media: list includes sources without a texture", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        newSource(env, "T_LOOSE", "/Game/Movie/T_LOOSE.mp4")
+        local mod = media.forMod({ id = "M", dir = T.tmpdir() }, { fs = fs }, nil)
+        local list = mod.media.list()
+        eq(#list, 1)
+        eq(list[1].name, "T_LOOSE")
+        eq(list[1].file, "/Game/Movie/T_LOOSE.mp4")
+        eq(list[1].replaced, false)
+    end)
+end)
+
+-----------------------------------------------------------------------------------------------
+-- boot / intro
+-----------------------------------------------------------------------------------------------
+test("media: skipIntro drives the boot widget", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local calls = {}
+        local boot = env.makeObj("WB_Boot_C", "WB_Boot_C", "/Game/Bacchus/Art/UI/Boot/WB_Boot")
+        boot.__classObj = env.makeObj("WB_Boot_C", "Class", "/Game/Bacchus/Art/UI/Boot/WB_Boot")
+        boot.__classObj.__full = "Class /Game/Bacchus/Art/UI/Boot/WB_Boot.WB_Boot_C"
+        function boot:OnLogoMovieFinished(skip) calls[#calls + 1] = skip end
+        env.findFirst.WB_Boot_C = boot
+        local mod = media.forMod({ id = "M", dir = T.tmpdir() }, { fs = fs }, nil)
+        local ok, n = mod.media.skipIntro(true)
+        eq(ok, true); eq(n, 1)
+        eq(#calls, 1); eq(calls[1], true)
+        local ok2, n2 = mod.media.skipIntro(true)
+        eq(ok2, true); eq(n2, 0)
+        eq(#calls, 1)
+        eq(mod.media.skipIntro(false), true)
+    end)
+end)
+
+test("media: skipIntro waits for a later boot widget", function()
+    local env = makeEnv()
+    withEnv(env, function()
+        media._reset()
+        local mod = media.forMod({ id = "M", dir = T.tmpdir() }, { fs = fs }, nil)
+        local ok, n = mod.media.skipIntro()
+        eq(ok, true); eq(n, 0)
+        T.truthy(env.notifiers["/Game/Bacchus/Art/UI/Boot/WB_Boot.WB_Boot_C"], "boot class observer registered")
+
+        local calls = {}
+        local boot = env.makeObj("WB_Boot_C", "WB_Boot_C", "/Game/Bacchus/Art/UI/Boot/WB_Boot")
+        function boot:OnLogoMovieFinished(skip) calls[#calls + 1] = skip end
+        env.findFirst.WB_Boot_C = boot
+        env.notifiers["/Game/Bacchus/Art/UI/Boot/WB_Boot.WB_Boot_C"](boot)
+        pump(env)
+        eq(#calls, 1); eq(calls[1], true)
+    end)
+end)
+
+-----------------------------------------------------------------------------------------------
+-- fail-soft
+-----------------------------------------------------------------------------------------------
+test("media: every feature fails soft without engine globals", function()
+    local saved = {}
+    for _, name in ipairs(GLOBALS) do saved[name] = rawget(_G, name); rawset(_G, name, nil) end
+    media._reset()
+    local ok, err = pcall(function()
+        local mod = media.forMod({ id = "M", dir = "/cwd/Mods/M/" }, { fs = fs }, nil)
+        local a, e = mod.audio.play("KEY"); eq(a, nil); T.contains(e, "asset")
+        eq(mod.audio.list("x")[1], nil)
+        eq(mod.audio.stopAll(), 0)
+        local b, e2 = mod.media.replace("T_X", "missing.mp4"); eq(b, nil); T.contains(e2, "file")
+        eq(#mod.media.list(), 0)
+        eq(mod.media.replace and mod.media.restore("T_X"), false)
+        local c = mod.media.skipIntro(true); eq(c, true)
+    end)
+    for _, name in ipairs(GLOBALS) do rawset(_G, name, saved[name]) end
+    if not ok then error(err, 0) end
+end)

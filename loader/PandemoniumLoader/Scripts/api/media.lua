@@ -1,0 +1,1347 @@
+-- Public PandemoniumAPI - semver + deprecation policy apply.
+-- api.media: Mod.audio (sounds and voices) and Mod.media (videos/cutscenes).
+--
+-- Audio: the game's voices are plain SoundWaves at /Game/Bacchus/Audio/Voice/<TEXTKEY>; the file name is
+-- the text key (see docs/GAME_SYSTEMS.md). Play with GameplayStatics:PlaySound2D on its CDO.
+--
+-- Video: Femme/player animation and cutscenes are .mp4 files inside the pak, shown through MediaTexture
+-- assets (T_*, e.g. T_FAM_DRINK_A_TYPEA_01, T_PRERENDER_OP_EN) backed by a MediaPlayer + FileMediaSource.
+-- A replacement only changes FileMediaSource.FilePath, so the original pak stays untouched; it is
+-- re-applied whenever a source is recreated (NotifyOnNewObject) or opened (MediaPlayer:OpenSource hook).
+--
+-- Everything fails soft: engine globals are looked up lazily, every UObject call is pcall-protected and
+-- problems are logged once per feature. Pure helpers live on M and are unit tested.
+local log = require("core.log")
+local engine = require("api.engine_util")
+
+local M = {}
+M.apiVersion = require("core.version")
+
+-- Engine names/classes that are not proven in docs/GAME_SYSTEMS.md. Each is used through pcall and a
+-- failure only disables the related feature (warned once).
+local PATHS = {
+    gameplayStaticsCdo = "/Script/Engine.Default__GameplayStatics", -- untested exact CDO path
+    fileMediaSource = "/Script/MediaAssets.FileMediaSource",         -- untested module/class name
+    mediaPlayer = "/Script/MediaAssets.MediaPlayer",                 -- untested module/class name
+    mediaTexture = "/Script/MediaAssets.MediaTexture",               -- untested module/class name
+    voiceDir = "/Game/Bacchus/Audio/Voice/",
+    soundWaveClasses = { "/Script/Engine.SoundWave", "SoundWave" }, -- untested class path; "SoundWave" is the short class name
+    soundClass = "SoundClass",                                     -- class name from docs/GAME_SYSTEMS.md
+    voiceSoundClass = "SC_Voice",                                  -- tested sound class name (docs/GAME_SYSTEMS.md)
+    gameSettings = {                                               -- untested; only used for the voice volume
+        "/Script/Engine.Default__GameUserSettings",
+        "/Script/Bacchus.Default__BCS_GameUserSettings",
+    },
+    gameSettingsVolumeFields = { "VoiceVolume", "VoiceChatVolume", "SoundVolume" }, -- untested
+    bootWidget = "WB_Boot_C", -- tested class name (docs/GAME_SYSTEMS.md section 8)
+    bootClasses = {           -- untested asset paths, tried in order
+        "/Game/Bacchus/Art/UI/Boot/WB_Boot.WB_Boot_C",
+        "/Game/Bacchus/Art/UI/WB_Boot.WB_Boot_C",
+    },
+}
+
+local S = {
+    repl = {},       -- lower-case source/texture name -> replacement record (video)
+    playing = {},    -- AudioComponents started through this module
+    sounds = {},     -- lower-case asset key -> true (sounds started through this module)
+    audio = {},      -- lower-case SoundWave name -> audio replacement record
+    audioVoice = nil,-- PndmAudio handle of the voice played by the dialogue event
+    audioVoiceOff = nil, -- unsubscribe function for the dialogue event
+    audioVoiceTried = false,
+    audioObserver = nil, -- nil = not tried, true/false = result
+    audioPoller = false, -- true while the 100 ms mirror poll is armed
+    skipIntro = false,
+    skippedBoot = {},-- address -> true (OnLogoMovieFinished already called)
+    observers = {},  -- name -> handle|true|false
+    warned = {},     -- warn-once keys
+}
+
+---------------------------------------------------------------------------------------------------
+-- small helpers
+---------------------------------------------------------------------------------------------------
+local globalFn, valid, fullName, objectName = engine.globalFn, engine.valid, engine.fullName, engine.objectName
+local gameThread, findAll, findFirst = engine.gameThread, engine.findAll, engine.findFirst
+
+local function address(o)
+    if not valid(o) then return nil end
+    local ok, a = pcall(function() return o:GetAddress() end)
+    return ok and a or nil
+end
+
+local function sameObject(a, b)
+    if a == b then return true end
+    local aa, ba = address(a), address(b)
+    return aa ~= nil and aa == ba
+end
+
+local function readProp(o, key)
+    if o == nil then return nil end
+    local ok, v = pcall(function() return o[key] end)
+    return ok and v or nil
+end
+
+-- Calls a UFunction without ever throwing. Returns its first result (or nil).
+local function callMethod(o, name, ...)
+    if o == nil then return nil end
+    local args = table.pack(...)
+    local ok, a = pcall(function() return o[name](o, table.unpack(args, 1, args.n)) end)
+    return ok and a or nil
+end
+
+local function warnOnce(key, modId, fmt, ...)
+    if S.warned[key] then return end
+    S.warned[key] = true
+    log.modWarn(modId or "media", "[media] " .. fmt, ...)
+end
+
+local function delay(ms, fn)
+    if not engine.delay(ms, fn) then fn() end
+end
+
+local function staticObject(path)
+    local f = globalFn("StaticFindObject")
+    if not f then return nil end
+    local ok, o = pcall(f, path)
+    return (ok and valid(o)) and o or nil
+end
+
+local function paramValue(p)
+    if p == nil then return nil end
+    local ok, v = pcall(function() return p:get() end)
+    if not ok then return nil end
+    if v ~= nil and not valid(v) then
+        local ok2, v2 = pcall(function() return v:get() end)
+        if ok2 and v2 ~= nil then v = v2 end
+    end
+    return v
+end
+
+---------------------------------------------------------------------------------------------------
+-- pure helpers (unit tested)
+---------------------------------------------------------------------------------------------------
+
+-- Last path segment without a file extension. "/a/b/T_X.mp4" -> "T_X".
+function M.basename(path)
+    local s = tostring(path or ""):gsub("\\", "/")
+    local base = s:match("([^/]+)$") or s
+    base = base:gsub("%s+$", "")
+    return (base:gsub("%.[^%.]+$", ""))
+end
+
+-- Normalised lookup key for a texture, source, file or media asset name.
+function M.nameKey(name)
+    return M.basename(name):lower()
+end
+
+-- "/Game/..." stays an asset path; a bare key becomes a voice asset path.
+function M.soundPath(pathOrKey)
+    if type(pathOrKey) ~= "string" or pathOrKey == "" then return nil end
+    if pathOrKey:sub(1, 1) == "/" then return pathOrKey end
+    return PATHS.voiceDir .. pathOrKey
+end
+
+-- Backslash absolute paths on Windows, forward slashes elsewhere.
+function M.nativePath(p, windows)
+    if type(p) ~= "string" then return p end
+    if windows == nil then
+        local cfg = (type(package) == "table" and package.config) or "/"
+        windows = cfg:sub(1, 1) == "\\"
+    end
+    p = p:gsub("\\", "/")
+    if windows then p = p:gsub("/", "\\") end
+    return p
+end
+
+function M.samePath(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" then return false end
+    local function norm(s)
+        s = s:gsub("\\", "/"):gsub("^file://", ""):gsub("^/+([%a]:)", "%1"):lower()
+        return (s:gsub("/+$", ""))
+    end
+    return norm(a) == norm(b)
+end
+
+-- True when `path` is one of the game's dialogue voice assets.
+function M.isVoicePath(path)
+    if type(path) ~= "string" then return false end
+    return path:lower():sub(1, #PATHS.voiceDir) == PATHS.voiceDir:lower()
+end
+
+-- Displayed text as used by the reverse index: line endings normalized, outer whitespace trimmed.
+function M.normalizeText(s)
+    if type(s) ~= "string" then return nil end
+    s = s:gsub("\r\n", "\n"):gsub("\r", "\n")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then return nil end
+    return s
+end
+
+-- The two spellings a line may have in the widget: exact and with runs of whitespace collapsed.
+function M.textVariants(s)
+    local exact = M.normalizeText(s)
+    if not exact then return {} end
+    local collapsed = exact:gsub("%s+", " ")
+    if collapsed == exact then return { exact } end
+    return { exact, collapsed }
+end
+
+-- Reverse text index: normalized text -> { key, ... }. Several keys may share one line.
+function M.buildReverseIndex(entries)
+    local index, seen = {}, {}
+    for _, entry in ipairs(type(entries) == "table" and entries or {}) do
+        local key = type(entry) == "table" and entry.key or nil
+        local value = type(entry) == "table" and entry.text or nil
+        if type(key) == "string" and type(value) == "string" and value ~= "" then
+            for _, version in ipairs(M.textVariants(value)) do
+                local list = index[version]
+                if not list then list = {}; index[version] = list end
+                local tag = version .. "\0" .. key
+                if not seen[tag] then
+                    seen[tag] = true
+                    list[#list + 1] = key
+                end
+            end
+        end
+    end
+    return index
+end
+
+-- Text keys whose displayed line is `text` (deduplicated, stable order).
+function M.keysForText(index, text)
+    local out, seen = {}, {}
+    if type(index) ~= "table" then return out end
+    for _, version in ipairs(M.textVariants(text)) do
+        for _, key in ipairs(index[version] or {}) do
+            if not seen[key] then seen[key] = true; out[#out + 1] = key end
+        end
+    end
+    return out
+end
+
+-- Clamp a volume to the range PndmAudio accepts (0..2).
+function M.clampVolume(v)
+    v = tonumber(v) or 1
+    if v < 0 then return 0 elseif v > 2 then return 2 end
+    return v
+end
+
+-- The game's voice volume (0..2), or 1 when no setting can be found. untested property names;
+-- every lookup is optional and a miss just means "full volume".
+function M.voiceVolume()
+    for _, sc in ipairs(findAll(PATHS.soundClass)) do
+        local name = objectName(sc) or ""
+        local full = (fullName(sc) or ""):lower()
+        if name:lower() == PATHS.voiceSoundClass:lower()
+            or full:find("/" .. PATHS.voiceSoundClass:lower() .. ".", 1, true) then
+            local props = readProp(sc, "Properties")
+            local v = props ~= nil and readProp(props, "Volume") or readProp(sc, "Volume")
+            if type(v) == "number" then return M.clampVolume(v) end
+        end
+    end
+    for _, path in ipairs(PATHS.gameSettings) do
+        local settings = staticObject(path)
+        if valid(settings) then
+            for _, field in ipairs(PATHS.gameSettingsVolumeFields) do
+                local v = readProp(settings, field)
+                if type(v) == "number" then return M.clampVolume(v) end
+            end
+            local v = callMethod(settings, "GetVoiceVolume")
+            if type(v) == "number" then return M.clampVolume(v) end
+        end
+    end
+    return 1
+end
+
+-- True when a FileMediaSource belongs to replacement key `key`.
+-- Matches the object name, the current file name and (loosely) the path. The saved-original bookkeeping
+-- in applyReplacement covers sources that were already redirected by us (their file name is gone).
+function M.sourceMatches(src, key)
+    key = M.nameKey(key)
+    if key == "" then return false end
+    local name = objectName(src)
+    if name and M.nameKey(name) == key then return true end
+    local path = M.sourcePath(src)
+    if type(path) == "string" and path ~= "" then
+        if M.nameKey(path) == key then return true end
+        local normalized = path:gsub("\\", "/"):lower()
+        if normalized:find("/" .. key .. ".", 1, true) then return true end
+    end
+    return false
+end
+
+---------------------------------------------------------------------------------------------------
+-- UObject details (all soft)
+---------------------------------------------------------------------------------------------------
+function M.sourcePath(src)
+    local v = readProp(src, "FilePath")
+    if type(v) == "string" then return v end
+    local r = callMethod(src, "GetFilePath")
+    if type(r) == "string" then return r end
+    return nil
+end
+
+function M.setSourcePath(src, path)
+    local ok, err = pcall(function() src.FilePath = path end)
+    if ok then return true end
+    local ok2, err2 = pcall(function() src:SetFilePath(path) end)
+    if ok2 then return true end
+    return false, tostring(err2 or err)
+end
+
+function M.playerOfTexture(tex)
+    local p = readProp(tex, "MediaPlayer")
+    if valid(p) then return p end
+    p = readProp(tex, "Player")
+    if valid(p) then return p end
+    p = callMethod(tex, "GetMediaPlayer")
+    if valid(p) then return p end
+    return nil
+end
+
+function M.playerSource(player)
+    local src = readProp(player, "MediaSource")
+    if valid(src) then return src end
+    src = readProp(player, "Source")
+    if valid(src) then return src end
+    src = callMethod(player, "GetMediaSource")
+    if valid(src) then return src end
+    local playlist = readProp(player, "Playlist")
+    if valid(playlist) then
+        local index = readProp(player, "PlaylistIndex")
+        if type(index) == "number" then
+            local entry
+            local okI, e = pcall(function() return playlist[index + 1] end)
+            if okI then entry = e end
+            if not valid(entry) then entry = callMethod(playlist, "Get", index) end
+            if valid(entry) then return entry end
+        end
+        local n = 0
+        local ok, num = pcall(function() return playlist:GetArrayNum() end)
+        if ok and type(num) == "number" then n = num end
+        for i = 1, n do
+            local entry
+            local okE, e = pcall(function() return playlist[i] end)
+            if okE then entry = e end
+            if not valid(entry) then entry = callMethod(playlist, "Get", i - 1) end
+            if valid(entry) then return entry end
+        end
+    end
+    return nil
+end
+
+function M.isPlaying(player)
+    local ok, v = pcall(function() return player:IsPlaying() end)
+    return ok and v == true
+end
+
+function M.playerUses(player, src)
+    local cur = M.playerSource(player)
+    if valid(cur) and sameObject(cur, src) then return true end
+    local url = callMethod(player, "GetUrl")
+    if type(url) == "string" and url ~= "" then
+        local target = M.sourcePath(src)
+        if type(target) == "string" and M.samePath(url, target) then return true end
+        if type(target) == "string" and M.nameKey(url) == M.nameKey(target) then return true end
+    end
+    return false
+end
+
+function M.reloadPlayer(player, src)
+    local wasPlaying = M.isPlaying(player)
+    local ok = pcall(function() player:OpenSource(src) end)
+    if not ok then return false end
+    if wasPlaying then
+        pcall(function() player:Rewind() end)
+        pcall(function() player:Play() end)
+    end
+    return true
+end
+
+-- Players currently using `src`: through the media textures' players and through all known players.
+function M.referencingPlayers(src)
+    local out, seen = {}, {}
+    local function add(p)
+        if valid(p) and not seen[p] then seen[p] = true; out[#out + 1] = p end
+    end
+    for _, tex in ipairs(findAll("MediaTexture")) do
+        local p = M.playerOfTexture(tex)
+        if valid(p) and M.playerUses(p, src) then add(p) end
+    end
+    for _, p in ipairs(findAll("MediaPlayer")) do
+        if M.playerUses(p, src) then add(p) end
+    end
+    return out
+end
+
+---------------------------------------------------------------------------------------------------
+-- files / paths
+---------------------------------------------------------------------------------------------------
+-- Absolute path for a path relative to the game's working directory. Uses the engine's own path
+-- library (the loader runs inside the game process), with PWD as a last resort.
+function M.absolutePath(p)
+    if type(p) ~= "string" or p == "" then return nil end
+    if p:sub(1, 1) == "/" or p:match("^%a:[/\\]") then return p end
+    local sf = globalFn("StaticFindObject")
+    if sf then
+        local ok, bpl = pcall(sf, "/Script/Engine.Default__BlueprintPathsLibrary")
+        if ok and valid(bpl) then
+            local okC, full = pcall(function() return bpl:ConvertRelativePathToFull(p, "") end)
+            if okC then
+                if type(full) ~= "string" then full = callMethod(full, "ToString") end
+                if type(full) == "string" and full ~= "" then return full end
+            end
+        end
+    end
+    local pwd = os.getenv("PWD")
+    if type(pwd) == "string" and pwd ~= "" then
+        return pwd:gsub("\\", "/"):gsub("/+$", "") .. "/" .. p:gsub("\\", "/")
+    end
+    return p
+end
+
+function M.resolveModFile(fs, dir, rel)
+    if type(rel) ~= "string" or rel == "" then return nil, "no file name" end
+    local candidate
+    if rel:sub(1, 1) == "/" or rel:match("^%a:[/\\]") then candidate = rel
+    else candidate = (dir or "") .. rel end
+    if fs and type(fs.exists) == "function" and not fs.exists(candidate) then
+        return nil, "file not found: " .. candidate
+    end
+    return M.absolutePath(candidate)
+end
+
+---------------------------------------------------------------------------------------------------
+-- audio
+---------------------------------------------------------------------------------------------------
+function M.loadSound(path)
+    if type(path) ~= "string" or path == "" then return nil, "no asset path" end
+    local load = globalFn("LoadAsset")
+    local sf = globalFn("StaticFindObject")
+    local name = path:match("([^/%.]+)$")
+    local candidates = { path }
+    if name and not path:find("%.") then candidates[#candidates + 1] = path .. "." .. name end
+    for _, p in ipairs(candidates) do
+        if load then
+            local ok, o = pcall(load, p)
+            if ok and valid(o) then return o end
+        end
+        if sf then
+            local ok, o = pcall(sf, p)
+            if ok and valid(o) then return o end
+        end
+    end
+    return nil, "asset not found: " .. path
+end
+
+local function worldContext()
+    local candidates = { "PlayerController", "GameInstance", "World", "BCS_MainGameSubsystem", "BCS_Drinker_Player" }
+    for _, cls in ipairs(candidates) do
+        local o = findFirst(cls)
+        if valid(o) then return o end
+    end
+    return nil
+end
+
+function M.playSound(path, opts)
+    if type(opts) ~= "table" then opts = {} end
+    local volume = opts.volume == nil and 1 or opts.volume
+    local pitch = opts.pitch == nil and 1 or opts.pitch
+    if type(volume) ~= "number" then return nil, "volume must be a number" end
+    if type(pitch) ~= "number" then return nil, "pitch must be a number" end
+    local sound, err = M.loadSound(path)
+    if not sound then return nil, err end
+    local sf = globalFn("StaticFindObject")
+    local cdo
+    if sf then
+        local ok, o = pcall(sf, PATHS.gameplayStaticsCdo)
+        if ok and valid(o) then cdo = o end
+    end
+    if not cdo then return nil, "GameplayStatics not available" end
+    local world = worldContext()
+    if not world then return nil, "no world context object" end
+    local ok, comp = pcall(function() return cdo:PlaySound2D(world, sound, volume, pitch, 0.0, nil, nil, opts.ui == true) end)
+    if not ok then return nil, tostring(comp) end
+    if valid(comp) then
+        S.playing[#S.playing + 1] = { comp = comp, path = path }
+        S.sounds[M.nameKey(path)] = true
+        return comp
+    end
+    S.sounds[M.nameKey(path)] = true
+    return true -- some backends return nothing after playing the sound
+end
+
+function M.stopTracked()
+    local stopped, n = {}, 0
+    for i = #S.playing, 1, -1 do
+        local e = S.playing[i]
+        if valid(e.comp) then
+            local key = address(e.comp) or e.comp
+            if not stopped[key] then
+                stopped[key] = true
+                if pcall(function() e.comp:Stop() end) then n = n + 1 end
+            end
+        end
+        table.remove(S.playing, i)
+    end
+    -- The game may recreate an audio component for the same asset (dialogue lines); stop those too.
+    for _, comp in ipairs(findAll("AudioComponent")) do
+        local key = address(comp) or comp
+        local playing = true
+        local okP, v = pcall(function() return comp:IsPlaying() end)
+        if okP then playing = v == true end
+        if not stopped[key] and playing then
+            local sound = readProp(comp, "Sound") or readProp(comp, "SoundBase")
+            local name = objectName(sound)
+            if name and S.sounds[M.nameKey(name)] then
+                stopped[key] = true
+                if pcall(function() comp:Stop() end) then n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
+function M.listSoundWaves(prefix)
+    local needle = type(prefix) == "string" and prefix:lower() or nil
+    local out, seen = {}, {}
+    for _, s in ipairs(findAll("SoundWave")) do
+        local full = fullName(s) or ""
+        local path = full:match("(/Game/[^%s]+)") or full:match("(/Script/[^%s]+)") or ""
+        if path ~= "" and not seen[path] then
+            if not needle or path:lower():find(needle, 1, true) then
+                seen[path] = true
+                out[#out + 1] = path
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+---------------------------------------------------------------------------------------------------
+-- native audio files (PndmAudio, task 18)
+---------------------------------------------------------------------------------------------------
+-- The native runtime exposes this global table. It may be absent in an older loader or in tests;
+-- every use is guarded so a missing/broken native audio module only disables the new helpers.
+function M.nativeAudio()
+    local pa = rawget(_G, "PndmAudio")
+    if type(pa) ~= "table" then return nil, "native audio (PndmAudio) is not available" end
+    if type(pa.available) == "function" then
+        local ok, avail, why = pcall(pa.available)
+        if ok and avail == false then
+            return nil, tostring(why or "native audio is not available")
+        end
+    end
+    if type(pa.load) ~= "function" or type(pa.play) ~= "function" then
+        return nil, "native audio API is incomplete (load/play missing)"
+    end
+    return pa
+end
+
+function M.stopAudio(handle)
+    if handle == nil then return false end
+    local pa = rawget(_G, "PndmAudio")
+    if type(pa) == "table" and type(pa.stop) == "function" then
+        pcall(pa.stop, handle)
+    end
+    return true
+end
+
+function M.audioPlaying(handle)
+    if handle == nil then return false end
+    local pa = rawget(_G, "PndmAudio")
+    if type(pa) == "table" and type(pa.isPlaying) == "function" then
+        local ok, v = pcall(pa.isPlaying, handle)
+        if ok then return v == true end
+        return false
+    end
+    return true -- no way to ask: assume the native handle is still alive
+end
+
+-- Loads and plays an audio file (absolute path) on a PndmAudio bus. Voice playback is scaled by the
+-- game's voice volume setting. Returns the native handle, or nil, err.
+function M.playFile(path, opts)
+    if type(path) ~= "string" or path == "" then return nil, "no file path" end
+    opts = type(opts) == "table" and opts or {}
+    local pa, err = M.nativeAudio()
+    if not pa then return nil, err end
+    local okL, audio, lerr = pcall(pa.load, path)
+    if not okL then return nil, tostring(audio) end
+    if audio == nil then return nil, tostring(lerr or "could not load audio file") end
+    local bus = opts.bus or "sfx"
+    local volume = tonumber(opts.volume) or 1
+    if bus == "voice" and opts.ignoreVoiceVolume ~= true then
+        volume = volume * M.voiceVolume()
+    end
+    local playOpts = { volume = M.clampVolume(volume), bus = bus, loop = opts.loop == true }
+    local okP, handle, perr = pcall(pa.play, audio, playOpts)
+    if not okP then return nil, tostring(handle) end
+    if handle == nil then return nil, tostring(perr or "could not play audio file") end
+    return handle
+end
+
+---------------------------------------------------------------------------------------------------
+-- SoundWave muting + playback mirroring (Mod.audio.replace)
+---------------------------------------------------------------------------------------------------
+-- Asset path of a UObject without the trailing ".Name" (e.g. "/Game/Bacchus/Audio/Voice/KEY").
+function M.assetPathOf(obj)
+    local full = fullName(obj)
+    if not full then return nil end
+    local path = full:match("(/Game/[^%s]+)") or full:match("(/Script/[^%s]+)")
+    if not path then return nil end
+    return (path:gsub("%.[^%./]+$", ""))
+end
+
+function M.soundMatches(sound, rep)
+    if rep == nil or not valid(sound) then return false end
+    local path = M.assetPathOf(sound)
+    if path then
+        if type(rep.target) == "string" and path:lower() == rep.target:lower() then return true end
+        return M.nameKey(path) == rep.key
+    end
+    local name = objectName(sound)
+    return name ~= nil and M.nameKey(name) == rep.key
+end
+
+function M.componentSound(comp)
+    local sound = readProp(comp, "Sound")
+    if valid(sound) then return sound end
+    sound = readProp(comp, "SoundBase")
+    if valid(sound) then return sound end
+    sound = callMethod(comp, "GetSound")
+    if valid(sound) then return sound end
+    return nil
+end
+
+-- Sets Volume = 0 on one SoundWave instance and remembers the original value per object address.
+function M.muteSound(rep, sound)
+    if rep == nil or not valid(sound) then return false end
+    local a = address(sound)
+    if a == nil then return false end
+    rep.muted = rep.muted or {}
+    if rep.muted[a] then return false end
+    local original = readProp(sound, "Volume")
+    if type(original) ~= "number" then
+        warnOnce("audioVolume:" .. rep.key, rep.modId,
+            "SoundWave %s has no readable Volume property; cannot mute it", tostring(rep.target))
+        return false
+    end
+    if not pcall(function() sound.Volume = 0 end) then return false end
+    rep.muted[a] = { obj = sound, volume = original }
+    return true
+end
+
+function M.restoreMutes(rep)
+    local n = 0
+    for _, saved in pairs((rep and rep.muted) or {}) do
+        if valid(saved.obj) then
+            if pcall(function() saved.obj.Volume = saved.volume end) then n = n + 1 end
+        end
+    end
+    if rep then rep.muted = {} end
+    return n
+end
+
+function M.soundLooping(sound)
+    for _, field in ipairs({ "bLooping", "Looping", "bIsLooping" }) do
+        local v = readProp(sound, field)
+        if type(v) == "boolean" then return v end
+    end
+    return nil
+end
+
+function M.playbackOptions(rep, comp)
+    local opts = (rep and rep.opts) or {}
+    local loop = opts.loop
+    if loop == nil then
+        loop = M.soundLooping(rep.loadedSound)
+        if loop == nil then loop = M.soundLooping(M.componentSound(comp)) end
+    end
+    return {
+        volume = opts.volume == nil and 1 or opts.volume,
+        bus = opts.bus or (rep.voice and "voice" or "sfx"),
+        loop = loop == true,
+    }
+end
+
+function M.startMirror(rep, comp)
+    if rep == nil then return false end
+    local opts = M.playbackOptions(rep, comp)
+    if rep.mirror then
+        if M.audioPlaying(rep.mirror) then return false end
+        -- A finished one-shot replacement is not restarted while the original is still playing.
+        if not opts.loop then return false end
+    end
+    local handle, err = M.playFile(rep.abs, opts)
+    if not handle then
+        warnOnce("audioMirror:" .. rep.key, rep.modId,
+            "cannot play replacement for %s: %s", tostring(rep.target), tostring(err))
+        return false
+    end
+    rep.mirror = handle
+    return true
+end
+
+function M.stopMirror(rep)
+    if rep == nil or rep.mirror == nil then return false end
+    M.stopAudio(rep.mirror)
+    rep.mirror = nil
+    return true
+end
+
+-- Voice replacements are driven by the dialogue event (the game's C++ dialogue code does not go
+-- through a Lua-visible ProcessEvent path); other sounds are mirrored by polling their AudioComponent.
+function M.polls(rep)
+    if rep == nil then return false end
+    if rep.poll ~= nil then return rep.poll == true end
+    return not rep.voice
+end
+
+-- True while at least one replacement has to be mirrored by the poll timer (voice lines driven by
+-- the dialogue event do not need it).
+function M.anyPoll()
+    for _, rep in pairs(S.audio) do
+        if M.polls(rep) then return true end
+    end
+    return false
+end
+
+-- One poll step: start the replacement for every target that is playing, stop it when the target stops.
+-- Returns the number of start/stop transitions.
+function M.pollReplacements()
+    local n = 0
+    local comps = findAll("AudioComponent")
+    for _, rep in pairs(S.audio) do
+        if M.polls(rep) then
+            local playing
+            for _, comp in ipairs(comps) do
+                if M.soundMatches(M.componentSound(comp), rep) then
+                    local ok, v = pcall(function() return comp:IsPlaying() end)
+                    if ok and v == true then playing = comp; break end
+                end
+            end
+            if playing then
+                if M.startMirror(rep, playing) then n = n + 1 end
+            elseif M.stopMirror(rep) then
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+function M.ensureAudioPoller()
+    if S.audioPoller then return false end
+    local d = globalFn("ExecuteWithDelay")
+    if not d then
+        warnOnce("audioPoll", nil, "ExecuteWithDelay unavailable; replaced sounds cannot mirror playback")
+        return false
+    end
+    S.audioPoller = true
+    -- Guards against a backend that runs the callback inline: never re-arm from inside the call.
+    local inline = true
+    local function tick()
+        S.audioPoller = false
+        local ok = pcall(M.pollReplacements)
+        if inline then return end
+        if ok and M.anyPoll() then M.ensureAudioPoller() end
+    end
+    local ok = pcall(d, 100, tick)
+    inline = false
+    if not ok then S.audioPoller = false end
+    return ok
+end
+
+-- New SoundWave instances of a replaced asset (e.g. a reloaded asset) get muted again.
+function M.installSoundObserver(modId)
+    if S.audioObserver ~= nil then return S.audioObserver end
+    local reg = globalFn("NotifyOnNewObject")
+    if not reg then
+        S.audioObserver = false
+        warnOnce("audioObserver", modId, "NotifyOnNewObject unavailable; only loaded sounds are muted")
+        return false
+    end
+    local any = false
+    for _, cls in ipairs(PATHS.soundWaveClasses) do
+        local ok = pcall(reg, cls, function(obj)
+            if not valid(obj) then return end
+            local path = M.assetPathOf(obj)
+            local key = path and M.nameKey(path) or M.nameKey(objectName(obj) or "")
+            local rep = key ~= "" and S.audio[key] or nil
+            if rep then pcall(M.muteSound, rep, obj) end
+        end)
+        if ok then any = true end
+    end
+    S.audioObserver = any
+    if not any then
+        warnOnce("audioObserver", modId, "cannot observe new SoundWaves; reloaded assets may not be muted")
+    end
+    return any
+end
+
+---------------------------------------------------------------------------------------------------
+-- voice replacement via the dialogue event
+---------------------------------------------------------------------------------------------------
+function M.stopVoice()
+    if S.audioVoice == nil then return false end
+    M.stopAudio(S.audioVoice)
+    S.audioVoice = nil
+    return true
+end
+
+-- Reverse index of one replacement's text table, cached until the text table changes.
+function M.replacementIndex(rep)
+    local Mod = rep and rep.Mod
+    local textApi = Mod and Mod.text
+    if type(textApi) ~= "table" then return {} end
+    local lang = "en"
+    pcall(function()
+        if Mod.lang and type(Mod.lang.current) == "function" then lang = Mod.lang.current() or "en" end
+    end)
+    local version = 0
+    if type(textApi.version) == "function" then
+        local ok, v = pcall(textApi.version)
+        if ok and type(v) == "number" then version = v end
+    end
+    local cached = rep.index
+    if cached and cached.lang == lang and cached.version == version then return cached.index end
+    local entries
+    if type(textApi.entries) == "function" then
+        local ok, v = pcall(textApi.entries, lang)
+        if ok and type(v) == "table" then entries = v end
+    end
+    if entries == nil and type(textApi.find) == "function" then
+        local ok, v = pcall(textApi.find, "")
+        if ok and type(v) == "table" then entries = v end
+    end
+    local index = M.buildReverseIndex(entries or {})
+    rep.index = { lang = lang, version = version, index = index }
+    return index
+end
+
+-- True when the displayed line belongs to the replacement target. A bare key in the event is accepted too.
+function M.textMatchesReplacement(rep, text)
+    if type(text) ~= "string" or text == "" then return false end
+    if M.nameKey(text) == rep.key then return true end
+    for _, key in ipairs(M.keysForText(M.replacementIndex(rep), text)) do
+        if M.nameKey(key) == rep.key then return true end
+    end
+    return false
+end
+
+-- Dialogue event handler: a new line always stops the previous mod voice; if the line is a replaced
+-- voice, its file starts on the "voice" bus.
+function M.onDialogueText(text, speaker)
+    M.stopVoice()
+    if next(S.audio) == nil then return nil end
+    for _, rep in pairs(S.audio) do
+        if rep.voice and rep.useDialogue and M.textMatchesReplacement(rep, text) then
+            local handle, err = M.playFile(rep.abs, M.playbackOptions(rep, nil))
+            if handle then
+                S.audioVoice = handle
+                return rep.key
+            end
+            warnOnce("audioVoice:" .. rep.key, rep.modId,
+                "cannot play voice replacement for %s: %s", tostring(rep.target), tostring(err))
+            return nil
+        end
+    end
+    return nil
+end
+
+function M.installAudioDialogueHandler(Mod)
+    if S.audioVoiceOff ~= nil then return true end
+    if S.audioVoiceTried then return false end
+    if not (Mod and Mod.game and type(Mod.game.on) == "function") then return false end
+    S.audioVoiceTried = true
+    local ok, off = pcall(Mod.game.on, "dialogue", function(text)
+        pcall(M.onDialogueText, text)
+    end)
+    if not ok then
+        S.audioVoiceTried = false
+        warnOnce("audioDialogue", nil, "cannot listen for dialogue lines: %s", tostring(off))
+        return false
+    end
+    S.audioVoiceOff = off or true
+    return true
+end
+
+function M.restoreAudioReplacement(rep)
+    if rep == nil then return false end
+    M.stopMirror(rep)
+    M.restoreMutes(rep)
+    if S.audio[rep.key] == rep then S.audio[rep.key] = nil end
+    if next(S.audio) == nil then
+        M.stopVoice()
+        if type(S.audioVoiceOff) == "function" then pcall(S.audioVoiceOff) end
+        S.audioVoiceOff = nil
+        S.audioVoiceTried = false
+    end
+    return true
+end
+
+function M.restoreAllAudio(modId)
+    local keys = {}
+    for key, rep in pairs(S.audio) do
+        if modId == nil or rep.modId == modId then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    local n = 0
+    for _, key in ipairs(keys) do
+        if M.restoreAudioReplacement(S.audio[key]) then n = n + 1 end
+    end
+    return n
+end
+
+---------------------------------------------------------------------------------------------------
+-- video / media
+---------------------------------------------------------------------------------------------------
+local function nativeReplacementPath(rep)
+    return M.nativePath(rep.abs)
+end
+
+-- Applies one replacement record to one FileMediaSource. Returns true if the file path was changed.
+local function claimedByOtherReplacement(rep, src)
+    local a = address(src) or src
+    for _, owner in pairs(S.repl) do
+        if owner ~= rep and owner.saved and owner.saved[a] then return owner end
+    end
+    return nil
+end
+
+function M.applyReplacement(rep, src, textureAlias)
+    if rep == nil or not valid(src) then return false end
+    local a = address(src) or src
+    local known = rep.saved[a] ~= nil
+    if not known and not textureAlias and not M.sourceMatches(src, rep.key) then return false end
+    local owner = claimedByOtherReplacement(rep, src)
+    if owner then
+        return false, "FileMediaSource is already claimed by replacement " .. tostring(owner.name)
+    end
+    local current = M.sourcePath(src)
+    if type(current) ~= "string" or current == "" then return false end
+    if not rep.saved[a] then rep.saved[a] = { obj = src, path = current } end
+    local wanted = nativeReplacementPath(rep)
+    if M.samePath(current, wanted) then return false end
+    local ok, err = M.setSourcePath(src, wanted)
+    if not ok then return false, err end
+    for _, player in ipairs(M.referencingPlayers(src)) do
+        M.reloadPlayer(player, src)
+    end
+    return true
+end
+
+-- Applies all replacements to all sources and to the source of each matching media texture.
+function M.applyAll()
+    local n = 0
+    local sources = findAll("FileMediaSource")
+    for _, src in ipairs(sources) do
+        for _, rep in pairs(S.repl) do
+            local ok = M.applyReplacement(rep, src)
+            if ok then n = n + 1 end
+        end
+    end
+    for _, tex in ipairs(findAll("MediaTexture")) do
+        local key = M.nameKey(objectName(tex) or "")
+        local rep = S.repl[key]
+        if rep then
+            local player = M.playerOfTexture(tex)
+            local src = player and M.playerSource(player)
+            if valid(src) then
+                -- A MediaTexture name identifies the logical target even when its FileMediaSource
+                -- has an unrelated asset name and original file path.
+                if M.applyReplacement(rep, src, true) then n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
+function M.findReplacementForSource(src)
+    for key, rep in pairs(S.repl) do
+        local a = address(src) or src
+        if rep.saved[a] or M.sourceMatches(src, key) then return rep end
+    end
+    return nil
+end
+
+local function installHooks(modId)
+    if S.observers.openSource == nil then
+        local reg = globalFn("RegisterHook")
+        if reg then
+            local ok = pcall(reg, PATHS.mediaPlayer .. ":OpenSource", function(_, srcParam)
+                local src = paramValue(srcParam)
+                if not valid(src) then return end
+                for _, rep in pairs(S.repl) do
+                    pcall(M.applyReplacement, rep, src)
+                end
+            end, nil)
+            S.observers.openSource = ok or false
+            if not ok then warnOnce("hookOpenSource", modId, "cannot hook MediaPlayer:OpenSource; replacements apply on creation only") end
+        else
+            S.observers.openSource = false
+        end
+    end
+    if S.observers.source == nil then
+        local reg = globalFn("NotifyOnNewObject")
+        if reg then
+            local ok = pcall(reg, PATHS.fileMediaSource, function()
+                delay(0, function() pcall(M.applyAll) end)
+                delay(100, function() pcall(M.applyAll) end)
+            end)
+            S.observers.source = ok or false
+        else
+            S.observers.source = false
+        end
+    end
+    if S.observers.texture == nil then
+        local reg = globalFn("NotifyOnNewObject")
+        if reg then
+            local ok = pcall(reg, PATHS.mediaTexture, function()
+                delay(0, function() pcall(M.applyAll) end)
+            end)
+            S.observers.texture = ok or false
+        else
+            S.observers.texture = false
+        end
+    end
+end
+
+---------------------------------------------------------------------------------------------------
+-- boot / intro
+---------------------------------------------------------------------------------------------------
+local function classPathOf(obj)
+    local cls = callMethod(obj, "GetClass")
+    local full = fullName(cls)
+    if not full then return nil end
+    return full:match("^%a+%s+(.+)$") or full
+end
+
+local function skipBootWidget(widget)
+    local a = address(widget) or widget
+    if S.skippedBoot[a] then return false end
+    local ok = pcall(function() widget:OnLogoMovieFinished(true) end)
+    if ok then S.skippedBoot[a] = true; return true end
+    return false
+end
+
+function M.finishBoot()
+    local widgets, seen = {}, {}
+    local one = findFirst(PATHS.bootWidget)
+    if valid(one) then widgets[1] = one; seen[one] = true end
+    for _, w in ipairs(findAll(PATHS.bootWidget)) do
+        if not seen[w] then seen[w] = true; widgets[#widgets + 1] = w end
+    end
+    local done = false
+    for _, w in ipairs(widgets) do
+        if skipBootWidget(w) then done = true end
+    end
+    return done, #widgets
+end
+
+local function pollBoot(modId, attempts)
+    if not S.skipIntro or attempts <= 0 then return end
+    local done = M.finishBoot()
+    if done then return end
+    -- Event-driven observers do the real work; this is only a slow safety net
+    -- for a widget that never raises a notification.  Do not poll per tick.
+    delay(1000, function() pollBoot(modId, attempts - 1) end)
+end
+
+local function installBootObserver(modId)
+    if S.observers.boot ~= nil then return end
+    local reg = globalFn("NotifyOnNewObject")
+    if not reg then S.observers.boot = false; return end
+    local classes, seen = {}, {}
+    local existing = findFirst(PATHS.bootWidget)
+    if valid(existing) then
+        local cp = classPathOf(existing)
+        if cp then classes[#classes + 1] = cp; seen[cp] = true end
+    end
+    for _, cp in ipairs(PATHS.bootClasses) do
+        if not seen[cp] then seen[cp] = true; classes[#classes + 1] = cp end
+    end
+    local any = false
+    for _, cp in ipairs(classes) do
+        local ok = pcall(reg, cp, function(obj)
+            if not S.skipIntro then return end
+            if objectName(obj) ~= PATHS.bootWidget and (fullName(obj) or ""):find(PATHS.bootWidget, 1, true) == nil then return end
+            delay(0, function() skipBootWidget(obj) end)
+        end)
+        if ok then any = true end
+    end
+    S.observers.boot = any
+    if not any then warnOnce("bootObserver", modId, "cannot observe %s; skipIntro works only if the splash screen already exists", PATHS.bootWidget) end
+end
+
+---------------------------------------------------------------------------------------------------
+-- per-mod facade
+---------------------------------------------------------------------------------------------------
+function M.forMod(m, api, Mod)
+    local id, dir = m.id, m.dir
+    local fs = (api and api.fs) or require("core.fs")
+    local modLog = (Mod and Mod.log) or log
+
+    local function fail(what, fmt, ...)
+        local msg = string.format(fmt, ...)
+        modLog.warn("[media] %s: %s", what, msg)
+        return nil, msg
+    end
+
+    local out = { apiVersion = M.apiVersion }
+
+    ---------------- audio
+    local audio = { apiVersion = M.apiVersion }
+
+    function audio.play(pathOrKey, opts)
+        local path = M.soundPath(pathOrKey)
+        if not path then return nil, "audio.play: give a /Game asset path or a voice key" end
+        local comp, err = M.playSound(path, type(opts) == "table" and opts or {})
+        if not comp then return fail("audio.play", "%s", tostring(err)) end
+        return comp
+    end
+
+    function audio.voice(key, opts)
+        if type(key) ~= "string" or key == "" then return nil, "audio.voice: no key" end
+        local path = PATHS.voiceDir .. key
+        local comp, err = M.playSound(path, type(opts) == "table" and opts or {})
+        if not comp then return fail("audio.voice", "%s (%s)", tostring(err), path) end
+        return comp
+    end
+
+    function audio.stopAll()
+        local n = M.stopTracked()
+        return n
+    end
+
+    function audio.list(prefix)
+        return M.listSoundWaves(prefix)
+    end
+
+    -- Play a WAV/OGG/MP3/FLAC file from the mod folder through the native audio mixer.
+    -- opts: volume (0..2, default 1), bus ("voice"|"sfx"|"music"|"ui", default "sfx"), loop.
+    function audio.playFile(relFile, opts)
+        if type(relFile) ~= "string" or relFile == "" then
+            return fail("audio.playFile", "give an audio file in your mod folder")
+        end
+        local abs, err = M.resolveModFile(fs, dir, relFile)
+        if not abs then return fail("audio.playFile", "%s", tostring(err)) end
+        local handle, perr = M.playFile(abs, type(opts) == "table" and opts or {})
+        if not handle then return fail("audio.playFile", "%s", tostring(perr)) end
+        return handle
+    end
+
+    -- Replace a game SoundWave: mute it (Volume = 0) and play `relFile` whenever it would play.
+    -- A voice target (a text key or an asset under /Game/Bacchus/Audio/Voice/) is triggered by the
+    -- dialogue event; any other sound is mirrored from the playing AudioComponents every 100 ms.
+    -- Returns a handle with :restore() and :isActive().
+    function audio.replace(target, relFile, opts)
+        if type(target) ~= "string" or target == "" then
+            return fail("audio.replace", "give a SoundWave asset path or a voice text key")
+        end
+        local path = M.soundPath(target)
+        if not path then return fail("audio.replace", "invalid target %q", tostring(target)) end
+        local abs, err = M.resolveModFile(fs, dir, relFile)
+        if not abs then return fail("audio.replace", "%s", tostring(err)) end
+        local pa, perr = M.nativeAudio()
+        if not pa then return fail("audio.replace", "%s", tostring(perr)) end
+        local key = M.nameKey(path)
+        if key == "" then return fail("audio.replace", "invalid target %q", tostring(target)) end
+        local prev = S.audio[key]
+        if prev and prev.modId ~= id then
+            return fail("audio.replace", "%s is already replaced by mod %s", tostring(target), tostring(prev.modId))
+        end
+        if prev then pcall(M.restoreAudioReplacement, prev) end
+
+        local rep = {
+            key = key, name = M.basename(path), target = path, abs = abs, rel = relFile,
+            modId = id, Mod = Mod, opts = type(opts) == "table" and opts or {},
+            voice = M.isVoicePath(path), muted = {},
+        }
+        S.audio[key] = rep
+        M.installSoundObserver(id)
+        if rep.voice and M.installAudioDialogueHandler(Mod) and type(Mod and Mod.text) == "table" then
+            -- The dialogue event maps the displayed text back through Mod.text.
+            rep.useDialogue = true
+        elseif rep.voice then
+            -- No event source or no text index: fall back to the AudioComponent poll.
+            rep.poll = true
+        end
+        if M.polls(rep) then M.ensureAudioPoller() end
+        local sound = M.loadSound(path)
+        if sound then
+            rep.loadedSound = sound
+            M.muteSound(rep, sound)
+        end
+        local handle = { target = target, path = path, file = relFile, modId = id }
+        function handle:restore() return M.restoreAudioReplacement(rep) end
+        function handle:isActive() return S.audio[rep.key] == rep end
+        rep.handle = handle
+        return handle
+    end
+
+    -- Undo every audio replacement installed by this mod. Called on mod disable too.
+    function audio.restoreAll()
+        return M.restoreAllAudio(id)
+    end
+
+    if type(m.cleanups) == "table" then
+        m.cleanups[#m.cleanups + 1] = function() pcall(M.restoreAllAudio, id) end
+    end
+
+    out.audio = audio
+
+    ---------------- video / media
+    local media = { apiVersion = M.apiVersion }
+
+    local function resolve(what, rel)
+        local abs, err = M.resolveModFile(fs, dir, rel)
+        if not abs then
+            return fail(what, "%s", tostring(err))
+        end
+        return abs
+    end
+
+    function media.replace(name, relFile)
+        if type(name) ~= "string" or name == "" then
+            return fail("media.replace", "give a media texture or FileMediaSource name")
+        end
+        local key = M.nameKey(name)
+        if key == "" then return fail("media.replace", "invalid name %q", name) end
+        local abs, err = resolve("media.replace", relFile)
+        if not abs then return nil, err end
+        local prev = S.repl[key]
+        if prev and prev.modId ~= id then
+            return fail("media.replace", "%s is already replaced by mod %s", name, tostring(prev.modId))
+        end
+        local claimRecord = prev or { key = key, name = name, modId = id }
+        local function claimedSourceOwner(src)
+            local owner = claimedByOtherReplacement(claimRecord, src)
+            return owner
+        end
+        for _, src in ipairs(findAll("FileMediaSource")) do
+            if M.sourceMatches(src, key) then
+                local owner = claimedSourceOwner(src)
+                if owner then
+                    return fail("media.replace", "FileMediaSource is already claimed by replacement %s from mod %s",
+                        tostring(owner.name), tostring(owner.modId))
+                end
+            end
+        end
+        for _, tex in ipairs(findAll("MediaTexture")) do
+            if M.nameKey(objectName(tex) or "") == key then
+                local player = M.playerOfTexture(tex)
+                local src = player and M.playerSource(player)
+                if valid(src) then
+                    local owner = claimedSourceOwner(src)
+                    if owner then
+                        return fail("media.replace", "FileMediaSource is already claimed by replacement %s from mod %s",
+                            tostring(owner.name), tostring(owner.modId))
+                    end
+                end
+            end
+        end
+        S.repl[key] = {
+            key = key, name = name, abs = abs, rel = relFile, modId = id,
+            saved = prev and prev.saved or {},
+        }
+        installHooks(id)
+        local n = 0
+        local ok, count = pcall(M.applyAll)
+        if ok then n = count end
+        return true, n
+    end
+
+    function media.restore(name)
+        if type(name) ~= "string" or name == "" then return fail("media.restore", "give a media texture or FileMediaSource name") end
+        local key = M.nameKey(name)
+        local rep = S.repl[key]
+        if not rep then return false, "not replaced" end
+        if rep.modId ~= id then return false, "replaced by mod " .. tostring(rep.modId) end
+        local n = 0
+        for _, saved in pairs(rep.saved) do
+            if valid(saved.obj) then
+                local current = M.sourcePath(saved.obj)
+                if type(current) == "string" and M.samePath(current, rep.abs) then
+                    -- Restore the exact FString value read from the source; its slash style may be
+                    -- significant to the source even though samePath comparisons normalize it.
+                    local ok = M.setSourcePath(saved.obj, saved.path)
+                    if ok then
+                        n = n + 1
+                        for _, player in ipairs(M.referencingPlayers(saved.obj)) do
+                            M.reloadPlayer(player, saved.obj)
+                        end
+                    end
+                end
+            end
+        end
+        S.repl[key] = nil
+        return true, n
+    end
+
+    function media.list()
+        local outList, seen = {}, {}
+        local function add(entry)
+            local key = (entry.name or ""):lower()
+            if key ~= "" and not seen[key] then seen[key] = true; outList[#outList + 1] = entry end
+        end
+        for _, tex in ipairs(findAll("MediaTexture")) do
+            local name = objectName(tex) or ""
+            local player = M.playerOfTexture(tex)
+            local src = player and M.playerSource(player)
+            local rep = S.repl[M.nameKey(name)] or (valid(src) and M.findReplacementForSource(src)) or nil
+            add({
+                name = name, texture = tex, player = player, source = src,
+                file = valid(src) and M.sourcePath(src) or nil,
+                replaced = rep ~= nil, replacement = rep and rep.rel or nil,
+            })
+        end
+        for _, src in ipairs(findAll("FileMediaSource")) do
+            local name = objectName(src) or ""
+            local rep = M.findReplacementForSource(src)
+            add({
+                name = name, source = src,
+                file = M.sourcePath(src),
+                replaced = rep ~= nil, replacement = rep and rep.rel or nil,
+            })
+        end
+        table.sort(outList, function(a, b) return (a.name or "") < (b.name or "") end)
+        return outList
+    end
+
+    function media.skipIntro(enabled)
+        if enabled == false then
+            S.skipIntro = false
+            return true, 0
+        end
+        S.skipIntro = true
+        installBootObserver(id)
+        local ok, done = pcall(M.finishBoot)
+        local n = (ok and done) and 1 or 0
+        pollBoot(id, 60)
+        return true, n
+    end
+
+    out.media = media
+    return out
+end
+
+-- Test hook: clears module state. Not part of the public API.
+function M._reset()
+    for _, rep in pairs(S.audio) do pcall(M.restoreAudioReplacement, rep) end
+    S.audio = {}
+    S.audioVoice = nil
+    S.audioVoiceOff = nil
+    S.audioVoiceTried = false
+    S.audioObserver = nil
+    S.audioPoller = false
+    S.repl = {}
+    S.playing = {}
+    S.sounds = {}
+    S.skipIntro = false
+    S.skippedBoot = {}
+    S.observers = {}
+    S.warned = {}
+end
+
+return M

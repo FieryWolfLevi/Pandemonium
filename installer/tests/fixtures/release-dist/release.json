@@ -1,0 +1,33 @@
+{
+  "version": "1.2.3",
+  "channel": "stable",
+  "api": "1.1.0",
+  "game": {
+    "appid": 4150720
+  },
+  "files": [
+    {
+      "name": "version.dll",
+      "url": "https://github.com/FieryWolfLevi/Pandemonium/releases/download/v1.2.3/version.dll",
+      "sha256": "60bccaff3ea802d5401ea312dac32cb50868040f907d4cab46e634020ab2595d",
+      "size": 22,
+      "dest": "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/"
+    },
+    {
+      "name": "PandemoniumLoader.dll",
+      "url": "https://github.com/FieryWolfLevi/Pandemonium/releases/download/v1.2.3/PandemoniumLoader.dll",
+      "sha256": "f3f800eb715eeb5010e9aa75cc68bd2c207524aa8ebf42aaedffddb9a04c8567",
+      "size": 23,
+      "dest": "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/"
+    },
+    {
+      "name": "loader-scripts.zip",
+      "url": "https://github.com/FieryWolfLevi/Pandemonium/releases/download/v1.2.3/loader-scripts.zip",
+      "sha256": "6425fab5a82c6efd8c8b6ee3019793d25746c953cfd481c031f195c17dc42a60",
+      "size": 302,
+      "dest": "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/",
+      "unzip": true
+    }
+  ],
+  "notes": "Fixture for the installer cross-check test"
+}

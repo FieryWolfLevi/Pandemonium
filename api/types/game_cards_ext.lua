@@ -1,0 +1,118 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for script-effect cards, transient tokens and the level table.
+-- Guide: docs/api/game_cards_ext.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---------------------------------------------------------------------------------------------------
+-- Script-effect cards
+---------------------------------------------------------------------------------------------------
+
+---One drinker's live state at the moment a script card is used. `object` is the live
+---BCS_DrinkerStatusComponent, so advanced mods can read/write more fields.
+---@class Pndm.DrinkerState
+---@field alcohol number current intoxication
+---@field max number maximum intoxication
+---@field object any live status component
+
+---Context passed to `onUse(ctx)` of a script-effect card. Every helper is best effort and
+---returns `false, err` (never throws) when the related game object was not found.
+---@class Pndm.CardUseContext
+---@field id integer the card's skill-item id
+---@field trickId integer same as `id`
+---@field name? string card name from the `trickUsed` event
+---@field info table raw `trickUsed` event payload
+---@field rank integer 1..4, computed from the card's required-alcohol thresholds
+---@field player? Pndm.DrinkerState snapshot before the callback
+---@field fam? Pndm.DrinkerState snapshot before the callback
+---@field revealGlass fun(i: integer): boolean, string|nil reveal the i-th glass (1-based)
+---@field setGlassAlcohol fun(i: integer, value: number): boolean, string|nil set a glass's ABV
+---@field addAlcohol fun(who: "player"|"fam", amount: number): boolean, string|nil add/remove intoxication
+---@field giveCard fun(id: integer): boolean, string|nil put a card into the player's hand
+
+---Extended fields of `Mod.game.tricks.add(def)` (merged into Pndm.TrickDef).
+---@class Pndm.TrickDef
+---@field onUse? fun(ctx: Pndm.CardUseContext) makes this a script-effect card; the card is cloned from `template`
+---@field neutralize? boolean default true; zero the known effect numbers so the template does nothing visible
+
+---------------------------------------------------------------------------------------------------
+-- Transient tokens
+---------------------------------------------------------------------------------------------------
+
+---Definition of `Mod.game.tricks.addToken(def)`.
+---@class Pndm.TokenDef
+---@field id integer >= 1000
+---@field name string
+---@field template? integer default 101 (Demon's Liver); 201 is Bad Buzz
+---@field perGlass? number per-glass amount written to the effect's `Value`
+---@field turns? integer default 2; applied best effort (the template already expires after two turns)
+---@field drawRate? integer
+---@field requiredAlcohol? integer|integer[]
+---@field description? string|string[]
+---@field icon? string relative PNG path
+---@field special? boolean
+---@field unlock? boolean
+---@field params? table extra effect numbers (Value/Multiply/Multiplier/AlcoholMultiplier/RandomPercent)
+
+---@class Pndm.TokenInfo
+---@field id integer
+---@field name string
+---@field template integer 101 (Demon's Liver) or 201 (Bad Buzz)
+---@field perGlass? number
+---@field turns integer
+---@field tuned boolean the engine asset was found and tuning was attempted
+---@field turnsSet? boolean a turn/duration property accepted the value
+
+---Extended `Mod.game.tricks` methods.
+---@class Pndm.GameTricks
+---@field addToken fun(def: Pndm.TokenDef): boolean|nil, string|nil
+---@field tokens fun(): Pndm.TokenInfo[]
+
+---------------------------------------------------------------------------------------------------
+-- Character Level table (distinct from DA_GameLevel_* Story Level assets)
+---------------------------------------------------------------------------------------------------
+
+---One Character Level row of DT_PlayerLevelStatus. Fields are `nil` when that column could not be resolved.
+---@class Pndm.LevelRow
+---@field level integer
+---@field key string row name as stored in the DataTable
+---@field xp? integer
+---@field xpHard? integer
+---@field alcoholMax? integer
+---@field initialHand? integer
+---@field handLimit? integer
+---@field lives? integer
+---@field lp? integer alias of `lives`
+---@field trickCount? integer
+---@field soulCapacity? integer
+---@field names table<string, string> canonical field -> runtime struct field name
+---@field missing string[] canonical fields that could not be read
+
+---Fields accepted by `Mod.game.levels.modify(level, patch)`.
+---@class Pndm.LevelPatch
+---@field xp? integer
+---@field alcoholMax? integer
+---@field initialHand? integer
+---@field handLimit? integer
+---@field lives? integer
+
+---@class Pndm.LevelProbe
+---@field path string
+---@field found boolean
+---@field name? string full name of the DataTable
+---@field rows? integer
+---@field keys? string[] first 25 row names
+---@field rawValuePointers? integer rows whose value is a raw address (unreadable today)
+---@field mapping? table<string, string> canonical field -> resolved struct field
+---@field unresolved? string[]
+---@field firstRow? table candidate fields read from the first row
+---@field firstRowValues? table canonical fields of the first row
+---@field error? string
+
+---@class Pndm.GameLevels
+---Character Level table only; this API does not author Story Levels or extend the table's row count.
+---@field get fun(level: integer): Pndm.LevelRow|nil, string|nil
+---@field modify fun(level: integer, patch: Pndm.LevelPatch): boolean|nil, string|nil
+---@field count fun(): integer, string|nil
+---@field probe fun(): Pndm.LevelProbe
+
+---Extended `Mod.game` fields (merged into Pndm.Game).

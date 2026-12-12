@@ -1,0 +1,37 @@
+[package]
+name = "pndm-loader"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+
+[lib]
+name = "PandemoniumLoader"
+crate-type = ["cdylib"]
+
+[dependencies]
+pndm-common = { path = "../pndm-common" }
+pndm-scan = { path = "../pndm-scan" }
+pndm-ue = { path = "../pndm-ue" }
+pndm-hook = { path = "../pndm-hook" }
+pndm-lua = { path = "../pndm-lua" }
+pndm-audio = { path = "../pndm-audio" }
+pndm-update = { path = "../pndm-update" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }

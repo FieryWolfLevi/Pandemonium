@@ -1,0 +1,16 @@
+[package]
+name = "pndm-ue"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+description = "Read-only UE5 reflection: object array, FName cache, UObject paths"
+
+[lib]
+name = "pndm_ue"
+path = "src/lib.rs"
+
+[dependencies]
+pndm-hook = { path = "../pndm-hook" }
+pndm-scan = { path = "../pndm-scan" }

@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an API or loader feature
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - PandemoniumAPI (for mods)
+        - Loader / installer
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The problem or mod idea behind the request (NOT A MOD!)
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested solution

@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b main .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: Basic $auth" fetch -q --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - name: Verify tag matches VERSION
+        run: |
+          version="$(cat VERSION)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          tag_base="${tag_version%%-beta.*}"
+          if [ -z "$version" ] || [ "$tag_base" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match VERSION ($version); expected tag v$version" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            lua5.4 zip unzip curl python3 \
+            gcc-mingw-w64-x86-64 \
+            minisign expect \
+            libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxi-dev libgl1-mesa-dev
+
+      - name: Install Rust targets
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          rustup target add x86_64-unknown-linux-gnu
+
+      - name: Run Lua tests
+        run: PNDM_TEST_TMP="$RUNNER_TEMP/pndm" lua5.4 tests/run.lua
+
+      - name: Self-test release manifest
+        run: python3 tools/make_release_json.py --self-test
+
+      - name: Build native DLLs (Windows GNU / mingw-w64)
+        run: bash tools/build_native.sh
+
+      - name: Stage native DLLs for release.json
+        run: |
+          cp dist/native/version.dll dist/version.dll
+          cp dist/native/PandemoniumLoader.dll dist/PandemoniumLoader.dll
+          cp tools/release/THIRD-PARTY-LICENSES.md dist/THIRD-PARTY-LICENSES.md
+
+      - name: Package loader scripts
+        run: |
+          mkdir -p dist
+          rm -f dist/loader-scripts.zip
+          ( cd loader/PandemoniumLoader && zip -qrX "$GITHUB_WORKSPACE/dist/loader-scripts.zip" . )
+
+      - name: Build installer (skips if installer/ is absent)
+        run: bash tools/build_installer.sh
+
+      - name: Build standalone bundle and SDK
+        run: bash tools/build_release.sh
+
+      - name: Collect release notes
+        run: git log -1 --pretty=%B > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Generate release.json and SHA256SUMS
+        env:
+          MIN_GAME_BUILD: ${{ vars.MIN_GAME_BUILD }}
+        run: |
+          python3 tools/make_release_json.py \
+            --tag "$GITHUB_REF_NAME" \
+            --dist dist \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --min-build "${MIN_GAME_BUILD:-}"
+
+      - name: Sign release.json and SHA256SUMS (minisign)
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: bash tools/minisign_sign.sh dist/release.json dist/SHA256SUMS
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/release.json
+            dist/release.json.minisig
+            dist/SHA256SUMS
+            dist/SHA256SUMS.minisig
+            dist/version.dll
+            dist/PandemoniumLoader.dll
+            dist/loader-scripts.zip
+            dist/THIRD-PARTY-LICENSES.md
+            dist/installer/*
+            dist/PandemoniumLoader-*.zip
+            dist/PandemoniumAPI-SDK-*.zip

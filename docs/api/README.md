@@ -1,0 +1,41 @@
+<p align="center"><img src="../../brand/wordmark-api.svg" alt="Pandemonium API" width="360"></p>
+
+# PandemoniumAPI guides
+
+One guide per area of the `Mod.` API, with examples and notes on what has been tested in the game. Start with the
+[modding guide](../MODDING.md) if you are new; for editor autocomplete see the [SDK](../../api/README.md).
+
+Every class, field and function is listed in the annotations in [api/types](../../api/types); the website renders them
+as the API reference.
+
+For project-relative exported asset names used by `Mod.assets`, see the [asset export guide](../ASSET_EXPORT.md).
+
+| Page | Topic |
+|---|---|
+| [anim](anim.md) | Animation montages |
+| [assets](assets.md) | Assets (`Mod.assets`) |
+| [audio_native](audio_native.md) | Native audio |
+| [debug](debug.md) | Reflection dump and inspector (`Mod.debug`) |
+| [delegates](delegates.md) | Engine delegates (experimental) |
+| [dialogue](dialogue.md) | Dialogue, voice and reactions |
+| [endings](endings.md) | Mod.endings |
+| [enums](enums.md) | Enums |
+| [fam_rules](fam_rules.md) | Femme's rules and AI (`Mod.game.famRules`, `Mod.game.fam`) |
+| [game_cards_ext](game_cards_ext.md) | Script-effect cards, tokens and levels |
+| [game_drinks_ext](game_drinks_ext.md) | Extended drinks: dynamic ABV, pools, card odds and lineups |
+| [game_phases](game_phases.md) | Battle phases and status events |
+| [helpers](helpers.md) | Data, timers, utilities, game lookups and run lifecycle internals |
+| [hooks](hooks.md) | Hooks, object listeners and key binds |
+| [lifecycle](lifecycle.md) | Run lifecycle |
+| [loader](loader.md) | Loader metadata, conflicts and save backups |
+| [media](media.md) | Audio and video |
+| [modes](modes.md) | Mod.modes |
+| [objects](objects.md) | Object lookup and reflection |
+| [references](references.md) | Native references (`FindReferencers`, `ReplaceReferences`, `ImportTexture`) |
+| [route](route.md) | Mod.route |
+| [soft_objects](soft_objects.md) | Soft object properties |
+| [souls_economy](souls_economy.md) | Souls, player stats, keys and per-run data |
+| [text](text.md) | Text tables (`Mod.text`) |
+| [trophies](trophies.md) | Mod.trophies |
+| [ui_widgets](ui_widgets.md) | UI widgets: panels, subtitles and messages |
+| [world](world.md) | World, FX and console API |

@@ -1,0 +1,61 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for `Mod.ui` widgets: panels, subtitles, messages, overlays and title-screen entries.
+-- Guide: docs/api/ui_widgets.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---Options for Mod.ui.panel.
+---@class Pndm.UIPanelOptions
+---@field title? string heading shown above the rows
+---@field x? number screen position in pixels (default 80)
+---@field y? number screen position in pixels (default 100)
+---@field width? number panel width in pixels (default 460, minimum 80)
+---@field height? number panel height in pixels (default 360, minimum 48)
+---@field hidden? boolean create the panel hidden (also accepts visible = false)
+---@field input? boolean show the mouse cursor while open; default true
+---@field pause? boolean pause the game while open; default false
+---@field z? number viewport Z order (default 1000)
+
+---A simple panel built from engine UMG widgets.
+---Rows are appended in call order. All methods return the panel, so calls can be chained.
+---@class Pndm.UIPanel
+---@field text fun(self: Pndm.UIPanel, str: string): Pndm.UIPanel add a wrapped text row
+---@field button fun(self: Pndm.UIPanel, label: string, fn?: fun()): Pndm.UIPanel add a button; fn runs on click
+---@field checkbox fun(self: Pndm.UIPanel, label: string, value?: boolean, fn?: fun(value: boolean)): Pndm.UIPanel add a checkbox row; fn receives the new value
+---@field slider fun(self: Pndm.UIPanel, label: string, min: number, max: number, value?: number, fn?: fun(value: number), step?: number): Pndm.UIPanel add a slider row; fn receives the clamped value
+---@field show fun(self: Pndm.UIPanel): Pndm.UIPanel show the panel
+---@field hide fun(self: Pndm.UIPanel): Pndm.UIPanel hide the panel (keeps its rows)
+---@field destroy fun(self: Pndm.UIPanel): Pndm.UIPanel remove the panel and release its widgets
+---@field isVisible fun(self: Pndm.UIPanel): boolean
+---@field isDestroyed fun(self: Pndm.UIPanel): boolean
+
+---One button of Mod.ui.message. `value` is passed to the callback (defaults to `label`).
+---@class Pndm.UIMessageButton
+---@field label string
+---@field value? any
+
+---A modal message box.
+---@class Pndm.UIMessage
+---@field close fun(self: Pndm.UIMessage) close the message without invoking the callback
+---@field isOpen fun(self: Pndm.UIMessage): boolean
+
+---@class Pndm.UIConfirmSpendOptions
+---@field cost integer non-negative integer price
+---@field title? string
+---@field text? string
+---@field onConfirm? fun(cost: integer) runs after the cost was deducted
+---@field onCancel? fun(reason: string)
+---@class Pndm.UI
+---@field confirmSpend fun(opts: Pndm.UIConfirmSpendOptions): boolean, string|nil Ask before spending coins; true when the prompt was shown
+---@field title Pndm.UITitleMenu
+
+---@class Pndm.UITitleButtonOptions
+---@field text string localized text or key
+---@field order? number lower values are placed first
+---@field onClick fun() callback after activation
+---@class Pndm.UITitleScreenOptions
+---@field title string localized heading or key
+---@field order? number lower values are placed first
+---@field build fun(panel: Pndm.UIPanel) populate the screen panel
+---@class Pndm.UITitleMenu
+---@field addButton fun(opts: Pndm.UITitleButtonOptions): boolean, string|nil
+---@field addScreen fun(opts: Pndm.UITitleScreenOptions): boolean, string|nil

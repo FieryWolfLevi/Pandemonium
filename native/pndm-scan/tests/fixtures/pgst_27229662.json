@@ -1,0 +1,19 @@
+{
+  "_comment": "Ground truth for validating resolvers: RVAs observed at runtime (loader log + module base) for this exact exe. Never use these values inside resolvers.",
+  "exe_sha256": "498b3bd52c0a5b8131d474858ada084de1a419ed41862414fde3948dd8784297",
+  "steam_build": 27229662,
+  "engine": "5.8",
+  "rva": {
+    "GUObjectArray": "0x8916980",
+    "GMalloc": "0x883dcd0",
+    "FName_ToString": "0x1311720",
+    "FName_ctor_wchar": "0x13038e0",
+    "StaticConstructObject_Internal": "0x14fce20",
+    "FUObjectHashTables_Get": "0x14f1400",
+    "GNatives": "0x864b550",
+    "GameEngine_Tick": "0x28581a0",
+    "ProcessEvent": "0x14ce1e0",
+    "ProcessInternal": "0x14ce600",
+    "ProcessLocalScriptFunction": "0x14ce700"
+  }
+}

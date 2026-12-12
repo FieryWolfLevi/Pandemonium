@@ -1,0 +1,43 @@
+<img class="api-logo" src="brand/wordmark-api.svg" alt="PandemoniumAPI">
+<h1>Write your first mod</h1>
+
+<p>
+  Create <code>Mods/MyMod/</code> in the game folder and save these two files inside it. The folder name and the
+  manifest <code>id</code> must match.
+</p>
+
+<h2>mod.json</h2>
+<pre><code>{
+  "format": 1,
+  "id": "MyMod",
+  "name": "My Mod",
+  "version": "1.0.0",
+  "api": "^@API@",
+  "author": "You",
+  "description": "Show a greeting with a hotkey.",
+  "lua": "main.lua",
+  "settings": [
+    {"key":"hotkey", "label":"Hotkey", "type":"key", "default":"F6"}
+  ]
+}</code></pre>
+
+<h2>main.lua</h2>
+<pre><code>Mod.keys.bind("hotkey", function()
+    Mod.ui.toast("Cheers!")
+end)</code></pre>
+
+<p>
+  Restart the game, check that My Mod is switched on in <strong>Mods</strong> and press F6. Change the hotkey in the
+  mod’s settings if it clashes with another mod.
+</p>
+
+<h2>Keep building</h2>
+<ul>
+  <li>The <a href="docs/MODDING.html">modding guide</a>, the <a href="docs/api/README.html">API guides</a> and the
+    <a href="reference/index.html">API reference</a></li>
+  <li><a href="api/README.html">Editor autocomplete setup</a> and <a href="@REPO@/releases">SDK downloads</a></li>
+  <li><a href="@REPO@/tree/main/examples/SkipIntro">SkipIntro</a>: a small starting point with settings</li>
+  <li><a href="@REPO@/tree/main/examples/NewDrinks">NewDrinks</a>: custom drinks with their own bottle art, and how to
+    <a href="docs/ASSET_EXPORT.html#find-the-asset-path-for-a-loose-replacement">find an asset path</a></li>
+  <li><a href="@REPO@/tree/main/examples/Ultrawide">Ultrawide</a>: widget and camera changes</li>
+</ul>

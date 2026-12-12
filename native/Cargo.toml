@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["pndm-common", "pndm-proxy", "pndm-loader", "pndm-scan", "pndm-ue", "pndm-hook", "pndm-lua", "pndm-audio", "pndm-update"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# Game-thread callbacks are isolated with `catch_unwind`; that requires
+# unwinding even in release builds.
+panic = "unwind"
+# No debug info in release builds (keeps the DLL small).  Crash reports record
+# the module base and RVA, which can be symbolised against a build made with
+# `debug = "line-tables-only"` from the same commit.
+debug = false
+strip = "debuginfo"

@@ -1,0 +1,43 @@
+PandemoniumLoader @VERSION@  -  install
+=====================================
+Unofficial mod loader for PUKEY GODDESS SHOT TRICK (in-game title "Drunken Goddess Reflux").
+Not affiliated with or endorsed by the game's developer or publisher.
+
+You unpacked this archive into the GAME ROOT folder: the folder that contains
+PUKEY_GODDESS_SHOT_TRICK.exe (Steam: right-click the game > Manage > Browse local files).
+Everything is already in the right place. What is left depends on your system.
+
+WINDOWS
+  1. Double-click install.bat. It only checks that the files are where they belong.
+  2. Start the game from Steam. A "Mods" button appears on the title screen.
+
+LINUX / STEAM DECK (Proton)
+  The game imports version.dll, so Wine must be told to prefer the copy in the game folder.
+  Pick ONE:
+  A) Run ./install.sh in a terminal (Desktop Mode on Steam Deck). It adds the override to the
+     game's Proton prefix (a backup of user.reg is made first). Close the game first.
+  B) In Steam: right-click the game > Properties > Launch Options, paste:
+         WINEDLLOVERRIDES="version=n,b" %command%
+  Then start the game from Steam.
+
+MANUAL INSTALL
+  Copy these into PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/:
+    version.dll
+    PandemoniumLoader.dll
+    PandemoniumLoader/            (the whole folder, with Scripts/main.lua)
+  On Linux also add the version override described above.
+
+VERIFY
+  Title screen shows a "Mods" button. The log is
+  PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log next to PUKEY_GODDESS_SHOT_TRICK.exe.
+
+ADDING MODS
+  Put mod folders in the Mods folder next to PUKEY_GODDESS_SHOT_TRICK.exe. See Mods/README.txt.
+
+TROUBLESHOOTING
+  - No Mods button on Linux: the version override is missing (see above).
+  - Antivirus removed version.dll: add an exclusion for the game folder and unpack again.
+  - A leftover proxy from an older script loader may conflict; remove it with the installer.
+  - After a game update the loader may need a new release; mods show a version warning in the menu.
+
+UNINSTALL: see UNINSTALL.txt.

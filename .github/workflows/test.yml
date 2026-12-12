@@ -1,0 +1,60 @@
+name: Test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b main .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # Token is passed for this fetch only; it is not stored in .git/config.
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: Basic $auth" fetch -q --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Install check dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4 gcc-mingw-w64-x86-64 libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev
+          python3 -m pip install -r tools/requirements-checks.txt
+          rustup component add clippy
+          rustup target add x86_64-pc-windows-gnu
+      - name: Lua, examples, schemas and packaging
+        run: |
+          ulimit -v 4194304
+          PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 90 lua5.4 tests/run.lua
+          timeout 30 python3 tests/check_docs.py --lua lua5.4 --luac luac5.4
+          timeout 30 python3 tests/check_schemas.py
+          timeout 30 python3 -B tests/check_api_surface.py --lua lua5.4
+          timeout 30 python3 tools/make_release_json.py --self-test
+      - name: Check LuaLS annotations and examples
+        run: |
+          ulimit -v 4194304
+          dir="$(mktemp -d)"
+          curl --fail --location --retry 3 --max-time 120 -o "$dir/server.tar.gz" \
+            https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz
+          echo "93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947  $dir/server.tar.gz" | sha256sum --check
+          tar -xzf "$dir/server.tar.gz" -C "$dir"
+          LUALS_BIN="$dir/bin/lua-language-server" timeout 120 bash tests/check_luals.sh
+      - name: Render and check site
+        run: |
+          ulimit -v 4194304
+          timeout 60 bash tools/build_site.sh _site
+          timeout 30 python3 tests/check_site.py _site
+      - name: Native workspace and installer
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          ulimit -v 8388608
+          timeout 900 cargo test --manifest-path native/Cargo.toml --workspace --locked
+          timeout 900 cargo clippy --manifest-path native/Cargo.toml --workspace --tests --locked -- -D warnings
+          timeout 900 cargo test --manifest-path installer/Cargo.toml --locked
+          timeout 120 python3 tools/third_party.py --check
+          timeout 1200 bash tools/build_native.sh

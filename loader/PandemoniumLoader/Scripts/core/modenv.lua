@@ -1,0 +1,197 @@
+-- core.modenv: builds the per-mod environment and the `Mod` API table for one mod.
+-- The environment only namespaces a mod's globals. It is NOT a security boundary: mods are
+-- trusted code and run with the full Lua standard library (io, os, ...) and the user's rights.
+local log = require("core.log")
+local version = require("core.version")
+local deprecate = require("api.deprecate")
+local util = require("api.util")
+local timerMod = require("api.timer")
+local keysMod = require("api.keys")
+local hooksMod = require("api.hooks")
+local objects = require("api.objects")
+local dataMod = require("api.moddata")
+local eventsMod = require("api.events")
+local langMod = require("api.lang")
+
+-- Optional API modules (1.2.0): every module is required and built under pcall, so one broken or
+-- unsupported module never breaks the mod environment or the other modules.
+-- attach(Mod, m, "api.text", api, function(facade) Mod.text = facade end)
+local function attach(Mod, m, name, api, assign)
+    local okR, mod = pcall(require, name)
+    if not okR or type(mod) ~= "table" or type(mod.forMod) ~= "function" then
+        log.modWarn(m.id, "%s unavailable: %s", name, tostring(mod))
+        return nil
+    end
+    local okF, facade = pcall(mod.forMod, m, api, Mod)
+    if not okF or facade == nil then
+        log.modWarn(m.id, "%s unavailable: %s", name, tostring(facade))
+        return nil
+    end
+    assign(facade)
+    return facade
+end
+
+local modenv = {}
+
+-- m:   the registry's internal mod record (id, name, version, dir, handlers ...)
+-- api: { fs, getSetting(m,key), setSetting(m,key,value,opts) -> ok, err,
+--        shared = { events = bus, keys = conflict table }  (one per registry; optional),
+--        noteDeprecation(m, msg), gameInfo() -> { version, build, source } }  (both optional)
+function modenv.create(m, api)
+    local Mod = {
+        id = m.id, name = m.name, version = m.version, dir = m.dir,
+    }
+
+    local function alive() return m.enabled ~= false end
+    m.cleanups = m.cleanups or {}
+    local shared = api.shared or {}
+    Mod.apiVersion = version
+
+    -- Mod.log(fmt, ...) stays callable; Mod.log.info/warn/error/debug are the leveled forms.
+    Mod.log = setmetatable({
+        info = function(fmt, ...) return log.mod(m.id, fmt, ...) end,
+        warn = function(fmt, ...) return log.modWarn(m.id, fmt, ...) end,
+        error = function(fmt, ...) return log.modError(m.id, fmt, ...) end,
+        debug = function(fmt, ...) return log.modDebug(m.id, fmt, ...) end,
+    }, { __call = function(_, fmt, ...) return log.mod(m.id, fmt, ...) end })
+
+    Mod.config = {
+        get = function(key) return api.getSetting(m, key) end,
+        -- Persists the value. Does NOT call this mod's own onConfigChanged handlers.
+        set = function(key, value) return api.setSetting(m, key, value, { silent = true }) end,
+    }
+
+    function Mod.onConfigChanged(fn)
+        if type(fn) ~= "function" then error("Mod.onConfigChanged expects a function", 2) end
+        m.handlers.config[#m.handlers.config + 1] = fn
+    end
+
+    function Mod.onTitleScreen(fn)
+        if type(fn) ~= "function" then error("Mod.onTitleScreen expects a function", 2) end
+        m.handlers.title[#m.handlers.title + 1] = fn
+    end
+
+    -- Mod.timer / Mod.keys / hooks / find / data / events / util / lang (see docs/MODDING.md)
+    local timer = timerMod.forMod(m, alive)
+    m.cleanups[#m.cleanups + 1] = timer.cancelAll
+    Mod.timer = timer
+    Mod.keys = keysMod.forMod(m, alive, api.getSetting, shared.keys, shared.conflicts)
+    local hk = hooksMod.forMod(m, alive)
+    Mod.hook, Mod.onObject = hk.hook, hk.onObject
+    Mod.find, Mod.findAll, Mod.findByName, Mod.isValid =
+        objects.find, objects.findAll, objects.findByName, objects.isValid
+    local objectApi = objects.forMod(m, timer)
+    Mod.findWhenReady, Mod.reflect = objectApi.findWhenReady, objectApi.reflect
+    Mod.data = dataMod.new({ fs = api.fs, path = m.dir .. "data.json", id = m.id })
+    do
+        local ev, ex = eventsMod.forMod(m, alive, shared.events or eventsMod.newBus())
+        Mod.events, Mod.export, Mod.import = ev, ex.export, ex.import
+    end
+    Mod.util = util
+    Mod.lang = langMod.forMod(m, api.fs, langMod.detectGameLanguage)
+    -- 1.2.0 developer/data modules. Order matters: text uses Mod.debug and Mod.lang.
+    attach(Mod, m, "api.debug", api, function(f) Mod.debug = f end)
+    attach(Mod, m, "api.enum", api, function(f) Mod.enum = f end)
+    attach(Mod, m, "api.text", api, function(f) Mod.text = f end)
+
+    -- Mod.gameInfo() -> { version = "1.0.0"|nil, build = "123"|nil, source = "title"|"steam"|"cache"|nil }
+    function Mod.gameInfo()
+        local g = api.gameInfo and api.gameInfo() or {}
+        return { version = g.version, build = g.build, source = g.source }
+    end
+
+    -- Deprecated names (kept working; each use is logged once per mod and shown in the Mods menu).
+    local function dep(tbl, name, o)
+        o.modId = m.id
+        o.report = function(msg) if api.noteDeprecation then api.noteDeprecation(m, msg) end end
+        return deprecate(tbl, name, o)
+    end
+    dep(Mod, "key", { since = "1.1.0", removeIn = "2.0.0", replacement = "Mod.keys.fromSetting",
+        label = "Mod.key", fn = Mod.keys.fromSetting })
+
+    -- Mod.game: gameplay API (api.game). Mod.assets comes from api.assets below. Failing to load it must not break mods that do not use it.
+    local okGame, game = pcall(require, "api.game")
+    if okGame and type(game) == "table" then
+        local okF, facade = pcall(game.forMod, m, api)
+        if okF then Mod.game = facade; facade.apiVersion = version end
+    end
+
+    -- Game API extensions (1.2.0). Each one is optional and merges into Mod.game; they need Mod.game and Mod.text.
+    if Mod.game then
+        attach(Mod, m, "api.game_drinks_ext", api, function(ext)
+            for k, v in pairs(ext.drinks or {}) do Mod.game.drinks[k] = v end
+            for k, v in pairs(ext.rules or {}) do Mod.game.rules[k] = v end
+        end)
+        attach(Mod, m, "api.game_cards_ext", api, function(ext)
+            for k, v in pairs(ext.tricks or {}) do Mod.game.tricks[k] = v end
+            Mod.game.levels = Mod.game.levels or {}
+            for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
+        end)
+        attach(Mod, m, "api.game_rules_ext", api, function(ext)
+            Mod.game.famRules, Mod.game.fam = ext.famRules, ext.fam
+        end)
+        attach(Mod, m, "api.game_souls", api, function(ext)
+            Mod.game.souls, Mod.game.player, Mod.game.keys = ext.souls, ext.player, ext.keys
+        end)
+        -- Bunny / soul-purchase interaction hooks: adds Mod.game.on("bunny" | "soulAcquired") and the coin tags.
+        attach(Mod, m, "api.coin_sources", api, function(_ext) end)
+    end
+
+    -- Mod.ui: toast (api.ui_toast) plus panel/subtitle/message (api.ui_widgets)
+    Mod.ui = {
+        toast = function(text, seconds)
+            local okT, t = pcall(require, "api.ui_toast")
+            if not okT then log.mod(m.id, "toast unavailable: %s", tostring(t)); return false end
+            local ok, res = pcall(t.toast, text, seconds)
+            if not ok then log.mod(m.id, "toast failed: %s", tostring(res)); return false end
+            return res
+        end,
+    }
+    attach(Mod, m, "api.ui_widgets", api, function(w)
+        Mod.ui.panel, Mod.ui.subtitle, Mod.ui.message, Mod.ui.confirmSpend, Mod.ui.title =
+            w.panel, w.subtitle, w.message, w.confirmSpend, w.title
+    end)
+    attach(Mod, m, "api.ui_overlay", api, function(o) Mod.ui.overlay = o.overlay end)
+
+    -- Mod.trophies / Mod.route / Mod.endings / Mod.modes / Mod.run (need Mod.data, Mod.ui, Mod.onObject, Mod.timer)
+    attach(Mod, m, "api.trophies", api, function(f) Mod.trophies = f end)
+    attach(Mod, m, "api.route", api, function(f) Mod.route = f end)
+    attach(Mod, m, "api.endings", api, function(f) Mod.endings = f end)
+    attach(Mod, m, "api.modes", api, function(f) Mod.modes = f end)
+    attach(Mod, m, "api.run_state", api, function(f) Mod.run = f end)
+    -- Mod.dialogue (needs Mod.text, Mod.game; sets Mod.ui.subtitle only when widgets did not), Mod.audio/Mod.media, world/fx/console
+    attach(Mod, m, "api.dialogue", api, function(f) Mod.dialogue = f end)
+    attach(Mod, m, "api.media", api, function(f) Mod.audio, Mod.media = f.audio, f.media end)
+    -- Mod.assets (runtime asset replacement; calls Mod.text/Mod.audio/Mod.media and the native ImportTexture /
+    -- ReplaceReferences / RestoreReferences globals at call time, so it attaches after them)
+    attach(Mod, m, "api.assets", api, function(f) Mod.assets = f end)
+    attach(Mod, m, "api.world", api, function(f) Mod.world, Mod.fx, Mod.console = f.world, f.fx, f.console end)
+
+    local env = setmetatable({ Mod = Mod }, { __index = _G })
+    env._G = env
+    local cache = {}
+
+    function Mod.require(name)
+        if type(name) ~= "string" or name == "" or name:find("%.%.") or name:find("^[/\\]")
+            or name:find('[<>|"?*:]') then
+            error("Mod.require: invalid module name '" .. tostring(name) .. "'", 2)
+        end
+        name = name:gsub("%.lua$", "")
+        if cache[name] ~= nil then return cache[name] end
+        local path = m.dir .. name .. ".lua"
+        local src, err = api.fs.read(path)
+        if not src then error("Mod.require: cannot read " .. path .. " (" .. tostring(err) .. ")", 2) end
+        local chunk, cerr = load(src, "@" .. path, "t", env)
+        if not chunk then error(cerr, 2) end
+        cache[name] = false -- guards against require cycles
+        local ok, res = pcall(chunk)
+        if not ok then cache[name] = nil; error(res, 0) end
+        if res == nil then res = true end
+        cache[name] = res
+        return res
+    end
+
+    return env, Mod
+end
+
+return modenv

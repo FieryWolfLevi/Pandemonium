@@ -1,0 +1,5 @@
+{
+  "runtime.version": "Lua 5.4",
+  "workspace.library": ["api/types"],
+  "diagnostics.globals": ["Mod", "FindFirstOf", "FindAllOf", "StaticFindObject", "StaticConstructObject", "FName", "ExecuteInGameThread"]
+}

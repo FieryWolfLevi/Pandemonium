@@ -1,0 +1,50 @@
+<p class="eyebrow">PandemoniumLoader</p>
+<h1>How to add mods</h1>
+
+<p>
+  No loader yet? <a href="index.html">Download the installer</a>, close the game, run it and click <strong>Install</strong>.
+  The title screen then has a <strong>Mods</strong> button. Back up your save before modding.
+</p>
+
+<h2>Add a mod</h2>
+<ol>
+  <li>Download the mod. It is a folder, or a zip with a folder inside. Only install mods from authors you trust: a mod
+    runs with your user permissions.</li>
+  <li>On the title screen choose <strong>Mods → Open Mods folder</strong>. Or open the game’s folder (Steam: right-click
+    the game, <strong>Manage → Browse local files</strong>) and go into <code>Mods</code>.</li>
+  <li>Put the mod’s folder in there, so you get for example <code>Mods/NewDrinks/mod.json</code>.</li>
+  <li>Restart the game, open <strong>Mods</strong> and switch the mod on. Its settings are in the same place.</li>
+</ol>
+<p>
+  Want something to try? The <a href="@REPO@/tree/main/examples">example mods</a> add new drinks, skip the intro and
+  support ultrawide screens.
+</p>
+
+<h2>Turn mods off</h2>
+<p>
+  Switch a mod off in <strong>Mods</strong> and restart the game. To start once without any Lua mods, create an empty
+  file named <code>no-lua</code> in <code>PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/</code>, and delete
+  it again afterwards.
+</p>
+
+<h2>Something went wrong?</h2>
+<h3>A mod does not load</h3>
+<p>Open <strong>Mods</strong>: a warning or error marker shows next to a mod that failed.</p>
+<h3>The Mods button is missing</h3>
+<p>
+  Wait for the full title menu: the button sits on the right, opposite Report a Bug. If it stays missing, open
+  <code>PandemoniumLoader.log</code> in <code>PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/</code> and look
+  for <code>injected Mods button</code>. No fresh log means the loader did not start: close the game and run the
+  installer again. On Linux, use the Linux installer so the Proton override is set.
+</p>
+<h3>Still stuck?</h3>
+<p>
+  Ask in <a href="@REPO@/discussions">Discussions</a> or <a href="@REPO@/issues/new/choose">report a bug</a> with
+  <code>PandemoniumLoader.log</code> attached. Check it for private information first.
+</p>
+
+<h2>Uninstall</h2>
+<p>
+  Run the installer again and choose <strong>Uninstall</strong>. Your <code>Mods</code> folder and settings are kept
+  unless you delete them. Steam’s file check may leave the loader in place, so use the installer.
+</p>
