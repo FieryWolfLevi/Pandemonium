@@ -167,13 +167,20 @@ def make_manifest(
 def write_sums(dist: Path, out: Path) -> list[tuple[str, str]]:
     """Write SHA256SUMS over every regular file in dist (excluding sigs)."""
     entries: list[tuple[str, str]] = []
-    for path in sorted(dist.iterdir(), key=lambda p: p.name):
+    # GitHub publishes dist/installer/* alongside the top-level downloads.
+    # Use their download names so sha256sum works in a single directory.
+    assets = [*dist.iterdir(), *(dist / "installer").glob("*")]
+    seen = set()
+    for path in sorted(assets, key=lambda p: p.name):
         if not path.is_file():
             continue
         if path.name in {"SHA256SUMS"} or path.name.startswith("."):
             continue
         if path.name.endswith(".minisig") or path.name.endswith(".sig"):
             continue
+        if path.name in seen:
+            raise ValueError(f"duplicate release asset name: {path.name}")
+        seen.add(path.name)
         entries.append((sha256_file(path), path.name))
 
     out.write_text(
@@ -359,7 +366,11 @@ def run_self_test() -> int:
         (dist / "release.json").write_text("{}\n", encoding="utf-8")
         (dist / "SHA256SUMS").write_text("stale\n", encoding="utf-8")
         (dist / "release.json.minisig").write_text("sig\n", encoding="utf-8")
+        installer = dist / "installer" / "PandemoniumInstaller-windows-x86_64.exe"
+        installer.parent.mkdir()
+        installer.write_bytes(b"fixture")
         sums = write_sums(dist, dist / "SHA256SUMS")
+        check((sha256_file(installer), installer.name) in sums, "installer uses its GitHub download name")
         names = {name for _, name in sums}
         check("release.json" in names, "SHA256SUMS includes release.json")
         check("version.dll" in names, "SHA256SUMS includes dll")

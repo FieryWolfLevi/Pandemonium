@@ -214,12 +214,13 @@ def check_sums(dist: Path, version: str) -> None:
         f"PandemoniumLoader-{base_version}.zip",
         f"PandemoniumAPI-SDK-{base_version}.zip",
     }
-    for name in sorted(covered):
+    for name in sorted(covered | set(INSTALLER_ASSETS)):
         if name in SIGNATURES or name == "SHA256SUMS":
             continue
         if name not in sums:
             fail(f"SHA256SUMS does not cover {name}")
-        if sums[name] != sha256_file(dist / name):
+        directory = dist / "installer" if name in INSTALLER_ASSETS else dist
+        if sums[name] != sha256_file(directory / name):
             fail(f"SHA256SUMS hash for {name} does not match")
 
 
