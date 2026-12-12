@@ -212,16 +212,17 @@ fn run_status(options: &Options) -> Result<()> {
             "not installed".to_owned()
         }
     );
-    println!(
-        "Override:      {}",
-        match status.override_set {
-            Some(true) => "set".to_owned(),
-            Some(false) if status.override_expected => "missing (Repair)".to_owned(),
-            Some(false) => "not set".to_owned(),
-            None if cfg!(target_os = "linux") => "unknown (Proton prefix not found)".to_owned(),
-            None => "not needed on this platform".to_owned(),
-        }
-    );
+    if cfg!(target_os = "linux") {
+        println!(
+            "Override:      {}",
+            match status.override_set {
+                Some(true) => "set",
+                Some(false) if status.override_expected => "missing (Repair)",
+                Some(false) => "not set",
+                None => "unknown (Proton prefix not found)",
+            }
+        );
+    }
     println!(
         "Compatibility: {} (declared: {})",
         status.compatibility_text(),

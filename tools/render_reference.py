@@ -180,7 +180,7 @@ def build(md):
                     body.append(f"<p><span class=\"meta\">also</span> {typ(o, here)}</p>")
         pages.append((Path("reference") / f"{here}.html", title, "\n".join(body)))
         rows.append(f'<tr><td><a href="{here}.html">{escape(title)}</a></td><td><code>{here}.lua</code></td></tr>')
-    index = ['<p class="eyebrow">PandemoniumAPI</p>', "<h1>API reference</h1>",
+    index = ['<img class="api-logo" src="@ROOT@brand/wordmark-api.svg" alt="PandemoniumAPI">', "<h1>API reference</h1>",
              "<p>Every class, field and function of the mod API, generated from the editor annotations in "
              '<a href="@REPO@/tree/main/api/types"><code>api/types</code></a> on each release of the site. '
              'For examples and explanations, read the <a href="../docs/MODDING.html">modding guide</a> and the '
