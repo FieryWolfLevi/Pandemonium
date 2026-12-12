@@ -30,6 +30,16 @@ After adding, removing or updating a Rust dependency, run `python3 tools/third_p
 
 Install Lua Language Server 3.19.2 on your PATH or set `LUALS_BIN` to its executable. The installer uses native desktop libraries. See the [CI workflow](.github/workflows/test.yml) for Linux packages. Cross-building the Windows DLLs also requires the Rust `x86_64-pc-windows-gnu` target and a MinGW-w64 linker.
 
+## Releasing
+
+`VERSION` is the single source of truth for the release version. Bump it on a branch, open a PR and wait for `Test` on `main`:
+
+```bash
+tools/bump_version.sh 1.2.0
+```
+
+Then start the release from **Actions → Release → Run workflow** on `main`, entering the version without the leading `v` (`1.2.0`, or `1.2.0-beta.1` for a prerelease). The workflow verifies that the version matches `VERSION`, builds and signs the assets, creates the `v1.2.0` tag at the selected `main` commit, and publishes the GitHub release.
+
 ## API and documentation changes
 
 The surface audit walks the runtime mod facade and checks that callable paths are reachable in the LuaLS types and mentioned in the reference. It does not check signatures or methods on returned handles.
