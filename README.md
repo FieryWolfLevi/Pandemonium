@@ -24,8 +24,9 @@
 1. Download the installer from the [latest release](https://github.com/FieryWolfLevi/Pandemonium/releases/latest):
    `PandemoniumInstaller-windows-x86_64.exe` for Windows, `PandemoniumInstaller-linux-x86_64` for Linux and Steam Deck
    (Desktop Mode).
-2. Close the game, run the installer and click **Install**. It finds the game by itself.
-3. Start the game. The title screen now has a **Mods** button.
+2. Close the game, run the installer and check the game folder. Click **Install** or **Update**.
+3. When installation finishes, click **Open Mods folder** to add mods or **Launch game** to start playing.
+   The title screen now has a **Mods** button.
 
 To add a mod, open **Mods → Open Mods folder**, put the mod's folder in there and restart the game. Back up your save
 before modding.

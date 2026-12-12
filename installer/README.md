@@ -45,15 +45,17 @@ desktop entry and launch again to refresh its path.
 
 ```
 PandemoniumInstaller                 open the UI
-PandemoniumInstaller --status        print game/build/loader/override status
+PandemoniumInstaller --status        show game and loader status, plus the Proton override on Linux
 PandemoniumInstaller --install --yes install or update without prompts
 PandemoniumInstaller --uninstall     remove the loader folder (prompts; keeps config/)
 PandemoniumInstaller --uninstall --keep-config
                                      remove everything except config/ (no prompt)
 PandemoniumInstaller --remove-legacy move an old loader to the loader backup folder (prompts)
 PandemoniumInstaller --game-dir PATH use a specific game folder
-PandemoniumInstaller --from-dir DIR  install from a local release folder
-PandemoniumInstaller --allow-unsigned install a GitHub release without a signature check
+PandemoniumInstaller --install --from-dir DIR
+                                     install from a local release folder
+PandemoniumInstaller --install --allow-unsigned
+                                     install a GitHub release without a signature check
 ```
 
 `--game-dir` also accepts the inner `PUKEY_GODDESS_SHOT_TRICK` folder.

@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let repo_root = manifest_dir.join("..");
+    let version_path = repo_root.join("VERSION");
+    println!("cargo:rerun-if-changed={}", version_path.display());
+    let version = fs::read_to_string(version_path).expect("read release VERSION");
+    println!("cargo:rustc-env=PNDM_RELEASE_VERSION={}", version.trim());
+
     let key_path = repo_root.join("api").join("release-pubkey.minisign");
 
     println!("cargo:rerun-if-changed={}", repo_root.join("api").display());
