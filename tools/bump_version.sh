@@ -55,4 +55,4 @@ fi
 
 printf '%s\n' "$VERSION" > "$ROOT/VERSION"
 
-echo "done. Review the diff, then commit and tag v$VERSION."
+echo "done. Review the diff, commit it, then start the Release workflow from main (or tag v$VERSION by hand)."
