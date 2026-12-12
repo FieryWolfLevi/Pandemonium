@@ -68,7 +68,7 @@ impl Sources {
         // for missing sources, changed search paths and subsequent reloads.
         lua.scope(|scope| {
             let search = scope.create_function_mut(|lua, key: String| {
-                let current: mlua::String = package.get("path")?;
+                let current: mlua::LuaString = package.get("path")?;
                 if current.as_bytes() != path.as_bytes() {
                     return Ok((None, None));
                 }
@@ -85,7 +85,7 @@ impl Sources {
             let result = run();
             for index in 1..=searchers.raw_len() {
                 if searchers
-                    .raw_get::<_, Function>(index)
+                    .raw_get::<Function>(index)
                     .is_ok_and(|f| f == search)
                 {
                     searchers.raw_remove(index)?;

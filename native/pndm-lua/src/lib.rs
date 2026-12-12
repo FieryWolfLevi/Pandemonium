@@ -388,7 +388,7 @@ impl LuaHost {
         }
 
         let globals = lua.globals();
-        let pndm: Table = match globals.get::<_, Table>("PNDM") {
+        let pndm: Table = match globals.get::<Table>("PNDM") {
             Ok(existing) => existing,
             Err(_) => lua.create_table().map_err(|err| err.to_string())?,
         };
@@ -501,7 +501,7 @@ impl LuaHost {
         // scripts call it on values that may be FName-based strings, so make
         // plain strings answer it too.  (FText/FName userdata have their own
         // method.)
-        if let Ok(string) = globals.get::<_, Table>("string") {
+        if let Ok(string) = globals.get::<Table>("string") {
             string.set(
                 "ToString",
                 lua.create_function(|_, value: String| Ok(value))?,
@@ -1213,12 +1213,12 @@ impl LuaHost {
 
     /// Run a registered callback with the owning mod marked as "current" (for
     /// the crash popup) and report a failure to the in-game error toast.
-    fn call_callback<'lua>(
-        &'lua self,
+    fn call_callback(
+        &self,
         mod_id: Option<Rc<str>>,
-        function: Function<'lua>,
-        args: Vec<Value<'lua>>,
-    ) -> Result<Vec<Value<'lua>>, String> {
+        function: Function,
+        args: Vec<Value>,
+    ) -> Result<Vec<Value>, String> {
         let guard = mod_id
             .as_deref()
             .map(pndm_common::safeboot::enter_context);
@@ -1233,10 +1233,10 @@ impl LuaHost {
     /// Call `PNDM.onScriptError(modId, firstLine)` when the Lua side
     /// installed it (it shows a rate-limited toast).  Never fails.
     fn report_script_error(&self, mod_id: &str, message: &str) {
-        let Ok(pndm) = self.lua.globals().get::<_, Table>("PNDM") else {
+        let Ok(pndm) = self.lua.globals().get::<Table>("PNDM") else {
             return;
         };
-        let Ok(hook) = pndm.get::<_, Function>("onScriptError") else {
+        let Ok(hook) = pndm.get::<Function>("onScriptError") else {
             return;
         };
         let first = message.lines().next().unwrap_or(message);
@@ -1249,11 +1249,11 @@ impl LuaHost {
         let _ = self.call_lua(hook, vec![Value::String(id), Value::String(text)]);
     }
 
-    fn call_lua<'lua>(
-        &'lua self,
-        function: Function<'lua>,
-        args: Vec<Value<'lua>>,
-    ) -> Result<Vec<Value<'lua>>, String> {
+    fn call_lua(
+        &self,
+        function: Function,
+        args: Vec<Value>,
+    ) -> Result<Vec<Value>, String> {
         let _entry = enter_lua("Lua entry", self.core.logger.clone());
         let lua = &self.lua;
         let xpcall: Function = lua
@@ -1262,7 +1262,7 @@ impl LuaHost {
             .map_err(|err| format!("xpcall unavailable: {err}"))?;
         let traceback: Function = lua
             .globals()
-            .get::<_, Table>("debug")
+            .get::<Table>("debug")
             .and_then(|debug| debug.get("traceback"))
             .map_err(|err| format!("debug.traceback unavailable: {err}"))?;
 
@@ -1449,7 +1449,7 @@ fn audio_id(value: &Value) -> Option<u64> {
 
 fn audio_string(value: &Value) -> Option<String> {
     match value {
-        Value::String(value) => Some(value.to_string_lossy().into_owned()),
+        Value::String(value) => Some(value.to_string_lossy()),
         _ => None,
     }
 }
@@ -1466,11 +1466,11 @@ fn audio_number(value: &Value) -> Option<f64> {
     }
 }
 
-fn audio_value<'lua>(value: i64) -> MultiValue<'lua> {
+fn audio_value(value: i64) -> MultiValue {
     MultiValue::from_vec(vec![Value::Integer(value), Value::Nil])
 }
 
-fn audio_error<'lua>(lua: &'lua Lua, reason: &str) -> mlua::Result<MultiValue<'lua>> {
+fn audio_error(lua: &Lua, reason: &str) -> mlua::Result<MultiValue> {
     Ok(MultiValue::from_vec(vec![
         Value::Nil,
         Value::String(lua.create_string(reason)?),
@@ -1490,7 +1490,7 @@ fn parse_play_options(options: Option<Value>) -> Result<audio::PlayOptions, Stri
         }
     };
     if let Some(volume) = options
-        .get::<_, Option<f64>>("volume")
+        .get::<Option<f64>>("volume")
         .map_err(|err| err.to_string())?
     {
         if volume.is_finite() {
@@ -1498,7 +1498,7 @@ fn parse_play_options(options: Option<Value>) -> Result<audio::PlayOptions, Stri
         }
     }
     if let Some(mut bus) = options
-        .get::<_, Option<String>>("bus")
+        .get::<Option<String>>("bus")
         .map_err(|err| err.to_string())?
     {
         if bus.is_empty() {
@@ -1508,7 +1508,7 @@ fn parse_play_options(options: Option<Value>) -> Result<audio::PlayOptions, Stri
             .ok_or_else(|| "bus must be voice, sfx, music or ui".to_string())?;
     }
     if let Some(looped) = options
-        .get::<_, Option<bool>>("loop")
+        .get::<Option<bool>>("loop")
         .map_err(|err| err.to_string())?
     {
         parsed.looped = looped;
@@ -2026,12 +2026,12 @@ fn dispatch_object_callback(id: u64, object: Obj, label: &str) -> Option<bool> {
 // BValue <-> Lua
 // ---------------------------------------------------------------------------
 
-fn bvalue_to_lua<'lua>(
-    lua: &'lua Lua,
+fn bvalue_to_lua(
+    lua: &Lua,
     core: &Rc<Core>,
     value: BValue,
     reference: Option<&ValueRef>,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(match value {
         BValue::Nil => Value::Nil,
         BValue::Bool(value) => Value::Boolean(value),
@@ -2220,73 +2220,73 @@ fn table_to_bvalue(table: &Table) -> Result<BValue, String> {
     Ok(BValue::Struct(fields))
 }
 
-fn new_object<'lua>(lua: &'lua Lua, core: &Rc<Core>, object: Obj) -> mlua::Result<Value<'lua>> {
+fn new_object(lua: &Lua, core: &Rc<Core>, object: Obj) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(ObjectUserdata {
         core: core.clone(),
         object,
     })?))
 }
 
-fn object_value<'lua>(
-    lua: &'lua Lua,
+fn object_value(
+    lua: &Lua,
     core: &Rc<Core>,
     object: Option<Obj>,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     match object {
         Some(object) if object != 0 => new_object(lua, core, object),
         _ => Ok(Value::Nil),
     }
 }
 
-fn array_userdata<'lua>(
-    lua: &'lua Lua,
+fn array_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     store: ArrayStore,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(ArrayUserdata {
         core: core.clone(),
         store,
     })?))
 }
 
-fn struct_userdata<'lua>(
-    lua: &'lua Lua,
+fn struct_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     store: StructStore,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(StructUserdata {
         core: core.clone(),
         store,
     })?))
 }
 
-fn map_userdata<'lua>(
-    lua: &'lua Lua,
+fn map_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     store: MapStore,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(MapUserdata {
         core: core.clone(),
         store,
     })?))
 }
 
-fn set_userdata<'lua>(
-    lua: &'lua Lua,
+fn set_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     store: SetStore,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(SetUserdata {
         core: core.clone(),
         store,
     })?))
 }
 
-fn delegate_userdata<'lua>(
-    lua: &'lua Lua,
+fn delegate_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     reference: ValueRef,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(DelegateUserdata {
         core: core.clone(),
         reference,
@@ -2303,13 +2303,13 @@ fn runtime(message: impl Into<String>) -> mlua::Error {
 /// functions, a stripped debug library) degrade to `?` instead of erroring.
 fn function_source(lua: &Lua, function: &Function) -> String {
     let fallback = || "?".to_string();
-    let Ok(globals) = lua.globals().get::<_, Table>("debug") else {
+    let Ok(globals) = lua.globals().get::<Table>("debug") else {
         return fallback();
     };
-    let Ok(getinfo) = globals.get::<_, Function>("getinfo") else {
+    let Ok(getinfo) = globals.get::<Function>("getinfo") else {
         return fallback();
     };
-    let Ok(info) = getinfo.call::<_, Table>((function.clone(), "S")) else {
+    let Ok(info) = getinfo.call::<Table>((function.clone(), "S")) else {
         return fallback();
     };
     let source: String = info.get("short_src").unwrap_or_else(|_| "?".to_string());
@@ -2456,7 +2456,7 @@ fn value_object(value: &Value) -> Option<Obj> {
     }
 }
 
-fn lua_nil_error(lua: &Lua, message: impl AsRef<str>) -> mlua::Result<MultiValue<'_>> {
+fn lua_nil_error(lua: &Lua, message: impl AsRef<str>) -> mlua::Result<MultiValue> {
     Ok(MultiValue::from_vec(vec![
         Value::Nil,
         Value::String(lua.create_string(message.as_ref())?),
@@ -2469,7 +2469,7 @@ fn reference_options_from_lua(table: Option<Table>) -> mlua::Result<ReferenceOpt
     let Some(table) = table else {
         return Ok(options);
     };
-    match table.get::<_, Value>("classFilter")? {
+    match table.get::<Value>("classFilter")? {
         Value::Nil => {}
         Value::String(filter) => options.class_filter.push(filter.to_str()?.to_string()),
         Value::Table(list) => {
@@ -2484,12 +2484,12 @@ fn reference_options_from_lua(table: Option<Table>) -> mlua::Result<ReferenceOpt
             ))
         }
     }
-    options.dry_run = table.get::<_, Option<bool>>("dryRun")?.unwrap_or(false);
-    options.max = table.get::<_, Option<i64>>("max")?.unwrap_or(0).max(0) as usize;
+    options.dry_run = table.get::<Option<bool>>("dryRun")?.unwrap_or(false);
+    options.max = table.get::<Option<i64>>("max")?.unwrap_or(0).max(0) as usize;
     options.include_defaults = table
-        .get::<_, Option<bool>>("includeDefaults")?
+        .get::<Option<bool>>("includeDefaults")?
         .unwrap_or(false);
-    options.record = table.get::<_, Option<bool>>("record")?.unwrap_or(false);
+    options.record = table.get::<Option<bool>>("record")?.unwrap_or(false);
     Ok(options)
 }
 
@@ -2499,7 +2499,7 @@ fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<ReferenceChange
     for entry in table.clone().sequence_values::<Table>() {
         let entry = entry?;
         let object = entry
-            .get::<_, Value>("object")
+            .get::<Value>("object")
             .ok()
             .and_then(|value| value_object(&value))
             .ok_or_else(|| {
@@ -2507,13 +2507,13 @@ fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<ReferenceChange
                     "RestoreReferences: each change needs an `object`".to_string(),
                 )
             })?;
-        let property = entry.get::<_, Option<String>>("property")?.ok_or_else(|| {
+        let property = entry.get::<Option<String>>("property")?.ok_or_else(|| {
             mlua::Error::RuntimeError(
                 "RestoreReferences: each change needs a `property`".to_string(),
             )
         })?;
         let old = entry
-            .get::<_, Value>("old")
+            .get::<Value>("old")
             .ok()
             .and_then(|value| value_object(&value))
             .ok_or_else(|| {
@@ -2532,11 +2532,11 @@ fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<ReferenceChange
 
 /// Build the `{object, property, old}` rollback list returned by
 /// `ReplaceReferences` when `record = true`.
-fn reference_changes_to_lua<'lua>(
-    lua: &'lua Lua,
+fn reference_changes_to_lua(
+    lua: &Lua,
     core: &Rc<Core>,
     report: &ReferenceReport,
-) -> mlua::Result<Table<'lua>> {
+) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     for (index, change) in report.changes.iter().enumerate() {
         let entry = lua.create_table()?;
@@ -2551,7 +2551,7 @@ fn reference_changes_to_lua<'lua>(
     Ok(table)
 }
 
-fn callback_arg<'lua>(value: Option<&Value<'lua>>) -> Option<Function<'lua>> {
+fn callback_arg(value: Option<&Value>) -> Option<Function> {
     match value {
         Some(Value::Function(function)) => Some(function.clone()),
         _ => None,
@@ -2652,7 +2652,7 @@ struct DelegateUserdata {
 }
 
 impl UserData for DelegateUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("Add", |lua, this, function: Function| {
             let callback = this.core.add_callback(lua, function)?;
             match this.core.backend.delegate_add(&this.reference, callback) {
@@ -2717,7 +2717,7 @@ struct ObjectUserdata {
 }
 
 impl UserData for ObjectUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("IsValid", |_, this, ()| {
             Ok(timed("IsValid", "UObject", || {
                 this.core.backend.is_valid(this.object)
@@ -2786,8 +2786,8 @@ impl UserData for ObjectUserdata {
             let Ok(name) = text.to_str() else {
                 return Ok(Value::Nil);
             };
-            let reference = ValueRef::property(this.object, name);
-            let read = timed_member("property.get", &this.core, this.object, name, '.', || {
+            let reference = ValueRef::property(this.object, name.as_ref());
+            let read = timed_member("property.get", &this.core, this.object, &name, '.', || {
                 this.core.backend.read_ref(&reference)
             });
             match read {
@@ -2797,7 +2797,7 @@ impl UserData for ObjectUserdata {
                         "property.has_function",
                         &this.core,
                         this.object,
-                        name,
+                        &name,
                         '.',
                         || this.core.backend.has_function(this.object, name.as_ref()),
                     );
@@ -2836,12 +2836,12 @@ impl UserData for ObjectUserdata {
     }
 }
 
-fn callable<'lua>(
-    lua: &'lua Lua,
+fn callable(
+    lua: &Lua,
     core: Rc<Core>,
     object: Obj,
     name: String,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     Ok(Value::Function(lua.create_function(
         move |lua, args: MultiValue| {
             let mut values = Vec::with_capacity(args.len());
@@ -2890,7 +2890,7 @@ struct NameValue {
 }
 
 impl UserData for NameValue {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("ToString", |_, this, ()| Ok(this.name.clone()));
         methods.add_method("GetName", |_, this, ()| Ok(this.name.clone()));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(this.name.clone()));
@@ -2902,7 +2902,7 @@ struct TextValue {
 }
 
 impl UserData for TextValue {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("ToString", |_, this, ()| Ok(this.text.clone()));
         methods.add_method("GetText", |lua, this, ()| {
             Ok(Value::UserData(lua.create_userdata(TextValue {
@@ -2923,7 +2923,7 @@ struct SoftObjectUserdata {
 }
 
 impl UserData for SoftObjectUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("ToString", |_, this, ()| Ok(this.path.clone()));
         methods.add_method("GetPathName", |_, this, ()| Ok(this.path.clone()));
         methods.add_method("IsNull", |_, this, ()| Ok(this.path.is_empty()));
@@ -3023,7 +3023,7 @@ impl ArrayUserdata {
 }
 
 impl UserData for ArrayUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("GetArrayNum", |_, this, ()| {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
@@ -3036,7 +3036,7 @@ impl UserData for ArrayUserdata {
                 let value = this.get(index).map_err(runtime)?;
                 let element =
                     bvalue_to_lua(lua, &this.core, value, this.reference(index).as_ref())?;
-                function.call::<_, ()>((i64::from(index + 1), element))?;
+                function.call::<()>((i64::from(index + 1), element))?;
             }
             Ok(())
         });
@@ -3143,7 +3143,7 @@ impl StructUserdata {
 }
 
 impl UserData for StructUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("get", |lua, this, ()| {
             struct_userdata(lua, &this.core, this.store.clone())
         });
@@ -3260,7 +3260,7 @@ impl MapUserdata {
 }
 
 impl UserData for MapUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("GetArrayNum", |_, this, ()| {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
@@ -3272,7 +3272,7 @@ impl UserData for MapUserdata {
                 let key = param_userdata(lua, &this.core, this.key_reference(index), key, false)?;
                 let value =
                     param_userdata(lua, &this.core, this.value_reference(index), value, true)?;
-                function.call::<_, ()>((key, value))?;
+                function.call::<()>((key, value))?;
             }
             Ok(())
         });
@@ -3374,7 +3374,7 @@ impl SetUserdata {
 }
 
 impl UserData for SetUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("GetArrayNum", |_, this, ()| {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
@@ -3384,7 +3384,7 @@ impl UserData for SetUserdata {
         methods.add_method("ForEach", |lua, this, function: Function| {
             for item in this.entries().map_err(runtime)? {
                 let item = bvalue_to_lua(lua, &this.core, item, None)?;
-                function.call::<_, ()>(item)?;
+                function.call::<()>(item)?;
             }
             Ok(())
         });
@@ -3445,7 +3445,7 @@ struct HookCtxUserdata {
 }
 
 impl UserData for HookCtxUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("skip", |_, this, ()| {
             this.state.skip.set(true);
             Ok(())
@@ -3536,13 +3536,13 @@ impl ParamUserdata {
     }
 }
 
-fn param_userdata<'lua>(
-    lua: &'lua Lua,
+fn param_userdata(
+    lua: &Lua,
     core: &Rc<Core>,
     reference: Option<ValueRef>,
     fallback: BValue,
     writable: bool,
-) -> mlua::Result<Value<'lua>> {
+) -> mlua::Result<Value> {
     let source = if let Some(reference) = reference {
         ParamSource::Live {
             reference,
@@ -3559,7 +3559,7 @@ fn param_userdata<'lua>(
 }
 
 impl UserData for ParamUserdata {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("get", |lua, this, ()| {
             let value = this.get_bvalue().map_err(runtime)?;
             bvalue_to_lua(lua, &this.core, value, this.reference())

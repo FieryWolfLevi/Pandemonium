@@ -22,7 +22,8 @@ uses them unmodified.
 | bit-vec | 0.9.1 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec | PandemoniumInstaller (Windows, Linux) |
 | bitflags | 1.3.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags | version.dll, PandemoniumLoader.dll |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags | PandemoniumInstaller (Windows, Linux) |
-| block-buffer | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| block-buffer | 0.12.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | PandemoniumInstaller (Windows, Linux) |
+| block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | version.dll, PandemoniumLoader.dll |
 | bstr | 1.14.0 | MIT OR Apache-2.0 | https://github.com/BurntSushi/bstr | version.dll, PandemoniumLoader.dll |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | bytemuck_derive | 1.12.1 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck | PandemoniumInstaller (Windows, Linux) |
@@ -35,16 +36,19 @@ uses them unmodified.
 | clipboard-win | 5.5.0 | BSL-1.0 | https://github.com/DoumanAsh/clipboard-win | PandemoniumInstaller (Windows, Linux) |
 | codespan-reporting | 0.13.1 | Apache-2.0 | https://github.com/brendanzab/codespan | PandemoniumInstaller (Windows, Linux) |
 | color | 0.3.3 | Apache-2.0 OR MIT | https://github.com/linebender/color | PandemoniumInstaller (Windows, Linux) |
+| const-oid | 0.10.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats | PandemoniumInstaller (Windows, Linux) |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats | version.dll, PandemoniumLoader.dll |
 | core_detect | 1.0.0 | MIT OR Apache-2.0 | https://github.com/thomcc/core_detect | version.dll, PandemoniumLoader.dll |
-| cpal | 0.15.3 | Apache-2.0 | https://github.com/rustaudio/cpal | version.dll, PandemoniumLoader.dll |
-| cpufeatures | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| cpal | 0.18.2 | Apache-2.0 | https://github.com/RustAudio/cpal | version.dll, PandemoniumLoader.dll |
+| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | PandemoniumInstaller (Windows, Linux) |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | version.dll, PandemoniumLoader.dll |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast | PandemoniumInstaller (Windows, Linux) |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam | version.dll, PandemoniumLoader.dll |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam | version.dll, PandemoniumLoader.dll |
-| crypto-common | 0.1.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | https://github.com/rust-windowing/cursor-icon | PandemoniumInstaller (Windows, Linux) |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | https://github.com/rustaudio/sample.git | version.dll, PandemoniumLoader.dll |
-| digest | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | https://github.com/yaahc/displaydoc | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | dlib | 0.5.3 | MIT | https://github.com/elinorbgr/dlib | PandemoniumInstaller (Windows, Linux) |
 | document-features | 0.2.12 | MIT OR Apache-2.0 | https://github.com/slint-ui/document-features | PandemoniumInstaller (Windows, Linux) |
@@ -56,7 +60,7 @@ uses them unmodified.
 | egui-wgpu | 0.38.0 | MIT OR Apache-2.0 | https://github.com/emilk/egui/tree/main/crates/egui-wgpu | PandemoniumInstaller (Windows, Linux) |
 | egui-winit | 0.38.0 | MIT OR Apache-2.0 | https://github.com/emilk/egui/tree/main/crates/egui-winit | PandemoniumInstaller (Windows, Linux) |
 | egui_glow | 0.38.0 | MIT OR Apache-2.0 | https://github.com/emilk/egui/tree/main/crates/egui_glow | PandemoniumInstaller (Windows, Linux) |
-| either | 1.19.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/either | PandemoniumInstaller (Windows, Linux) |
+| either | 1.19.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/either | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | emath | 0.38.0 | MIT OR Apache-2.0 | https://github.com/emilk/egui/tree/main/crates/emath | PandemoniumInstaller (Windows, Linux) |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | https://github.com/hsivonen/encoding_rs | version.dll, PandemoniumLoader.dll |
 | epaint | 0.38.0 | MIT OR Apache-2.0 | https://github.com/emilk/egui/tree/main/crates/epaint | PandemoniumInstaller (Windows, Linux) |
@@ -76,7 +80,6 @@ uses them unmodified.
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash | PandemoniumInstaller (Windows, Linux) |
 | font-types | 0.12.7 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations | PandemoniumInstaller (Windows, Linux) |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | https://github.com/servo/rust-url | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| generic-array | 0.14.7 | MIT | https://github.com/fizyk20/generic-array.git | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | gethostname | 1.1.0 | Apache-2.0 | https://codeberg.org/swsnr/gethostname.rs.git | PandemoniumInstaller (Windows, Linux) |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom | PandemoniumInstaller (Windows, Linux) |
@@ -92,6 +95,8 @@ uses them unmodified.
 | harfrust | 0.15.0 | MIT | https://github.com/harfbuzz/harfrust | PandemoniumInstaller (Windows, Linux) |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown | PandemoniumInstaller (Windows, Linux) |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown | PandemoniumInstaller (Windows, Linux) |
+| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array | PandemoniumInstaller (Windows, Linux) |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array | version.dll, PandemoniumLoader.dll |
 | iced-x86 | 1.22.0 | MIT | https://github.com/icedland/iced | version.dll, PandemoniumLoader.dll |
 | icu_collections | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
@@ -108,7 +113,7 @@ uses them unmodified.
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | kurbo | 0.13.1 | Apache-2.0 OR MIT | https://github.com/linebender/kurbo | PandemoniumInstaller (Windows, Linux) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | https://github.com/rust-lang-nursery/lazy-static.rs | version.dll, PandemoniumLoader.dll |
-| libc | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | PandemoniumInstaller (Windows, Linux) |
+| libc | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | libloading | 0.8.9 | ISC | https://github.com/nagisa/rust_libloading/ | PandemoniumInstaller (Windows, Linux) |
 | libm | 0.2.16 | MIT | https://github.com/rust-lang/compiler-builtins | PandemoniumInstaller (Windows, Linux) |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT | https://github.com/linebender/raw_resource_handle | PandemoniumInstaller (Windows, Linux) |
@@ -116,16 +121,17 @@ uses them unmodified.
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/linux-raw-sys | PandemoniumInstaller (Windows, Linux) |
 | litemap | 0.8.3 | Unicode-3.0 | https://github.com/unicode-org/icu4x | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | litrs | 1.1.0 | MIT OR Apache-2.0 | https://github.com/LukasKalbertodt/litrs | PandemoniumInstaller (Windows, Linux) |
-| lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux) |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| lua-src | 547.0.0 | MIT | https://github.com/khvzak/lua-src-rs | version.dll, PandemoniumLoader.dll |
+| lua-src | 551.1.1 | MIT | https://github.com/mlua-rs/lua-src-rs | version.dll, PandemoniumLoader.dll |
+| maybe-dangling | 0.1.2 | Zlib OR MIT OR Apache-2.0 | https://github.com/danielhenrymantilla/maybe-dangling.rs | version.dll, PandemoniumLoader.dll |
 | memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/memmap2-rs | PandemoniumInstaller (Windows, Linux) |
 | minisign-verify | 0.3.2 | MIT | https://github.com/jedisct1/rust-minisign-verify | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide | PandemoniumInstaller (Windows, Linux) |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide | PandemoniumInstaller (Windows, Linux) |
-| mlua | 0.9.9 | MIT | https://github.com/khvzak/mlua | version.dll, PandemoniumLoader.dll |
-| mlua-sys | 0.6.8 | MIT | https://github.com/mlua-rs/mlua | version.dll, PandemoniumLoader.dll |
+| mlua | 0.12.3 | MIT | https://github.com/mlua-rs/mlua | version.dll, PandemoniumLoader.dll |
+| mlua-sys | 0.14.0 | MIT | https://github.com/mlua-rs/mlua | version.dll, PandemoniumLoader.dll |
 | moxcms | 0.8.2 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms.git | PandemoniumInstaller (Windows, Linux) |
 | multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT | https://github.com/hsivonen/multiversion_no_op | version.dll, PandemoniumLoader.dll |
 | naga | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu | PandemoniumInstaller (Windows, Linux) |
@@ -135,8 +141,8 @@ uses them unmodified.
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | os_pipe | 1.2.4 | MIT | https://github.com/oconnor663/os_pipe.rs | PandemoniumInstaller (Windows, Linux) |
-| parking_lot | 0.12.5 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux) |
-| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux) |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | peniko | 0.6.1 | Apache-2.0 OR MIT | https://github.com/linebender/peniko | PandemoniumInstaller (Windows, Linux) |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/ | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | petgraph | 0.8.3 | MIT OR Apache-2.0 | https://github.com/petgraph/petgraph | PandemoniumInstaller (Windows, Linux) |
@@ -172,7 +178,7 @@ uses them unmodified.
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 | PandemoniumInstaller (Windows, Linux) |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | https://github.com/rusticstuff/simdutf8 | version.dll, PandemoniumLoader.dll |
 | skrifa | 0.49.0 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations | PandemoniumInstaller (Windows, Linux) |
@@ -195,7 +201,7 @@ uses them unmodified.
 | symphonia-format-riff | 0.5.5 | MPL-2.0 | https://github.com/pdeljanov/Symphonia | version.dll, PandemoniumLoader.dll |
 | symphonia-metadata | 0.5.5 | MPL-2.0 | https://github.com/pdeljanov/Symphonia | version.dll, PandemoniumLoader.dll |
 | symphonia-utils-xiph | 0.5.5 | MPL-2.0 | https://github.com/pdeljanov/Symphonia | version.dll, PandemoniumLoader.dll |
-| syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | PandemoniumInstaller (Windows, Linux) |
+| syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror | PandemoniumInstaller (Windows, Linux) |
@@ -244,14 +250,23 @@ uses them unmodified.
 | wgpu-hal | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu | PandemoniumInstaller (Windows, Linux) |
 | wgpu-naga-bridge | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu | PandemoniumInstaller (Windows, Linux) |
 | wgpu-types | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu | PandemoniumInstaller (Windows, Linux) |
-| windows | 0.54.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
-| windows-core | 0.54.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows | 0.62.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| windows-result | 0.1.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows-sys | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux) |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
-| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux), version.dll, PandemoniumLoader.dll |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux) |
+| windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux) |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | version.dll, PandemoniumLoader.dll |
+| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | PandemoniumInstaller (Windows, Linux) |
 | winit | 0.30.13 | Apache-2.0 | https://github.com/rust-windowing/winit | PandemoniumInstaller (Windows, Linux) |
 | winreg | 0.56.0 | MIT | https://github.com/gentoo90/winreg-rs | PandemoniumInstaller (Windows, Linux) |
 | wl-clipboard-rs | 0.9.5 | MIT OR Apache-2.0 | https://github.com/YaLTeR/wl-clipboard-rs | PandemoniumInstaller (Windows, Linux) |
@@ -540,7 +555,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 4
 
-Used by: ahash 0.8.17 (`LICENSE-APACHE`), arrayvec 0.7.9 (`LICENSE-APACHE`), as-raw-xcb-connection 1.0.1 (`LICENSE-APACHE`), base64 0.22.1 (`LICENSE-APACHE`), bit-set 0.10.0 (`LICENSE-APACHE`), bit-vec 0.9.1 (`LICENSE-APACHE`), bitflags 1.3.2 (`LICENSE-APACHE`), bitflags 2.13.2 (`LICENSE-APACHE`), block-buffer 0.10.4 (`LICENSE-APACHE`), bstr 1.14.0 (`LICENSE-APACHE`), bytemuck 1.25.2 (`LICENSE-APACHE`), bytemuck_derive 1.12.1 (`LICENSE-APACHE`), cfg-if 1.0.5 (`LICENSE-APACHE`), codespan-reporting 0.13.1 (`LICENSE`), core_detect 1.0.0 (`LICENSE-APACHE`), cpal 0.15.3 (`LICENSE`), cpufeatures 0.2.17 (`LICENSE-APACHE`), crossbeam-channel 0.5.17 (`LICENSE-APACHE`), crossbeam-utils 0.8.23 (`LICENSE-APACHE`), crypto-common 0.1.7 (`LICENSE-APACHE`), digest 0.10.7 (`LICENSE-APACHE`), displaydoc 0.2.7 (`LICENSE-APACHE`), document-features 0.2.12 (`LICENSE-APACHE`), downcast-rs 1.2.1 (`LICENSE-APACHE`), either 1.19.0 (`LICENSE-APACHE`), encoding_rs 0.8.44 (`LICENSE-APACHE`), equivalent 1.0.3 (`LICENSE-APACHE`), errno 0.3.15 (`LICENSE-APACHE`), euclid 0.22.14 (`LICENSE-APACHE`), fixedbitset 0.5.9 (`LICENSE-APACHE`), flate2 1.1.11 (`LICENSE-APACHE`), form_urlencoded 1.2.3 (`LICENSE-APACHE`), gethostname 1.1.0 (`LICENSE`), glow 0.17.0 (`LICENSE-APACHE`), hashbrown 0.15.5 (`LICENSE-APACHE`), hashbrown 0.17.2 (`LICENSE-APACHE`), idna 1.1.0 (`LICENSE-APACHE`), idna_adapter 1.2.2 (`LICENSE-APACHE`), indexmap 2.14.2 (`LICENSE-APACHE`), itertools 0.15.0 (`LICENSE-APACHE`), kurbo 0.13.1 (`LICENSE-APACHE`), lazy_static 1.5.1 (`LICENSE-APACHE`), linux-raw-sys 0.12.1 (`LICENSE-APACHE`), linux-raw-sys 0.4.15 (`LICENSE-APACHE`), lock_api 0.4.14 (`LICENSE-APACHE`), log 0.4.35 (`LICENSE-APACHE`), multiversion_no_op 1.0.0 (`LICENSE-APACHE`), nohash-hasher 0.2.0 (`LICENSE-APACHE`), num-traits 0.2.19 (`LICENSE-APACHE`), once_cell 1.21.4 (`LICENSE-APACHE`), parking_lot 0.12.5 (`LICENSE-APACHE`), parking_lot_core 0.9.12 (`LICENSE-APACHE`), peniko 0.6.1 (`LICENSE-APACHE`), percent-encoding 2.3.2 (`LICENSE-APACHE`), petgraph 0.8.3 (`LICENSE-APACHE`), png 0.18.1 (`LICENSE-APACHE`), polling 3.12.0 (`LICENSE-APACHE`), pollster 1.0.3 (`LICENSE-APACHE`), polycool 0.4.0 (`LICENSE-APACHE`), renderdoc-sys 1.1.0 (`LICENSE-APACHE`), rustc-hash 1.1.0 (`LICENSE-APACHE`), rustix 0.38.44 (`LICENSE-APACHE`), rustix 1.1.6 (`LICENSE-APACHE`), rustls 0.23.48 (`LICENSE-APACHE`), scoped-tls 1.0.1 (`LICENSE-APACHE`), scopeguard 1.2.0 (`LICENSE-APACHE`), self_cell 1.3.0 (`LICENSE-APACHE`), sha2 0.10.9 (`LICENSE-APACHE`), smallvec 1.16.6 (`LICENSE-APACHE`), smol_str 0.2.2 (`LICENSE-APACHE`), stable_deref_trait 1.2.1 (`LICENSE-APACHE`), static_assertions 1.1.0 (`LICENSE-APACHE`), unicode-properties 0.1.5 (`LICENSE-APACHE`), unicode-segmentation 1.14.0 (`LICENSE-APACHE`), unicode-width 0.2.3 (`LICENSE-APACHE`), ureq 2.12.1 (`LICENSE-APACHE`), url 2.5.9 (`LICENSE-APACHE`), utf8_iter 1.1.0 (`LICENSE-APACHE`), utf_types 1.0.0 (`LICENSE-APACHE`), uuid 1.29.3 (`LICENSE-APACHE`), weezl 0.1.12 (`LICENSE-APACHE`), wl-clipboard-rs 0.9.5 (`LICENSE-APACHE`), x11rb 0.13.2 (`LICENSE-APACHE`), x11rb-protocol 0.13.2 (`LICENSE-APACHE`), zeroize 1.9.2 (`LICENSE-APACHE`), zune-core 0.5.4 (`LICENSE-APACHE`), zune-jpeg 0.5.15 (`LICENSE-APACHE`).
+Used by: ahash 0.8.17 (`LICENSE-APACHE`), arrayvec 0.7.9 (`LICENSE-APACHE`), as-raw-xcb-connection 1.0.1 (`LICENSE-APACHE`), base64 0.22.1 (`LICENSE-APACHE`), bit-set 0.10.0 (`LICENSE-APACHE`), bit-vec 0.9.1 (`LICENSE-APACHE`), bitflags 1.3.2 (`LICENSE-APACHE`), bitflags 2.13.2 (`LICENSE-APACHE`), block-buffer 0.12.1 (`LICENSE-APACHE`), block-buffer 0.12.2 (`LICENSE-APACHE`), bstr 1.14.0 (`LICENSE-APACHE`), bytemuck 1.25.2 (`LICENSE-APACHE`), bytemuck_derive 1.12.1 (`LICENSE-APACHE`), cfg-if 1.0.5 (`LICENSE-APACHE`), codespan-reporting 0.13.1 (`LICENSE`), const-oid 0.10.2 (`LICENSE-APACHE`), const-oid 0.10.3 (`LICENSE-APACHE`), core_detect 1.0.0 (`LICENSE-APACHE`), cpal 0.18.2 (`LICENSE`), cpufeatures 0.3.1 (`LICENSE-APACHE`), cpufeatures 0.3.2 (`LICENSE-APACHE`), crossbeam-channel 0.5.17 (`LICENSE-APACHE`), crossbeam-utils 0.8.23 (`LICENSE-APACHE`), crypto-common 0.2.2 (`LICENSE-APACHE`), digest 0.11.3 (`LICENSE-APACHE`), displaydoc 0.2.7 (`LICENSE-APACHE`), document-features 0.2.12 (`LICENSE-APACHE`), downcast-rs 1.2.1 (`LICENSE-APACHE`), either 1.19.0 (`LICENSE-APACHE`), encoding_rs 0.8.44 (`LICENSE-APACHE`), equivalent 1.0.3 (`LICENSE-APACHE`), errno 0.3.15 (`LICENSE-APACHE`), euclid 0.22.14 (`LICENSE-APACHE`), fixedbitset 0.5.9 (`LICENSE-APACHE`), flate2 1.1.11 (`LICENSE-APACHE`), form_urlencoded 1.2.3 (`LICENSE-APACHE`), gethostname 1.1.0 (`LICENSE`), glow 0.17.0 (`LICENSE-APACHE`), hashbrown 0.15.5 (`LICENSE-APACHE`), hashbrown 0.17.2 (`LICENSE-APACHE`), hybrid-array 0.4.15 (`LICENSE-APACHE`), hybrid-array 0.4.16 (`LICENSE-APACHE`), idna 1.1.0 (`LICENSE-APACHE`), idna_adapter 1.2.2 (`LICENSE-APACHE`), indexmap 2.14.2 (`LICENSE-APACHE`), itertools 0.15.0 (`LICENSE-APACHE`), kurbo 0.13.1 (`LICENSE-APACHE`), lazy_static 1.5.1 (`LICENSE-APACHE`), linux-raw-sys 0.12.1 (`LICENSE-APACHE`), linux-raw-sys 0.4.15 (`LICENSE-APACHE`), lock_api 0.4.14 (`LICENSE-APACHE`), log 0.4.35 (`LICENSE-APACHE`), multiversion_no_op 1.0.0 (`LICENSE-APACHE`), nohash-hasher 0.2.0 (`LICENSE-APACHE`), num-traits 0.2.19 (`LICENSE-APACHE`), once_cell 1.21.4 (`LICENSE-APACHE`), parking_lot 0.12.5 (`LICENSE-APACHE`), parking_lot_core 0.9.12 (`LICENSE-APACHE`), peniko 0.6.1 (`LICENSE-APACHE`), percent-encoding 2.3.2 (`LICENSE-APACHE`), petgraph 0.8.3 (`LICENSE-APACHE`), png 0.18.1 (`LICENSE-APACHE`), polling 3.12.0 (`LICENSE-APACHE`), pollster 1.0.3 (`LICENSE-APACHE`), polycool 0.4.0 (`LICENSE-APACHE`), renderdoc-sys 1.1.0 (`LICENSE-APACHE`), rustc-hash 1.1.0 (`LICENSE-APACHE`), rustix 0.38.44 (`LICENSE-APACHE`), rustix 1.1.6 (`LICENSE-APACHE`), rustls 0.23.48 (`LICENSE-APACHE`), scoped-tls 1.0.1 (`LICENSE-APACHE`), scopeguard 1.2.0 (`LICENSE-APACHE`), self_cell 1.3.0 (`LICENSE-APACHE`), sha2 0.11.3 (`LICENSE-APACHE`), smallvec 1.16.6 (`LICENSE-APACHE`), smol_str 0.2.2 (`LICENSE-APACHE`), stable_deref_trait 1.2.1 (`LICENSE-APACHE`), static_assertions 1.1.0 (`LICENSE-APACHE`), unicode-properties 0.1.5 (`LICENSE-APACHE`), unicode-segmentation 1.14.0 (`LICENSE-APACHE`), unicode-width 0.2.3 (`LICENSE-APACHE`), ureq 2.12.1 (`LICENSE-APACHE`), url 2.5.9 (`LICENSE-APACHE`), utf8_iter 1.1.0 (`LICENSE-APACHE`), utf_types 1.0.0 (`LICENSE-APACHE`), uuid 1.29.3 (`LICENSE-APACHE`), weezl 0.1.12 (`LICENSE-APACHE`), wl-clipboard-rs 0.9.5 (`LICENSE-APACHE`), x11rb 0.13.2 (`LICENSE-APACHE`), x11rb-protocol 0.13.2 (`LICENSE-APACHE`), zeroize 1.9.2 (`LICENSE-APACHE`), zune-core 0.5.4 (`LICENSE-APACHE`), zune-jpeg 0.5.15 (`LICENSE-APACHE`).
 
 ```text
 Apache License
@@ -1179,10 +1194,10 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 14
 
-Used by: block-buffer 0.10.4 (`LICENSE-MIT`).
+Used by: block-buffer 0.12.1 (`LICENSE-MIT`), block-buffer 0.12.2 (`LICENSE-MIT`).
 
 ```text
-Copyright (c) 2018-2019 The RustCrypto Project Developers
+Copyright (c) 2018-2025 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1426,10 +1441,10 @@ SOFTWARE.
 
 ### Text 24
 
-Used by: core_detect 1.0.0 (`LICENSE-MIT`).
+Used by: const-oid 0.10.2 (`LICENSE-MIT`), const-oid 0.10.3 (`LICENSE-MIT`), cpufeatures 0.3.1 (`LICENSE-MIT`), cpufeatures 0.3.2 (`LICENSE-MIT`).
 
 ```text
-Copyright (c) 2017-2020 The Rust Project Developers
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1458,10 +1473,10 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 25
 
-Used by: cpufeatures 0.2.17 (`LICENSE-MIT`).
+Used by: core_detect 1.0.0 (`LICENSE-MIT`).
 
 ```text
-Copyright (c) 2020-2025 The RustCrypto Project Developers
+Copyright (c) 2017-2020 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2360,10 +2375,10 @@ limitations under the License.
 
 ### Text 30
 
-Used by: crypto-common 0.1.7 (`LICENSE-MIT`).
+Used by: crypto-common 0.2.2 (`LICENSE-MIT`).
 
 ```text
-Copyright (c) 2021 RustCrypto Developers
+Copyright (c) 2021-2026 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2618,9 +2633,10 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 ### Text 33
 
-Used by: digest 0.10.7 (`LICENSE-MIT`).
+Used by: digest 0.11.3 (`LICENSE-MIT`).
 
 ```text
+Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -3669,34 +3685,6 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 62
 
-Used by: generic-array 0.14.7 (`LICENSE`).
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### Text 63
-
 Used by: getrandom 0.2.17 (`LICENSE-APACHE`), getrandom 0.4.4 (`LICENSE-APACHE`).
 
 ```text
@@ -3903,7 +3891,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 64
+### Text 63
 
 Used by: getrandom 0.2.17 (`LICENSE-MIT`).
 
@@ -3936,7 +3924,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 65
+### Text 64
 
 Used by: getrandom 0.4.4 (`LICENSE-MIT`).
 
@@ -3969,7 +3957,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 66
+### Text 65
 
 Used by: glifo 0.5.0 (`LICENSE-MIT`).
 
@@ -4001,7 +3989,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 67
+### Text 66
 
 Used by: glow 0.17.0 (`LICENSE-ZLIB`).
 
@@ -4023,7 +4011,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Text 68
+### Text 67
 
 Used by: glutin 0.32.3 (`LICENSE`), glutin_egl_sys 0.7.1 (`LICENSE`), glutin_glx_sys 0.6.1 (`LICENSE`), glutin_wgl_sys 0.6.1 (`LICENSE`).
 
@@ -4231,7 +4219,7 @@ Apache License
    limitations under the License.
 ```
 
-### Text 69
+### Text 68
 
 Used by: glutin-winit 0.5.0 (`LICENSE`).
 
@@ -4257,7 +4245,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 70
+### Text 69
 
 Used by: guillotiere 0.7.0 (`LICENSE-APACHE`).
 
@@ -4277,7 +4265,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 71
+### Text 70
 
 Used by: guillotiere 0.7.0 (`LICENSE-MIT`).
 
@@ -4304,7 +4292,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 72
+### Text 71
 
 Used by: harfrust 0.15.0 (`LICENSE`).
 
@@ -4333,12 +4321,44 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 73
+### Text 72
 
 Used by: hashbrown 0.15.5 (`LICENSE-MIT`), hashbrown 0.17.2 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2016 Amanieu d'Antras
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 73
+
+Used by: hybrid-array 0.4.15 (`LICENSE-MIT`), hybrid-array 0.4.16 (`LICENSE-MIT`).
+
+```text
+Copyright (c) 2022-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5172,7 +5192,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 86
 
-Used by: lua-src 547.0.0 (`LICENSE`).
+Used by: lua-src 551.1.1 (`LICENSE`).
 
 ```text
 MIT License
@@ -5222,6 +5242,268 @@ SOFTWARE.
 
 ### Text 87
 
+Used by: maybe-dangling 0.1.2 (`LICENSE-APACHE`).
+
+```text
+Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+```
+
+### Text 88
+
+Used by: maybe-dangling 0.1.2 (`LICENSE-MIT`).
+
+```text
+MIT License
+
+Copyright (c) 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Text 89
+
+Used by: maybe-dangling 0.1.2 (`LICENSE-ZLIB`).
+
+```text
+zlib License
+
+(C) 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```
+
+### Text 90
+
 Used by: memchr 2.8.4 (`COPYING`).
 
 ```text
@@ -5230,7 +5512,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-### Text 88
+### Text 91
 
 Used by: memmap2 0.9.12 (`LICENSE-APACHE`).
 
@@ -5438,7 +5720,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 89
+### Text 92
 
 Used by: memmap2 0.9.12 (`LICENSE-MIT`).
 
@@ -5471,7 +5753,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 90
+### Text 93
 
 Used by: minisign-verify 0.3.2 (`LICENSE`).
 
@@ -5541,7 +5823,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 91
+### Text 94
 
 Used by: miniz_oxide 0.8.9 (`LICENSE`), miniz_oxide 0.8.9 (`LICENSE-MIT.md`), miniz_oxide 0.9.1 (`LICENSE`), miniz_oxide 0.9.1 (`LICENSE-MIT.md`).
 
@@ -5573,7 +5855,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 92
+### Text 95
 
 Used by: miniz_oxide 0.8.9 (`LICENSE-ZLIB.md`), miniz_oxide 0.9.1 (`LICENSE-ZLIB.md`).
 
@@ -5594,9 +5876,9 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Text 93
+### Text 96
 
-Used by: mlua 0.9.9 (`LICENSE`).
+Used by: mlua 0.12.3 (`LICENSE`).
 
 ```text
 Both mlua and rlua are distributed under the MIT license, which is reproduced
@@ -5626,7 +5908,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 94
+### Text 97
 
 Used by: moxcms 0.8.2 (`LICENSE-APACHE.md`), pxfm 0.2.1 (`LICENSE-APACHE.md`).
 
@@ -5834,7 +6116,7 @@ Apache License
    limitations under the License.
 ```
 
-### Text 95
+### Text 98
 
 Used by: moxcms 0.8.2 (`LICENSE.md`), pxfm 0.2.1 (`LICENSE.md`).
 
@@ -5867,7 +6149,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 96
+### Text 99
 
 Used by: multiversion_no_op 1.0.0 (`COPYRIGHT`).
 
@@ -5889,7 +6171,7 @@ See the Licenses for the specific language governing permissions and
 limitations under the Licenses.
 ```
 
-### Text 97
+### Text 100
 
 Used by: naga 30.0.2 (`LICENSE.MIT`), naga-types 30.0.2 (`LICENSE.MIT`), wgpu 30.0.2 (`LICENSE.MIT`), wgpu-core 30.0.2 (`LICENSE.MIT`), wgpu-core-deps-windows-linux-android 30.0.2 (`LICENSE.MIT`), wgpu-hal 30.0.2 (`LICENSE.MIT`), wgpu-naga-bridge 30.0.2 (`LICENSE.MIT`), wgpu-types 30.0.2 (`LICENSE.MIT`).
 
@@ -5917,7 +6199,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 98
+### Text 101
 
 Used by: nohash-hasher 0.2.0 (`LICENSE-MIT`).
 
@@ -5942,7 +6224,7 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 99
+### Text 102
 
 Used by: nom 8.0.0 (`LICENSE`).
 
@@ -5969,7 +6251,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 100
+### Text 103
 
 Used by: os_pipe 1.2.4 (`LICENSE`).
 
@@ -5995,7 +6277,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 101
+### Text 104
 
 Used by: png 0.18.1 (`LICENSE-MIT`).
 
@@ -6027,7 +6309,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 102
+### Text 105
 
 Used by: pollster 1.0.3 (`LICENSE-MIT`).
 
@@ -6059,7 +6341,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 103
+### Text 106
 
 Used by: quick-error 2.0.1 (`LICENSE-MIT`).
 
@@ -6085,7 +6367,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 104
+### Text 107
 
 Used by: quick-xml 0.41.0 (`LICENSE-MIT.md`).
 
@@ -6115,7 +6397,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 105
+### Text 108
 
 Used by: raw-window-handle 0.6.2 (`LICENSE-MIT.md`).
 
@@ -6143,7 +6425,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 106
+### Text 109
 
 Used by: raw-window-handle 0.6.2 (`LICENSE-ZLIB.md`).
 
@@ -6161,7 +6443,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Text 107
+### Text 110
 
 Used by: renderdoc-sys 1.1.0 (`LICENSE-MIT`).
 
@@ -6193,7 +6475,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 108
+### Text 111
 
 Used by: rfd 0.18.0 (`LICENSE`).
 
@@ -6221,7 +6503,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 109
+### Text 112
 
 Used by: ring 0.17.14 (`LICENSE`).
 
@@ -6237,7 +6519,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 ```
 
-### Text 110
+### Text 113
 
 Used by: ring 0.17.14 (`LICENSE-BoringSSL`).
 
@@ -6515,7 +6797,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 111
+### Text 114
 
 Used by: ring 0.17.14 (`LICENSE-other-bits`).
 
@@ -6535,7 +6817,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### Text 112
+### Text 115
 
 Used by: rustix 0.38.44 (`COPYRIGHT`), rustix 1.1.6 (`COPYRIGHT`).
 
@@ -6571,7 +6853,7 @@ is licensed under:
 at your option.
 ```
 
-### Text 113
+### Text 116
 
 Used by: rustls 0.23.48 (`LICENSE-ISC`).
 
@@ -6593,7 +6875,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### Text 114
+### Text 117
 
 Used by: rustls 0.23.48 (`LICENSE-MIT`).
 
@@ -6625,7 +6907,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 115
+### Text 118
 
 Used by: rustls-pki-types 1.16.0 (`LICENSE-APACHE`).
 
@@ -6833,7 +7115,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 116
+### Text 119
 
 Used by: rustls-pki-types 1.16.0 (`LICENSE-MIT`).
 
@@ -6865,7 +7147,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 117
+### Text 120
 
 Used by: rustls-webpki 0.103.17 (`LICENSE`).
 
@@ -6891,7 +7173,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-### Text 118
+### Text 121
 
 Used by: scopeguard 1.2.0 (`LICENSE-MIT`).
 
@@ -6923,7 +7205,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 119
+### Text 122
 
 Used by: self_cell 1.3.0 (`LICENSE-GPLv2`).
 
@@ -7269,14 +7551,15 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-### Text 120
+### Text 123
 
-Used by: sha2 0.10.9 (`LICENSE-MIT`).
+Used by: sha2 0.11.3 (`LICENSE-MIT`).
 
 ```text
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -7303,7 +7586,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 121
+### Text 124
 
 Used by: simd-adler32 0.3.10 (`LICENSE.md`).
 
@@ -7331,7 +7614,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 122
+### Text 125
 
 Used by: slab 0.4.12 (`LICENSE`).
 
@@ -7363,7 +7646,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 123
+### Text 126
 
 Used by: smallvec 1.16.6 (`LICENSE-MIT`).
 
@@ -7395,7 +7678,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 124
+### Text 127
 
 Used by: smithay-clipboard 0.7.3 (`LICENSE`).
 
@@ -7421,7 +7704,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 125
+### Text 128
 
 Used by: stable_deref_trait 1.2.1 (`LICENSE-MIT`).
 
@@ -7453,7 +7736,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 126
+### Text 129
 
 Used by: static_assertions 1.1.0 (`LICENSE-MIT`).
 
@@ -7481,7 +7764,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 127
+### Text 130
 
 Used by: subtle 2.6.1 (`LICENSE`).
 
@@ -7517,7 +7800,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 128
+### Text 131
 
 Used by: synstructure 0.14.0 (`LICENSE`).
 
@@ -7531,7 +7814,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 129
+### Text 132
 
 Used by: tiff 0.11.3 (`LICENSE`).
 
@@ -7559,7 +7842,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 130
+### Text 133
 
 Used by: tracing 0.1.44 (`LICENSE`), tracing-core 0.1.36 (`LICENSE`).
 
@@ -7591,7 +7874,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 131
+### Text 134
 
 Used by: tree_magic_mini 3.2.2 (`LICENSE`).
 
@@ -7619,7 +7902,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 132
+### Text 135
 
 Used by: type-map 0.5.1 (`LICENSE-APACHE`).
 
@@ -8031,7 +8314,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### Text 133
+### Text 136
 
 Used by: type-map 0.5.1 (`LICENSE-MIT`).
 
@@ -8117,7 +8400,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 134
+### Text 137
 
 Used by: typenum 1.20.1 (`LICENSE`).
 
@@ -8125,7 +8408,7 @@ Used by: typenum 1.20.1 (`LICENSE`).
 MIT OR Apache-2.0
 ```
 
-### Text 135
+### Text 138
 
 Used by: typenum 1.20.1 (`LICENSE-APACHE`).
 
@@ -8333,7 +8616,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 136
+### Text 139
 
 Used by: typenum 1.20.1 (`LICENSE-MIT`).
 
@@ -8361,7 +8644,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 137
+### Text 140
 
 Used by: unicode-ident 1.0.27 (`LICENSE-UNICODE`).
 
@@ -8407,7 +8690,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### Text 138
+### Text 141
 
 Used by: unicode-properties 0.1.5 (`LICENSE-MIT`), unicode-segmentation 1.14.0 (`LICENSE-MIT`), unicode-width 0.2.3 (`LICENSE-MIT`).
 
@@ -8439,7 +8722,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 139
+### Text 142
 
 Used by: unicode-properties 0.1.5 (`LICENSE-UNICODE`).
 
@@ -8485,7 +8768,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### Text 140
+### Text 143
 
 Used by: untrusted 0.9.0 (`LICENSE.txt`).
 
@@ -8505,7 +8788,7 @@ Used by: untrusted 0.9.0 (`LICENSE.txt`).
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### Text 141
+### Text 144
 
 Used by: ureq 2.12.1 (`LICENSE-MIT`).
 
@@ -8533,7 +8816,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 142
+### Text 145
 
 Used by: utf8_iter 1.1.0 (`COPYRIGHT`).
 
@@ -8582,7 +8865,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### Text 143
+### Text 146
 
 Used by: utf_types 1.0.0 (`COPYRIGHT`).
 
@@ -8609,7 +8892,7 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 ```
 
-### Text 144
+### Text 147
 
 Used by: uuid 1.29.3 (`LICENSE-MIT`).
 
@@ -8642,7 +8925,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 145
+### Text 148
 
 Used by: vello_common 0.4.0 (`LICENSE-MIT`), vello_cpu 0.4.0 (`LICENSE-MIT`).
 
@@ -8674,7 +8957,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 146
+### Text 149
 
 Used by: wayland-backend 0.3.17 (`LICENSE.txt`), wayland-client 0.31.15 (`LICENSE.txt`), wayland-cursor 0.31.14 (`LICENSE.txt`), wayland-protocols 0.32.13 (`LICENSE.txt`), wayland-protocols-experimental 20250721.0.1 (`LICENSE.txt`), wayland-protocols-misc 0.3.12 (`LICENSE.txt`), wayland-protocols-plasma 0.3.12 (`LICENSE.txt`), wayland-protocols-wlr 0.3.12 (`LICENSE.txt`), wayland-scanner 0.31.11 (`LICENSE.txt`), wayland-sys 0.31.11 (`LICENSE.txt`).
 
@@ -8700,7 +8983,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 147
+### Text 150
 
 Used by: web-time 1.1.0 (`LICENSE-APACHE`).
 
@@ -8908,7 +9191,7 @@ Apache License
    limitations under the License.
 ```
 
-### Text 148
+### Text 151
 
 Used by: web-time 1.1.0 (`LICENSE-MIT`).
 
@@ -8936,7 +9219,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 149
+### Text 152
 
 Used by: webbrowser 1.2.8 (`LICENSE-APACHE`).
 
@@ -9133,7 +9416,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### Text 150
+### Text 153
 
 Used by: webbrowser 1.2.8 (`LICENSE-MIT`).
 
@@ -9167,7 +9450,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 151
+### Text 154
 
 Used by: webpki-roots 0.26.11 (`LICENSE`), webpki-roots 1.0.12 (`LICENSE`).
 
@@ -9235,7 +9518,7 @@ of Data, including for example machine learning models and models'
 insights.
 ```
 
-### Text 152
+### Text 155
 
 Used by: weezl 0.1.12 (`LICENSE-MIT`).
 
@@ -9263,9 +9546,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 153
+### Text 156
 
-Used by: windows 0.54.0 (`license-apache-2.0`), windows-core 0.54.0 (`license-apache-2.0`), windows-link 0.2.1 (`license-apache-2.0`), windows-result 0.1.2 (`license-apache-2.0`), windows-sys 0.52.0 (`license-apache-2.0`), windows-sys 0.61.2 (`license-apache-2.0`), windows-targets 0.52.6 (`license-apache-2.0`), windows_x86_64_gnu 0.52.6 (`license-apache-2.0`).
+Used by: windows 0.62.2 (`license-apache-2.0`), windows-collections 0.3.2 (`license-apache-2.0`), windows-core 0.62.2 (`license-apache-2.0`), windows-future 0.3.2 (`license-apache-2.0`), windows-implement 0.60.2 (`license-apache-2.0`), windows-interface 0.59.3 (`license-apache-2.0`), windows-link 0.101.0 (`license-apache-2.0`), windows-link 0.2.1 (`license-apache-2.0`), windows-numerics 0.3.1 (`license-apache-2.0`), windows-result 0.4.1 (`license-apache-2.0`), windows-strings 0.5.1 (`license-apache-2.0`), windows-sys 0.101.0 (`license-apache-2.0`), windows-sys 0.52.0 (`license-apache-2.0`), windows-sys 0.61.2 (`license-apache-2.0`), windows-targets 0.52.6 (`license-apache-2.0`), windows-threading 0.2.1 (`license-apache-2.0`), windows_x86_64_gnu 0.52.6 (`license-apache-2.0`).
 
 ```text
 Apache License
@@ -9471,9 +9754,9 @@ Apache License
    limitations under the License.
 ```
 
-### Text 154
+### Text 157
 
-Used by: windows 0.54.0 (`license-mit`), windows-core 0.54.0 (`license-mit`), windows-link 0.2.1 (`license-mit`), windows-result 0.1.2 (`license-mit`), windows-sys 0.52.0 (`license-mit`), windows-sys 0.61.2 (`license-mit`), windows-targets 0.52.6 (`license-mit`), windows_x86_64_gnu 0.52.6 (`license-mit`).
+Used by: windows 0.62.2 (`license-mit`), windows-collections 0.3.2 (`license-mit`), windows-core 0.62.2 (`license-mit`), windows-future 0.3.2 (`license-mit`), windows-implement 0.60.2 (`license-mit`), windows-interface 0.59.3 (`license-mit`), windows-link 0.101.0 (`license-mit`), windows-link 0.2.1 (`license-mit`), windows-numerics 0.3.1 (`license-mit`), windows-result 0.4.1 (`license-mit`), windows-strings 0.5.1 (`license-mit`), windows-sys 0.101.0 (`license-mit`), windows-sys 0.52.0 (`license-mit`), windows-sys 0.61.2 (`license-mit`), windows-targets 0.52.6 (`license-mit`), windows-threading 0.2.1 (`license-mit`), windows_x86_64_gnu 0.52.6 (`license-mit`).
 
 ```text
 MIT License
@@ -9499,7 +9782,7 @@ MIT License
     SOFTWARE
 ```
 
-### Text 155
+### Text 158
 
 Used by: winreg 0.56.0 (`LICENSE`).
 
@@ -9525,7 +9808,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 156
+### Text 159
 
 Used by: wl-clipboard-rs 0.9.5 (`LICENSE-MIT`).
 
@@ -9557,7 +9840,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 157
+### Text 160
 
 Used by: x11rb 0.13.2 (`LICENSE-MIT`), x11rb-protocol 0.13.2 (`LICENSE-MIT`).
 
@@ -9589,7 +9872,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 158
+### Text 161
 
 Used by: xcursor 0.3.12 (`LICENSE`).
 
@@ -9617,7 +9900,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 159
+### Text 162
 
 Used by: xkbcommon-dl 0.4.2 (`LICENSE`).
 
@@ -9645,7 +9928,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 160
+### Text 163
 
 Used by: xkeysym 0.2.1 (`LICENSE-APACHE`).
 
@@ -9853,7 +10136,7 @@ Apache License
    limitations under the License.
 ```
 
-### Text 161
+### Text 164
 
 Used by: xkeysym 0.2.1 (`LICENSE-MIT`).
 
@@ -9879,7 +10162,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 162
+### Text 165
 
 Used by: xkeysym 0.2.1 (`LICENSE-ZLIB`).
 
@@ -9897,7 +10180,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Text 163
+### Text 166
 
 Used by: zerocopy 0.8.66 (`LICENSE-APACHE`), zerocopy-derive 0.8.66 (`LICENSE-APACHE`).
 
@@ -10105,7 +10388,7 @@ Apache License
    limitations under the License.
 ```
 
-### Text 164
+### Text 167
 
 Used by: zerocopy 0.8.66 (`LICENSE-BSD`), zerocopy-derive 0.8.66 (`LICENSE-BSD`).
 
@@ -10136,7 +10419,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 165
+### Text 168
 
 Used by: zerocopy 0.8.66 (`LICENSE-MIT`), zerocopy-derive 0.8.66 (`LICENSE-MIT`).
 
@@ -10168,7 +10451,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 166
+### Text 169
 
 Used by: zeroize 1.9.2 (`LICENSE-MIT`).
 
@@ -10200,7 +10483,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 167
+### Text 170
 
 Used by: zlib-rs 0.6.9 (`LICENSE`).
 
@@ -10226,7 +10509,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Text 168
+### Text 171
 
 Used by: zune-core 0.5.4 (`LICENSE-MIT`), zune-jpeg 0.5.15 (`LICENSE-MIT`).
 
@@ -10254,7 +10537,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 169
+### Text 172
 
 Used by: zune-core 0.5.4 (`LICENSE-ZLIB`), zune-jpeg 0.5.15 (`LICENSE-ZLIB`).
 
@@ -10297,7 +10580,7 @@ holders below are the authors the crate declares, and the standard licence texts
 - emath 0.38.0: MIT OR Apache-2.0. Copyright (c) Emil Ernerfeldt.
 - epaint 0.38.0: MIT OR Apache-2.0. Copyright (c) Emil Ernerfeldt.
 - iced-x86 1.22.0: MIT. Copyright (c) the crate authors.
-- mlua-sys 0.6.8: MIT. Copyright (c) Aleksandr Orlenko.
+- mlua-sys 0.14.0: MIT. Copyright (c) Aleksandr Orlenko.
 - profiling 1.0.18: MIT OR Apache-2.0. Copyright (c) Philip Degarmo.
 - symphonia 0.5.5: MPL-2.0. Copyright (c) Philip Deljanov.
 - symphonia-bundle-flac 0.5.5: MPL-2.0. Copyright (c) Philip Deljanov.

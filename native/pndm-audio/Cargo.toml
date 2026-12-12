@@ -22,5 +22,5 @@ symphonia = { version = "0.5.5", default-features = false, features = [
     "flac",
     "pcm",
 ] }
-cpal = "0.15.3"
+cpal = "0.18.2"
 crossbeam-channel = "0.5"
