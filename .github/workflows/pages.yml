@@ -31,7 +31,7 @@ jobs:
       - run: python3 -m pip install -r tools/requirements-checks.txt
       - run: ulimit -v 4194304 && timeout 60 bash tools/build_site.sh _site
       - run: ulimit -v 4194304 && timeout 30 python3 tests/check_site.py _site
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
