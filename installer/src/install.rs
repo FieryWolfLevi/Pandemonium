@@ -197,7 +197,7 @@ pub(crate) fn install_core(
     }
     let provisional = Manifest {
         schema: MANIFEST_SCHEMA,
-        installer_version: env!("CARGO_PKG_VERSION").to_owned(),
+        installer_version: env!("PNDM_RELEASE_VERSION").to_owned(),
         loader_version: release.version.clone(),
         installed_at: now_unix(),
         game_build_id: game.build_id.clone(),
@@ -303,7 +303,7 @@ pub(crate) fn install_core(
         progress("Saving the install manifest", 0.97);
         let manifest = Manifest {
             schema: MANIFEST_SCHEMA,
-            installer_version: env!("CARGO_PKG_VERSION").to_owned(),
+            installer_version: env!("PNDM_RELEASE_VERSION").to_owned(),
             loader_version: release.version.clone(),
             installed_at: now_unix(),
             game_build_id: game.build_id.clone(),

@@ -38,7 +38,11 @@ pub const RELEASE_BASE_URL: &str =
 const MAX_RELEASE_JSON: u64 = 2 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 64 * 1024;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
-const USER_AGENT: &str = "PandemoniumInstaller/0.1.0 (+https://github.com/FieryWolfLevi/Pandemonium)";
+const USER_AGENT: &str = concat!(
+    "PandemoniumInstaller/",
+    env!("PNDM_RELEASE_VERSION"),
+    " (+https://github.com/FieryWolfLevi/Pandemonium)"
+);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {

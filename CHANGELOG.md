@@ -1,6 +1,14 @@
 # PandemoniumLoader changelog
 
-## 1.1.0 (unreleased)
+## 1.2.0
+
+- Download the new Windows or Linux installer for a resizable interface with a wordmark that fills during installation and drains during removal.
+- After installation, choose **Open Mods folder** to add mods or **Launch game** to start playing.
+- Windows now opens the installer without a console window. Proton override details appear only on Linux.
+- The installer reports the release version in its command-line output and installation records.
+- Updated the audio, Lua and signing dependencies. The mod API remains at 1.4.0.
+
+## 1.1.0
 
 - Added the title-screen Mods menu with per-mod settings, icons, welcome audio and a shortcut to the Mods folder.
 - Opening Mods before the panel is ready now builds rows incrementally. Welcome subtitles use a key-checked lookup with a fallback for changed localization tables.

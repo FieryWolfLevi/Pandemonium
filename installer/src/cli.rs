@@ -94,7 +94,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Opti
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("PandemoniumInstaller {}", env!("CARGO_PKG_VERSION"));
+                println!("PandemoniumInstaller {}", env!("PNDM_RELEASE_VERSION"));
                 std::process::exit(0);
             }
             other => {
@@ -183,7 +183,7 @@ fn run_status(options: &Options) -> Result<()> {
     };
     let status = status::status(&game, latest.as_ref())?;
 
-    println!("PandemoniumInstaller {}", env!("CARGO_PKG_VERSION"));
+    println!("PandemoniumInstaller {}", env!("PNDM_RELEASE_VERSION"));
     println!("Game:          {}", game.root.display());
     println!(
         "Build:         {}",
