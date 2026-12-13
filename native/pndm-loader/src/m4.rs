@@ -19,7 +19,7 @@ use pndm_ue::{
     call_function, dispatch_process_event_with_delegates, native_thunk, object_class_name,
     object_path, DelegateCallback, DelegateId, DelegateRegistry, EngineNameSource, FunctionInfo,
     HookCallback, HookCtx, HookId, HookRegistry, Layouts, NativeHookId, NativeHookRegistry,
-    NotifyId, ObjPtr, ObjectArray, ObjectCreateRegistry, ObjectRef, Reflection,
+    NotifyId, ObjPtr, ObjectArray, ObjectCreateRegistry, Reflection, StrictObjectRef,
     StaticConstructParameters, TextBridge, Value,
 };
 
@@ -128,7 +128,9 @@ fn publish_created(object: usize) {
     }
     let array = ObjectArray::new(&M4_MEMORY, env.array_global, env.array_layout)
         .with_uobject_layout(env.layouts.uobject);
-    let reference = ObjectRef::of(&array, ObjPtr::from_raw(object));
+    // A zero serial cannot identify the original object after slot reuse.
+    // Drop deferred notifications until the engine has assigned a serial.
+    let reference = StrictObjectRef::capture(&array, ObjPtr::from_raw(object));
     OBJECT_NOTIFICATIONS.dispatch(
         &env.layouts,
         &M4_MEMORY,
@@ -153,7 +155,7 @@ fn publish_created(object: usize) {
             let job = move || {
                 let array = ObjectArray::new(&M4_MEMORY, array_global, array_layout)
                     .with_uobject_layout(uobject);
-                if let Some(object) = array.resolve(reference) {
+                if let Some(object) = reference.resolve(&array) {
                     let _ = catch_unwind(AssertUnwindSafe(|| callback(object.raw())));
                 }
             };
