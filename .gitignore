@@ -27,3 +27,9 @@ desktop.ini
 
 __pycache__/
 *.pyc
+*.usmap
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+snapshot.json.gz
+modders-tools/out/
