@@ -43,6 +43,8 @@ local function walk(value, path, ancestors)
     local mt = kind == "table" and getmetatable(value)
     if kind == "function" or (type(mt) == "table" and type(mt.__call) == "function") then
         io.write(path, "\tcallable\n")
+    elseif path ~= "Mod" then
+        io.write(path, "\t", kind, "\n")
     end
     if kind ~= "table" then return end
     if ancestors[value] then error("cycle in API at " .. path) end
