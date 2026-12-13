@@ -20,6 +20,114 @@ mod mods_folder;
 pub mod startup;
 
 pub use audio::{Bus, MockAudio, PlayOptions, UnavailableAudio};
+/// A backend-owned identity resolver. Only its successful result may be
+/// passed to a synchronous backend operation.
+pub type Handle = Rc<dyn Fn() -> Result<Obj, String>>;
+type Snapshot = BValue<Handle>;
+type Location = ValueRef<Handle>;
+
+fn capture(core: &Core, object: Obj) -> Result<Handle, String> {
+    if object == 0 {
+        return Ok(Rc::new(|| Ok(0)));
+    }
+    core.backend.capture(object)
+}
+
+impl<O: Clone> ValueRef<O> {
+    fn translate<T>(&self, f: &impl Fn(O) -> Result<T, String>) -> Result<ValueRef<T>, String> {
+        Ok(match self {
+            Self::Property { object, name } => ValueRef::Property {
+                object: f(object.clone())?,
+                name: name.clone(),
+            },
+            Self::Field { base, name } => ValueRef::Field {
+                base: Box::new(base.translate(f)?),
+                name: name.clone(),
+            },
+            Self::Element { base, index } => ValueRef::Element {
+                base: Box::new(base.translate(f)?),
+                index: *index,
+            },
+            Self::MapKey { base, index } => ValueRef::MapKey {
+                base: Box::new(base.translate(f)?),
+                index: *index,
+            },
+            Self::MapValue { base, index } => ValueRef::MapValue {
+                base: Box::new(base.translate(f)?),
+                index: *index,
+            },
+        })
+    }
+}
+impl Location {
+    fn resolve(&self) -> Result<ValueRef, String> {
+        self.translate(&|handle| handle())
+    }
+}
+fn retain_location(core: &Core, reference: &ValueRef) -> mlua::Result<Location> {
+    reference.translate(&|o| capture(core, o)).map_err(runtime)
+}
+
+impl<O: Clone> BValue<O> {
+    fn translate<T>(&self, f: &impl Fn(O) -> Result<T, String>) -> Result<BValue<T>, String> {
+        Ok(match self {
+            Self::Object(o) => BValue::Object(f(o.clone())?),
+            Self::StructSource(r) => BValue::StructSource(r.translate(f)?),
+            Self::Struct(fields) => BValue::Struct(
+                fields
+                    .iter()
+                    .map(|(k, v)| Ok((k.clone(), v.translate(f)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+            Self::Map(entries) => BValue::Map(
+                entries
+                    .iter()
+                    .map(|(k, v)| Ok((k.translate(f)?, v.translate(f)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+            Self::Array(items) => BValue::Array(
+                items
+                    .iter()
+                    .map(|v| v.translate(f))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Self::Set(items) => BValue::Set(
+                items
+                    .iter()
+                    .map(|v| v.translate(f))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Self::Nil => BValue::Nil,
+            Self::ArrayRef => BValue::ArrayRef,
+            Self::StructRef => BValue::StructRef,
+            Self::MapRef => BValue::MapRef,
+            Self::SetRef => BValue::SetRef,
+            Self::DelegateRef => BValue::DelegateRef,
+            Self::MulticastDelegateRef => BValue::MulticastDelegateRef,
+            Self::Bool(v) => BValue::Bool(*v),
+            Self::Int(v) => BValue::Int(*v),
+            Self::UInt(v) => BValue::UInt(*v),
+            Self::Float(v) => BValue::Float(*v),
+            Self::Str(v) => BValue::Str(v.clone()),
+            Self::Name(v) => BValue::Name(v.clone()),
+            Self::Text(v) => BValue::Text(v.clone()),
+            Self::SoftObject(v) => BValue::SoftObject(v.clone()),
+            Self::Unsupported(v) => BValue::Unsupported(v.clone()),
+            Self::Raw(v) => BValue::Raw(v.clone()),
+        })
+    }
+}
+impl BValue {
+    fn retain(&self, core: &Core) -> Result<Snapshot, String> {
+        self.translate(&|o| capture(core, o))
+    }
+}
+impl Snapshot {
+    fn resolve(&self) -> Result<BValue, String> {
+        self.translate(&|handle| handle())
+    }
+}
+
 pub use backend::{
     BValue, Backend, CallResult, DumpSummary, HookParamAccess, Obj, ParamInfo, ReferenceChange,
     ReferenceHit, ReferenceOptions, ReferenceReport, ValueRef,
@@ -517,7 +625,7 @@ impl LuaHost {
                     if !line.is_empty() {
                         line.push('\t');
                     }
-                    line.push_str(&value_to_string(value));
+                    line.push_str(&value_to_string(value)?);
                 }
                 printer.log(line);
                 Ok(())
@@ -606,7 +714,7 @@ impl LuaHost {
                     .unwrap_or_else(|| "FindObject".to_string());
                 let found = timed("FindObject", &label, || {
                     find_object_args(&find_object, &args)
-                });
+                })?;
                 object_value(lua, &find_object, found)
             })?,
         )?;
@@ -636,7 +744,7 @@ impl LuaHost {
             "FindReferencers",
             lua.create_function(move |lua, (object, max): (Value, Value)| {
                 referencers.trace_global("FindReferencers");
-                let Some(object) = value_object(&object) else {
+                let Some(object) = value_object(&object)? else {
                     return lua_nil_error(lua, "FindReferencers: expected a UObject");
                 };
                 let max = match max {
@@ -668,10 +776,10 @@ impl LuaHost {
             "ReplaceReferences",
             lua.create_function(move |lua, (old, new, opts): (Value, Value, Value)| {
                 replace.trace_global("ReplaceReferences");
-                let Some(old) = value_object(&old) else {
+                let Some(old) = value_object(&old)? else {
                     return lua_nil_error(lua, "ReplaceReferences: expected the old UObject");
                 };
-                let Some(new) = value_object(&new) else {
+                let Some(new) = value_object(&new)? else {
                     return lua_nil_error(lua, "ReplaceReferences: expected the new UObject");
                 };
                 let opts = match opts {
@@ -714,8 +822,28 @@ impl LuaHost {
                     Ok(changes) => changes,
                     Err(err) => return lua_nil_error(lua, err.to_string()),
                 };
+                // Resolve only after all Lua table reads, which may run metamethods.
+                let mut resolved = Vec::new();
+                let mut stale = None;
+                for (object, property, old) in changes {
+                    match object().and_then(|object| {
+                        Ok(ReferenceChange {
+                            object,
+                            property,
+                            old: old()?,
+                        })
+                    }) {
+                        Ok(change) => resolved.push(change),
+                        Err(err) => stale = Some(err),
+                    }
+                }
+                if resolved.is_empty() {
+                    if let Some(err) = stale {
+                        return Err(runtime(err));
+                    }
+                }
                 let restored = timed("RestoreReferences", "changes", || {
-                    restore.backend.restore_references(&changes)
+                    restore.backend.restore_references(&resolved)
                 });
                 match restored {
                     Ok(count) => Ok(MultiValue::from_vec(vec![Value::Integer(count as i64)])),
@@ -785,7 +913,9 @@ impl LuaHost {
                 let args = values.iter().cloned().collect::<Vec<_>>();
                 let Some(object) = args
                     .first()
-                    .and_then(value_object)
+                    .map(value_object)
+                    .transpose()?
+                    .flatten()
                     .filter(|object| *object != 0)
                 else {
                     return Ok(MultiValue::from_vec(vec![
@@ -815,7 +945,7 @@ impl LuaHost {
             "GetObjectFunctions",
             lua.create_function(move |lua, value: Value| {
                 let table = lua.create_table()?;
-                let Some(object) = value_object(&value).filter(|object| *object != 0) else {
+                let Some(object) = value_object(&value)?.filter(|object| *object != 0) else {
                     return Ok(table);
                 };
                 for (index, name) in object_functions
@@ -862,11 +992,18 @@ impl LuaHost {
                 let args = values.iter().cloned().collect::<Vec<_>>();
                 let class = args
                     .first()
-                    .and_then(value_object)
+                    .map(value_object)
+                    .transpose()?
+                    .flatten()
                     .filter(|object| *object != 0)
                     .ok_or_else(|| runtime("StaticConstructObject: class must be a UObject"))?;
-                let outer = args.get(1).and_then(value_object).filter(|o| *o != 0);
-                let name = args.get(2).and_then(value_name);
+                let outer = args
+                    .get(1)
+                    .map(value_object)
+                    .transpose()?
+                    .flatten()
+                    .filter(|o| *o != 0);
+                let name = args.get(2).map(value_name).transpose()?.flatten();
                 let flags = match args.get(3) {
                     Some(Value::Integer(flags)) => Some(*flags),
                     _ => None,
@@ -882,7 +1019,11 @@ impl LuaHost {
                 let template = args
                     .iter()
                     .skip(3)
-                    .find_map(|value| value_object(value).filter(|object| *object != 0));
+                    .map(value_object)
+                    .collect::<mlua::Result<Vec<_>>>()?
+                    .into_iter()
+                    .flatten()
+                    .find(|o| *o != 0);
                 let label = name
                     .clone()
                     .unwrap_or_else(|| "StaticConstructObject".to_string());
@@ -909,7 +1050,7 @@ impl LuaHost {
             "FName",
             lua.create_function(move |lua, value: Value| {
                 fname.trace_global("FName");
-                let name = value_to_string(&value);
+                let name = value_to_string(&value)?;
                 let started = pndm_hook::perf::now_nanos();
                 let userdata = lua.create_userdata(NameValue { name })?;
                 let elapsed = pndm_hook::perf::now_nanos().saturating_sub(started);
@@ -928,7 +1069,7 @@ impl LuaHost {
             "FText",
             lua.create_function(move |lua, value: Value| {
                 ftext.trace_global("FText");
-                let text = value_text(&value);
+                let text = value_text(&value)?;
                 let started = pndm_hook::perf::now_nanos();
                 let userdata = lua.create_userdata(TextValue { text })?;
                 let elapsed = pndm_hook::perf::now_nanos().saturating_sub(started);
@@ -1075,7 +1216,7 @@ impl LuaHost {
             "BindDelegate",
             lua.create_function(
                 move |lua, (object, property, function): (Value, String, Function)| {
-                    let object = value_object(&object)
+                    let object = value_object(&object)?
                         .filter(|object| *object != 0)
                         .ok_or_else(|| runtime("BindDelegate: object must be a UObject"))?;
                     let reference = ValueRef::property(object, property);
@@ -1090,20 +1231,9 @@ impl LuaHost {
                             )))
                         }
                     }
-                    let callback = bind_delegate.add_callback(lua, function)?;
-                    match bind_delegate.backend.delegate_add(&reference, callback) {
-                        Ok(handle) => {
-                            bind_delegate
-                                .delegate_callbacks
-                                .borrow_mut()
-                                .insert(handle, callback);
-                            Ok(handle as i64)
-                        }
-                        Err(err) => {
-                            bind_delegate.remove_callback(lua, callback);
-                            Err(runtime(format!("BindDelegate: {err}")))
-                        }
-                    }
+                    let location = retain_location(&bind_delegate, &reference)?;
+                    add_delegate(lua, &bind_delegate, &location, function)
+                        .map_err(|err| runtime(format!("BindDelegate: {err}")))
                 },
             )?,
         )?;
@@ -1284,7 +1414,7 @@ impl LuaHost {
         } else {
             let message = values
                 .get(1)
-                .map(value_to_string)
+                .map(|v| value_to_string(v).unwrap_or_else(|e| e.to_string()))
                 .unwrap_or_else(|| "unknown Lua error".to_string());
             Err(message)
         }
@@ -1682,8 +1812,21 @@ pub fn dispatch_key(id: u64) -> bool {
 /// Run a new-object notification with the object handle.
 pub fn dispatch_notify(id: u64, object: Obj) -> bool {
     if in_lua() {
-        defer(Box::new(move || {
-            let _ = dispatch_notify(id, object);
+        let Some(host) = current_host() else {
+            return false;
+        };
+        let handle = match capture(&host.core, object) {
+            Ok(h) => h,
+            Err(e) => {
+                host.core.log(e);
+                return false;
+            }
+        };
+        defer(Box::new(move || match handle() {
+            Ok(o) => {
+                let _ = dispatch_notify(id, o);
+            }
+            Err(e) => host.core.log(e),
         }));
         return true;
     }
@@ -1703,8 +1846,8 @@ pub fn dispatch_notify(id: u64, object: Obj) -> bool {
 /// function has already returned; they are reported instead of being silently
 /// lost.
 struct HookSnapshot {
-    object: Obj,
-    params: Vec<(ParamInfo, BValue)>,
+    object: Handle,
+    params: Vec<(ParamInfo, Snapshot)>,
 }
 
 /// Run a pre/post hook callback.
@@ -1723,9 +1866,14 @@ struct HookSnapshot {
 /// snapshotted and queued until that outermost Lua entry returns.
 pub fn dispatch_hook(id: u64, context: &dyn HookParamAccess) -> Result<(), String> {
     if in_lua() {
+        let host = current_host().ok_or("no Lua host")?;
         let snapshot = HookSnapshot {
-            object: context.object(),
-            params: context.params(),
+            object: capture(&host.core, context.object())?,
+            params: context
+                .params()
+                .into_iter()
+                .map(|(i, v)| Ok((i, v.retain(&host.core)?)))
+                .collect::<Result<_, String>>()?,
         };
         defer(Box::new(move || {
             if let Err(err) = dispatch_hook_snapshot(id, &snapshot) {
@@ -1753,7 +1901,11 @@ fn dispatch_hook_now(id: u64, context: &dyn HookParamAccess) -> Result<(), Strin
 
     let object = new_object(&host.lua, &host.core, context.object())
         .map_err(|err| format!("cannot build hook context object: {err}"))?;
-    let params = context.params();
+    let params = context
+        .params()
+        .into_iter()
+        .map(|(i, v)| Ok((i, v.retain(&host.core)?)))
+        .collect::<Result<Vec<_>, String>>()?;
     let mut states = Vec::with_capacity(params.len());
     let mut args = Vec::with_capacity(params.len() + 2);
     args.push(object);
@@ -1775,7 +1927,12 @@ fn dispatch_hook_now(id: u64, context: &dyn HookParamAccess) -> Result<(), Strin
         states.push(state);
     }
     let hook_context = Rc::new(HookCtxState {
-        return_value: RefCell::new(context.return_value()),
+        return_value: RefCell::new(
+            context
+                .return_value()
+                .map(|v| v.retain(&host.core))
+                .transpose()?,
+        ),
         return_set: Cell::new(false),
         skip: Cell::new(false),
         pre: context.is_pre(),
@@ -1800,7 +1957,7 @@ fn dispatch_hook_now(id: u64, context: &dyn HookParamAccess) -> Result<(), Strin
             for state in states {
                 let state = state.borrow();
                 if let Some(value) = &state.dirty {
-                    if let Err(err) = context.write_param(state.index, value) {
+                    if let Err(err) = context.write_param(state.index, &value.resolve()?) {
                         host.core.log(format!(
                             "hook callback {id}: cannot write parameter {}: {err}",
                             state.info.name.as_deref().unwrap_or("#")
@@ -1810,7 +1967,7 @@ fn dispatch_hook_now(id: u64, context: &dyn HookParamAccess) -> Result<(), Strin
             }
             if hook_context.return_set.get() {
                 if let Some(value) = hook_context.return_value.borrow().clone() {
-                    match context.write_return(&value) {
+                    match context.write_return(&value.resolve()?) {
                         // A pre callback that synthesises the return value must
                         // also stop the original from overwriting it.
                         Ok(()) if context.is_pre() => context.skip_original(),
@@ -1845,7 +2002,7 @@ fn dispatch_hook_snapshot(id: u64, snapshot: &HookSnapshot) -> Result<(), String
         .registry_value(key.as_ref())
         .map_err(|err| format!("hook callback {id} unavailable: {err}"))?;
 
-    let object = new_object(&host.lua, &host.core, snapshot.object)
+    let object = new_object(&host.lua, &host.core, (snapshot.object)()?)
         .map_err(|err| format!("cannot build hook context object: {err}"))?;
     let mut states = Vec::with_capacity(snapshot.params.len());
     let mut args = Vec::with_capacity(snapshot.params.len() + 2);
@@ -1929,7 +2086,11 @@ pub fn dispatch_delegate(id: u64, context: &dyn HookParamAccess) -> Result<(), S
         .registry_value(key.as_ref())
         .map_err(|err| format!("delegate callback {id} unavailable: {err}"))?;
 
-    let params = context.params();
+    let params = context
+        .params()
+        .into_iter()
+        .map(|(i, v)| Ok((i, v.retain(&host.core)?)))
+        .collect::<Result<Vec<_>, String>>()?;
     let mut states = Vec::with_capacity(params.len());
     let mut args = Vec::with_capacity(params.len());
     for (index, (info, value)) in params.into_iter().enumerate() {
@@ -1955,7 +2116,7 @@ pub fn dispatch_delegate(id: u64, context: &dyn HookParamAccess) -> Result<(), S
             for state in states {
                 let state = state.borrow();
                 if let Some(value) = &state.dirty {
-                    if let Err(err) = context.write_param(state.index, value) {
+                    if let Err(err) = context.write_param(state.index, &value.resolve()?) {
                         host.core.log(format!(
                             "delegate callback {id}: cannot write parameter {}: {err}",
                             state.info.name.as_deref().unwrap_or("#")
@@ -2070,22 +2231,36 @@ fn bvalue_to_lua(
             }
         }
         BValue::ArrayRef => match reference {
-            Some(reference) => array_userdata(lua, core, ArrayStore::Live(reference.clone()))?,
+            Some(reference) => array_userdata(
+                lua,
+                core,
+                ArrayStore::Live(retain_location(core, reference)?),
+            )?,
             None => Value::Nil,
         },
         BValue::StructRef => match reference {
-            Some(reference) => struct_userdata(lua, core, StructStore::Live(reference.clone()))?,
+            Some(reference) => struct_userdata(
+                lua,
+                core,
+                StructStore::Live(retain_location(core, reference)?),
+            )?,
             None => Value::Nil,
         },
-        BValue::StructSource(reference) => {
-            struct_userdata(lua, core, StructStore::Live(reference))?
-        }
+        BValue::StructSource(reference) => struct_userdata(
+            lua,
+            core,
+            StructStore::Live(retain_location(core, &reference)?),
+        )?,
         BValue::MapRef => match reference {
-            Some(reference) => map_userdata(lua, core, MapStore::Live(reference.clone()))?,
+            Some(reference) => {
+                map_userdata(lua, core, MapStore::Live(retain_location(core, reference)?))?
+            }
             None => Value::Nil,
         },
         BValue::SetRef => match reference {
-            Some(reference) => set_userdata(lua, core, SetStore::Live(reference.clone()))?,
+            Some(reference) => {
+                set_userdata(lua, core, SetStore::Live(retain_location(core, reference)?))?
+            }
             None => Value::Nil,
         },
         BValue::DelegateRef | BValue::MulticastDelegateRef => match reference {
@@ -2095,21 +2270,47 @@ fn bvalue_to_lua(
         BValue::Array(items) => array_userdata(
             lua,
             core,
-            ArrayStore::Detached(Rc::new(RefCell::new(items))),
+            ArrayStore::Detached(Rc::new(RefCell::new(
+                items
+                    .iter()
+                    .map(|v| v.retain(core))
+                    .collect::<Result<_, String>>()
+                    .map_err(runtime)?,
+            ))),
         )?,
         BValue::Struct(fields) => struct_userdata(
             lua,
             core,
-            StructStore::Detached(Rc::new(RefCell::new(fields))),
+            StructStore::Detached(Rc::new(RefCell::new(
+                fields
+                    .iter()
+                    .map(|(k, v)| Ok((k.clone(), v.retain(core)?)))
+                    .collect::<Result<_, String>>()
+                    .map_err(runtime)?,
+            ))),
         )?,
         BValue::Map(entries) => map_userdata(
             lua,
             core,
-            MapStore::Detached(Rc::new(RefCell::new(entries))),
+            MapStore::Detached(Rc::new(RefCell::new(
+                entries
+                    .iter()
+                    .map(|(k, v)| Ok((k.retain(core)?, v.retain(core)?)))
+                    .collect::<Result<_, String>>()
+                    .map_err(runtime)?,
+            ))),
         )?,
-        BValue::Set(items) => {
-            set_userdata(lua, core, SetStore::Detached(Rc::new(RefCell::new(items))))?
-        }
+        BValue::Set(items) => set_userdata(
+            lua,
+            core,
+            SetStore::Detached(Rc::new(RefCell::new(
+                items
+                    .iter()
+                    .map(|v| v.retain(core))
+                    .collect::<Result<_, String>>()
+                    .map_err(runtime)?,
+            ))),
+        )?,
         BValue::Unsupported(_) => Value::Nil,
         BValue::Raw(bytes) => Value::String(lua.create_string(&bytes)?),
     })
@@ -2129,12 +2330,10 @@ fn lua_to_bvalue(value: &Value) -> Result<BValue, String> {
         ),
         Value::UserData(userdata) => {
             if userdata.is::<ObjectUserdata>() {
-                BValue::Object(
-                    userdata
-                        .borrow::<ObjectUserdata>()
-                        .map_err(|err| err.to_string())?
-                        .object,
-                )
+                let object = userdata
+                    .borrow::<ObjectUserdata>()
+                    .map_err(|err| err.to_string())?;
+                BValue::Object((object.object)()?)
             } else if userdata.is::<NameValue>() {
                 BValue::Name(
                     userdata
@@ -2169,8 +2368,10 @@ fn lua_to_bvalue(value: &Value) -> Result<BValue, String> {
                     .borrow::<StructUserdata>()
                     .map_err(|err| err.to_string())?;
                 match &structure.store {
-                    StructStore::Live(reference) => BValue::StructSource(reference.clone()),
-                    StructStore::Detached(fields) => BValue::Struct(fields.borrow().clone()),
+                    StructStore::Live(reference) => BValue::StructSource(reference.resolve()?),
+                    StructStore::Detached(fields) => {
+                        Snapshot::Struct(fields.borrow().clone()).resolve()?
+                    }
                 }
             } else if userdata.is::<MapUserdata>() {
                 let map = userdata
@@ -2214,7 +2415,7 @@ fn table_to_bvalue(table: &Table) -> Result<BValue, String> {
     let mut fields = Vec::new();
     for pair in table.clone().pairs::<Value, Value>() {
         let (key, value) = pair.map_err(|err| format!("cannot read table entry: {err}"))?;
-        let key = value_to_string(&key);
+        let key = value_to_string(&key).map_err(|e| e.to_string())?;
         fields.push((key, lua_to_bvalue(&value)?));
     }
     Ok(BValue::Struct(fields))
@@ -2223,7 +2424,7 @@ fn table_to_bvalue(table: &Table) -> Result<BValue, String> {
 fn new_object(lua: &Lua, core: &Rc<Core>, object: Obj) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(ObjectUserdata {
         core: core.clone(),
-        object,
+        object: capture(core, object).map_err(runtime)?,
     })?))
 }
 
@@ -2282,14 +2483,10 @@ fn set_userdata(
     })?))
 }
 
-fn delegate_userdata(
-    lua: &Lua,
-    core: &Rc<Core>,
-    reference: ValueRef,
-) -> mlua::Result<Value> {
+fn delegate_userdata(lua: &Lua, core: &Rc<Core>, reference: ValueRef) -> mlua::Result<Value> {
     Ok(Value::UserData(lua.create_userdata(DelegateUserdata {
         core: core.clone(),
-        reference,
+        reference: retain_location(core, &reference)?,
     })?))
 }
 
@@ -2375,8 +2572,8 @@ fn path_for_lua(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn value_to_string(value: &Value) -> String {
-    match value {
+fn value_to_string(value: &Value) -> mlua::Result<String> {
+    Ok(match value {
         Value::Nil => "nil".to_string(),
         Value::Boolean(value) => value.to_string(),
         Value::Integer(value) => value.to_string(),
@@ -2392,32 +2589,19 @@ fn value_to_string(value: &Value) -> String {
                 text.text.clone()
             } else if let Ok(soft) = userdata.borrow::<SoftObjectUserdata>() {
                 soft.path.clone()
-            } else if let Ok(object) = userdata.borrow::<ObjectUserdata>() {
-                object
-                    .core
-                    .backend
-                    .full_name(object.object)
-                    .unwrap_or_else(|| format!("UObject@{:#x}", object.object))
             } else {
-                value.to_string().unwrap_or_default()
+                value.to_string()?
             }
         }
-        _ => value.to_string().unwrap_or_default(),
-    }
+        _ => value.to_string()?,
+    })
 }
 
-fn value_text(value: &Value) -> String {
-    if let Value::UserData(userdata) = value {
-        if let Ok(name) = userdata.borrow::<NameValue>() {
-            return name.name.clone();
-        }
-        if let Ok(text) = userdata.borrow::<TextValue>() {
-            return text.text.clone();
-        }
-    }
-    match value {
-        Value::Nil => String::new(),
-        _ => value_to_string(value),
+fn value_text(value: &Value) -> mlua::Result<String> {
+    if matches!(value, Value::Nil) {
+        Ok(String::new())
+    } else {
+        value_to_string(value)
     }
 }
 
@@ -2439,21 +2623,26 @@ fn value_string(value: &Value) -> Option<String> {
     }
 }
 
-fn value_name(value: &Value) -> Option<String> {
-    value_string(value).or_else(|| match value {
-        Value::Nil => None,
-        other => Some(value_to_string(other)),
-    })
+fn value_name(value: &Value) -> mlua::Result<Option<String>> {
+    if matches!(value, Value::Nil) {
+        Ok(None)
+    } else {
+        value_to_string(value).map(Some)
+    }
 }
 
-fn value_object(value: &Value) -> Option<Obj> {
-    match value {
-        Value::UserData(userdata) => userdata
-            .borrow::<ObjectUserdata>()
-            .ok()
-            .map(|object| object.object),
-        _ => None,
-    }
+fn object_handle(value: &Value) -> Option<Handle> {
+    let Value::UserData(ud) = value else {
+        return None;
+    };
+    ud.borrow::<ObjectUserdata>().ok().map(|o| o.object.clone())
+}
+
+fn value_object(value: &Value) -> mlua::Result<Option<Obj>> {
+    object_handle(value)
+        .map(|h| h())
+        .transpose()
+        .map_err(runtime)
 }
 
 fn lua_nil_error(lua: &Lua, message: impl AsRef<str>) -> mlua::Result<MultiValue> {
@@ -2494,14 +2683,14 @@ fn reference_options_from_lua(table: Option<Table>) -> mlua::Result<ReferenceOpt
 }
 
 /// Parse the rollback table accepted by `RestoreReferences`.
-fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<ReferenceChange>> {
+fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<(Handle, String, Handle)>> {
     let mut changes = Vec::new();
     for entry in table.clone().sequence_values::<Table>() {
         let entry = entry?;
         let object = entry
             .get::<Value>("object")
             .ok()
-            .and_then(|value| value_object(&value))
+            .and_then(|value| object_handle(&value))
             .ok_or_else(|| {
                 mlua::Error::RuntimeError(
                     "RestoreReferences: each change needs an `object`".to_string(),
@@ -2515,17 +2704,13 @@ fn reference_changes_from_lua(table: &Table) -> mlua::Result<Vec<ReferenceChange
         let old = entry
             .get::<Value>("old")
             .ok()
-            .and_then(|value| value_object(&value))
+            .and_then(|value| object_handle(&value))
             .ok_or_else(|| {
                 mlua::Error::RuntimeError(
                     "RestoreReferences: each change needs an `old` object".to_string(),
                 )
             })?;
-        changes.push(ReferenceChange {
-            object,
-            property,
-            old,
-        });
+        changes.push((object, property, old));
     }
     Ok(changes)
 }
@@ -2558,24 +2743,18 @@ fn callback_arg(value: Option<&Value>) -> Option<Function> {
     }
 }
 
-fn find_object_args(core: &Core, args: &[Value]) -> Option<Obj> {
-    // Compatibility forms: FindObject(class, name), FindObject(nil, name),
-    // FindObject(path).  The loader only uses the last form, but accepting all
-    // three keeps existing mods working.
+fn find_object_args(core: &Core, args: &[Value]) -> mlua::Result<Option<Obj>> {
     if args.len() >= 2 {
-        let class = value_object(&args[0]).filter(|object| *object != 0);
+        let class = value_object(&args[0])?.filter(|o| *o != 0);
         if let Some(name) = value_string(&args[1]) {
-            return core.backend.find_object_args(class, &name);
+            return Ok(core.backend.find_object_args(class, &name));
         }
     }
-    let first = args.first()?;
-    if let Some(name) = value_string(first) {
-        return core
-            .backend
+    Ok(args.first().and_then(value_string).and_then(|name| {
+        core.backend
             .find_object(&name)
-            .or_else(|| core.backend.find_object_args(None, &name));
-    }
-    None
+            .or_else(|| core.backend.find_object_args(None, &name))
+    }))
 }
 
 fn value_key_name(value: &Value) -> Option<String> {
@@ -2648,44 +2827,90 @@ fn modifier_from_code(code: i64) -> String {
 /// created through this loader (game bindings stay untouched).
 struct DelegateUserdata {
     core: Rc<Core>,
-    reference: ValueRef,
+    reference: Location,
+}
+
+fn remove_delegate(lua: &Lua, core: &Core, location: &Location, handle: u64) -> mlua::Result<bool> {
+    if !core.delegate_callbacks.borrow().contains_key(&handle) {
+        return Ok(false);
+    }
+    let reference = location.resolve().map_err(runtime)?;
+    match core
+        .backend
+        .delegate_remove(&reference, handle)
+        .map_err(runtime)?
+    {
+        Some(callback) => {
+            core.delegate_callbacks.borrow_mut().remove(&handle);
+            core.remove_callback(lua, callback);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn add_delegate(
+    lua: &Lua,
+    core: &Rc<Core>,
+    location: &Location,
+    function: Function,
+) -> mlua::Result<i64> {
+    let reference = location.resolve().map_err(runtime)?;
+    let tracker = lua.globals().get::<Option<Function>>("_PNDMOwnDelegate")?;
+    let source = tracker.as_ref().and_then(|_| function.info().source);
+    let callback = core.add_callback(lua, function)?;
+    let handle = match core.backend.delegate_add(&reference, callback) {
+        Ok(handle) => handle,
+        Err(err) => {
+            core.remove_callback(lua, callback);
+            return Err(runtime(err));
+        }
+    };
+    core.delegate_callbacks
+        .borrow_mut()
+        .insert(handle, callback);
+    if let Some(track) = tracker {
+        let owner = core.clone();
+        let location = location.clone();
+        let cleanup = lua.create_function(move |lua, ()| {
+            if !owner.delegate_callbacks.borrow().contains_key(&handle) {
+                return Ok(true);
+            }
+            let result = remove_delegate(lua, &owner, &location, handle);
+            // Even when the engine binding cannot be removed, Lua must stop
+            // dispatching the disabled mod's callback.
+            if let Some(callback) = owner.delegate_callbacks.borrow_mut().remove(&handle) {
+                owner.remove_callback(lua, callback);
+            }
+            if result? {
+                Ok(true)
+            } else {
+                Err(runtime("delegate removal was rejected"))
+            }
+        })?;
+        track.call::<()>((cleanup, source))?;
+    }
+    Ok(handle as i64)
 }
 
 impl UserData for DelegateUserdata {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("Add", |lua, this, function: Function| {
-            let callback = this.core.add_callback(lua, function)?;
-            match this.core.backend.delegate_add(&this.reference, callback) {
-                Ok(handle) => {
-                    this.core
-                        .delegate_callbacks
-                        .borrow_mut()
-                        .insert(handle, callback);
-                    Ok(handle as i64)
-                }
-                Err(err) => {
-                    this.core.remove_callback(lua, callback);
-                    Err(runtime(err))
-                }
-            }
+            add_delegate(lua, &this.core, &this.reference, function)
         });
 
         methods.add_method("Remove", |lua, this, handle: i64| {
             let handle = u64::try_from(handle)
                 .map_err(|_| runtime("delegate Remove: handle must be non-negative"))?;
-            match this.core.backend.delegate_remove(&this.reference, handle) {
-                Ok(Some(callback)) => {
-                    this.core.delegate_callbacks.borrow_mut().remove(&handle);
-                    this.core.remove_callback(lua, callback);
-                    Ok(true)
-                }
-                Ok(None) => Ok(false),
-                Err(err) => Err(runtime(err)),
-            }
+            remove_delegate(lua, &this.core, &this.reference, handle)
         });
 
         methods.add_method("Clear", |lua, this, ()| {
-            match this.core.backend.delegate_clear(&this.reference) {
+            match this
+                .core
+                .backend
+                .delegate_clear(&this.reference.resolve().map_err(runtime)?)
+            {
                 Ok(callbacks) => {
                     let count = callbacks.len() as i64;
                     for callback in &callbacks {
@@ -2713,81 +2938,80 @@ impl UserData for DelegateUserdata {
 
 struct ObjectUserdata {
     core: Rc<Core>,
-    object: Obj,
+    object: Handle,
 }
 
 impl UserData for ObjectUserdata {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("IsValid", |_, this, ()| {
+            let object = (this.object)().map_err(runtime)?;
             Ok(timed("IsValid", "UObject", || {
-                this.core.backend.is_valid(this.object)
+                this.core.backend.is_valid(object)
             }))
         });
         methods.add_method("GetFullName", |_, this, ()| {
+            let object = (this.object)().map_err(runtime)?;
             Ok(timed("GetFullName", "UObject", || {
-                this.core.backend.full_name(this.object)
+                this.core.backend.full_name(object)
             }))
         });
         methods.add_method("GetFName", |lua, this, ()| {
-            let name = timed("GetFName", "UObject", || {
-                this.core.backend.name(this.object)
-            })
-            .unwrap_or_default();
+            let object = (this.object)().map_err(runtime)?;
+            let name =
+                timed("GetFName", "UObject", || this.core.backend.name(object)).unwrap_or_default();
             Ok(Value::UserData(lua.create_userdata(NameValue { name })?))
         });
         methods.add_method("GetName", |_, this, ()| {
-            Ok(
-                timed("GetName", "UObject", || this.core.backend.name(this.object))
-                    .unwrap_or_default(),
-            )
+            let object = (this.object)().map_err(runtime)?;
+            Ok(timed("GetName", "UObject", || this.core.backend.name(object)).unwrap_or_default())
         });
         methods.add_method("GetClass", |lua, this, ()| {
-            let class = timed("GetClass", "UObject", || {
-                this.core.backend.class(this.object)
-            });
+            let object = (this.object)().map_err(runtime)?;
+            let class = timed("GetClass", "UObject", || this.core.backend.class(object));
             object_value(lua, &this.core, class)
         });
         methods.add_method("GetOuter", |lua, this, ()| {
-            let outer = timed("GetOuter", "UObject", || {
-                this.core.backend.outer(this.object)
-            });
+            let object = (this.object)().map_err(runtime)?;
+            let outer = timed("GetOuter", "UObject", || this.core.backend.outer(object));
             object_value(lua, &this.core, outer)
         });
         methods.add_method("GetAddress", |_, this, ()| {
-            Ok(this.core.backend.address(this.object) as i64)
+            let object = (this.object)().map_err(runtime)?;
+            Ok(this.core.backend.address(object) as i64)
         });
         methods.add_method("type", |_, this, ()| {
-            Ok(timed("type", "UObject", || {
-                this.core.backend.class_name(this.object)
-            })
-            .unwrap_or_else(|| "UObject".to_string()))
+            let object = (this.object)().map_err(runtime)?;
+            Ok(
+                timed("type", "UObject", || this.core.backend.class_name(object))
+                    .unwrap_or_else(|| "UObject".to_string()),
+            )
         });
         methods.add_method("IsA", |_, this, class: Value| {
+            let object = (this.object)().map_err(runtime)?;
             let class_name = match &class {
                 Value::String(text) => text.to_str().map(|text| text.to_string()).ok(),
-                Value::UserData(userdata) => userdata
-                    .borrow::<ObjectUserdata>()
-                    .ok()
-                    .and_then(|object| object.core.backend.name(object.object)),
+                Value::UserData(_) => value_object(&class)?.and_then(|o| this.core.backend.name(o)),
                 _ => None,
             };
-            Ok(class_name.as_deref().is_some_and(|name| {
-                timed("IsA", name, || this.core.backend.is_a(this.object, name))
-            }))
+            Ok(class_name
+                .as_deref()
+                .is_some_and(|name| timed("IsA", name, || this.core.backend.is_a(object, name))))
         });
         methods.add_method("get", |lua, this, ()| {
-            new_object(lua, &this.core, this.object)
+            let object = (this.object)().map_err(runtime)?;
+            new_object(lua, &this.core, object)
         });
 
         methods.add_meta_method(MetaMethod::Index, |lua, this, key: Value| {
+            let object = (this.object)().map_err(runtime)?;
             let Value::String(text) = &key else {
                 return Ok(Value::Nil);
             };
             let Ok(name) = text.to_str() else {
                 return Ok(Value::Nil);
             };
-            let reference = ValueRef::property(this.object, name.as_ref());
-            let read = timed_member("property.get", &this.core, this.object, &name, '.', || {
+            let reference = ValueRef::property(object, name.as_ref());
+            let read = timed_member("property.get", &this.core, object, &name, '.', || {
                 this.core.backend.read_ref(&reference)
             });
             match read {
@@ -2796,17 +3020,22 @@ impl UserData for ObjectUserdata {
                     let has_function = timed_member(
                         "property.has_function",
                         &this.core,
-                        this.object,
+                        object,
                         &name,
                         '.',
-                        || this.core.backend.has_function(this.object, name.as_ref()),
+                        || this.core.backend.has_function(object, name.as_ref()),
                     );
                     if has_function {
-                        callable(lua, this.core.clone(), this.object, name.to_string())
+                        callable(
+                            lua,
+                            this.core.clone(),
+                            this.object.clone(),
+                            name.to_string(),
+                        )
                     } else {
                         this.core
                             .backend
-                            .failed_lookup("property", this.object, name.as_ref());
+                            .failed_lookup("property", object, name.as_ref());
                         Ok(Value::Nil)
                     }
                 }
@@ -2815,39 +3044,37 @@ impl UserData for ObjectUserdata {
         methods.add_meta_method(
             MetaMethod::NewIndex,
             |_, this, (key, value): (Value, Value)| {
+                let object = (this.object)().map_err(runtime)?;
                 let Some(name) = value_string(&key) else {
                     return Err(runtime("UObject property name must be a string"));
                 };
                 let value = lua_to_bvalue(&value).map_err(runtime)?;
-                let reference = ValueRef::property(this.object, name.clone());
-                timed_member("property.set", &this.core, this.object, &name, '.', || {
+                let reference = ValueRef::property(object, name.clone());
+                timed_member("property.set", &this.core, object, &name, '.', || {
                     this.core.backend.write_ref(&reference, &value)
                 })
                 .map_err(runtime)
             },
         );
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| {
+            let object = (this.object)().map_err(runtime)?;
             Ok(this
                 .core
                 .backend
-                .full_name(this.object)
-                .unwrap_or_else(|| format!("UObject@{:#x}", this.object)))
+                .full_name(object)
+                .unwrap_or_else(|| format!("UObject@{:#x}", object)))
         });
     }
 }
 
-fn callable(
-    lua: &Lua,
-    core: Rc<Core>,
-    object: Obj,
-    name: String,
-) -> mlua::Result<Value> {
+fn callable(lua: &Lua, core: Rc<Core>, handle: Handle, name: String) -> mlua::Result<Value> {
     Ok(Value::Function(lua.create_function(
         move |lua, args: MultiValue| {
             let mut values = Vec::with_capacity(args.len());
             for value in args.iter() {
                 values.push(lua_to_bvalue(value).map_err(runtime)?);
             }
+            let object = handle().map_err(runtime)?;
             // `widget:GetText()` is sugar for `widget.GetText(widget)`.  A UFunction
             // closure is a plain Lua function, so Lua passes the receiver as the
             // first argument; the engine call itself expects only the declared
@@ -2943,8 +3170,8 @@ impl UserData for SoftObjectUserdata {
 
 #[derive(Clone)]
 enum ArrayStore {
-    Live(ValueRef),
-    Detached(Rc<RefCell<Vec<BValue>>>),
+    Live(Location),
+    Detached(Rc<RefCell<Vec<Snapshot>>>),
 }
 
 struct ArrayUserdata {
@@ -2955,27 +3182,32 @@ struct ArrayUserdata {
 impl ArrayUserdata {
     fn len(&self) -> Result<u32, String> {
         match &self.store {
-            ArrayStore::Live(reference) => self.core.backend.array_len(reference),
+            ArrayStore::Live(reference) => self.core.backend.array_len(&reference.resolve()?),
             ArrayStore::Detached(items) => Ok(items.borrow().len() as u32),
         }
     }
 
     fn get(&self, index: u32) -> Result<BValue, String> {
         match &self.store {
-            ArrayStore::Live(reference) => self.core.backend.array_get(reference, index),
+            ArrayStore::Live(reference) => {
+                self.core.backend.array_get(&reference.resolve()?, index)
+            }
             ArrayStore::Detached(items) => items
                 .borrow()
                 .get(index as usize)
-                .cloned()
-                .ok_or_else(|| format!("array index {index} out of bounds")),
+                .ok_or_else(|| format!("array index {index} out of bounds"))?
+                .resolve(),
         }
     }
 
-    fn reference(&self, index: u32) -> Option<ValueRef> {
-        match &self.store {
-            ArrayStore::Live(reference) => Some(ValueRef::element(reference.clone(), index)),
+    fn reference(&self, index: u32) -> mlua::Result<Option<ValueRef>> {
+        Ok(match &self.store {
+            ArrayStore::Live(reference) => Some(ValueRef::element(
+                reference.resolve().map_err(runtime)?,
+                index,
+            )),
             ArrayStore::Detached(_) => None,
-        }
+        })
     }
 
     fn set(&self, index: u32, value: &BValue) -> Result<(), String> {
@@ -2983,7 +3215,7 @@ impl ArrayUserdata {
             ArrayStore::Live(reference) => {
                 if index >= self.len()? {
                     if index == self.len()? {
-                        return self.core.backend.array_push(reference, value);
+                        return self.core.backend.array_push(&reference.resolve()?, value);
                     }
                     return Err(format!(
                         "cannot assign index {} of an array with {} elements",
@@ -2991,15 +3223,18 @@ impl ArrayUserdata {
                         self.len()?
                     ));
                 }
-                self.core.backend.array_set(reference, index, value)
+                self.core
+                    .backend
+                    .array_set(&reference.resolve()?, index, value)
             }
             ArrayStore::Detached(items) => {
+                let retained = value.retain(&self.core)?;
                 let mut items = items.borrow_mut();
                 if index as usize >= items.len() {
                     items.resize(index as usize, BValue::Nil);
-                    items.push(value.clone());
+                    items.push(retained);
                 } else {
-                    items[index as usize] = value.clone();
+                    items[index as usize] = retained;
                 }
                 Ok(())
             }
@@ -3008,9 +3243,11 @@ impl ArrayUserdata {
 
     fn push(&self, value: &BValue) -> Result<(), String> {
         match &self.store {
-            ArrayStore::Live(reference) => self.core.backend.array_push(reference, value),
+            ArrayStore::Live(reference) => {
+                self.core.backend.array_push(&reference.resolve()?, value)
+            }
             ArrayStore::Detached(items) => {
-                items.borrow_mut().push(value.clone());
+                items.borrow_mut().push(value.retain(&self.core)?);
                 Ok(())
             }
         }
@@ -3028,6 +3265,9 @@ impl UserData for ArrayUserdata {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
         methods.add_method("get", |lua, this, ()| {
+            if let ArrayStore::Live(location) = &this.store {
+                location.resolve().map_err(runtime)?;
+            }
             array_userdata(lua, &this.core, this.store.clone())
         });
         methods.add_method("ForEach", |lua, this, function: Function| {
@@ -3035,7 +3275,7 @@ impl UserData for ArrayUserdata {
             for index in 0..len {
                 let value = this.get(index).map_err(runtime)?;
                 let element =
-                    bvalue_to_lua(lua, &this.core, value, this.reference(index).as_ref())?;
+                    bvalue_to_lua(lua, &this.core, value, this.reference(index)?.as_ref())?;
                 function.call::<()>((i64::from(index + 1), element))?;
             }
             Ok(())
@@ -3049,7 +3289,7 @@ impl UserData for ArrayUserdata {
                 return Ok(Value::Nil);
             };
             let value = this.get(index).map_err(runtime)?;
-            let reference = this.reference(index);
+            let reference = this.reference(index)?;
             bvalue_to_lua(lua, &this.core, value, reference.as_ref())
         });
         methods.add_meta_method(
@@ -3083,8 +3323,8 @@ fn array_index(value: &Value) -> Option<u32> {
 
 #[derive(Clone)]
 enum StructStore {
-    Live(ValueRef),
-    Detached(Rc<RefCell<Vec<(String, BValue)>>>),
+    Live(Location),
+    Detached(Rc<RefCell<Vec<(String, Snapshot)>>>),
 }
 
 struct StructUserdata {
@@ -3093,12 +3333,14 @@ struct StructUserdata {
 }
 
 impl StructUserdata {
-    fn is_valid(&self) -> bool {
-        match &self.store {
-            StructStore::Live(reference) => self.core.backend.struct_is_valid(reference),
+    fn is_valid(&self) -> Result<bool, String> {
+        Ok(match &self.store {
+            StructStore::Live(reference) => {
+                self.core.backend.struct_is_valid(&reference.resolve()?)
+            }
             // A detached struct is a copy owned by this Lua state.
             StructStore::Detached(_) => true,
-        }
+        })
     }
 
     fn get(&self, name: &str) -> Result<BValue, String> {
@@ -3106,21 +3348,24 @@ impl StructUserdata {
             StructStore::Live(reference) => self
                 .core
                 .backend
-                .read_ref(&ValueRef::field(reference.clone(), name)),
+                .read_ref(&ValueRef::field(reference.resolve()?, name)),
             StructStore::Detached(fields) => fields
                 .borrow()
                 .iter()
                 .find(|(field, _)| field == name)
-                .map(|(_, value)| value.clone())
-                .ok_or_else(|| format!("struct has no field {name:?}")),
+                .ok_or_else(|| format!("struct has no field {name:?}"))?
+                .1
+                .resolve(),
         }
     }
 
-    fn reference(&self, name: &str) -> Option<ValueRef> {
-        match &self.store {
-            StructStore::Live(reference) => Some(ValueRef::field(reference.clone(), name)),
+    fn reference(&self, name: &str) -> mlua::Result<Option<ValueRef>> {
+        Ok(match &self.store {
+            StructStore::Live(reference) => {
+                Some(ValueRef::field(reference.resolve().map_err(runtime)?, name))
+            }
             StructStore::Detached(_) => None,
-        }
+        })
     }
 
     fn set(&self, name: &str, value: &BValue) -> Result<(), String> {
@@ -3128,13 +3373,13 @@ impl StructUserdata {
             StructStore::Live(reference) => self
                 .core
                 .backend
-                .write_ref(&ValueRef::field(reference.clone(), name), value),
+                .write_ref(&ValueRef::field(reference.resolve()?, name), value),
             StructStore::Detached(fields) => {
                 let mut fields = fields.borrow_mut();
                 if let Some((_, slot)) = fields.iter_mut().find(|(field, _)| field == name) {
-                    *slot = value.clone();
+                    *slot = value.retain(&self.core)?;
                 } else {
-                    fields.push((name.to_string(), value.clone()));
+                    fields.push((name.to_string(), value.retain(&self.core)?));
                 }
                 Ok(())
             }
@@ -3145,10 +3390,13 @@ impl StructUserdata {
 impl UserData for StructUserdata {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("get", |lua, this, ()| {
+            if let StructStore::Live(location) = &this.store {
+                location.resolve().map_err(runtime)?;
+            }
             struct_userdata(lua, &this.core, this.store.clone())
         });
         methods.add_method("IsValid", |_, this, ()| {
-            Ok(timed("IsValid", "TStruct", || this.is_valid()))
+            timed("IsValid", "TStruct", || this.is_valid()).map_err(runtime)
         });
         methods.add_meta_method(MetaMethod::Index, |lua, this, key: Value| {
             let Some(name) = value_string(&key) else {
@@ -3156,10 +3404,19 @@ impl UserData for StructUserdata {
             };
             match timed("struct.get", &name, || this.get(&name)) {
                 Ok(value) => {
-                    let reference = this.reference(&name);
+                    let reference = this.reference(&name)?;
                     bvalue_to_lua(lua, &this.core, value, reference.as_ref())
                 }
-                Err(_) => Ok(Value::Nil),
+                Err(error) => {
+                    if let StructStore::Live(r) = &this.store {
+                        r.resolve().map_err(runtime)?;
+                    } else if let StructStore::Detached(fields) = &this.store {
+                        if fields.borrow().iter().any(|(field, _)| field == &name) {
+                            return Err(runtime(error));
+                        }
+                    }
+                    Ok(Value::Nil)
+                }
             }
         });
         methods.add_meta_method(
@@ -3182,8 +3439,8 @@ impl UserData for StructUserdata {
 
 #[derive(Clone)]
 enum MapStore {
-    Live(ValueRef),
-    Detached(Rc<RefCell<Vec<(BValue, BValue)>>>),
+    Live(Location),
+    Detached(Rc<RefCell<Vec<(Snapshot, Snapshot)>>>),
 }
 
 struct MapUserdata {
@@ -3194,15 +3451,19 @@ struct MapUserdata {
 impl MapUserdata {
     fn len(&self) -> Result<u32, String> {
         match &self.store {
-            MapStore::Live(reference) => self.core.backend.map_len(reference),
+            MapStore::Live(reference) => self.core.backend.map_len(&reference.resolve()?),
             MapStore::Detached(entries) => Ok(entries.borrow().len() as u32),
         }
     }
 
     fn entries(&self) -> Result<Vec<(BValue, BValue)>, String> {
         match &self.store {
-            MapStore::Live(reference) => self.core.backend.map_entries(reference),
-            MapStore::Detached(entries) => Ok(entries.borrow().clone()),
+            MapStore::Live(reference) => self.core.backend.map_entries(&reference.resolve()?),
+            MapStore::Detached(entries) => entries
+                .borrow()
+                .iter()
+                .map(|(k, v)| Ok((k.resolve()?, v.resolve()?)))
+                .collect(),
         }
     }
 
@@ -3210,8 +3471,8 @@ impl MapUserdata {
     fn entries_with_indices(&self) -> Result<Vec<(u32, BValue, BValue)>, String> {
         match &self.store {
             MapStore::Live(reference) => {
-                let entries = self.core.backend.map_entries(reference)?;
-                let indices = self.core.backend.map_entry_indices(reference)?;
+                let entries = self.core.backend.map_entries(&reference.resolve()?)?;
+                let indices = self.core.backend.map_entry_indices(&reference.resolve()?)?;
                 if entries.len() != indices.len() {
                     return Err(format!(
                         "map backend returned {} entries but {} slot indices",
@@ -3225,33 +3486,33 @@ impl MapUserdata {
                     .map(|(index, (key, value))| (index, key, value))
                     .collect())
             }
-            MapStore::Detached(entries) => Ok(entries
+            MapStore::Detached(entries) => entries
                 .borrow()
                 .iter()
                 .enumerate()
-                .map(|(index, (key, value))| (index as u32, key.clone(), value.clone()))
-                .collect()),
+                .map(|(index, (key, value))| Ok((index as u32, key.resolve()?, value.resolve()?)))
+                .collect(),
         }
     }
 
-    fn key_reference(&self, index: u32) -> Option<ValueRef> {
-        match &self.store {
+    fn key_reference(&self, index: u32) -> mlua::Result<Option<ValueRef>> {
+        Ok(match &self.store {
             MapStore::Live(reference) => Some(ValueRef::MapKey {
-                base: Box::new(reference.clone()),
+                base: Box::new(reference.resolve().map_err(runtime)?),
                 index,
             }),
             MapStore::Detached(_) => None,
-        }
+        })
     }
 
-    fn value_reference(&self, index: u32) -> Option<ValueRef> {
-        match &self.store {
+    fn value_reference(&self, index: u32) -> mlua::Result<Option<ValueRef>> {
+        Ok(match &self.store {
             MapStore::Live(reference) => Some(ValueRef::MapValue {
-                base: Box::new(reference.clone()),
+                base: Box::new(reference.resolve().map_err(runtime)?),
                 index,
             }),
             MapStore::Detached(_) => None,
-        }
+        })
     }
 
     fn snapshot(&self) -> Result<Vec<(BValue, BValue)>, String> {
@@ -3265,13 +3526,25 @@ impl UserData for MapUserdata {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
         methods.add_method("get", |lua, this, ()| {
+            if let MapStore::Live(location) = &this.store {
+                location.resolve().map_err(runtime)?;
+            }
             map_userdata(lua, &this.core, this.store.clone())
         });
         methods.add_method("ForEach", |lua, this, function: Function| {
-            for (index, key, value) in this.entries_with_indices().map_err(runtime)? {
-                let key = param_userdata(lua, &this.core, this.key_reference(index), key, false)?;
-                let value =
-                    param_userdata(lua, &this.core, this.value_reference(index), value, true)?;
+            let entries = this
+                .entries_with_indices()
+                .map_err(runtime)?
+                .into_iter()
+                .map(|(index, key, value)| {
+                    let key =
+                        param_userdata(lua, &this.core, this.key_reference(index)?, key, false)?;
+                    let value =
+                        param_userdata(lua, &this.core, this.value_reference(index)?, value, true)?;
+                    Ok((key, value))
+                })
+                .collect::<mlua::Result<Vec<_>>>()?;
+            for (key, value) in entries {
                 function.call::<()>((key, value))?;
             }
             Ok(())
@@ -3283,13 +3556,13 @@ impl UserData for MapUserdata {
                     let found = this
                         .core
                         .backend
-                        .map_find(reference, &wanted)
+                        .map_find(&reference.resolve().map_err(runtime)?, &wanted)
                         .map_err(runtime)?;
                     match found {
                         Some((index, value)) => param_userdata(
                             lua,
                             &this.core,
-                            this.value_reference(index),
+                            this.value_reference(index)?,
                             value,
                             true,
                         ),
@@ -3305,7 +3578,7 @@ impl UserData for MapUserdata {
                         return param_userdata(
                             lua,
                             &this.core,
-                            this.value_reference(*index),
+                            this.value_reference(*index)?,
                             value.clone(),
                             true,
                         );
@@ -3321,10 +3594,13 @@ impl UserData for MapUserdata {
                 MapStore::Live(reference) => this
                     .core
                     .backend
-                    .map_add(reference, &key, &value)
+                    .map_add(&reference.resolve().map_err(runtime)?, &key, &value)
                     .map_err(runtime),
                 MapStore::Detached(entries) => {
-                    entries.borrow_mut().push((key, value));
+                    entries.borrow_mut().push((
+                        key.retain(&this.core).map_err(runtime)?,
+                        value.retain(&this.core).map_err(runtime)?,
+                    ));
                     Ok(())
                 }
             }
@@ -3344,8 +3620,8 @@ impl UserData for MapUserdata {
 
 #[derive(Clone)]
 enum SetStore {
-    Live(ValueRef),
-    Detached(Rc<RefCell<Vec<BValue>>>),
+    Live(Location),
+    Detached(Rc<RefCell<Vec<Snapshot>>>),
 }
 
 struct SetUserdata {
@@ -3356,15 +3632,15 @@ struct SetUserdata {
 impl SetUserdata {
     fn len(&self) -> Result<u32, String> {
         match &self.store {
-            SetStore::Live(reference) => self.core.backend.set_len(reference),
+            SetStore::Live(reference) => self.core.backend.set_len(&reference.resolve()?),
             SetStore::Detached(items) => Ok(items.borrow().len() as u32),
         }
     }
 
     fn entries(&self) -> Result<Vec<BValue>, String> {
         match &self.store {
-            SetStore::Live(reference) => self.core.backend.set_entries(reference),
-            SetStore::Detached(items) => Ok(items.borrow().clone()),
+            SetStore::Live(reference) => self.core.backend.set_entries(&reference.resolve()?),
+            SetStore::Detached(items) => items.borrow().iter().map(Snapshot::resolve).collect(),
         }
     }
 
@@ -3379,11 +3655,22 @@ impl UserData for SetUserdata {
             Ok(i64::from(this.len().map_err(runtime)?))
         });
         methods.add_method("get", |lua, this, ()| {
+            if let SetStore::Live(location) = &this.store {
+                location.resolve().map_err(runtime)?;
+            }
             set_userdata(lua, &this.core, this.store.clone())
         });
         methods.add_method("ForEach", |lua, this, function: Function| {
-            for item in this.entries().map_err(runtime)? {
-                let item = bvalue_to_lua(lua, &this.core, item, None)?;
+            // A callback can free or replace later items before their turn.
+            let items = this
+                .entries()
+                .map_err(runtime)?
+                .iter()
+                .map(|v| v.retain(&this.core))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(runtime)?;
+            for item in items {
+                let item = bvalue_to_lua(lua, &this.core, item.resolve().map_err(runtime)?, None)?;
                 function.call::<()>(item)?;
             }
             Ok(())
@@ -3422,7 +3709,7 @@ fn value_equals(left: &BValue, right: &BValue) -> bool {
 /// Mutable state shared by one `HookContext` userdata.
 struct HookCtxState {
     /// Value returned by `:getReturn()`; starts as the engine's current slot.
-    return_value: RefCell<Option<BValue>>,
+    return_value: RefCell<Option<Snapshot>>,
     /// A Lua `:setReturn(value)` call happened.
     return_set: Cell<bool>,
     /// A Lua `:skip()` call happened.
@@ -3452,14 +3739,17 @@ impl UserData for HookCtxUserdata {
         });
         methods.add_method("setReturn", |_, this, value: Value| {
             let value = lua_to_bvalue(&value).map_err(runtime)?;
-            *this.state.return_value.borrow_mut() = Some(value);
+            *this.state.return_value.borrow_mut() =
+                Some(value.retain(&this.core).map_err(runtime)?);
             this.state.return_set.set(true);
             Ok(())
         });
         methods.add_method("getReturn", |lua, this, ()| {
             let value = this.state.return_value.borrow().clone();
             match value {
-                Some(value) => bvalue_to_lua(lua, &this.core, value, None),
+                Some(value) => {
+                    bvalue_to_lua(lua, &this.core, value.resolve().map_err(runtime)?, None)
+                }
                 None => Ok(Value::Nil),
             }
         });
@@ -3476,19 +3766,16 @@ impl UserData for HookCtxUserdata {
 
 #[derive(Clone)]
 enum ParamSource {
-    Detached(Rc<RefCell<BValue>>),
-    Live {
-        reference: ValueRef,
-        fallback: BValue,
-    },
+    Detached(Rc<RefCell<Snapshot>>),
+    Live { reference: Location },
     Hook(Rc<RefCell<HookParamState>>),
 }
 
 struct HookParamState {
     index: usize,
     info: ParamInfo,
-    value: BValue,
-    dirty: Option<BValue>,
+    value: Snapshot,
+    dirty: Option<Snapshot>,
 }
 
 struct ParamUserdata {
@@ -3497,36 +3784,31 @@ struct ParamUserdata {
 }
 
 impl ParamUserdata {
-    fn reference(&self) -> Option<&ValueRef> {
+    fn reference(&self) -> Result<Option<ValueRef>, String> {
         match &self.source {
-            ParamSource::Live { reference, .. } => Some(reference),
-            _ => None,
+            ParamSource::Live { reference } => reference.resolve().map(Some),
+            _ => Ok(None),
         }
     }
-
     fn get_bvalue(&self) -> Result<BValue, String> {
         match &self.source {
-            ParamSource::Detached(value) => Ok(value.borrow().clone()),
-            ParamSource::Live {
-                reference,
-                fallback,
-            } => Ok(self
-                .core
-                .backend
-                .read_ref(reference)
-                .unwrap_or_else(|_| fallback.clone())),
-            ParamSource::Hook(state) => Ok(state.borrow().value.clone()),
+            ParamSource::Detached(v) => v.borrow().resolve(),
+            ParamSource::Live { reference } => self.core.backend.read_ref(&reference.resolve()?),
+            ParamSource::Hook(state) => state.borrow().value.resolve(),
         }
     }
 
     fn set_bvalue(&self, value: BValue) -> Result<(), String> {
         match &self.source {
             ParamSource::Detached(slot) => {
-                *slot.borrow_mut() = value;
+                *slot.borrow_mut() = value.retain(&self.core)?;
                 Ok(())
             }
-            ParamSource::Live { reference, .. } => self.core.backend.write_ref(reference, &value),
+            ParamSource::Live { reference, .. } => {
+                self.core.backend.write_ref(&reference.resolve()?, &value)
+            }
             ParamSource::Hook(state) => {
+                let value = value.retain(&self.core)?;
                 let mut state = state.borrow_mut();
                 state.value = value.clone();
                 state.dirty = Some(value);
@@ -3545,12 +3827,13 @@ fn param_userdata(
 ) -> mlua::Result<Value> {
     let source = if let Some(reference) = reference {
         ParamSource::Live {
-            reference,
-            fallback,
+            reference: retain_location(core, &reference)?,
         }
     } else {
         let _ = writable;
-        ParamSource::Detached(Rc::new(RefCell::new(fallback)))
+        ParamSource::Detached(Rc::new(RefCell::new(
+            fallback.retain(core).map_err(runtime)?,
+        )))
     };
     Ok(Value::UserData(lua.create_userdata(ParamUserdata {
         core: core.clone(),
@@ -3562,14 +3845,22 @@ impl UserData for ParamUserdata {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("get", |lua, this, ()| {
             let value = this.get_bvalue().map_err(runtime)?;
-            bvalue_to_lua(lua, &this.core, value, this.reference())
+            bvalue_to_lua(
+                lua,
+                &this.core,
+                value,
+                this.reference().map_err(runtime)?.as_ref(),
+            )
         });
         methods.add_method("set", |_, this, value: Value| {
             let value = lua_to_bvalue(&value).map_err(runtime)?;
             this.set_bvalue(value).map_err(runtime)
         });
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| {
-            Ok(format!("RemoteUnrealParam({:?})", this.get_bvalue().ok()))
+            Ok(format!(
+                "RemoteUnrealParam({:?})",
+                this.get_bvalue().map_err(runtime)?
+            ))
         });
     }
 }

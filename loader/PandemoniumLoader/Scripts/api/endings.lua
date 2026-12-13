@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.endings: Mod.endings. The 11 vanilla ending ids/titles/headings are pure data and work
 -- offline. The "ending" observer watches newly created ending state objects; its engine paths are
@@ -287,17 +288,18 @@ function M.forMod(m, api, Mod, opts)
         if type(fn) ~= "function" then error("Mod.endings.on: handler must be a function", 2) end
         install()
         handlers[#handlers + 1] = fn
-        return function()
+        return ownership.subscription(m, "ending event", function()
             for i, f in ipairs(handlers) do
                 if f == fn then table.remove(handlers, i) return true end
             end
             return false
-        end
+        end)
     end
 
     -- Definitions are safe local data; triggering remains disabled until the engine flow and save
     -- behavior are verified. No definition callback or progression mutation runs here.
     function e.add(def)
+        if m.enabled == false then return nil, "mod is disabled" end
         if type(def) ~= "table" then return nil, "add: a definition table is required" end
         local id = type(def.id) == "string" and def.id or nil
         if not id or not id:match("^[%w_%-]+$") or #id > 64 then
@@ -323,6 +325,12 @@ function M.forMod(m, api, Mod, opts)
             voice = def.voice, reset = def.reset == true, save = def.save, when = def.when }
         custom[id] = d
         customOrder[#customOrder + 1] = id
+        ownership.defer(m, "endings registration " .. id, function()
+            custom[id] = nil
+            for i = #customOrder, 1, -1 do
+                if customOrder[i] == id then table.remove(customOrder, i); break end
+            end
+        end)
         return true
     end
 

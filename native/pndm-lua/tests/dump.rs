@@ -16,6 +16,10 @@ struct DumpMock {
 }
 
 impl Backend for DumpMock {
+    fn capture(&self, object: usize) -> Result<pndm_lua::Handle, String> {
+        Ok(std::rc::Rc::new(move || Ok(object)))
+    }
+
     fn full_name(&self, object: Obj) -> Option<String> {
         (object == OBJECT).then(|| "BCS_DrinkDataAsset /Game/X.X".to_string())
     }

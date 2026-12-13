@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.dialogue: Mod.dialogue. Plays the game's own dialogue lines (subtitle in the current language plus the
 -- matching voice asset), adds mod lines through Mod.text, replaces/redirects lines, reacts to battle events,
@@ -637,25 +638,25 @@ local function resultFamily(result)
     return nil
 end
 
-local function onGame(Mod, name, fn)
+local function onGame(Mod, name, fn, bus)
     if not (Mod and Mod.game and type(Mod.game.on) == "function") then return false, "Mod.game.on unavailable" end
-    local ok, off = pcall(Mod.game.on, name, fn)
+    local ok, off = pcall(bus and bus.on or Mod.game.on, name, fn)
     if not ok then return false, tostring(off) end
     return true
 end
 
-local function ensureBattleEnd(Mod)
+local function ensureBattleEnd(Mod, bus)
     if S.source.battleEnd then return true end
     local function handler(payload)
         local result = type(payload) == "table" and payload.result or payload
         local family = resultFamily(result)
         if family then dispatch(family, ctxBattleFamily(Mod, family, result, payload)) end
     end
-    if onGame(Mod, "battleEnd", handler) then S.source.battleEnd = true; return true end
+    if onGame(Mod, "battleEnd", handler, bus) then S.source.battleEnd = true; return true end
     return false
 end
 
-local function ensureSource(event, Mod)
+local function ensureSource(event, Mod, bus)
     if event == "barTalk" then
         if ensureRequestHook() then S.source.barTalk = true; return true end
         return false
@@ -664,19 +665,19 @@ local function ensureSource(event, Mod)
 
     local ok = false
     if event == "drink" then
-        ok = onGame(Mod, "drink", function(ev) dispatch("drink", ctxDrink(Mod, ev)) end)
+        ok = onGame(Mod, "drink", function(ev) dispatch("drink", ctxDrink(Mod, ev)) end, bus)
     elseif event == "trick" then
-        ok = onGame(Mod, "trickUsed", function(ev) dispatch("trick", ctxTrick(Mod, ev)) end)
+        ok = onGame(Mod, "trickUsed", function(ev) dispatch("trick", ctxTrick(Mod, ev)) end, bus)
     elseif event == "turnStart" then
-        ok = onGame(Mod, "turnStart", function(ev) dispatch("turnStart", ctxTurn(Mod, ev)) end)
+        ok = onGame(Mod, "turnStart", function(ev) dispatch("turnStart", ctxTurn(Mod, ev)) end, bus)
     elseif event == "win" or event == "lose" or event == "draw" then
-        ok = ensureBattleEnd(Mod)
+        ok = ensureBattleEnd(Mod, bus)
     elseif event == "ruleChange" then
         local handler = function(ev) dispatch("ruleChange", ctxRule(Mod, ev)) end
-        ok = onGame(Mod, "ruleChanged", handler) or onGame(Mod, "ruleChange", handler)
+        ok = onGame(Mod, "ruleChanged", handler, bus) or onGame(Mod, "ruleChange", handler, bus)
     elseif event == "soul" then
         local handler = function(ev) dispatch("soul", ctxSoul(Mod, ev)) end
-        ok = onGame(Mod, "soul", handler) or onGame(Mod, "soulGained", handler)
+        ok = onGame(Mod, "soul", handler, bus) or onGame(Mod, "soulGained", handler, bus)
     end
 
     if ok then S.source[event] = true; return true end
@@ -693,10 +694,24 @@ function M.forMod(modInfo, api, Mod)
     Mod = Mod or {}
     local id = modInfo.id
     local function alive() return modInfo.enabled ~= false end
+    local function register(records, key, value, undo)
+        records[key] = value
+        ownership.defer(modInfo, "dialogue registration " .. key, function()
+            if records[key] == value then
+                records[key] = nil
+                if undo then return undo(value) end
+            end
+        end)
+    end
+    local function restoreVoice(edit)
+        if edit.replacement then return edit.replacement:restore() end
+        return true
+    end
     local d = {}
 
     -- add{ key, text = { en = "...", ja = "..." }, voice = "/Game/...", group = "Event" }
     function d.add(def)
+        if not alive() then return nil, "mod is disabled" end
         if type(def) ~= "table" then return nil, "add expects a table" end
         local key, err = defs.validateKey(def.key)
         if not key then return nil, tostring(err) end
@@ -743,7 +758,7 @@ function M.forMod(modInfo, api, Mod)
             log.modWarn(id, "[dialogue] add '%s': Mod.text is unavailable; the line only works as a literal subtitle", key)
         end
 
-        S.lines[key] = { text = langs, voice = voice, voiceFile = voiceFile, group = group, modId = id, Mod = Mod }
+        register(S.lines, key, { text = langs, voice = voice, voiceFile = voiceFile, group = group, modId = id, Mod = Mod })
         return true
     end
 
@@ -755,6 +770,7 @@ function M.forMod(modInfo, api, Mod)
 
     -- say(key, opts): opts = voice (path|false), lang, seconds, volume, pitch, native
     function d.say(key, opts)
+        if not alive() then return nil, "mod is disabled" end
         local k, err = defs.validateKey(key)
         if not k then return nil, tostring(err) end
         opts = type(opts) == "table" and opts or {}
@@ -762,12 +778,18 @@ function M.forMod(modInfo, api, Mod)
         if not str then return nil, "no text for key '" .. k .. "'" end
         local item = newItem(Mod, alive, "say", { modId = id, key = k, opts = opts })
         local h, err = enqueue(item)
-        if h and type(opts.onFinished) == "function" then h:onFinished(opts.onFinished) end
+        if h then
+            if type(opts.onFinished) == "function" then h:onFinished(opts.onFinished) end
+            ownership.defer(modInfo, "dialogue queue " .. k, function()
+                if h:isActive() then return h:cancel() end
+            end)
+        end
         return h, err
     end
 
     -- replace(key, "new text") or replace(key, "NEW_KEY") or replace(key, { text = "..." } / { key = "..." })
     function d.replace(key, newKeyOrText)
+        if not alive() then return nil, "mod is disabled" end
         local k, err = defs.validateKey(key)
         if not k then return nil, tostring(err) end
         local kind, value
@@ -801,7 +823,7 @@ function M.forMod(modInfo, api, Mod)
         if not ensureRequestHook() then
             return nil, "cannot hook the dialogue request path"
         end
-        S.overrides[k] = { kind = kind, value = value, modId = id, Mod = Mod }
+        register(S.overrides, k, { kind = kind, value = value, modId = id, Mod = Mod })
         return true
     end
 
@@ -809,6 +831,7 @@ function M.forMod(modInfo, api, Mod)
     -- Text is shown through the dialogue widget/request path; a voice file replaces the game's SoundWave
     -- through Mod.audio.replace (muted original + the file played on the "voice" bus when the line shows).
     function d.replaceLine(key, edit)
+        if not alive() then return nil, "mod is disabled" end
         local k, err = defs.validateKey(key)
         if not k then return nil, tostring(err) end
         if type(edit) ~= "table" then
@@ -844,7 +867,10 @@ function M.forMod(modInfo, api, Mod)
         if old and old.modId ~= id then
             log.modWarn(id, "[dialogue] replaceLine '%s' overrides mod '%s'", k, tostring(old.modId))
         end
-        if old and old.replacement then pcall(old.replacement.restore, old.replacement) end
+        if old then
+            local ok, err = ownership.run(function() return restoreVoice(old) end)
+            if not ok then return false, err end
+        end
 
         if voiceFile then
             out.voiceFile = voiceFile
@@ -861,7 +887,7 @@ function M.forMod(modInfo, api, Mod)
                 end
             end
         end
-        S.lineEdits[k] = out
+        register(S.lineEdits, k, out, restoreVoice)
         return true
     end
 
@@ -872,13 +898,15 @@ function M.forMod(modInfo, api, Mod)
         local edit = S.lineEdits[k]
         if not edit then return false, "line is not replaced" end
         if edit.modId ~= id then return false, "replaced by mod " .. tostring(edit.modId) end
-        if edit.replacement then pcall(edit.replacement.restore, edit.replacement) end
+        local ok, detail = ownership.run(function() return restoreVoice(edit) end)
+        if not ok then return false, detail end
         S.lineEdits[k] = nil
         return true
     end
 
     -- redirect(oldKey, newKey): the request's line is replaced by the new key's text and voice.
     function d.redirect(oldKey, newKey)
+        if not alive() then return nil, "mod is disabled" end
         local a, err = defs.validateKey(oldKey)
         if not a then return nil, tostring(err) end
         local b, err2 = defs.validateKey(newKey)
@@ -890,7 +918,7 @@ function M.forMod(modInfo, api, Mod)
         if not ensureRequestHook() then
             return nil, "cannot hook the dialogue request path"
         end
-        S.overrides[a] = { kind = "key", value = b, modId = id, Mod = Mod }
+        register(S.overrides, a, { kind = "key", value = b, modId = id, Mod = Mod })
         return true
     end
 
@@ -910,13 +938,13 @@ function M.forMod(modInfo, api, Mod)
         local list = S.reactions[event]
         if not list then list = {}; S.reactions[event] = list end
         list[#list + 1] = h
-        ensureSource(event, Mod)
-        return function()
+        ensureSource(event, Mod, api and api.gameBus)
+        return ownership.subscription(modInfo, "dialogue reaction " .. event, function()
             for i, v in ipairs(list) do
                 if v == h then table.remove(list, i); return true end
             end
             return false
-        end
+        end)
     end
 
     -- pool{ { key="A", weight=2, when=function(ctx) ... end }, ... } -> picker
@@ -1005,6 +1033,11 @@ function M.forMod(modInfo, api, Mod)
             end
         end)
         if not ok or handle == nil then return nil, ok and "choice UI unavailable" or tostring(handle) end
+        if type(handle.close) == "function" then
+            ownership.defer(modInfo, "dialogue choice", function()
+                if not handle.isOpen or handle:isOpen() then return handle:close() end
+            end)
+        end
         return handle
     end
 
@@ -1018,22 +1051,6 @@ function M.forMod(modInfo, api, Mod)
 
     -- Convenience alias requested for mod messages (D9): Mod.ui.subtitle(text, seconds).
     if type(Mod.ui) == "table" and Mod.ui.subtitle == nil then Mod.ui.subtitle = d.subtitle end
-
-    -- Disabling the mod drops its replaceLine edits (and restores their voices).
-    if type(modInfo.cleanups) == "table" then
-        modInfo.cleanups[#modInfo.cleanups + 1] = function()
-            local keys = {}
-            for key, edit in pairs(S.lineEdits) do
-                if edit.modId == id then keys[#keys + 1] = key end
-            end
-            table.sort(keys)
-            for _, key in ipairs(keys) do
-                local edit = S.lineEdits[key]
-                if edit and edit.replacement then pcall(edit.replacement.restore, edit.replacement) end
-                S.lineEdits[key] = nil
-            end
-        end
-    end
 
     return d
 end

@@ -84,6 +84,10 @@ impl Mock {
 }
 
 impl Backend for Mock {
+    fn capture(&self, object: usize) -> Result<pndm_lua::Handle, String> {
+        Ok(std::rc::Rc::new(move || Ok(object)))
+    }
+
     fn full_name(&self, object: Obj) -> Option<String> {
         Some(match object {
             DRINK => "BCS_DrinkDataAsset /Game/Drinks/DA_Mojito.DA_Mojito".to_string(),

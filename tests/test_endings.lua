@@ -152,8 +152,7 @@ test("endings: subscribes to the shared lifecycle detector and unsubscribes", fu
     local obj = obj("GA_MainGameState_Ending_C", { EndingID = "END_040" }, 11)
     subscribed("END_040", { id = "END_040", className = "GA_MainGameState_Ending_C", object = obj })
     eq(#seen, 1); eq(seen[1].id, "END_040")
-    eq(#m.cleanups, 1)
-    m.cleanups[1]()
+    T.truthy(require("core.ownership").drain(m.cleanups))
     eq(offCalled, true)
 end)
 

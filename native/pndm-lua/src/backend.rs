@@ -10,7 +10,7 @@ pub type Obj = usize;
 
 /// A reflected value, translated to/from Lua by the host.
 #[derive(Clone, Debug, PartialEq)]
-pub enum BValue {
+pub enum BValue<O = Obj> {
     Nil,
     Bool(bool),
     Int(i64),
@@ -23,7 +23,7 @@ pub enum BValue {
     Text(String),
     /// A `TSoftObjectPtr` / `TSoftClassPtr` asset path.
     SoftObject(String),
-    Object(Obj),
+    Object(O),
     /// A live property/param whose shape is a `TArray`; use the array methods.
     ArrayRef,
     /// A live property/param whose shape is a struct; use field access.
@@ -33,7 +33,7 @@ pub enum BValue {
     /// Carrying the source reference lets the backend copy the struct with its
     /// native/reflection semantics instead of re-interning names from a Lua
     /// table round trip.
-    StructSource(ValueRef),
+    StructSource(ValueRef<O>),
     /// A live property/param whose shape is a `TMap`.
     MapRef,
     /// A live property/param whose shape is a `TSet`.
@@ -43,13 +43,13 @@ pub enum BValue {
     /// A live `FMulticastScriptDelegate` property.
     MulticastDelegateRef,
     /// Detached array contents (hook parameters and map/array snapshots).
-    Array(Vec<BValue>),
+    Array(Vec<BValue<O>>),
     /// Detached struct fields (hook parameters and snapshots).
-    Struct(Vec<(String, BValue)>),
+    Struct(Vec<(String, BValue<O>)>),
     /// Detached map entries (snapshots).
-    Map(Vec<(BValue, BValue)>),
+    Map(Vec<(BValue<O>, BValue<O>)>),
     /// Detached set elements (snapshots).
-    Set(Vec<BValue>),
+    Set(Vec<BValue<O>>),
     /// A value the backend cannot interpret yet.
     Unsupported(String),
     /// Opaque bytes (diagnostics / raw structs).
@@ -58,17 +58,20 @@ pub enum BValue {
 
 /// A location inside live engine memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ValueRef {
+pub enum ValueRef<O = Obj> {
     /// A property of an object, addressed by name.
-    Property { object: Obj, name: String },
+    Property { object: O, name: String },
     /// A field of a struct property.
-    Field { base: Box<ValueRef>, name: String },
+    Field {
+        base: Box<ValueRef<O>>,
+        name: String,
+    },
     /// An element of an array property.
-    Element { base: Box<ValueRef>, index: u32 },
+    Element { base: Box<ValueRef<O>>, index: u32 },
     /// The key of a map entry, addressed by the entry's iteration index.
-    MapKey { base: Box<ValueRef>, index: u32 },
+    MapKey { base: Box<ValueRef<O>>, index: u32 },
     /// The value of a map entry, addressed by the entry's iteration index.
-    MapValue { base: Box<ValueRef>, index: u32 },
+    MapValue { base: Box<ValueRef<O>>, index: u32 },
 }
 
 impl ValueRef {
@@ -177,6 +180,9 @@ pub struct ParamInfo {
 /// Every method must be total: failures are reported as `Err`/`None`, never by
 /// panicking, because a stale object can be touched from Lua at any time.
 pub trait Backend: 'static {
+    /// Capture now and revalidate the original identity on every invocation.
+    fn capture(&self, object: Obj) -> Result<super::Handle, String>;
+
     fn is_valid(&self, object: Obj) -> bool {
         object != 0
     }

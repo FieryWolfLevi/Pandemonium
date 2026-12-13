@@ -70,7 +70,7 @@ pub use names::{NameCache, NameSource};
 pub use notify::{class_is_a, NotifyCallback, NotifyEntry, NotifyId, ObjectCreateRegistry};
 pub use objects::{
     flags_mark_garbage, flags_mark_template, is_class_meta_class_name, object_class_name,
-    object_path, ObjPtr, ObjectArray, ObjectIter, ObjectRef, RF_ARCHETYPE_OBJECT,
+    object_path, ObjPtr, ObjectArray, ObjectIter, ObjectRef, StrictObjectRef, RF_ARCHETYPE_OBJECT,
     RF_BEGIN_DESTROYED, RF_CLASS_DEFAULT_OBJECT, RF_FINISH_DESTROYED, RF_MIRRORED_GARBAGE,
 };
 pub use properties::{Property, PropertyKind, Value};

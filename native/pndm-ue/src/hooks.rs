@@ -509,7 +509,7 @@ struct DelegateEntry {
     /// The delegate property's signature function.  Its parameter layout is
     /// the layout of the parameter block that the engine passes to the bound
     /// helper function, not the helper function's own (unrelated) layout.
-    signature: usize,
+    signature: Arc<dyn Fn() -> Option<usize> + Send + Sync>,
     callback: DelegateCallback,
 }
 
@@ -560,7 +560,7 @@ impl DelegateRegistry {
         &self,
         object: usize,
         function: usize,
-        signature: usize,
+        signature: impl Fn() -> Option<usize> + Send + Sync + 'static,
         callback: DelegateCallback,
     ) -> DelegateId {
         let _guard = self
@@ -577,7 +577,7 @@ impl DelegateRegistry {
             (
                 id.0,
                 DelegateEntry {
-                    signature,
+                    signature: Arc::new(signature),
                     callback,
                 },
             ),
@@ -611,12 +611,12 @@ impl DelegateRegistry {
         removed
     }
 
-    fn entry(&self, object: usize, function: usize) -> Option<(DelegateEntry, usize)> {
+    fn entry(&self, object: usize, function: usize) -> Option<DelegateEntry> {
         let table = self.table()?;
         table
             .map
             .get(&(object, function))
-            .map(|(_, entry)| (entry.clone(), entry.signature))
+            .map(|(_, entry)| entry.clone())
     }
 
     /// Whether `(object, function)` is currently intercepted (diagnostics).
@@ -683,7 +683,11 @@ pub fn dispatch_process_event_with_delegates(
     call_original: &mut dyn FnMut(),
 ) {
     if let Some(delegate) = delegates.and_then(|table| table.entry(object, function)) {
-        let (entry, signature) = delegate;
+        let entry = delegate;
+        // Never decode a parameter block through a stale signature.
+        let Some(signature) = (entry.signature)() else {
+            return;
+        };
         // Deep re-entry falls back to the real function, exactly like a normal
         // hook.  The helper UFunction is never a game function, but running it
         // is still safer than unbounded recursion.

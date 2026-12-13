@@ -61,6 +61,19 @@ function M.forMod(m, api, Mod)
     end
 
     local facade = {}
+    local owned = {}
+    local disposed = false
+    m.cleanups = m.cleanups or {}
+    m.cleanups[#m.cleanups + 1] = function()
+        disposed = true
+        local failed
+        for i = #owned, 1, -1 do
+            local ok, err = pcall(owned[i])
+            if not ok then failed = err end
+        end
+        owned = {}
+        if failed then return false, failed end
+    end
 
     function facade.overlay(opts)
         opts = type(opts) == "table" and opts or {}
@@ -76,6 +89,7 @@ function M.forMod(m, api, Mod)
         local handle = {}
 
         local function build()
+            if disposed then return nil end
             if valid(widget) then return widget end
             if type(o.image) ~= "string" or o.image == "" then warn("image", "overlay needs an image path") return nil end
             local assets = Mod and Mod.assets
@@ -126,9 +140,9 @@ function M.forMod(m, api, Mod)
         -- Default (opts.preload ~= false): build the widget as soon as a run is in progress, so the first show()
         -- does not stall the game for the texture import (~0.5 s).  Polls every 3 s, gives up after ~6 min.
         local function autoPreload(attempt)
-            if valid(widget) or attempt > 120 then return end
+            if disposed or valid(widget) or attempt > 120 then return end
             after(3000, function()
-                if valid(widget) then return end
+                if disposed or valid(widget) then return end
                 local okRun, inRun = pcall(function() return valid(FindFirstOf("BCS_MainGameSubsystem")) end)
                 if attempt % 3 == 0 then
                     local function f(name) local ok, o = pcall(FindFirstOf, name) return tostring(ok and o) .. "/" .. tostring(ok and o ~= nil and valid(o)) end
@@ -157,7 +171,9 @@ function M.forMod(m, api, Mod)
         end
 
         function handle:show()
+            if disposed then return false end
             onGame(function()
+                if disposed then return end
                 local started = os.clock()
                 local w = build()
                 if not w then return end
@@ -168,7 +184,7 @@ function M.forMod(m, api, Mod)
                 if took > 20 then warn("slow", "show() took %.0f ms", took) end
                 local elapsed = 0
                 local function step()
-                    if mine ~= generation then return end
+                    if disposed or mine ~= generation then return end
                     elapsed = elapsed + STEP_MS / 1000
                     if elapsed >= o.seconds or not valid(w) then
                         if valid(w) then pcall(function() w:SetVisibility(1) end) end
@@ -182,6 +198,11 @@ function M.forMod(m, api, Mod)
             return true
         end
 
+        owned[#owned + 1] = function()
+            generation = generation + 1
+            if valid(widget) then widget:RemoveFromParent() end
+            widget = nil
+        end
         if opts.preload ~= false then autoPreload(0) end
         return handle
     end

@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_rules_ext: Femme's rules (the "fam rules" / DA_FamSkillItem_* data assets) and the Femme glass-pick AI.
 -- The asset/class/function names below are inferred from the game's data inventory; everything that touches the
@@ -687,7 +688,8 @@ local function writePool(meta, ids)
         pcall(function() n = container:GetArrayNum() end)
         for i = #values + 1, n do
             -- Null refs are the only portable way to shrink an object array through reflection.
-            pcall(function() container[i] = nil end)
+            local ok, err = pcall(function() container[i] = nil end)
+            if not ok then return false, "cannot clear pool array entry " .. i .. ": " .. tostring(err) end
         end
         return true
     end
@@ -700,7 +702,10 @@ local function writePool(meta, ids)
         local wanted = {}
         for _, id in ipairs(ids) do wanted[id] = true end
         for id, key in pairs(meta.keys or {}) do
-            if not wanted[id] then pcall(function() container:Add(key, nil) end) end
+            if not wanted[id] then
+                local ok, err = pcall(function() container:Add(key, nil) end)
+                if not ok then return false, "cannot clear pool map entry " .. id .. ": " .. tostring(err) end
+            end
         end
         return true
     end
@@ -718,7 +723,11 @@ local function applyPool(level, normalised)
     local nextIds = M.mergeIds(current, normalised)
     local ok, err = writePool(meta, nextIds)
     if not ok then return nil, err end
-    -- Keep the discovered level map in sync without re-reading every call.
+    local actual = readPool(level)
+    if not actual or #actual ~= #nextIds then return nil, "pool write read-back differs" end
+    for _, id in ipairs(nextIds) do
+        if not contains(actual, id) then return nil, "pool write read-back differs" end
+    end
     return nextIds
 end
 
@@ -842,8 +851,9 @@ local function subscribeCadence(entry, run)
 
     local function stop()
         stopped = true
-        for _, fn in ipairs(off) do pcall(fn) end
+        local pending = off
         off = {}
+        return ownership.drain(pending)
     end
 
     local function subscribe(on, label, fn, event)
@@ -1316,7 +1326,9 @@ local function getRule(id)
     return entry
 end
 
-local function getPool(level, spec)
+local poolPatchSlots = {}
+
+local function getPool(level, spec, registerPatch)
     if not (isInt(level) and level >= MIN_LEVEL and level <= MAX_LEVEL) then
         return nil, "level must be an integer 1..5"
     end
@@ -1327,23 +1339,10 @@ local function getPool(level, spec)
         if not normalised then return nil, spec end
     end
     realizePending(true)
-    if normalised then return applyPool(level, normalised) end
+    if normalised then return registerPatch(level, normalised) end
     local ids, err = readPool(level)
     if ids == nil then return nil, err end
     return ids
-end
-
-local function setPool(level, spec)
-    if not (isInt(level) and level >= MIN_LEVEL and level <= MAX_LEVEL) then
-        return false, "level must be an integer 1..5"
-    end
-    installHooks()
-    realizePending(true)
-    local normalised, err = M.normalizePoolSpec(spec)
-    if not normalised then return false, err end
-    local ids, perr = applyPool(level, normalised)
-    if not ids then return false, perr end
-    return true
 end
 
 local function addRule(def, modInfo, Mod)
@@ -1376,7 +1375,10 @@ local function addRule(def, modInfo, Mod)
         if entry.stopCadence then entry.stopCadence() end
         return false, ok and rerr or tostring(realized)
     end
-    if previous and previous.stopCadence then previous.stopCadence() end
+    if previous and previous.stopCadence then
+        local stopped, detail = previous.stopCadence()
+        if not stopped then ownership.failed(modInfo, "femme rule cadence", detail) end
+    end
     refreshActive()
     return true, nil, entry
 end
@@ -1407,8 +1409,29 @@ end
 function M.forMod(modInfo, api, Mod)
     -- hooks are installed lazily by the first public call that needs them (list/add/on/state/...).
     local id = modInfo.id
-    local cadenceStops = {}
-    local cleanupRegistered = false
+    local function registerPatch(level, spec)
+        if modInfo.enabled == false then return nil, "mod is disabled" end
+        local current, meta = readPool(level)
+        if not current then return nil, meta end
+        local nextIds = M.mergeIds(current, spec)
+        local undo = {}
+        ownership.defer(modInfo, "femme level " .. level .. " pool patch", function() return ownership.drain(undo) end)
+        local ok, err = ownership.patch(undo, poolPatchSlots, level, function() return current end, function(ids)
+            if not valid(meta.levelObj) then return true end
+            local actual, currentMeta = readPool(level)
+            if not actual then return false, currentMeta end
+            local written, writeErr = writePool(currentMeta, ids)
+            if not written then return false, writeErr end
+            actual = readPool(level)
+            if not actual or #actual ~= #ids then return false, "pool write read-back differs" end
+            for _, rid in ipairs(ids) do
+                if not contains(actual, rid) then return false, "pool write read-back differs" end
+            end
+            return true
+        end, nextIds)
+        if not ok then return nil, err end
+        return nextIds
+    end
 
     local famRules = {}
     famRules.events = { "ruleChanged" }
@@ -1439,7 +1462,7 @@ function M.forMod(modInfo, api, Mod)
     end
 
     function famRules.pool(level, spec)
-        local ok, res, err = pcall(getPool, level, spec)
+        local ok, res, err = pcall(getPool, level, spec, registerPatch)
         if not ok then
             log.modWarn(id, "[famRules] pool failed: %s", tostring(res))
             return nil, tostring(res)
@@ -1449,19 +1472,24 @@ function M.forMod(modInfo, api, Mod)
     end
 
     function famRules.setPool(level, spec)
-        local ok, res, err = pcall(setPool, level, spec)
+        local normalized, validation = M.normalizePoolSpec(spec)
+        if not normalized then return false, validation end
+        local ok, res, err = pcall(getPool, level, spec, registerPatch)
         if not ok then
             log.modWarn(id, "[famRules] setPool failed: %s", tostring(res))
             return false, tostring(res)
         end
-        if not res then log.modWarn(id, "[famRules] setPool: %s", tostring(err)) end
-        return res, err
+        if not res then log.modWarn(id, "[famRules] setPool: %s", tostring(err)); return false, err end
+        return true
     end
 
     function famRules.add(def)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local conflicts = api and api.shared and api.shared.conflicts
         if conflicts and type(def) == "table" and def.id ~= nil then
-            pcall(conflicts.claim, "rule", "fam:" .. tostring(def.id), id)
+            local claim = "fam:" .. tostring(def.id)
+            conflicts.claim("rule", claim, id)
+            ownership.defer(modInfo, "femme rule claim", function() conflicts.release("rule", claim, id) end)
         end
         local ok, res, err, entry = pcall(addRule, def, modInfo, Mod)
         if not ok then
@@ -1470,16 +1498,29 @@ function M.forMod(modInfo, api, Mod)
         end
         if not res then
             log.modWarn(id, "[famRules] add: %s", tostring(err))
-        elseif S.custom[entry.def.id] == entry then
-            cadenceStops[entry.def.id] = entry.stopCadence
-            if entry.stopCadence and not cleanupRegistered then
-                modInfo.cleanups = modInfo.cleanups or {}
-                modInfo.cleanups[#modInfo.cleanups + 1] = function()
-                    for _, stop in pairs(cadenceStops) do stop() end
-                    cadenceStops = {}
+        else
+            local rid = entry.def.id
+            ownership.defer(modInfo, "femme rule " .. rid, function()
+                local undo = {}
+                if entry.stopCadence then undo[#undo + 1] = entry.stopCadence end
+                for _, level in ipairs(entry.def.levels) do
+                    if entry.pooled[level] then
+                        undo[#undo + 1] = function()
+                            local ids, detail = applyPool(level, { remove = { rid } })
+                            if not ids then return false, detail end
+                            return true
+                        end
+                    end
                 end
-                cleanupRegistered = true
-            end
+                if S.custom[rid] == entry then S.custom[rid] = nil end
+                if valid(entry.obj) then
+                    undo[#undo + 1] = function()
+                        entry.obj.bIsEnabled = false
+                        return false, "a realized rule can remain in engine state"
+                    end
+                end
+                return ownership.drain(undo)
+            end)
         end
         return res, err
     end
@@ -1499,7 +1540,11 @@ function M.forMod(modInfo, api, Mod)
     function famRules.on(name, fn)
         if type(name) ~= "string" or name == "" then error("famRules.on: event name must be a string", 2) end
         if type(fn) ~= "function" then error("famRules.on: handler must be a function", 2) end
-        if name == "ruleChanged" then installHooks(); return bus.on(name, fn, id) end
+        if name == "ruleChanged" then
+            if modInfo.enabled == false then return function() return false end end
+            installHooks()
+            return ownership.subscription(modInfo, "femme rule event", bus.on(name, fn, id))
+        end
         if Mod and Mod.game and type(Mod.game.on) == "function" then return Mod.game.on(name, fn) end
         error("famRules.on: unknown event '" .. tostring(name) .. "'", 2)
     end
@@ -1527,12 +1572,12 @@ function M.forMod(modInfo, api, Mod)
             enabled = function() return modInfo.enabled ~= false end,
         }
         S.pickers[#S.pickers + 1] = picker
-        return function()
+        return ownership.subscription(modInfo, "femme picker", function()
             for i, p in ipairs(S.pickers) do
                 if p == picker then table.remove(S.pickers, i); return true end
             end
             return false
-        end
+        end)
     end
 
     return { famRules = famRules, fam = fam }

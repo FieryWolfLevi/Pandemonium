@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 local worldMod = require("api.world")
 local test, eq = T.test, T.eq
 
@@ -98,7 +99,7 @@ test("world: time scale, walk speed, teleport, location and console", function()
         eq(g.world.zone(), "bar")
         eq(g.console("stat fps"), true); eq(ksl.cmd, "stat fps"); eq(ksl.player, pc)
         eq(select(2, g.console("")), "console needs a non-empty string")
-        m.cleanups[#m.cleanups]()
+        T.truthy(ownership.drain(m.cleanups))
         eq(gs.dilation, 1.0); eq(cm.MaxWalkSpeed, 600)
     end)
 end)
@@ -123,13 +124,13 @@ test("world: explicit light and fog targets restore on cleanup", function()
         local gb = worldMod.forMod(b, {}, {})
         local ok, err = gb.world.light(light, { intensity = 30 })
         eq(ok, false); T.contains(err, "already controlled by mod VisualOwnerA")
-        a.cleanups[#a.cleanups]()
+        T.truthy(ownership.drain(a.cleanups))
         eq(light.Intensity, 4); eq(fog.FogDensity, 0.01); eq(fog.StartDistance, 10)
         eq(gb.world.light(light, { intensity = 30 }), true)
         eq(light.Intensity, 30)
-        b.cleanups[#b.cleanups]()
+        T.truthy(ownership.drain(b.cleanups))
         eq(light.Intensity, 4)
-        eq(dispatches, 6)
+        eq(dispatches, 8)
     end)
 end)
 
@@ -251,7 +252,7 @@ test("world: hud hides known widgets and cleanup restores visibility", function(
         eq(g.world.hud(false), true); eq(widget.Visibility, 1)
         eq(g.world.hud(true), true); eq(widget.Visibility, 0)
         eq(g.world.hud(false), true); eq(widget.Visibility, 1)
-        m.cleanups[#m.cleanups](); eq(widget.Visibility, 0)
+        T.truthy(ownership.drain(m.cleanups)); eq(widget.Visibility, 0)
     end)
 end)
 
@@ -277,7 +278,7 @@ test("world: freeCamera possesses a spectator and restores the pawn", function()
         eq(g.world.freeCamera(true), true); eq(current, spectator)
         eq(g.world.freeCamera(false), true); eq(current, pawn)
         eq(g.world.freeCamera(true), true); eq(current, spectator)
-        m.cleanups[#m.cleanups](); eq(current, pawn)
+        T.truthy(ownership.drain(m.cleanups)); eq(current, pawn)
     end)
 end)
 
@@ -327,5 +328,31 @@ test("world: zones come from level names and object properties", function()
         eq(g.world.zone(), "femmeRoom")
         level = "L_Nowhere"
         eq(g.world.zone(), "unknown")
+    end)
+end)
+
+test("world: reverse effect teardown reports a rejected restore and continues", function()
+    local order = {}
+    local light = obj("PointLightComponent", { Intensity = 4 })
+    local fog = obj("ExponentialHeightFogComponent", { FogDensity = 0.1 })
+    light.SetIntensity = function(self, value)
+        self.Intensity = value
+        order[#order + 1] = "light"
+    end
+    fog.SetFogDensity = function(self, value)
+        order[#order + 1] = "fog"
+        if value == 0.1 then return false end
+        self.FogDensity = value
+    end
+    withGlobals({ ExecuteInGameThread = function(fn) fn() end }, function()
+        local mod = { id = "FailedEffect", enabled = true, cleanups = {} }
+        local api = worldMod.forMod(mod, {}, {})
+        T.truthy(api.world.light(light, { intensity = 8 }))
+        T.truthy(api.world.fog(fog, { density = 0.5 }))
+        mod.enabled = false
+        local ok, err = ownership.drain(mod.cleanups)
+        eq(ok, false); T.contains(err, "fog.density: SetFogDensity rejected")
+        eq(table.concat(order, ","), "light,fog,fog,light")
+        eq(light.Intensity, 4)
     end)
 end)

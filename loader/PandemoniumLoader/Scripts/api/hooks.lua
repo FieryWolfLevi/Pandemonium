@@ -17,19 +17,24 @@ local MAX_ERROR_LOGS = 5
 local function unregister_hook_ids(ids)
     local un = rawget(_G, "UnregisterHook")
     if type(un) ~= "function" then return end
-    local seen = {}
+    local seen, failure = {}, nil
     for _, id in ipairs(ids or {}) do
         if id ~= nil and id ~= 0 and not seen[id] then
             seen[id] = true
-            pcall(un, id)
+            local ok, removed = pcall(un, id)
+            if not ok or removed == false then failure = tostring(removed) end
         end
     end
+    if failure then error("UnregisterHook failed: " .. failure) end
 end
 
 -- Call UnregisterNotify for a NotifyOnNewObject registration id.
 local function unregister_notify_id(id)
     local un = rawget(_G, "UnregisterNotify")
-    if type(un) == "function" and id ~= nil and id ~= 0 then pcall(un, id) end
+    if type(un) == "function" and id ~= nil and id ~= 0 then
+        local ok, removed = pcall(un, id)
+        if not ok or removed == false then error("UnregisterNotify failed: " .. tostring(removed)) end
+    end
 end
 
 -- Wrap a user pre callback (or nil) so `block` can request the skip.
@@ -77,10 +82,16 @@ function H.forMod(m, alive)
             -- Copy first: forget() removes entries from the live list.
             local pending = {}
             for i = 1, #records do pending[i] = records[i] end
-            for _, record in ipairs(pending) do
+            local failure
+            for i = #pending, 1, -1 do
+                local record = pending[i]
                 record.active = false
-                if record.stop then pcall(record.stop) end
+                if record.stop then
+                    local ok, err = pcall(record.stop)
+                    if not ok then failure = err end
+                end
             end
+            if failure then error(failure) end
             records = {}
             cleanupAdded = false
         end

@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.trophies: Mod.trophies, mod-local achievements. Steam-independent and fully offline.
 -- Trophies are registered by the mod on every launch; unlock state and progress are kept in
@@ -101,6 +102,7 @@ function M.forMod(m, api, Mod, opts)
     -- Registers a trophy. Definitions are not persisted (the mod calls add again on every launch);
     -- only unlock state and progress are.
     function t.add(def)
+        if m.enabled == false then return nil, "mod is disabled" end
         if type(def) ~= "table" then return nil, "add: a definition table is required" end
         local id = normId(def.id)
         if not id then return nil, "add: id must be a non-empty string or an integer" end
@@ -128,6 +130,12 @@ function M.forMod(m, api, Mod, opts)
         }
         defs[id] = d
         order[#order + 1] = id
+        ownership.defer(m, "trophies registration " .. id, function()
+            defs[id] = nil
+            for i = #order, 1, -1 do
+                if order[i] == id then table.remove(order, i); break end
+            end
+        end)
         return true
     end
 

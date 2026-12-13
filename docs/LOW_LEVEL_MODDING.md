@@ -24,6 +24,30 @@ The dump writes reflected classes, structs, enums and function/property schemas 
 schemas; it does not prove a function is called in the situation you intend or that a property is safe to
 change. Inspect an already-found object and list its reflected functions:
 
+## Local reflection workflow and editor SDK
+
+From the repository root, the unified tooling can turn your local dump into a versioned snapshot, inspect
+the `.usmap`, index symbols, compare builds, and generate LuaLS annotations. Keep all extracted data,
+indexes, and generated SDK files outside `repo/`.
+
+```sh
+python3 modders-tools/cli.py snapshot --input /path/to/dump --out ../local-reflection --version local
+python3 modders-tools/cli.py usmap validate ../local-reflection/snapshot.usmap
+python3 modders-tools/cli.py index build --snapshot ../local-reflection --db ../local-reflection/discovery.sqlite
+python3 modders-tools/cli.py index query --db ../local-reflection/discovery.sqlite --query BCS_Board
+python3 modders-tools/cli.py diff ../previous-reflection ../local-reflection --fail-on-breaking
+python3 modders-tools/cli.py sdk --input ../local-reflection/snapshot.json --out ../local-sdk --filter /Script/Bacchus
+```
+
+`snapshot` also accepts `--compress-json` to write `snapshot.json.gz`. Use the same `sdk --input` option
+with the compressed file or the SQLite index. The optional `--filter` selects packages by case-insensitive
+substring, such as `/Script/Bacchus` or `/Game/Bacchus`. The generator emits package-grouped EmmyLua
+annotations for reflected classes, structs, properties, functions, and enums. Add the generated directory
+to the existing `workspace.library` list in `repo/.luarc.json`; `api/types` remains the maintained runtime
+API stub directory. The checked-in configuration includes the conventional sibling path `../local-sdk`.
+See [asset export instructions](ASSET_EXPORT.md) for asset extraction and conversion, and the locale
+workflow in the [modding guide](MODDING.md) for translations and voice catalogs.
+
 ```lua
 local obj = Mod.find("SyntheticExampleObject")
 if not obj or not Mod.isValid(obj) then

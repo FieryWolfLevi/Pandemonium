@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_souls: souls, player stats, key/inventory flags and the coin pre-hook.
 -- Adds Mod.game.souls / Mod.game.player / Mod.game.keys and the "coinsChanging" event.
@@ -230,6 +231,7 @@ local function resetState()
         coinsHooked = false,
         coinsFiring = false,
         soulLinks = {},   -- soul id -> declaration from souls.add
+        retiredDrinks = {},
         drinks = {},      -- drink id -> owner and optional declaration from drinks.add
         registeringSoul = false,
         resetOff = nil,
@@ -652,7 +654,8 @@ M.entryMatches = entryMatches
 -----------------------------------------------------------------------------------------------
 -- souls: field writing
 -----------------------------------------------------------------------------------------------
-local function applySoulFields(obj, fields, entry)
+local function applySoulFields(obj, fields, entry, write)
+    write = write or function(field, value) obj[field] = value end
     local applied, errors = {}, {}
     local function setField(list, value, label)
         local existing, prop = fieldOf(obj, list)
@@ -660,7 +663,7 @@ local function applySoulFields(obj, fields, entry)
             errors[#errors + 1] = label .. ": no known field"
             return false
         end
-        local ok = pcall(function() obj[prop] = value end)
+        local ok = ownership.run(function() return write(prop, value) end)
         if not ok then errors[#errors + 1] = label .. ": could not write " .. tostring(prop) end
         if ok then applied[#applied + 1] = label end
         return ok
@@ -672,7 +675,7 @@ local function applySoulFields(obj, fields, entry)
     if fields.name ~= nil then
         local existing, prop = fieldOf(obj, F_NAME)
         if existing ~= nil or prop ~= nil then
-            if pcall(function() obj[prop] = ftext(fields.name) end) then applied[#applied + 1] = "name"
+            if ownership.run(function() return write(prop, ftext(fields.name)) end) then applied[#applied + 1] = "name"
             else errors[#errors + 1] = "name: could not write " .. tostring(prop) end
         else
             local key = M.textKeyFor("DA_Soul_Special_" .. tostring(entry and entry.def.id or "MOD"), "NAME")
@@ -682,7 +685,7 @@ local function applySoulFields(obj, fields, entry)
     if fields.description ~= nil then
         local existing, prop = fieldOf(obj, F_DESC)
         if existing ~= nil or prop ~= nil then
-            if pcall(function() obj[prop] = ftext(fields.description) end) then applied[#applied + 1] = "description"
+            if ownership.run(function() return write(prop, ftext(fields.description)) end) then applied[#applied + 1] = "description"
             else errors[#errors + 1] = "description: could not write " .. tostring(prop) end
         else
             local key = M.textKeyFor("DA_Soul_Special_" .. tostring(entry and entry.def.id or "MOD"), "TEXT")
@@ -704,7 +707,7 @@ local function applySoulFields(obj, fields, entry)
         local function trySet(list, value)
             local existing, prop = fieldOf(obj, list)
             if prop == nil then return false end
-            return pcall(function() obj[prop] = value end)
+            return ownership.run(function() return write(prop, value) end)
         end
         local okPerm = trySet(F_PERMANENT, perm)
         local okNext = trySet(F_NEXT_ROUND, not perm)
@@ -791,6 +794,27 @@ local function realizeSoul(id, entry)
     return true
 end
 
+local soulPatchSlots, soulDefinitionSlots = {}, {}
+local function applySoulPatch(obj, entry)
+    local ok, raw = pcall(function() return obj:GetAddress() end)
+    local address = ok and raw or obj
+    local slots = soulPatchSlots[address] or {}
+    soulPatchSlots[address] = slots
+    return applySoulFields(obj, entry.fields, nil, function(field, value)
+        local function set(v)
+            if not valid(obj) then return true end
+            obj[field] = v
+            if (type(v) == "number" or type(v) == "boolean") and obj[field] ~= v then
+                return false, field .. " read-back differs"
+            end
+        end
+        entry.applied[address] = entry.applied[address] or {}
+        if entry.applied[address][field] then return set(value) end
+        entry.applied[address][field] = true
+        return ownership.patch(entry.undo, slots, field, function() return obj[field] end, set, value)
+    end)
+end
+
 local function realizeAll()
     local anyFail = false
     for id, entry in pairs(S.souls) do
@@ -803,10 +827,10 @@ local function realizeAll()
             end
         end
     end
-    for path, fields in pairs(S.patches) do
+    for path, patch in pairs(S.patches) do
         local obj = M.resolveSoul(path)
-        if valid(obj) then
-            local applied, errors = applySoulFields(obj, fields)
+        if patch.retry ~= false and valid(obj) then
+            local _, errors = applySoulPatch(obj, patch)
             if #errors > 0 then log.warn("[souls] patch %s: %s", path, table.concat(errors, "; ")) end
         end
     end
@@ -842,7 +866,8 @@ local function flushDrinkLinks(checkReferences)
         if link.mod.enabled == false then return end
         local soulId, drinkId = link.soulId, link.drinkId
         local drink, soul = S.drinks[drinkId], S.souls[soulId]
-        if (drink and drink.mod.enabled == false) or (soul and soul.mod.enabled == false) then return end
+        if S.retiredDrinks[drinkId] or (drink and drink.mod.enabled == false)
+            or (soul and soul.mod.enabled == false) then return end
         local api = drink and drink.api or link.api
         if checkReferences then
             local ok, info = pcall(api.get, drinkId)
@@ -979,7 +1004,7 @@ local function unlockOnSwallow(info)
     eachDrinkLink(function(link)
         if link.soulId ~= info.id or link.mod.enabled == false then return end
         local drink = S.drinks[link.drinkId]
-        if drink and drink.mod.enabled == false then return end
+        if S.retiredDrinks[link.drinkId] or (drink and drink.mod.enabled == false) then return end
         if info.duration ~= "permanent" or (entry and entry.def.duration ~= "permanent") then
             warnOnce("drink-duration:" .. info.id,
                 "soul %d drink unlock requires a permanent soul with a readable duration", info.id)
@@ -1069,6 +1094,7 @@ end
 
 function M._registerDrink(mod, api, drinkId, soulId)
     local drink = { mod = mod, api = api, drinkId = drinkId, soulId = soulId }
+    S.retiredDrinks[drinkId] = nil
     S.drinks[drinkId] = drink
     if soulId then watchDrinkLinks() end
     if soulId or hasSoulLink(drinkId) then
@@ -1076,6 +1102,8 @@ function M._registerDrink(mod, api, drinkId, soulId)
     end
     return function()
         if S.drinks[drinkId] ~= drink then return end
+        S.drinks[drinkId] = nil
+        if mod.enabled == false then S.retiredDrinks[drinkId] = true end
         drink.soulId, drink.pending = nil, nil
         for _, link in pairs(S.soulLinks) do
             if link.drinkId == drinkId then link.pending = nil end
@@ -1087,12 +1115,12 @@ local function addSwallowListener(m, alive, fn, match)
     swallowListeners[#swallowListeners + 1] = { modId = m.id, fn = fn, alive = alive, match = match }
     ensureSwallowWatch()
     local entry = swallowListeners[#swallowListeners]
-    return function()
+    return ownership.subscription(m, "soul swallow event", function()
         for i, l in ipairs(swallowListeners) do
             if l == entry then table.remove(swallowListeners, i) return true end
         end
         return false
-    end
+    end)
 end
 
 -----------------------------------------------------------------------------------------------
@@ -1540,6 +1568,7 @@ function M.forMod(m, api, Mod)
     end
 
     function souls.modify(ref, patch)
+        if not alive() then return false, "mod is disabled" end
         local p, err = M.normalizeSoulPatch(patch)
         if not p then return false, "souls.modify: " .. tostring(err) end
         local o = M.resolveSoul(ref)
@@ -1552,16 +1581,24 @@ function M.forMod(m, api, Mod)
         end
         if not valid(o) then return false, "souls.modify: soul not found: " .. tostring(ref) end
         local path = fullName(o)
+        local record
         if entry then
+            if entry.mod ~= m then return false, "soul is owned by " .. entry.modId end
             for k, v in pairs(p) do entry.def[k] = v end
         else
-            S.patches[path] = p
+            record = { fields = p, undo = {}, applied = {}, mod = m }
+            ownership.patch(record.undo, soulDefinitionSlots, path, function() return S.patches[path] end,
+                function(v) S.patches[path] = v end, record)
+            ownership.defer(m, "soul patch " .. path, function() return ownership.drain(record.undo) end)
         end
         ensureStartHook()
         local result, rerr
         gameThread(function()
+            if not alive() or (record and S.patches[path] ~= record) then return end
             local ok, e = pcall(function()
-                local applied, errors = applySoulFields(o, p)
+                local applied, errors
+                if record then applied, errors = applySoulPatch(o, record)
+                else applied, errors = applySoulFields(o, p) end
                 if #errors > 0 then error(table.concat(errors, "; ")) end
                 return applied
             end)
@@ -1569,21 +1606,39 @@ function M.forMod(m, api, Mod)
         end)
         if result == nil then return true end -- applied asynchronously on the game thread
         if not result then
-            if not entry then S.patches[path] = nil end
+            if record then
+                local ok, detail = ownership.drain(record.undo)
+                if not ok then ownership.failed(m, "soul patch " .. path, detail) end
+                local previous = S.patches[path]
+                if previous and previous.mod == m then previous.retry = false end
+            end
             return false, "souls.modify: " .. tostring(rerr)
         end
         return true
     end
 
     function souls.add(def)
+        if not alive() then return false, "mod is disabled" end
         local d, err = M.normalizeSoulDef(def)
         if not d then return false, "souls.add: " .. tostring(err) end
         local conflicts = api and api.shared and api.shared.conflicts
-        if conflicts then pcall(conflicts.claim, "soul", d.id, id) end
+        if conflicts then
+            conflicts.claim("soul", d.id, id)
+            ownership.defer(m, "soul claim " .. d.id, function() conflicts.release("soul", d.id, id) end)
+        end
         if S.souls[d.id] and S.souls[d.id].modId ~= id then
             return false, string.format("souls.add: id %d is already used by mod %s", d.id, tostring(S.souls[d.id].modId))
         end
-        S.souls[d.id] = { def = d, mod = m, modId = id, modDir = m.dir, Mod = Mod }
+        local registered = { def = d, mod = m, modId = id, modDir = m.dir, Mod = Mod }
+        S.souls[d.id] = registered
+        ownership.defer(m, "soul registration " .. d.id, function()
+            if S.souls[d.id] == registered then S.souls[d.id] = nil end
+            if valid(registered.obj) then
+                local _, field = fieldOf(registered.obj, F_ENABLED)
+                if field then registered.obj[field] = false end
+                return false, "a realized soul can remain in game caches or saves"
+            end
+        end)
         S.soulLinks[d.id], links[d.id] = nil, nil
         local drinks = Mod.game and Mod.game.drinks
         if d.unlocksDrink and drinks then
@@ -1641,12 +1696,12 @@ function M.onCoinChange(m, fn, alive)
         for i, h in ipairs(coinHandlers) do if h == handler then table.remove(coinHandlers, i) break end end
         return function() return false end, "coin hook unavailable"
     end
-    return function()
+    return ownership.subscription(m, "coinsChanging event", function()
         for i, h in ipairs(coinHandlers) do
             if h == handler then table.remove(coinHandlers, i) return true end
         end
         return false
-    end
+    end)
 end
 
 M.PATHS = PATHS

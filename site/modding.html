@@ -6,6 +6,8 @@
   manifest <code>id</code> must match.
 </p>
 
+<p>Jump to <a href="#custom-language-mods">Custom language mods</a> or <a href="#custom-dubs">Custom dubs</a>.</p>
+
 <h2>mod.json</h2>
 <pre><code>{
   "format": 1,
@@ -42,3 +44,121 @@ end)</code></pre>
   <li><a href="@REPO@/tree/main/examples/Ultrawide">Ultrawide</a>: widget and camera changes</li>
   <li><a href="@REPO@/tree/main/AGENTS.md">AGENTS.md</a>: A full guide for you or your coding agents to create mods</li>
 </ul>
+
+<h2 id="local-sdk">Local reflection SDK</h2>
+<p>
+  For editor completion based on your own reflected game build, use the local <code>snapshot</code>,
+  <code>usmap</code>, <code>index</code>, <code>diff</code> and <code>sdk</code> workflows in the
+  <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level guide</a>.
+  The SDK generator reads a local JSON snapshot, compressed snapshot, or SQLite index and writes package-grouped
+  LuaLS annotations. Keep its inputs and output outside the repository. Add the output folder to the existing
+  <code>workspace.library</code> setting in <code>.luarc.json</code>, alongside <code>api/types</code>.
+</p>
+
+<h2 id="custom-language-mods">Custom language mods</h2>
+<p>
+  A mod can translate its own labels and messages with <a href="docs/MODDING.html#modlang"><code>Mod.lang</code></a>.
+  It does not add a language to the game’s language menu or translate the game’s vanilla text arrays, which are
+  read-only. For your own strings, use a flat <code>Mods/MyMod/lang/&lt;code&gt;.json</code> file and
+  <code>Mod.lang.t</code>. <code>Mod.lang.set("uk")</code> overrides the detected language. With that override, the
+  loader tries <code>uk</code>, then <code>en</code>, then the key. Call <code>Mod.lang.set(nil)</code> to resume using
+  the detected language.
+</p>
+
+<p><code>Mods/MyMod/lang/en.json</code></p>
+<pre><code>{
+  "greeting": "Welcome, {name}!"
+}</code></pre>
+
+<p><code>Mods/MyMod/main.lua</code></p>
+<pre><code>
+Mod.ui.toast(Mod.lang.t("greeting", { name = "Riley" }))</code></pre>
+
+<p>
+  If you are building a larger community translation, the repository’s
+  <a href="@REPO@/blob/main/tools/export_locales.py">locale exporter</a> creates a private grouped reference pack;
+  <a href="@REPO@/blob/main/tools/locale_pack.py">locale_pack.py</a> creates and checks blank translations. From the
+  repository root, use the linked <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> to
+  extract your own game files outside the checkout. Both exporters accept the resulting export root directly.
+</p>
+
+<pre><code>python3 tools/pak_extract.py /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/optional-library -o ../assets_export
+python3 tools/export_locales.py ../assets_export -o ../translation-workspace
+python3 tools/locale_pack.py init ../translation-workspace uk --reference en
+python3 tools/locale_pack.py check ../translation-workspace translations/uk.json --reference en
+python3 tools/locale_pack.py check ../translation-workspace translations/uk.json --reference en --strict</code></pre>
+
+<p>Oodle is optional. Omit <code>--oodle</code> when the archives do not need it. Bink audio decoding requires <code>vgmstream-cli</code>.</p>
+
+<p>
+  The private workspace contains grouped reference JSON such as <code>{"Demo":{"WELCOME":"Hello {0}"}}</code>;
+  the starter at <code>translations/uk.json</code> keeps the same group/key shape and leaves the values blank. A normal
+  check reports missing or extra group/key entries, empty values, and formatting mismatches. It labels a valid but
+  unfinished file incomplete; <code>--strict</code> returns failure until every reference entry is filled. Preserve
+  placeholders such as <code>{0}</code> when translating. This nested export format is a reference for translators;
+  it is not the flat <code>lang/&lt;code&gt;.json</code> file consumed by <code>Mod.lang</code>.
+</p>
+
+<h2 id="custom-dubs">Custom dubs</h2>
+<p>
+  Voice replacements use the game’s line key and a loose audio file in your mod. First create the locale workspace
+  above so <code>references.json</code> is available, then point the
+  <a href="@REPO@/blob/main/tools/export_voices.py">voice catalog and checker</a> at your export root. It reads WAV
+  source files. The
+  <a href="docs/ASSET_EXPORT.html#convert-a-legacy-package-tree">legacy package conversion guide</a> and its
+  <a href="docs/ASSET_EXPORT.html#what-conversion-supports">supported formats</a> section explain audio conversion.
+  SoundWave payloads can become WAV or OGG. The catalog needs WAV sources. Bink audio needs
+  <code>vgmstream-cli</code> to decode to WAV; without it the converter retains <code>.binka</code>, which the catalog
+  cannot use as a source.
+</p>
+
+<pre><code>python3 tools/export_voices.py catalog ../assets_export ../translation-workspace --copy-reference
+python3 tools/export_voices.py check ../translation-workspace ../my-dubs</code></pre>
+
+<p>
+  The optional <code>--copy-reference</code> stores private listening copies under
+  <code>voices/reference_audio/</code>; keep that folder out of your release. The checker accepts a partial flat folder
+  of matching <code>.wav</code>, <code>.ogg</code>, <code>.mp3</code> or <code>.flac</code> files and reports missing,
+  unknown, duplicate or unsupported entries. It validates WAV data and flags large WAV duration differences; it cannot
+  inspect durations or decode the other formats. The catalog matches voice filename stems to text keys when possible,
+  so use a key from <code>voices/catalog.json</code> for the replacement target.
+</p>
+
+<p>
+  Build a partial dialogue translation and/or custom dub as a new mod directory with the
+  <a href="@REPO@/blob/main/tools/build_language_mod.py">language mod builder</a>. Create the voice catalog first,
+  edit the translation template, and use your own recordings in a separate folder. Either option may be omitted.
+</p>
+<pre><code>python3 tools/build_language_mod.py ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en
+python3 tools/build_language_mod.py ../translation-workspace ../MyDub --dubs ../my-dubs
+python3 tools/build_language_mod.py ../translation-workspace ../MyLanguageDub --translation translations/uk.json --dubs ../my-dubs --reference en</code></pre>
+<p>
+  The builder packages changed, nonempty translations only when the voice catalog uniquely links them to a dialogue
+  key; it reports other changed entries, such as menus, as unsupported. These dialogue translations apply through
+  language fallback across all game languages while the mod is enabled. It does not translate the rest of the UI.
+  The builder rejects byte-identical original voice recordings using catalog hashes; transcoded or otherwise modified
+  copies cannot be identified this way. Voice catalogs made before source hashes were added must be regenerated.
+  Original reference text and listening copies stay in the private workspace. Audible voice replacement remains
+  unverified in game.
+</p>
+
+<p><code>Mods/MyMod/main.lua</code></p>
+<pre><code>local voice, err = Mod.audio.replace(
+    "VOICE_KEY_FROM_CATALOG",
+    "voice/VOICE_KEY_FROM_CATALOG.ogg"
+)
+if not voice then
+    Mod.log.warn("Voice replacement failed: %s", tostring(err))
+    return
+end
+
+-- Restore it later when needed, or let mod shutdown clean it up.
+-- voice:restore()</code></pre>
+
+<p>
+  The original voice remains in place when the replacement call fails; keep the error check so the mod can continue
+  cleanly. WAV, OGG, MP3 and FLAC are supported replacement file types, and replacements restore when the handle is
+  restored or the mod is disabled. This relies on the loader’s native audio support. The replacement plumbing has been
+  checked, but audible dialogue playback has not yet been confirmed in game; the checker does not verify codecs or
+  playback.
+</p>
