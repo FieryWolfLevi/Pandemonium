@@ -200,3 +200,23 @@ test("registry: missing optional icon warns without reporting a load error", fun
     T.contains(output, "[NoIcon] WARN: icon file 'missing.png' not found")
     T.falsy(output:find("[NoIcon] ERROR:", 1, true))
 end)
+
+test("registry: cleanup continues in reverse order after failure", function()
+    local env = newEnv()
+    addMod(env, "CleanupOrder", {}, "")
+    local saved = package.loaded["api.ui_overlay"]
+    local order = {}
+    package.loaded["api.ui_overlay"] = { forMod = function(m)
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 1 end
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 2; error("cleanup test failure") end
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 3 end
+        return { overlay = function() end }
+    end }
+    local ok, err = pcall(env.R.boot)
+    package.loaded["api.ui_overlay"] = saved
+    assert(ok, err)
+    local result = env.R.setEnabled("CleanupOrder", false)
+    eq(table.concat(order, ","), "3,2,1")
+    eq(result.restartRequired, true)
+    eq(env.R.setEnabled("CleanupOrder", true).restartRequired, true)
+end)

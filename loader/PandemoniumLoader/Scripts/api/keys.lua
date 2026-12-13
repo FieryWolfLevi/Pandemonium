@@ -30,8 +30,10 @@ local function forget(shared, sig, entry, record)
     entry.active = false
     if entry.conflicts then pcall(entry.conflicts.release, "keybind", sig, entry.id) end
     local un = rawget(_G, "UnregisterKeyBind")
+    local failure
     if type(un) == "function" and entry.bindId ~= nil and entry.bindId ~= 0 then
-        pcall(un, entry.bindId)
+        local ok, removed = pcall(un, entry.bindId)
+        if not ok or removed == false then failure = tostring(removed) end
     end
     local list = shared.binds[sig]
     if type(list) == "table" then
@@ -40,6 +42,7 @@ local function forget(shared, sig, entry, record)
         end
         if #list == 0 then shared.binds[sig] = nil end
     end
+    if failure then error("UnregisterKeyBind failed: " .. failure) end
     return true
 end
 
@@ -62,9 +65,15 @@ function K.forMod(m, alive, getSetting, shared, conflicts)
         cleanups[#cleanups + 1] = function()
             local pending = {}
             for i = 1, #records do pending[i] = records[i] end
-            for _, record in ipairs(pending) do
-                if record.active and record.stop then pcall(record.stop) end
+            local failure
+            for i = #pending, 1, -1 do
+                local record = pending[i]
+                if record.active and record.stop then
+                    local ok, err = pcall(record.stop)
+                    if not ok then failure = err end
+                end
             end
+            if failure then error(failure) end
             records = {}
             cleanupAdded = false
         end
@@ -118,7 +127,10 @@ function K.forMod(m, alive, getSetting, shared, conflicts)
             if type(ge) == "function" then ge(call) else call() end
         end
         local reg = rawget(_G, "RegisterKeyBind")
-        if type(reg) ~= "function" then return nil, "RegisterKeyBind unavailable" end
+        if type(reg) ~= "function" then
+            forget(shared, sig, entry, { active = true })
+            return nil, "RegisterKeyBind unavailable"
+        end
         local ok, bindId
         if #modList > 0 then ok, bindId = pcall(reg, E[name], modList, fire) else ok, bindId = pcall(reg, E[name], fire) end
         if not ok then

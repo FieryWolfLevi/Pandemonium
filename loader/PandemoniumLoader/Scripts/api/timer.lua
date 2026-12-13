@@ -9,6 +9,7 @@ function T.forMod(m, alive)
     local id = m.id
     local t = {}
     local handles = {}
+    local generation = 0
 
     local function gameThread(fn)
         local e = rawget(_G, "ExecuteInGameThread")
@@ -73,11 +74,13 @@ function T.forMod(m, alive)
     -- nextFrame(fn): runs fn on the game thread as soon as possible.
     function t.nextFrame(fn)
         if type(fn) ~= "function" then error("Mod.timer.nextFrame: callback must be a function", 2) end
-        gameThread(function() if alive() then run(fn) end end)
+        local scheduled = generation
+        gameThread(function() if scheduled == generation and alive() then run(fn) end end)
     end
 
     -- Called by the loader when the mod is disabled.
     function t.cancelAll()
+        generation = generation + 1
         for h in pairs(handles) do h.active = false end
         handles = {}
     end

@@ -155,3 +155,18 @@ test("overlay: game picture anchors cover the 16:9 area only", function()
     eq(i, 0); eq(j, 0); eq(k, 1); eq(l, 1)
 end)
 end
+
+test("overlay: cleanup cancels deferred preload and prevents new shows", function()
+    local savedDelay = ExecuteWithDelay
+    local queued = {}
+    ExecuteWithDelay = function(_, fn) queued[#queued + 1] = fn end
+    local m = { id = "overlay", cleanups = {} }
+    local facade = require("api.ui_overlay").forMod(m, {}, {})
+    local h = facade.overlay({ image = "image.png" })
+    eq(#queued, 1)
+    m.cleanups[#m.cleanups]()
+    queued[1]()
+    eq(#queued, 1)
+    eq(h:show(), false)
+    ExecuteWithDelay = savedDelay
+end)

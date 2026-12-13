@@ -302,3 +302,16 @@ test("events and exports are removed with their owning mod", function()
     eq(next(bus.handlers), nil)
     eq(next(bus.exports), nil)
 end)
+
+test("timer cleanup invalidates already queued next-frame callbacks", function()
+    local old = ExecuteInGameThread
+    local queued
+    ExecuteInGameThread = function(fn) queued = fn end
+    local t = timerMod.forMod({ id = "Queued" }, function() return true end)
+    local calls = 0
+    t.nextFrame(function() calls = calls + 1 end)
+    t.cancelAll()
+    queued()
+    eq(calls, 0)
+    ExecuteInGameThread = old
+end)
