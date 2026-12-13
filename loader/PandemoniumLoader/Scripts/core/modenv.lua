@@ -2,6 +2,7 @@
 -- The environment only namespaces a mod's globals. It is NOT a security boundary: mods are
 -- trusted code and run with the full Lua standard library (io, os, ...) and the user's rights.
 local log = require("core.log")
+local ownership = require("core.ownership")
 local version = require("core.version")
 local deprecate = require("api.deprecate")
 local util = require("api.util")
@@ -63,12 +64,26 @@ function modenv.create(m, api)
 
     function Mod.onConfigChanged(fn)
         if type(fn) ~= "function" then error("Mod.onConfigChanged expects a function", 2) end
-        m.handlers.config[#m.handlers.config + 1] = fn
+        if not alive() then return end
+        local handlers = m.handlers.config
+        handlers[#handlers + 1] = fn
+        ownership.defer(m, "config handler", function()
+            for i = #handlers, 1, -1 do
+                if handlers[i] == fn then table.remove(handlers, i); break end
+            end
+        end)
     end
 
     function Mod.onTitleScreen(fn)
         if type(fn) ~= "function" then error("Mod.onTitleScreen expects a function", 2) end
-        m.handlers.title[#m.handlers.title + 1] = fn
+        if not alive() then return end
+        local handlers = m.handlers.title
+        handlers[#handlers + 1] = fn
+        ownership.defer(m, "title handler", function()
+            for i = #handlers, 1, -1 do
+                if handlers[i] == fn then table.remove(handlers, i); break end
+            end
+        end)
     end
 
     -- Mod.timer / Mod.keys / hooks / find / data / events / util / lang (see docs/MODDING.md)
@@ -115,6 +130,8 @@ function modenv.create(m, api)
         local okF, facade = pcall(game.forMod, m, api)
         if okF then Mod.game = facade; facade.apiVersion = version end
     end
+
+    if Mod.game and type(game) == "table" and game.bus then api.gameBus = game.bus end
 
     -- Game API extensions (1.2.0). Each one is optional and merges into Mod.game; they need Mod.game and Mod.text.
     if Mod.game then
@@ -166,6 +183,8 @@ function modenv.create(m, api)
     -- ReplaceReferences / RestoreReferences globals at call time, so it attaches after them)
     attach(Mod, m, "api.assets", api, function(f) Mod.assets = f end)
     attach(Mod, m, "api.world", api, function(f) Mod.world, Mod.fx, Mod.console = f.world, f.fx, f.console end)
+
+    ownership.trackDelegates(m)
 
     local env = setmetatable({ Mod = Mod }, { __index = _G })
     env._G = env

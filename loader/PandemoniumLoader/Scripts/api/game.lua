@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game: the Mod.game / Mod.assets API. Wraps the fragile engine details of the game's data-asset driven
 -- systems (see docs/GAME_SYSTEMS.md). Every UObject access is IsValid-checked and pcall-protected; failures
@@ -126,20 +127,23 @@ local function findDrink(id)
     return nil
 end
 
-local function applyDrinkFields(obj, f, modDir)
-    if f.name then obj.DrinkName = FText(f.name) end
-    if f.description then obj.Description = FText(f.description) end
-    if f.alcohol then obj.Alcohol = f.alcohol; obj.DefaultAlcohol = f.alcohol end
-    if f.tp then obj.TP = f.tp end
-    if f.special ~= nil then obj.bIsSpecial = f.special end
-    if f.onlyByTransform ~= nil then obj.bDrawOnlyByTransform = f.onlyByTransform end
-    if f.followsBartender ~= nil then obj.bAlcoholFollowsBartender = f.followsBartender end
-    if f.ignorePerGlassEffects ~= nil then obj.bIgnorePerGlassAlcoholEffects = f.ignorePerGlassEffects end
+local function assign(obj, field, value) obj[field] = value end
+
+local function applyDrinkFields(obj, f, modDir, set)
+    set = set or assign
+    if f.name then set(obj, "DrinkName", FText(f.name)) end
+    if f.description then set(obj, "Description", FText(f.description)) end
+    if f.alcohol then set(obj, "Alcohol", f.alcohol); set(obj, "DefaultAlcohol", f.alcohol) end
+    if f.tp then set(obj, "TP", f.tp) end
+    if f.special ~= nil then set(obj, "bIsSpecial", f.special) end
+    if f.onlyByTransform ~= nil then set(obj, "bDrawOnlyByTransform", f.onlyByTransform) end
+    if f.followsBartender ~= nil then set(obj, "bAlcoholFollowsBartender", f.followsBartender) end
+    if f.ignorePerGlassEffects ~= nil then set(obj, "bIgnorePerGlassAlcoholEffects", f.ignorePerGlassEffects) end
     if f.icon then
         local path = f.icon
         if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then path = modDir .. path end
         local tex, err = M.assets.texture(path)
-        if tex then obj.Icon = tex else warn("drink icon: %s", tostring(err)) end
+        if tex then set(obj, "Icon", tex) else warn("drink icon: %s", tostring(err)) end
     end
 end
 
@@ -149,13 +153,14 @@ local function realizeDrink(id, entry)
     -- Two steps, each retried on the next realize: the asset is built once; adding it to the
     -- progress cache can fail while the game has not filled DrinkCache yet (empty map, no hash
     -- table), and must be redone when the progress object is replaced (new game / load).
-    if not (entry.obj and valid(entry.obj)) then
+    if not (entry.initialized and valid(entry.obj)) then
         local tmpl = findDrink(entry.def.template)
         if not tmpl then return false, "template drink " .. tostring(entry.def.template) .. " not found" end
         local ok, err = pcall(function()
             local cls = StaticFindObject(DRINK_CLASS)
-            local obj = StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Drink_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
+            local obj = valid(entry.obj) and entry.obj or StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Drink_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
             if not valid(obj) then error("StaticConstructObject returned nothing") end
+            entry.obj = obj
             obj.DrinkID = id
             obj.bIsEnabled = true
             applyDrinkFields(obj, entry.def, entry.modDir)
@@ -168,7 +173,7 @@ local function realizeDrink(id, entry)
                     for i = 1, from:GetArrayNum() do to:Add(from[i]) end
                 end
             end)
-            entry.obj = obj
+            entry.initialized = true
         end)
         if not ok then return false, tostring(err) end
     end
@@ -210,49 +215,50 @@ end
 
 -- Walks SkillDataMap -> RankDataMap and calls fn(rankNumber(1-based), rankData, skillData).
 local function eachRank(obj, fn)
-    obj.SkillDataMap:ForEach(function(_, v)
+    obj.SkillDataMap:ForEach(function(k, v)
         local sd = v:get()
         sd.RankDataMap:ForEach(function(rk, rv)
-            fn(rk:get() + 1, rv:get(), sd)
+            fn(rk:get() + 1, rv:get(), sd, tostring(k:get()))
         end)
     end)
 end
 
-local function applyTrickFields(obj, f, modDir)
+local function applyTrickFields(obj, f, modDir, set)
+    set = set or assign
     if f.name then
-        obj.ItemName = FText(f.name)
-        obj.SkillDataMap:ForEach(function(_, v) v:get().SkillName = FText(f.name) end)
+        set(obj, "ItemName", FText(f.name))
+        obj.SkillDataMap:ForEach(function(k, v) set(v:get(), "SkillName", FText(f.name), "skill:" .. tostring(k:get())) end)
     end
-    if f.drawRate then obj.RandomDrawRate = f.drawRate end
-    if f.special ~= nil then obj.bIsSpecial = f.special end
+    if f.drawRate then set(obj, "RandomDrawRate", f.drawRate) end
+    if f.special ~= nil then set(obj, "bIsSpecial", f.special) end
     if f.requiredAlcohol ~= nil then
         local base = defs.requiredAlcoholForRank(f.requiredAlcohol, 1)
-        if base then obj.RequiredAlcohol = base end
+        if base then set(obj, "RequiredAlcohol", base) end
         local n = obj.RankRequiredAlcohol:GetArrayNum()
         for i = 1, n do
             local v = defs.requiredAlcoholForRank(f.requiredAlcohol, i)
-            if v then obj.RankRequiredAlcohol[i] = v end
+            if v then set(obj.RankRequiredAlcohol, i, v, "rank alcohol") end
         end
     end
     if f.icon then
         local path = f.icon
         if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then path = modDir .. path end
         local tex, err = M.assets.texture(path)
-        if tex then obj.Icon = tex else warn("trick icon: %s", tostring(err)) end
+        if tex then set(obj, "Icon", tex) else warn("trick icon: %s", tostring(err)) end
     end
     if f.description or f.params or f.rankParams then
-        eachRank(obj, function(rank, rd)
+        eachRank(obj, function(rank, rd, _, skill)
             if f.description then
                 local d = defs.descriptionForRank(f.description, rank)
-                if d then rd.SkillDescriptionMain = FText(d) end
+                if d then set(rd, "SkillDescriptionMain", FText(d), skill .. ":rank:" .. rank) end
             end
             local n = rd.SkillEffects:GetArrayNum()
             for i = 1, n do
                 local e = rd.SkillEffects[i]
                 if valid(e) then
-                    for k, v in pairs(f.params or {}) do pcall(function() e[k] = v end) end
+                    for k, v in pairs(f.params or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
                     local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
-                    for k, v in pairs(rp or {}) do pcall(function() e[k] = v end) end
+                    for k, v in pairs(rp or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
                 end
             end
         end)
@@ -263,18 +269,19 @@ local function realizeTrick(id, entry)
     local pp = progress()
     if not pp then return false, "game not ready" end
     -- Same two retried steps as realizeDrink: build once, (re)add to SkillItemCache when possible.
-    if not (entry.obj and valid(entry.obj)) then
+    if not (entry.initialized and valid(entry.obj)) then
         local tmpl = findTrick(entry.def.template)
         if not tmpl then return false, "template trick " .. tostring(entry.def.template) .. " not found" end
         local ok, err = pcall(function()
             local cls = StaticFindObject(TRICK_CLASS)
             -- constructing from a template deep-copies the instanced effect objects, so edits never touch the original
-            local obj = StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Trick_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
+            local obj = valid(entry.obj) and entry.obj or StaticConstructObject(cls, tmpl:GetOuter(), FName("PNDM_Trick_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, tmpl)
             if not valid(obj) then error("StaticConstructObject returned nothing") end
+            entry.obj = obj
             obj.SkillItemID = id
             obj.bIsEnabled = true
             applyTrickFields(obj, entry.def, entry.modDir)
-            entry.obj = obj
+            entry.initialized = true
         end)
         if not ok then return false, tostring(err) end
     end
@@ -300,29 +307,60 @@ end
 ---------------------------------------------------------------------------------------------------
 -- rules
 ---------------------------------------------------------------------------------------------------
+-- Pin engine writes to the patch that applied them. Struct views can be
+-- transient, so rollback resolves the owning object before using a view.
+local patchSlots, patchDefinitions = {}, {}
+local function patchField(patch, owner, target, field, value, identity)
+    local address = owner:GetAddress()
+    local targets = patchSlots[address] or {}
+    patchSlots[address] = targets
+    local slots = targets[identity] or {}
+    targets[identity] = slots
+    return ownership.patch(patch.undo, slots, field,
+        function() return target[field] end,
+        function(previous)
+            if valid(owner) then
+                target[field] = previous
+                local kind = type(previous)
+                if (kind == "boolean" or kind == "number" or kind == "string") and target[field] ~= previous then
+                    return false, tostring(field) .. " read-back differs"
+                end
+            end
+        end, value)
+end
+
 local function applyRules()
     local assets = FindAllOf("BCS_MainGameRuleDataAsset") or {}
     local mg = mainGame()
-    for name, value in pairs(S.rules) do
+    for name, patch in pairs(S.rules) do
         local r = defs.RULES[name]
-        for _, a in ipairs(assets) do
-            if valid(a) then
-                local ok, err = pcall(function()
-                    if r.kind == "hard" then
-                        local h = a.HardModifiers
-                        h[r.prop] = value
-                    elseif r.kind ~= "state" then
-                        a[r.prop] = value
-                    end
-                end)
-                if not ok then warn("rule %s: %s", name, tostring(err)) end
-            end
-        end
-        if r.kind == "state" and mg then
-            local ok, err = pcall(function() mg[r.prop] = value end)
+        local function apply(a)
+            if not valid(a) then return end
+            local ok, err = pcall(function()
+                local target = r.kind == "hard" and a.HardModifiers or a
+                local address = a:GetAddress()
+                if not patch.applied[address] then
+                    patch.applied[address] = true
+                    patchField(patch, a, target, r.prop, patch.value, r.kind)
+                else
+                    target[r.prop] = patch.value
+                end
+            end)
             if not ok then warn("rule %s: %s", name, tostring(err)) end
         end
+        if r.kind == "state" then apply(mg)
+        else for _, a in ipairs(assets) do apply(a) end end
     end
+end
+
+local function applyPatch(entry, obj, apply)
+    if entry.done or not obj then return end
+    entry.done = true
+    local ok, err = pcall(apply, obj, entry.fields, entry.modDir, function(target, field, value, identity)
+        local ok, err = patchField(entry, obj, target, field, value, identity or "object")
+        if ok == false then error(err, 0) end
+    end)
+    if not ok then warn("asset patch: %s", tostring(err)) end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -340,11 +378,11 @@ local function realizeAll()
     end
     for id, p in pairs(S.drinkPatches) do
         local d = findDrink(id)
-        if d and not p.done then pcall(applyDrinkFields, d, p.fields, p.modDir) p.done = true end
+        applyPatch(p, d, applyDrinkFields)
     end
     for id, p in pairs(S.trickPatches) do
         local t = findTrick(id)
-        if t and not p.done then pcall(applyTrickFields, t, p.fields, p.modDir) p.done = true end
+        applyPatch(p, t, applyTrickFields)
     end
     applyRules()
     return not anyFail
@@ -644,7 +682,34 @@ function M.forMod(modInfo, api)
     -- Data-conflict registry (core.conflicts): claims are recorded even when the registration is rejected.
     local conflicts = api and api.shared and api.shared.conflicts
     local function claim(kind, key)
-        if conflicts then pcall(conflicts.claim, kind, key, id) end
+        if conflicts then
+            conflicts.claim(kind, key, id)
+            ownership.defer(modInfo, "release " .. kind .. " claim", function()
+                conflicts.release(kind, key, id)
+            end)
+        end
+    end
+
+
+    local function ownRegistration(kind, records, key, entry)
+        records[key] = entry
+        ownership.defer(modInfo, kind .. " " .. tostring(key), function()
+            if records[key] == entry then records[key] = nil end
+            if valid(entry.obj) then
+                local ok, err = pcall(function() entry.obj.bIsEnabled = false end)
+                return false, ok and "a realized asset can remain in game caches or saves" or tostring(err)
+            end
+        end)
+    end
+
+    local function ownPatch(records, key, entry)
+        local slots = patchDefinitions[records] or {}
+        patchDefinitions[records] = slots
+        entry.undo = {}
+        ownership.patch(entry.undo, slots, key, function() return records[key] end,
+            function(value) records[key] = value end, entry)
+        ownership.defer(modInfo, "game patch " .. tostring(key), function() return ownership.drain(entry.undo) end)
+        return entry
     end
 
     local function fail(fmt, ...)
@@ -672,16 +737,17 @@ function M.forMod(modInfo, api)
     ---------------- rules
     g.rules = {}
     function g.rules.set(name, value)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local v, err = defs.checkRule(name, value)
         if v == nil then return fail("rules.set: %s", err) end
         claim("rule", name)
-        S.rules[name] = v
+        ownPatch(S.rules, name, { value = v, applied = {}, mod = modInfo })
         gameThread(function() pcall(applyRules) end)
         return true
     end
     function g.rules.get(name)
         if not defs.RULES[name] then return nil, "unknown rule" end
-        if S.rules[name] ~= nil then return S.rules[name] end
+        if S.rules[name] ~= nil then return S.rules[name].value end
         local a = (FindAllOf("BCS_MainGameRuleDataAsset") or {})[1]
         if not valid(a) then return nil, "game not ready" end
         local r = defs.RULES[name]
@@ -693,17 +759,25 @@ function M.forMod(modInfo, api)
         if ok then return v end
         return nil, tostring(v)
     end
-    function g.rules.clear(name) S.rules[name] = nil end
+    function g.rules.clear(name)
+        local patch = S.rules[name]
+        if patch and patch.mod == modInfo then
+            local ok, err = ownership.drain(patch.undo)
+            if not ok then ownership.failed(modInfo, "rule " .. name, err) end
+        end
+    end
     g.rules.names = defs.ruleNames
 
     ---------------- drinks
     g.drinks = {}
     function g.drinks.add(def)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local d, err = defs.normalizeDrink(def)
         if not d then return fail("drinks.add: %s", err) end
         claim("drink", d.id)
         if S.drinks[d.id] and S.drinks[d.id].modId ~= id then return fail("drinks.add: id %d is already used by mod %s", d.id, tostring(S.drinks[d.id].modId)) end
-        S.drinks[d.id] = { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} }
+        ownRegistration("drink registration", S.drinks, d.id,
+            { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} })
         if d.onConsumed then HOOKS.drink() end
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
@@ -720,9 +794,10 @@ function M.forMod(modInfo, api)
         return n
     end
     function g.drinks.modify(drinkId, patch)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local p, err = defs.normalizeDrinkPatch(patch)
         if not p then return fail("drinks.modify: %s", err) end
-        S.drinkPatches[drinkId] = { fields = p, modDir = dir }
+        ownPatch(S.drinkPatches, drinkId, { fields = p, modDir = dir })
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -751,11 +826,12 @@ function M.forMod(modInfo, api)
     ---------------- tricks
     g.tricks = {}
     function g.tricks.add(def)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local t, err = defs.normalizeTrick(def)
         if not t then return fail("tricks.add: %s", err) end
         claim("card", t.id)
         if S.tricks[t.id] and S.tricks[t.id].modId ~= id then return fail("tricks.add: id %d is already used by mod %s", t.id, tostring(S.tricks[t.id].modId)) end
-        S.tricks[t.id] = { def = t, modId = id, modDir = dir }
+        ownRegistration("card registration", S.tricks, t.id, { def = t, modId = id, modDir = dir })
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -771,9 +847,10 @@ function M.forMod(modInfo, api)
         return n
     end
     function g.tricks.modify(trickId, patch)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         local p, err = defs.normalizeTrickPatch(patch)
         if not p then return fail("tricks.modify: %s", err) end
-        S.trickPatches[trickId] = { fields = p, modDir = dir }
+        ownPatch(S.trickPatches, trickId, { fields = p, modDir = dir })
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -826,7 +903,11 @@ function M.forMod(modInfo, api)
         local known = false
         for _, e in ipairs(M.EVENTS) do if e == name then known = true end end
         if not known then error("Mod.game.on: unknown event '" .. tostring(name) .. "' (known: " .. table.concat(M.EVENTS, ", ") .. ")", 2) end
-        return bus.on(name, fn, id)
+        if modInfo.enabled == false then return function() return false end end
+        local off = bus.on(name, function(...)
+            if modInfo.enabled ~= false then return fn(...) end
+        end, id)
+        return ownership.subscription(modInfo, "game event " .. name, off)
     end
 
     return g

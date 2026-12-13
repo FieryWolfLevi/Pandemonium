@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- core.registry: the mod registry (scan, state, paks, loading) and the API the UI uses.
 -- `require("core.registry")` returns a ready-to-configure singleton. `Registry.new(opts)` makes
 -- an independent instance (used by the tests). All public functions are closures: call them with
@@ -540,10 +541,10 @@ local function new(opts)
             for i = #m.cleanups, 1, -1 do
                 local fn = m.cleanups[i]
                 m.cleanups[i] = nil
-                local ok, result, detail = pcall(fn)
-                if not ok or result == false then
+                local ok, err = ownership.run(fn)
+                if not ok then
                     m.cleanupFailed = true
-                    log.modError(m.id, "cleanup failed: %s", tostring(ok and detail or result))
+                    log.modError(m.id, "cleanup failed: %s", err)
                 end
             end
         end

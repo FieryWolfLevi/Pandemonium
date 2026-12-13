@@ -220,3 +220,31 @@ test("registry: cleanup continues in reverse order after failure", function()
     eq(result.restartRequired, true)
     eq(env.R.setEnabled("CleanupOrder", true).restartRequired, true)
 end)
+
+test("registry: delegate handles retire in reverse order and report a rejected unbind", function()
+    local env = newEnv()
+    local output = ""
+    local log = require("core.log")
+    local savedSink = log.sink
+    local source = [[
+        for i = 1, 3 do
+            _PNDMOwnDelegate(function()
+                Mod.log("unbind %d", i)
+                if i == 2 then return false, "engine refused unbind" end
+            end)
+        end
+    ]]
+    addMod(env, "DelegateOwner", { lua = "main.lua" }, source)
+    log.sink = function(line) output = output .. tostring(line) .. "\n" end
+    local ok, err = pcall(function()
+        env.R.boot()
+        eq(env.R.setEnabled("DelegateOwner", false).restartRequired, true)
+    end)
+    log.sink = savedSink
+    assert(ok, err)
+    local third = assert(output:find("unbind 3", 1, true), output)
+    local second = assert(output:find("unbind 2", 1, true))
+    local first = assert(output:find("unbind 1", 1, true))
+    T.truthy(third < second and second < first)
+    T.contains(output, "cleanup failed: delegate: engine refused unbind")
+end)

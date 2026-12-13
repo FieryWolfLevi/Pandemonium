@@ -154,6 +154,7 @@ struct Mock {
     delegates: RefCell<DelegateCalls>,
     delegate_handles: RefCell<HashMap<u64, (Obj, String, u64)>>,
     next_delegate: Cell<u64>,
+    reject_delegate_removal: std::rc::Rc<Cell<bool>>,
     delegate_events: Arc<Mutex<Vec<(u64, u64)>>>,
     spawned: SpawnedObjects,
     ignored_names: Arc<Mutex<Vec<String>>>,
@@ -644,6 +645,9 @@ impl Backend for Mock {
     }
 
     fn delegate_remove(&self, reference: &ValueRef, handle: u64) -> Result<Option<u64>, String> {
+        if self.reject_delegate_removal.get() {
+            return Err("engine refused delegate removal".to_string());
+        }
         let ValueRef::Property { object, name } = reference else {
             return Err("delegate is not a property".to_string());
         };
@@ -2342,6 +2346,51 @@ fn bind_delegate_global_is_sugar_for_the_property_userdata() {
         assert(not missing and tostring(missing_err):find("property"))
         "#,
     );
+}
+
+#[test]
+fn owned_delegate_teardown_is_reverse_and_reports_failed_removal() {
+    let mock = demo();
+    let reject_removal = mock.reject_delegate_removal.clone();
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+        delegate_cleanups = {}
+        local nativeTrack = _PNDMOwnDelegate
+        _PNDMOwnDelegate = function(remove, source)
+            assert(source == "@test")
+            local number = #delegate_cleanups + 1
+            delegate_cleanups[number] = function()
+                print("remove", number)
+                return remove()
+            end
+        end
+        button = StaticFindObject("/Game/Drinks/DA_Mojito.DA_Mojito")
+        first = BindDelegate(button, "OnClicked", function() print("first") end)
+        second = button.OnClicked:Add(function() print("second") end)
+        third = button.OnClicked:Add(function() print("third") end)
+        assert(button.OnClicked:Remove(first))
+        _PNDMOwnDelegate = nativeTrack
+        "#,
+    );
+    reject_removal.set(true);
+    fixture.run(
+        r#"
+        local ok, err = pcall(delegate_cleanups[3])
+        assert(not ok and tostring(err):find("engine refused delegate removal"))
+        "#,
+    );
+    reject_removal.set(false);
+    fixture.run(
+        r#"
+        assert(delegate_cleanups[2]())
+        assert(delegate_cleanups[1]()) -- already removed explicitly
+        assert(button.OnClicked:Clear() == 1) -- only the failed binding is still native
+        "#,
+    );
+    let log = fixture.log();
+    let removals = log.lines().filter(|line| line.starts_with("remove")).collect::<Vec<_>>();
+    assert_eq!(removals, ["remove\t3", "remove\t2", "remove\t1"]);
 }
 
 #[test]

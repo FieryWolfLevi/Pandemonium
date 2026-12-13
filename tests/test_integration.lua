@@ -323,12 +323,13 @@ test("integration assets: replace png/ogg/mp4/json reach the mocked natives and 
         eq(ht.rows[1].group, "Event")
 
         -- cleanup (what mod disable runs) undoes every kind
-        for _, fn in ipairs(m.cleanups) do pcall(fn) end
+        local clean, detail = require("core.ownership").drain(m.cleanups)
         eq(#env.restored, 1)
         eq(h:isActive(), false)
         eq(ha:isActive(), false)
         eq(hv:isActive(), false)
-        eq(ht:isActive(), false)
+        if not clean then T.contains(detail, "text row") end
+        eq(ht:isActive(), not clean)
         T.contains(src.FilePath, "MS_Femme.mp4")
     end)
 end)

@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.modes: Mod.modes, mod-local main-menu modes (99-Showdowns-style). Definitions are pure Lua
 -- and fully offline. Launching a mode is experimental: the only known path is the 99 Showdowns
@@ -119,6 +120,7 @@ function M.forMod(m, api, Mod)
     -- rounds defaults to 99, level to 1. level is a "Mood" (1..5). rules accepts either an array
     -- of rule names/ids or a name -> value map.
     function t.add(def)
+        if m.enabled == false then return nil, "mod is disabled" end
         if type(def) ~= "table" then return nil, "add: a definition table is required" end
         local id = normId(def.id)
         if not id then return nil, "add: id must be a non-empty string or an integer" end
@@ -157,6 +159,12 @@ function M.forMod(m, api, Mod)
             save = def.save,
         }
         order[#order + 1] = id
+        ownership.defer(m, "modes registration " .. id, function()
+            defs[id] = nil
+            for i = #order, 1, -1 do
+                if order[i] == id then table.remove(order, i); break end
+            end
+        end)
         return true
     end
 

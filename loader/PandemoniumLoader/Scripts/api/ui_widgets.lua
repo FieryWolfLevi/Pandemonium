@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI -- semver + deprecation policy apply.
 -- api.ui_widgets: simple UMG panels, subtitles and modal messages for mods (Mod.ui.panel/subtitle/message).
 --
@@ -33,10 +34,8 @@ local function activeTitleEntries()
 end
 
 local function refreshTitleAdapter()
-    if not titleAdapter or type(titleAdapter.replace) ~= "function" then return false end
-    local ok, err = pcall(titleAdapter.replace, activeTitleEntries())
-    if not ok then log.error("title menu adapter refresh failed: %s", tostring(err)); return false end
-    return true
+    if not titleAdapter or type(titleAdapter.replace) ~= "function" then return true end
+    return ownership.run(function() return titleAdapter.replace(activeTitleEntries()) end)
 end
 
 local function removeTitleRecord(record)
@@ -547,7 +546,7 @@ end
 -- input / pause (best effort)
 ---------------------------------------------------------------------------------------------------
 
-local INPUT = { count = 0, pc = nil, cursor = false, modeSet = false }
+local INPUT = { leases = {} }
 local PAUSE = { count = 0, prev = false, changed = false, world = nil }
 
 local function titleVisible()
@@ -566,39 +565,79 @@ end
 
 local function acquireInput(host)
     local pc = firstOf("PlayerController")
-    if not valid(pc) then return false end
-    if INPUT.count == 0 then
+    if not valid(pc) then return nil end
+    local leases = INPUT.leases
+    if #leases == 0 then
         INPUT.pc = pc
-        local ok, cur = pcall(function() return pc.bShowMouseCursor end)
-        INPUT.cursor = (ok and cur == true)
+        local ok, cursor = pcall(function() return pc.bShowMouseCursor end)
+        INPUT.cursor = ok and cursor
+        INPUT.cursorKnown = ok and type(cursor) == "boolean"
+        INPUT.cursorChanged = ownership.run(function() return pc:SetShowMouseCursor(true) end)
         INPUT.modeSet = false
-        pcall(function() pc:SetShowMouseCursor(true) end)
-        if not titleVisible() then
-            local wbl = findObject(PATHS.widgetBlueprintLibrary)
-            if valid(wbl) then
-                local okm = pcall(function() wbl:SetInputModeGameAndUI(pc, host, 0, false) end)
-                INPUT.modeSet = okm
+    end
+    local lease = { host = host }
+    leases[#leases + 1] = lease
+    if not titleVisible() then
+        local wbl = findObject(PATHS.widgetBlueprintLibrary)
+        if valid(wbl) then
+            local ok = ownership.run(function() return wbl:SetInputModeGameAndUI(pc, host, 0, false) end)
+            INPUT.modeSet = INPUT.modeSet or ok
+        end
+    end
+    return lease
+end
+
+local function releaseInput(lease)
+    local leases = INPUT.leases
+    local top = leases[#leases] == lease
+    for i = #leases, 1, -1 do
+        if leases[i] == lease then table.remove(leases, i); break end
+    end
+    if not top then return true end
+    local pc, nextLease = INPUT.pc, leases[#leases]
+    local undo = {}
+    if valid(pc) then
+        if not nextLease and INPUT.cursorChanged then
+            undo[#undo + 1] = function()
+                if not INPUT.cursorKnown then return false, "original mouse cursor visibility is unknown" end
+                return pc:SetShowMouseCursor(INPUT.cursor)
+            end
+        end
+        if INPUT.modeSet then
+            undo[#undo + 1] = function()
+                local wbl = findObject(PATHS.widgetBlueprintLibrary)
+                if not valid(wbl) then return false, "input mode library is unavailable" end
+                if nextLease and valid(nextLease.host) then
+                    return wbl:SetInputModeGameAndUI(pc, nextLease.host, 0, false)
+                end
+                return wbl:SetInputModeGameOnly(pc)
             end
         end
     end
-    INPUT.count = INPUT.count + 1
-    return true
+    local ok, err = ownership.drain(undo)
+    if not nextLease then INPUT.pc, INPUT.modeSet = nil, false end
+    return ok, err
 end
 
-local function releaseInput()
-    if INPUT.count <= 0 then return end
-    INPUT.count = INPUT.count - 1
-    if INPUT.count > 0 then return end
-    local pc = INPUT.pc
-    INPUT.pc = nil
-    if valid(pc) then
-        if INPUT.modeSet then
-            local wbl = findObject(PATHS.widgetBlueprintLibrary)
-            if valid(wbl) then pcall(function() wbl:SetInputModeGameOnly(pc) end) end
-        end
-        pcall(function() pc:SetShowMouseCursor(INPUT.cursor) end)
+local function ownUiState(inst, label, release)
+    local active = true
+    local function undo()
+        if not active then return true end
+        active = false
+        return ownership.run(release)
     end
-    INPUT.modeSet = false
+    ownership.defer(inst.mod, label, undo)
+    return function()
+        local ok, err = undo()
+        if not ok then ownership.failed(inst.mod, label, err) end
+        return ok, err
+    end
+end
+
+local function holdInput(inst, host)
+    local lease = acquireInput(host)
+    if not lease then return nil end
+    return ownUiState(inst, "UI focus", function() return releaseInput(lease) end)
 end
 
 local function acquirePause()
@@ -607,8 +646,9 @@ local function acquirePause()
     if not (valid(world) and valid(gs)) then return false end
     if PAUSE.count == 0 then
         local ok, was = pcall(function() return gs:IsGamePaused(world) end)
-        PAUSE.prev = (ok and was == true)
-        local okp = pcall(function() gs:SetGamePaused(world, true) end)
+        if not ok or type(was) ~= "boolean" then return false end
+        PAUSE.prev = was
+        local okp = ownership.run(function() return gs:SetGamePaused(world, true) end)
         PAUSE.changed = okp
         PAUSE.world = world
     end
@@ -622,9 +662,16 @@ local function releasePause()
     PAUSE.count = PAUSE.count - 1
     if PAUSE.count > 0 or not PAUSE.changed then return end
     local world, gs = PAUSE.world, findObject(PATHS.gameplayStatics)
-    if valid(world) and valid(gs) then pcall(function() gs:SetGamePaused(world, PAUSE.prev) end) end
     PAUSE.changed = false
     PAUSE.world = nil
+    if not valid(world) then return true end
+    if not valid(gs) then return false, "gameplay statics unavailable" end
+    return gs:SetGamePaused(world, PAUSE.prev)
+end
+
+local function holdPause(inst)
+    if not acquirePause() then return nil end
+    return ownUiState(inst, "UI pause", releasePause)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -842,10 +889,10 @@ local function createPanel(inst, opts)
         st.visible = true
         local built = renderPanel(p)
         if built and not p._inputHeld and st.opts.input then
-            p._inputHeld = acquireInput(p._host)
+            p._inputHeld = holdInput(inst, p._host)
         end
         if built and st.opts.pause and not p._pauseHeld then
-            p._pauseHeld = acquirePause()
+            p._pauseHeld = holdPause(inst)
         end
         if wasVisible and not built then p._inst:warn("show", "panel exists but has no widget") end
         return p
@@ -854,8 +901,8 @@ local function createPanel(inst, opts)
     function p:hide()
         if st.destroyed then return p end
         st.visible = false
-        if p._inputHeld then releaseInput(); p._inputHeld = false end
-        if p._pauseHeld then releasePause(); p._pauseHeld = false end
+        if p._inputHeld then p._inputHeld(); p._inputHeld = false end
+        if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then pcall(function() p._host:SetVisibility(VIS_COLLAPSED) end) end
         return p
     end
@@ -865,8 +912,8 @@ local function createPanel(inst, opts)
         st.destroyed = true
         st.visible = false
         clearButtons(p)
-        if p._inputHeld then releaseInput(); p._inputHeld = false end
-        if p._pauseHeld then releasePause(); p._pauseHeld = false end
+        if p._inputHeld then p._inputHeld(); p._inputHeld = false end
+        if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then
             pcall(function() p._host:RemoveFromViewport() end)
             pcall(function() p._host:RemoveFromParent() end)
@@ -934,8 +981,8 @@ local function createMessage(inst, title, text, buttons, fn)
         msg._closed = true
         for _, key in ipairs(msg._buttonKeys) do unregisterButton(inst, key) end
         msg._buttonKeys = {}
-        if msg._inputHeld then releaseInput(); msg._inputHeld = false end
-        if msg._pauseHeld then releasePause(); msg._pauseHeld = false end
+        if msg._inputHeld then msg._inputHeld(); msg._inputHeld = false end
+        if msg._pauseHeld then msg._pauseHeld(); msg._pauseHeld = false end
         if valid(msg._host) then
             pcall(function() msg._host:RemoveFromViewport() end)
             pcall(function() msg._host:RemoveFromParent() end)
@@ -992,8 +1039,8 @@ local function createMessage(inst, title, text, buttons, fn)
 
         if not addToViewport(host, 20000) then error("AddToViewport failed") end
         pcall(function() host:SetVisibility(VIS_SELFHITINVIS) end)
-        msg._inputHeld = acquireInput(host)
-        msg._pauseHeld = acquirePause()
+        msg._inputHeld = holdInput(inst, host)
+        msg._pauseHeld = holdPause(inst)
     end)
     if not ok then
         inst:warn("build_message", "Mod.ui.message could not be built: %s", tostring(err))
@@ -1088,13 +1135,20 @@ function M.forMod(m, api, Mod)
             if not self.active then return false end
             self.active, record.active = false, false
             removeTitleRecord(record)
-            refreshTitleAdapter()
+            local ok, err = refreshTitleAdapter()
+            if not ok then ownership.failed(inst.mod, "title registration", err); return false, err end
             return true
         end
         function handle:isActive() return self.active end
         record.handle = handle
         inst.titleEntries[#inst.titleEntries + 1] = record
         titleRegistrations[#titleRegistrations + 1] = record
+        ownership.defer(m, "title registration", function()
+            if not record.active then return end
+            record.active, handle.active = false, false
+            removeTitleRecord(record)
+            return refreshTitleAdapter()
+        end)
         refreshTitleAdapter()
         return true, handle
     end
@@ -1185,13 +1239,11 @@ function M.forMod(m, api, Mod)
     end
 
     function U.closeAll()
-        for _, record in ipairs(inst.titleEntries or {}) do
-            record.active = false
-            if record.handle then record.handle.active = false end
-            removeTitleRecord(record)
+        for i = #(inst.titleEntries or {}), 1, -1 do
+            local handle = inst.titleEntries[i].handle
+            if handle.active then handle:off() end
         end
         inst.titleEntries = {}
-        refreshTitleAdapter()
         for obj in pairs(inst.owned) do
             if obj and type(obj.destroy) == "function" then pcall(obj.destroy, obj) end
             if obj and not obj.destroy and type(obj.close) == "function" then pcall(obj.close, obj) end

@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.assets: Mod.assets, one dispatcher for replacing and adding game assets from loose files.
 --
@@ -447,7 +448,10 @@ local function reapplyImages()
     for _, h in ipairs(S.handles) do
         if h.active and h.kind == "image" and h.watch and valid(h.old) and valid(h.object) then
             local ok, count, record = pcall(replace, h.old, h.object, replaceOpts(h, trigger))
-            if ok and count ~= nil then appendChanges(h, record) end
+            if ok and type(count) == "number" then
+                h.count = h.count + count
+                appendChanges(h, record)
+            end
         end
     end
 end
@@ -497,24 +501,32 @@ end
 
 local function restoreImage(h)
     if not h.active then return false, "already restored" end
-    local ok, err = false, nil
-
+    h.watch = false
+    local changes = h.changes or {}
     local restore = globalFn("RestoreReferences")
-    if restore and h.changes and #h.changes > 0 then
-        local pok, res, rerr = pcall(restore, h.changes)
-        if pok and res ~= nil and res ~= false then ok = true else err = rerr or res end
-    end
-
-    -- Older native layer without RestoreReferences: swap the references back.
-    if not ok then
-        local replace = globalFn("ReplaceReferences")
-        if replace and valid(h.old) and valid(h.object) then
-            local o = { max = h.nativeOpts and h.nativeOpts.max }
-            local pok, count, rerr = pcall(replace, h.object, h.old, o)
-            if pok and count ~= nil then ok = true else err = rerr or count end
+    local expected = h.count or #changes
+    if #changes > 0 then
+        local ok, count, err
+        if restore then
+            local reversed = {}
+            for i = #changes, 1, -1 do reversed[#reversed + 1] = changes[i] end
+            ok, count, err = pcall(restore, reversed)
+        else
+            local replace = globalFn("ReplaceReferences")
+            if not replace or not valid(h.old) or not valid(h.object) then
+                return false, "texture reference restore is unavailable"
+            end
+            ok, count, err = pcall(replace, h.object, h.old, h.nativeOpts)
         end
+        if not ok then return false, tostring(count) end
+        if type(count) ~= "number" then return false, tostring(err or "could not restore texture references") end
+        local total = math.max(#changes, expected)
+        if count ~= total then
+            return false, ("restored %d of %d texture references"):format(count, total)
+        end
+    elseif (h.count or 0) > 0 then
+        return false, "texture replacement has no rollback records"
     end
-    if not ok then return false, tostring(err or "could not restore texture references") end
 
     h.active = false
     h.changes = {}
@@ -566,8 +578,11 @@ local function restoreText(h)
     local restored, skipped = 0, 0
     for i = #h.rows, 1, -1 do
         local row = h.rows[i]
-        local done = false
-        if t then
+        local done = row.restored == true
+        if not done and row.undo then
+            local ok, err = ownership.run(row.undo)
+            done, row.restoreErr = ok, err
+        elseif not done and t then
             if type(t.remove) == "function" then
                 local ok, res, rerr = pcall(t.remove, row.group, row.key)
                 done = ok and res ~= nil and res ~= false
@@ -578,18 +593,16 @@ local function restoreText(h)
                 done = ok and res ~= nil and res ~= false
             end
         end
-        if not done and h.mod and h.mod.dialogue and type(h.mod.dialogue.restoreLine) == "function" then
-            local ok, res = pcall(h.mod.dialogue.restoreLine, row.key)
-            done = ok and res ~= nil and res ~= false
+        if done then
+            row.restored = true
+            restored = restored + 1
+        else
+            skipped = skipped + 1
         end
-        if done then restored = restored + 1 else skipped = skipped + 1 end
     end
+    if skipped > 0 then return false, ("%d text row(s) could not be restored"):format(skipped) end
     h.active = false
     releaseClaim(h)
-    if skipped > 0 then
-        h.partial = true
-        log.modWarn(h.modId, "[assets] %d new text row(s) could not be deleted at runtime (Mod.text has no remove); restart to fully revert", skipped)
-    end
     return true, restored
 end
 
@@ -635,7 +648,7 @@ local function replaceImage(id, dir, fs, Mod, target, file, opts, conflicts)
         releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
         return nil, tostring(count)
     end
-    if count == nil then
+    if type(count) ~= "number" then
         releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
         return nil, tostring(record or "ReplaceReferences failed")
     end
@@ -732,7 +745,7 @@ local function replaceVideo(id, dir, fs, Mod, target, file, opts, conflicts)
     return h
 end
 
-local function replaceTextRows(id, dir, fs, Mod, target, file, opts, conflicts)
+local function replaceTextRows(id, dir, fs, Mod, target, file, opts, conflicts, owner)
     local abs, ferr = resolveModFile(fs, dir, file)
     if not abs then return nil, ferr end
     local src, rerr = fs.read(abs)
@@ -753,6 +766,13 @@ local function replaceTextRows(id, dir, fs, Mod, target, file, opts, conflicts)
         return nil, "Mod.text is unavailable; .json replacement needs the text module"
     end
 
+    for _, row in ipairs(rows) do
+        if not textMod.hasModPrefix(id, row.key) then
+            return nil, string.format("text key '%s' must start with '%s' to avoid clashing with game and other mod keys",
+                row.key, textMod.prefixFor(id))
+        end
+    end
+
     local label = target or ("text:" .. file)
     -- Text rows are namespaced by the mod-id prefix and Mod.text claims each key as kind "text";
     -- claiming the whole JSON file here would block another mod that adds different keys to the same
@@ -765,23 +785,19 @@ local function replaceTextRows(id, dir, fs, Mod, target, file, opts, conflicts)
     h.isActive = function(self) return self.active end
 
     for i, row in ipairs(rows) do
-        if not textMod.hasModPrefix(id, row.key) then
-            pcall(restoreText, h)
-            return nil, string.format("text key '%s' must start with '%s' to avoid clashing with game and other mod keys",
-                row.key, textMod.prefixFor(id))
-        end
         local original
         if type(text.get) == "function" then
             local ok, value = pcall(text.get, row.key, "en")
             if ok and type(value) == "string" and value ~= "" then original = value end
         end
-        local ok, res, aerr = pcall(text.add, row.group, row.key, row.langs)
+        local ok, res, aerr, undo = pcall(text.add, row.group, row.key, row.langs)
         if not ok or res == false then
-            pcall(restoreText, h)
+            local restored, err = restoreText(h)
+            if not restored then ownership.failed(owner, "rollback text asset " .. file, err) end
             return nil, string.format("%s entry #%d (%s): %s", file, i, row.key,
                 tostring(ok and (aerr or res) or res))
         end
-        h.rows[#h.rows + 1] = { group = row.group, key = row.key, original = original }
+        h.rows[#h.rows + 1] = { group = row.group, key = row.key, original = original, undo = undo }
     end
     return h
 end
@@ -852,18 +868,23 @@ function M.forMod(m, api, Mod)
             end
             target = resolved
         end
-        if kind == "image" then
-            return replaceImage(id, dir, fs, Mod, target, file, o, conflicts)
-        elseif kind == "audio" then
-            return replaceAudio(id, dir, fs, Mod, target, file, o, conflicts)
-        elseif kind == "video" then
-            return replaceVideo(id, dir, fs, Mod, target, file, o, conflicts)
+        if m.enabled == false then return fail("replace", "mod is disabled") end
+        local replace = ({ image = replaceImage, audio = replaceAudio, video = replaceVideo, text = replaceTextRows })[kind]
+        local handle, err = replace(id, dir, fs, Mod, target, file, o, conflicts, m)
+        if handle then
+            ownership.defer(m, "restore asset " .. tostring(handle.target), function()
+                if handle.active then
+                    handle.watch = false
+                    return handle:restore()
+                end
+            end)
         end
-        return replaceTextRows(id, dir, fs, Mod, target, file, o, conflicts)
+        return handle, err
     end
 
     -- Mod.assets.add(name, file): import an asset and keep it under a name for this mod.
     function assets.add(name, file)
+        if m.enabled == false then return fail("add", "mod is disabled") end
         if type(name) ~= "string" or name == "" then
             return fail("add", "give a name for the asset")
         end
@@ -927,6 +948,13 @@ function M.forMod(m, api, Mod)
             kind = kind, value = value, file = file, path = abs, modId = id,
             conflicts = conflicts, claim = { id = claimId, owned = true },
         }
+        local entry = S.added[name]
+        ownership.defer(m, "remove asset " .. name, function()
+            if S.added[name] == entry then
+                S.added[name] = nil
+                releaseClaim(entry)
+            end
+        end)
         return value
     end
 
@@ -936,6 +964,7 @@ function M.forMod(m, api, Mod)
         if not e or e.modId ~= id then return nil end
         if e.kind == "image" and not valid(e.value) then
             S.added[name] = nil
+            releaseClaim(e)
             return nil
         end
         return e.value
@@ -973,8 +1002,8 @@ function M.forMod(m, api, Mod)
             if h.modId == id and h.active and type(h.target) == "string" then
                 local target = h.target:lower()
                 if target == wanted or (h.kind == exportKind and (target == exported or target == exportPackage)) then
-                    local ok, res = h.restore(h)
-                    if ok and res then restored = restored + 1 else lastErr = res end
+                    local ok, err = ownership.run(function() return h:restore() end)
+                    if ok then restored = restored + 1 else lastErr = err end
                 end
             end
         end
@@ -984,17 +1013,18 @@ function M.forMod(m, api, Mod)
             S.added[handleOrTarget] = nil
             restored = restored + 1
         end
+        if lastErr then return false, lastErr end
         if restored > 0 then return true, restored end
-        return false, lastErr or ("nothing to restore for " .. handleOrTarget)
+        return false, "nothing to restore for " .. handleOrTarget
     end
 
     function assets.restoreAll()
-        local n = 0
+        local n, errors = 0, {}
         for i = #S.handles, 1, -1 do
             local h = S.handles[i]
             if h.modId == id and h.active then
-                local ok, res = pcall(h.restore, h)
-                if ok and res then n = n + 1 end
+                local ok, err = ownership.run(function() return h:restore() end)
+                if ok then n = n + 1 else errors[#errors + 1] = h.target .. ": " .. err end
             end
         end
         for name, e in pairs(S.added) do
@@ -1004,7 +1034,7 @@ function M.forMod(m, api, Mod)
                 n = n + 1
             end
         end
-        return n
+        return n, #errors > 0 and table.concat(errors, "; ") or nil
     end
 
     -- Bulk replacement: recurse over relFolder under the mod folder and map each file by layout.
@@ -1097,10 +1127,6 @@ function M.forMod(m, api, Mod)
         return count, (#errs > 0) and errs or nil
     end
 
-    -- Disabling a mod restores everything it replaced or added.
-    if type(m.cleanups) == "table" then
-        m.cleanups[#m.cleanups + 1] = function() pcall(assets.restoreAll) end
-    end
 
     return assets
 end
