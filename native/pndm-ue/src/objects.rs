@@ -109,6 +109,14 @@ impl ObjectRef {
     }
 }
 
+/// Pointer and serial read from one FUObjectItem. Values are only hints;
+/// consumers must re-read and validate a slot before indexing its object.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SlotSnapshot {
+    pub object: Option<ObjPtr>,
+    pub serial: Option<u32>,
+}
+
 /// A view over `GObjects` with a detected layout.
 pub struct ObjectArray<'m, M: Memory> {
     memory: &'m M,
@@ -189,6 +197,83 @@ impl<'m, M: Memory> ObjectArray<'m, M> {
         chunk
             .checked_add(within_chunk.checked_mul(self.layout.item_size as usize)?)?
             .checked_add(self.layout.object_offset as usize)
+    }
+
+    /// Read a bounded contiguous block of item pointers and serials with one
+    /// guarded copy. Never crosses a chunk boundary; callers must revalidate
+    /// changed entries before dereferencing any object. Unsupported layouts
+    /// or unreadable blocks return zero and leave the normal safe sweep active.
+    pub fn read_slot_snapshots(&self, start: u32, out: &mut [SlotSnapshot]) -> usize {
+        const MAX_ITEM_SIZE: usize = 64;
+        const MAX_ITEMS: usize = 128;
+        let count = self.count();
+        let size = self.layout.item_size as usize;
+        let offset = self.layout.object_offset as usize;
+        let chunk_size = self.layout.chunk_size;
+        if start >= count
+            || chunk_size == 0
+            || size == 0
+            || size > MAX_ITEM_SIZE
+            || offset.checked_add(8).is_none_or(|end| end > size)
+            || out.is_empty()
+        {
+            return 0;
+        }
+        let n = out
+            .len()
+            .min(MAX_ITEMS)
+            .min((count - start) as usize)
+            .min((chunk_size - (start % chunk_size)) as usize);
+        let Some(table) = self
+            .global
+            .checked_add(self.layout.objects_offset as usize)
+            .and_then(|addr| read_ptr(self.memory, addr))
+        else {
+            return 0;
+        };
+        if table == 0 {
+            return 0;
+        }
+        let Some(chunk) = (start as usize / chunk_size as usize)
+            .checked_mul(8)
+            .and_then(|offset| table.checked_add(offset))
+            .and_then(|addr| read_ptr(self.memory, addr))
+        else {
+            return 0;
+        };
+        if chunk == 0 {
+            return 0;
+        }
+        let Some(address) = (start as usize % chunk_size as usize)
+            .checked_mul(size)
+            .and_then(|offset| chunk.checked_add(offset))
+        else {
+            return 0;
+        };
+        let mut bytes = [0u8; MAX_ITEM_SIZE * MAX_ITEMS];
+        if !self.memory.read_into(address, &mut bytes[..n * size]) {
+            return 0;
+        }
+        for (i, slot) in out[..n].iter_mut().enumerate() {
+            let item = &bytes[i * size..(i + 1) * size];
+            let raw = u64::from_le_bytes(
+                item[offset..offset + 8]
+                    .try_into()
+                    .expect("checked item size"),
+            ) as usize;
+            let serial = if size >= 0x18 {
+                Some(u32::from_le_bytes(
+                    item[0x10..0x14].try_into().expect("checked serial size"),
+                ))
+            } else {
+                None
+            };
+            *slot = SlotSnapshot {
+                object: (raw != 0).then_some(ObjPtr(raw)),
+                serial,
+            };
+        }
+        n
     }
 
     /// Fetch element `index`, or `None` when it is out of range, null, or
@@ -414,6 +499,65 @@ mod tests {
     }
 
     #[test]
+    fn slot_batch_is_chunk_bounded_and_fails_closed() {
+        let global = 0x1000usize;
+        let table = 0x2000usize;
+        let chunk0 = 0x3000usize;
+        let chunk1 = 0x4000usize;
+        let mut memory = Fake(vec![0u8; 0x5000]);
+        let mut spec = layout();
+        spec.chunk_size = 2;
+        put_u64(&mut memory, global, table as u64);
+        put_u32(&mut memory, global + 0x14, 3);
+        put_u64(&mut memory, table, chunk0 as u64);
+        put_u64(&mut memory, table + 8, chunk1 as u64);
+        put_u64(&mut memory, chunk0 + 0x18, 0x9000);
+        put_u32(&mut memory, chunk0 + 0x18 + 0x10, 7);
+        put_u64(&mut memory, chunk1, 0xa000);
+        put_u32(&mut memory, chunk1 + 0x10, 8);
+        let array = ObjectArray::new(&memory, global, spec);
+        let mut slots = [SlotSnapshot::default(); 4];
+        assert_eq!(array.read_slot_snapshots(1, &mut slots), 1);
+        assert_eq!(
+            slots[0],
+            SlotSnapshot {
+                object: Some(ObjPtr::from_raw(0x9000)),
+                serial: Some(7)
+            }
+        );
+        assert_eq!(array.read_slot_snapshots(2, &mut slots), 1);
+        assert_eq!(
+            slots[0],
+            SlotSnapshot {
+                object: Some(ObjPtr::from_raw(0xa000)),
+                serial: Some(8)
+            }
+        );
+        assert_eq!(array.read_slot_snapshots(3, &mut slots), 0);
+        let mut bad = spec;
+        bad.item_size = 4096;
+        assert_eq!(
+            ObjectArray::new(&memory, global, bad).read_slot_snapshots(0, &mut slots),
+            0
+        );
+        put_u64(&mut memory, table + 8, 0x7000);
+        assert_eq!(
+            ObjectArray::new(&memory, global, spec).read_slot_snapshots(2, &mut slots),
+            0
+        );
+        put_u64(&mut memory, table + 8, 0);
+        assert_eq!(
+            ObjectArray::new(&memory, global, spec).read_slot_snapshots(2, &mut slots),
+            0
+        );
+        put_u64(&mut memory, global, 0);
+        assert_eq!(
+            ObjectArray::new(&memory, global, spec).read_slot_snapshots(0, &mut slots),
+            0
+        );
+    }
+
+    #[test]
     fn object_ref_revalidates_index_and_serial() {
         let global = 0x1_0000usize;
         let objects = 0x2_0000usize;
@@ -457,7 +601,10 @@ mod tests {
         put_u64(&mut memory, chunk, object as u64);
         put_u32(&mut memory, chunk + 0x10, 5); // serial assigned after capture
         put_u32(&mut memory, object + 0x0c, 0);
-        let reference = ObjectRef { index: 0, serial: 0 };
+        let reference = ObjectRef {
+            index: 0,
+            serial: 0,
+        };
 
         let array = ObjectArray::new(&memory, global, layout());
         assert_eq!(array.resolve(reference).map(ObjPtr::raw), Some(object));

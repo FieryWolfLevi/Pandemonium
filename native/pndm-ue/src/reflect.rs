@@ -6,12 +6,9 @@
 //! its `/Script/...` or `/Game/...` prefix), e.g.
 //! `/Script/CoreUObject.Object`.
 //!
-//! Searches are linear scans.  `find_object_by_path` caches successful hits;
-//! misses are not cached because the title screen may load objects later.
-//! Class-name lookups use an incremental `name -> UClass` index that only
-//! scans array slots appended since the previous lookup, so polling for a class
-//! that does not exist yet stays a hash probe instead of a full-array name
-//! decode.
+//! Class, instance and path lookups use incremental indexes. Appended slots
+//! are folded on demand, and a bounded rotating tick sweep reconciles reused
+//! slots. Misses are cached only until the index changes.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,7 +19,9 @@ use pndm_scan::layout::{read_array, read_ptr, read_u16, read_u32, read_u64, Memo
 use crate::layout::Layouts;
 use crate::maps::{ScriptMapLayout, ScriptSetLayout};
 use crate::names::{NameCache, NameSource};
-use crate::objects::{flags_mark_template, is_class_meta_class_name, ObjPtr, ObjectArray};
+use crate::objects::{
+    flags_mark_template, is_class_meta_class_name, ObjPtr, ObjectArray, SlotSnapshot,
+};
 use crate::properties::{
     BoolMask, Property, PropertyKind, Value, MAX_ARRAY_ELEMENTS, MAX_VALUE_DEPTH,
 };
@@ -131,6 +130,26 @@ struct IndexedObject {
     object: ObjPtr,
     index: u32,
     serial: Option<u32>,
+    class: ObjPtr,
+    name_key: Option<(u32, u32)>,
+    class_name_key: Option<(u32, u32)>,
+    outer: Option<ObjPtr>,
+}
+
+#[derive(Clone, Debug)]
+struct OuterIdentity {
+    object: ObjPtr,
+    name_key: (u32, u32),
+    outer: Option<ObjPtr>,
+}
+
+#[derive(Clone, Debug)]
+struct IndexedSlot {
+    entry: IndexedObject,
+    path: Option<String>,
+    outer_chain: Option<Vec<OuterIdentity>>,
+    retry_path_after: Option<Instant>,
+    object_class_name: Option<String>,
 }
 
 /// Upper bound of each negative cache; cleared wholesale when exceeded.
@@ -138,7 +157,8 @@ const MAX_NEGATIVE_ENTRIES: usize = 4096;
 
 /// `FUObjectItem::SerialNumber` is assigned lazily (it is 0 until the first
 /// weak pointer to the object is created), so a stored `0` must match whatever
-/// the slot holds later.  Any other stored value has to match exactly.
+/// the slot holds later. Reconciliation records an assigned serial on its next
+/// visit; once recorded, later serial changes must match exactly.
 fn serial_matches(stored: Option<u32>, now: Option<u32>) -> bool {
     stored == now || stored == Some(0)
 }
@@ -152,6 +172,8 @@ pub struct Reflection<'m, M: Memory, S: NameSource> {
     /// class/instance indexes.  This turns `StaticFindObject(path)` into a hash
     /// probe instead of an outer-chain walk over every live object.
     path_index: HashMap<String, IndexedObject>,
+    /// Only paths shared by multiple slots need a secondary ordered index.
+    path_duplicates: HashMap<String, BTreeMap<u32, IndexedObject>>,
     /// `(class pointer, property name)` -> resolved property.  Class and
     /// property metadata is immutable once loaded, so repeated property reads
     /// (the hot path for Lua `obj.Field`) never walk the whole field chain
@@ -170,7 +192,7 @@ pub struct Reflection<'m, M: Memory, S: NameSource> {
     function_cache: HashMap<usize, HashMap<String, FunctionInfo>>,
     /// Incremental `name -> UClass` index over the object array.  Only objects
     /// whose *own class pointer's name* looks like a class meta type are added.
-    class_index: HashMap<String, ObjPtr>,
+    class_index: HashMap<String, BTreeMap<u32, IndexedObject>>,
     /// Class pointer -> `true` when that class pointer is itself a class object
     /// (its own object name is `Class` or ends in `Class`).  Memorising both
     /// answers lets appended instances be skipped with a pointer compare.
@@ -178,21 +200,22 @@ pub struct Reflection<'m, M: Memory, S: NameSource> {
     /// Class pointer -> every object whose `ClassPrivate` is that pointer.  This
     /// is the fallback for the rare case where the class object itself is not
     /// in the live array, without a per-lookup name sweep.
-    instance_by_class: HashMap<usize, Vec<IndexedObject>>,
+    instance_by_class: HashMap<usize, BTreeMap<u32, IndexedObject>>,
     /// First class pointer seen for one class name.  Keys are that class
     /// pointer's own name, so a missing class lookup is a hash probe.
     class_pointer_by_name: HashMap<String, usize>,
     /// Number of array indices already folded into [`Reflection::class_index`].
     class_index_scanned: u32,
-    /// `(index, serial)` probes used to detect a reused/shrunk object array
-    /// without walking every item on each lookup.
-    class_index_probes: [(u32, Option<u32>); 3],
+    /// Per-slot identities permit bounded reconciliation without retaining
+    /// stale duplicates when a slot is reused.
+    slots: Vec<Option<IndexedSlot>>,
+    reconcile_cursor: usize,
+    fast_cursor: usize,
     /// Class pointer -> its `SuperStruct` chain (excluding itself).  Used by
     /// the subclass-aware searches without touching the object array.
     super_cache: HashMap<usize, Vec<usize>>,
-    /// Bumped whenever the incremental indexes folded at least one new array
-    /// entry (or were rebuilt).  Negative lookups are only valid for one
-    /// generation.
+    /// Bumped on each changed indexed slot. Negative lookups are valid only
+    /// for the generation in which they were recorded.
     index_generation: u64,
     /// Generation the two negative caches below were filled in.
     miss_generation: u64,
@@ -214,6 +237,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             names: NameCache::new(source),
             path_cache: HashMap::new(),
             path_index: HashMap::new(),
+            path_duplicates: HashMap::new(),
             property_cache: HashMap::new(),
             property_index: HashMap::new(),
             function_cache: HashMap::new(),
@@ -222,7 +246,9 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             instance_by_class: HashMap::new(),
             class_pointer_by_name: HashMap::new(),
             class_index_scanned: 0,
-            class_index_probes: [(0, None); 3],
+            slots: Vec::new(),
+            reconcile_cursor: 0,
+            fast_cursor: 0,
             super_cache: HashMap::new(),
             index_generation: 0,
             miss_generation: 0,
@@ -342,6 +368,31 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         Some(parts.join("."))
     }
 
+    /// Validate a cached path against the live outer chain without building a
+    /// temporary vector or joining a new full path on every warm lookup.
+    fn path_matches(&mut self, object: ObjPtr, path: &str) -> bool {
+        let mut current = object;
+        let mut remaining = path;
+        for _ in 0..MAX_OUTER_DEPTH {
+            let Some(name) = self.name(current) else {
+                return false;
+            };
+            let Some(prefix) = remaining.strip_suffix(name.as_str()) else {
+                return false;
+            };
+            let parent = self.array.outer_ptr(current);
+            if parent.is_none() || parent == Some(current) {
+                return prefix.is_empty();
+            }
+            let Some(prefix) = prefix.strip_suffix('.') else {
+                return false;
+            };
+            remaining = prefix;
+            current = parent.expect("parent checked above");
+        }
+        false
+    }
+
     /// `"<ClassName> <PathName>"`, matching `UObject::GetFullName()` shape.
     pub fn full_name(&mut self, object: ObjPtr) -> Option<String> {
         let class = self.class_name(object)?;
@@ -358,6 +409,10 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     fn indexed_is_live(&self, entry: IndexedObject) -> bool {
         self.array.get(entry.index) == Some(entry.object)
             && serial_matches(entry.serial, self.array.serial_number(entry.index))
+            && self.array.class_ptr(entry.object) == Some(entry.class)
+            && self.array.name_key(entry.object) == entry.name_key
+            && self.array.name_key(entry.class) == entry.class_name_key
+            && self.array.outer_ptr(entry.object) == entry.outer
     }
 
     /// Drop the negative caches when the indexes changed since they were filled.
@@ -371,13 +426,12 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
 
     /// Exact full-path lookup through the incremental path index.
     ///
-    /// The positive cache is validated with `(index, serial)` on every hit, so
-    /// a freed/reused object slot can never return a stale object.  A miss
-    /// refreshes the incremental index up to the current array length (only
-    /// the remainder is scanned) and then answers with a hash probe.
+    /// Positive entries are checked against the live slot, identity fields and
+    /// outer-chain path. A miss folds all newly appended slots; this costs O(new slots) on the
+    /// first lookup after a burst. The tick sweep discovers reused slots.
     pub fn find_object_by_path(&mut self, path: &str) -> Option<ObjPtr> {
         if let Some(entry) = self.path_cache.get(path).copied() {
-            if self.indexed_is_live(entry) {
+            if self.indexed_is_live(entry) && self.path_matches(entry.object, path) {
                 return Some(entry.object);
             }
             self.path_cache.remove(path);
@@ -388,11 +442,30 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             return None;
         }
         if let Some(entry) = self.path_index.get(path).copied() {
-            if self.indexed_is_live(entry) {
+            if self.indexed_is_live(entry) && self.path_matches(entry.object, path) {
                 self.path_cache.insert(path.to_owned(), entry);
                 return Some(entry.object);
             }
-            self.path_index.remove(path);
+        }
+        // Duplicate names are rare. Reborrow per entry to avoid allocating a
+        // temporary list on the hot path and verify the whole outer chain.
+        let mut next = 0;
+        loop {
+            let entry = self
+                .path_duplicates
+                .get(path)
+                .and_then(|entries| entries.range(next..).next().map(|(_, entry)| *entry));
+            let Some(entry) = entry else {
+                break;
+            };
+            if self.indexed_is_live(entry) && self.path_matches(entry.object, path) {
+                self.path_cache.insert(path.to_owned(), entry);
+                return Some(entry.object);
+            }
+            let Some(index) = entry.index.checked_add(1) else {
+                break;
+            };
+            next = index;
         }
         if self.path_misses.len() >= MAX_NEGATIVE_ENTRIES {
             self.path_misses.clear();
@@ -415,7 +488,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             .get(&class.raw())
             .and_then(|objects| {
                 objects
-                    .iter()
+                    .values()
                     .copied()
                     .find(|entry| self.indexed_is_live(*entry))
                     .map(|entry| entry.object)
@@ -433,7 +506,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
                 .get(&class)
                 .map(|objects| {
                     objects
-                        .iter()
+                        .values()
                         .copied()
                         .filter(|entry| self.indexed_is_live(*entry))
                         .map(|entry| entry.object)
@@ -445,7 +518,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             .get(&class.raw())
             .map(|objects| {
                 objects
-                    .iter()
+                    .values()
                     .copied()
                     .filter(|entry| self.indexed_is_live(*entry))
                     .map(|entry| entry.object)
@@ -498,7 +571,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
                 continue;
             }
             if let Some(entries) = self.instance_by_class.get(&class) {
-                for entry in entries {
+                for entry in entries.values() {
                     if self.indexed_is_live(*entry) {
                         found.push(entry.object);
                     }
@@ -510,7 +583,9 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
 
     /// First object whose class is `class_name` or derives from it.
     pub fn find_first_of_including_subclasses(&mut self, class_name: &str) -> Option<ObjPtr> {
-        self.find_all_of_including_subclasses(class_name).into_iter().next()
+        self.find_all_of_including_subclasses(class_name)
+            .into_iter()
+            .next()
     }
 
     /// All objects whose class is `class_name` or derives from it.
@@ -673,24 +748,34 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     /// considered, so an instance that happens to share the name is never
     /// mistaken for its class.
     ///
-    /// The expensive name decode happens once per *new* array entry: an
-    /// incremental index remembers how many indices were already classified
-    /// and only scans entries appended since the last call.  A miss therefore
-    /// costs a hash lookup (well below a millisecond), not a full
-    /// `GUObjectArray` sweep.
+    /// A miss folds newly appended slots synchronously, preserving standalone
+    /// lookup semantics. Its cost is proportional to the appended delta; the
+    /// tick sweep incrementally reconciles old slots without a world scan.
     pub fn find_class_by_name(&mut self, class_name: &str) -> Option<ObjPtr> {
-        // Validate the array shape/probes first and finish any remainder of the
-        // incremental scan synchronously.
+        // Fold only newly appended slots; a large append burst can be costly.
         self.refresh_indexes(None);
         self.sync_miss_generation();
         if self.class_misses.contains(class_name) {
             return None;
         }
-        if let Some(&cached) = self.class_index.get(class_name) {
-            if self.class_index_entry_is_live(cached, class_name) {
-                return Some(cached);
+        let mut next = 0;
+        loop {
+            let entry = self
+                .class_index
+                .get(class_name)
+                .and_then(|entries| entries.range(next..).next().map(|(_, entry)| *entry));
+            let Some(entry) = entry else {
+                break;
+            };
+            if self.indexed_is_live(entry)
+                && self.class_index_entry_is_live(entry.object, class_name)
+            {
+                return Some(entry.object);
             }
-            self.class_index.remove(class_name);
+            let Some(index) = entry.index.checked_add(1) else {
+                break;
+            };
+            next = index;
         }
         if self.class_misses.len() >= MAX_NEGATIVE_ENTRIES {
             self.class_misses.clear();
@@ -699,121 +784,301 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         None
     }
 
-    /// Advance the class/instance/path indexes by at most `budget`.
-    ///
-    /// Returns `true` once every current array entry has been folded in.  The
-    /// tick pump calls this from boot so a later `FindFirstOf`/`FindAllOf` or
-    /// `StaticFindObject` is a hash probe; a lookup that arrives before the
-    /// index is complete only has to scan the remainder synchronously.
+    /// Advance append indexing and a rotating reconciliation sweep within the tick budget.
+    /// A reused slot is eventually reconciled even when array length and probe
+    /// serials do not change. Lookups never perform this rotating sweep.
     pub fn advance_indexes(&mut self, budget: Duration) -> bool {
-        self.refresh_indexes(Some(budget))
-    }
-
-    /// Fold every object appended since the previous call into the class,
-    /// instance and path indexes.
-    ///
-    /// A shrunk array or a changed serial at one of the probe indices means the
-    /// engine freed/reused slots, so previous entries may be stale: rebuild
-    /// from index zero in that case.  The probe reads are three fixed slots and
-    /// the scan is proportional to the number of *new* objects.  With a budget
-    /// the scan stops after roughly that much wall time and resumes next tick.
-    fn refresh_indexes(&mut self, budget: Option<Duration>) -> bool {
-        let count = self.array.count();
-        let stale = count < self.class_index_scanned
-            || self
-                .class_index_probes
-                .iter()
-                .any(|(index, serial)| !serial_matches(*serial, self.array.serial_number(*index)));
-        if stale {
-            self.index_generation += 1;
-            self.class_index.clear();
-            self.class_meta.clear();
-            self.instance_by_class.clear();
-            self.class_pointer_by_name.clear();
-            self.path_index.clear();
-            self.path_cache.clear();
-            self.class_index_scanned = 0;
-            self.class_index_probes = [(0, None); 3];
-        }
-
-        let start = self.class_index_scanned.min(count);
-        let deadline = budget.map(|budget| Instant::now() + budget);
-        let mut index = start;
-        while index < count {
-            // Check the clock every few entries; one entry is a handful of
-            // pointer/name reads, so this keeps the overshoot well below the
-            // caller's 1.5 ms tick budget.
-            if index != start && index.is_multiple_of(16)
-                && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        let started = Instant::now();
+        // Leave time for reused slots even when new objects keep arriving.
+        let complete =
+            self.refresh_indexes(Some(budget.saturating_sub(Duration::from_micros(500))));
+        let limit = self.array.count() as usize;
+        let fast_start = Instant::now();
+        let fast_budget = budget
+            .saturating_sub(started.elapsed())
+            .min(Duration::from_micros(250));
+        let mut examined = 0usize;
+        let mut batch = [SlotSnapshot::default(); 128];
+        while examined < limit.min(4096) && fast_start.elapsed() < fast_budget {
+            if self.fast_cursor >= limit {
+                self.fast_cursor = 0;
+            }
+            let n = self
+                .array
+                .read_slot_snapshots(self.fast_cursor as u32, &mut batch);
+            if n == 0 {
+                // No unsafe fallback. The full identity sweep remains active.
+                self.fast_cursor = (self.fast_cursor + 128).min(limit);
+                examined += 128;
+                continue;
+            }
+            for (in_batch, snapshot) in batch[..n].iter().enumerate() {
+                let index = self.fast_cursor;
+                let old = self
+                    .slots
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|slot| slot.entry);
+                let changed = match (old, snapshot.object) {
+                    (Some(entry), Some(object)) => {
+                        entry.object != object || entry.serial != snapshot.serial
+                    }
+                    (None, None) => false,
+                    _ => true,
+                };
+                // Finish cheap unchanged hints even if the guarded block copy
+                // consumed its budget. At least one changed slot is processed,
+                // so a slow copy cannot pin the cursor forever.
+                if changed && in_batch > 0 && fast_start.elapsed() >= fast_budget {
                     break;
                 }
-            self.fold_index_entry(index);
+                if changed {
+                    self.reconcile_slot(index as u32);
+                }
+                self.fast_cursor += 1;
+                examined += 1;
+            }
+        }
+        let slow_start = Instant::now();
+        let slow_budget = budget
+            .saturating_sub(started.elapsed())
+            .min(Duration::from_micros(250));
+        let limit = self.slots.len().max(self.array.count() as usize);
+        let mut processed = 0usize;
+        while processed < limit.min(256) && slow_start.elapsed() < slow_budget {
+            if self.reconcile_cursor >= limit {
+                self.reconcile_cursor = 0;
+            }
+            self.reconcile_slot(self.reconcile_cursor as u32);
+            self.reconcile_cursor += 1;
+            processed += 1;
+        }
+        complete
+    }
+
+    /// Index appended slots. Queries fold the full appended delta for
+    /// compatibility; tick-driven work uses the supplied time budget.
+    fn refresh_indexes(&mut self, budget: Option<Duration>) -> bool {
+        let count = self.array.count();
+        self.class_index_scanned = self.class_index_scanned.min(count);
+        let start = self.class_index_scanned;
+        let deadline = budget.map(|duration| Instant::now() + duration);
+        let mut index = start;
+        while index < count {
+            if index != start
+                && index.is_multiple_of(16)
+                && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                break;
+            }
+            self.reconcile_slot(index);
             index += 1;
         }
-        if index > start {
-            self.index_generation += 1;
-        }
         self.class_index_scanned = index;
-        self.class_index_probes = self.class_index_probes_for(count);
         index >= count
     }
 
-    /// Fold one object-array slot into the incremental indexes.
-    fn fold_index_entry(&mut self, index: u32) {
-        let Some(object) = self.array.get(index) else {
-            return;
-        };
-        let Some(class) = self.array.class_ptr(object) else {
-            return;
-        };
-        let class_raw = class.raw();
-        if !self.class_meta.contains_key(&class_raw) {
-            // The object's class is a class object when that class's
-            // *own* name looks like a meta class.  Cache both answers:
-            // instances share one generated class pointer, so the decode
-            // happens once per unique class.
-            let name = self.name(class);
-            if let Some(name) = &name {
-                self.class_pointer_by_name
-                    .entry(name.clone())
-                    .or_insert(class_raw);
+    /// Capture outer identities only when a slot is inserted or changes.
+    /// Stable slots compare raw FName keys and pointers without name decoding,
+    /// allocations, or an engine FName conversion on each reconciliation pass.
+    fn capture_outer_chain(&self, object: ObjPtr) -> Option<Vec<OuterIdentity>> {
+        let mut chain = Vec::new();
+        let mut current = self.array.outer_ptr(object);
+        while let Some(parent) = current {
+            if parent == object && chain.is_empty() {
+                break;
             }
-            self.class_meta
-                .insert(class_raw, name.as_deref().is_some_and(is_class_object_name));
-        }
-        let serial = self.array.serial_number(index);
-        let entry = IndexedObject {
-            object,
-            index,
-            serial,
-        };
-        self.instance_by_class
-            .entry(class_raw)
-            .or_default()
-            .push(entry);
-        if let Some(path) = self.path_name(object) {
-            if !path.is_empty() {
-                self.path_index.entry(path).or_insert(entry);
+            if chain.len() >= MAX_OUTER_DEPTH - 1 {
+                return None;
             }
+            let key = self.array.name_key(parent)?;
+            let next = self.array.outer_ptr(parent);
+            chain.push(OuterIdentity {
+                object: parent,
+                name_key: key,
+                outer: next,
+            });
+            if next == Some(parent) {
+                break;
+            }
+            current = next;
         }
-        if !self.class_meta.get(&class_raw).copied().unwrap_or(false) {
-            return;
-        }
-        let Some((comparison_index, number)) = self.array.name_key(object) else {
-            return;
-        };
-        let Some(name) = self.names.name(comparison_index, number) else {
-            return;
-        };
-        self.class_index.insert(name, object);
+        Some(chain)
     }
 
-    fn class_index_probes_for(&self, count: u32) -> [(u32, Option<u32>); 3] {
-        if count == 0 {
-            return [(0, None); 3];
+    fn outer_chain_matches(&self, chain: &[OuterIdentity]) -> bool {
+        chain.iter().all(|entry| {
+            self.array.name_key(entry.object) == Some(entry.name_key)
+                && self.array.outer_ptr(entry.object) == entry.outer
+        })
+    }
+
+    /// Reconcile one slot; all removals are keyed by slot, so churn does not
+    /// accumulate duplicate entries or scan a class's full instance list.
+    fn reconcile_slot(&mut self, index: u32) {
+        let observed = self.array.get(index).and_then(|object| {
+            let class = self.array.class_ptr(object)?;
+            Some(IndexedObject {
+                object,
+                index,
+                serial: self.array.serial_number(index),
+                class,
+                name_key: self.array.name_key(object),
+                class_name_key: self.array.name_key(class),
+                outer: self.array.outer_ptr(object),
+            })
+        });
+        let previous = self.slots.get(index as usize).and_then(Option::as_ref);
+        if let (Some(old), Some(entry)) = (previous, observed) {
+            if old.entry.object == entry.object
+                && old.entry.class == entry.class
+                && old.entry.name_key == entry.name_key
+                && old.entry.class_name_key == entry.class_name_key
+                && old.entry.outer == entry.outer
+                && old.entry.serial == entry.serial
+                && ((old.path.is_some()
+                    && old
+                        .outer_chain
+                        .as_ref()
+                        .is_some_and(|chain| self.outer_chain_matches(chain)))
+                    || (old.path.is_none()
+                        && old
+                            .retry_path_after
+                            .is_some_and(|deadline| Instant::now() < deadline)))
+            {
+                return;
+            }
+        } else if previous.is_none() && observed.is_none() {
+            return;
         }
-        let indices = [0, count / 2, count - 1];
-        indices.map(|index| (index, self.array.serial_number(index)))
+        let path = observed.and_then(|entry| self.path_name(entry.object));
+        let outer_chain = observed.and_then(|entry| self.capture_outer_chain(entry.object));
+        if index as usize >= self.slots.len() {
+            self.slots.resize(index as usize + 1, None);
+        }
+        if let Some(old) = self.slots[index as usize].take() {
+            let class_raw = old.entry.class.raw();
+            if observed.is_some_and(|new| {
+                new.class == old.entry.class && new.class_name_key != old.entry.class_name_key
+            }) {
+                self.class_meta.remove(&class_raw);
+                if let Some(name) = old
+                    .entry
+                    .class_name_key
+                    .and_then(|(i, n)| self.names.name(i, n))
+                {
+                    if self.class_pointer_by_name.get(&name) == Some(&class_raw) {
+                        self.class_pointer_by_name.remove(&name);
+                    }
+                }
+                self.clear_lookup_caches();
+            }
+            if let Some(entries) = self.instance_by_class.get_mut(&class_raw) {
+                entries.remove(&index);
+                if entries.is_empty() {
+                    self.instance_by_class.remove(&class_raw);
+                    self.class_meta.remove(&class_raw);
+                    if let Some(name) = old
+                        .entry
+                        .class_name_key
+                        .and_then(|(i, n)| self.names.name(i, n))
+                    {
+                        if self.class_pointer_by_name.get(&name) == Some(&class_raw) {
+                            self.class_pointer_by_name.remove(&name);
+                        }
+                    }
+                }
+            }
+            if let Some(path) = old.path {
+                if let Some(entries) = self.path_duplicates.get_mut(&path) {
+                    entries.remove(&index);
+                    if let Some(entry) = entries.values().next().copied() {
+                        self.path_index.insert(path.clone(), entry);
+                    } else {
+                        self.path_index.remove(&path);
+                    }
+                    if entries.len() <= 1 {
+                        self.path_duplicates.remove(&path);
+                    }
+                } else if self
+                    .path_index
+                    .get(&path)
+                    .is_some_and(|entry| entry.index == index)
+                {
+                    self.path_index.remove(&path);
+                }
+                self.path_cache.remove(&path);
+            }
+            if let Some(name) = old.object_class_name {
+                if let Some(entries) = self.class_index.get_mut(&name) {
+                    entries.remove(&index);
+                    if entries.is_empty() {
+                        self.class_index.remove(&name);
+                    }
+                }
+                let ptr = old.entry.object.raw();
+                self.class_meta.remove(&ptr);
+                if self.class_pointer_by_name.get(&name) == Some(&ptr) {
+                    self.class_pointer_by_name.remove(&name);
+                }
+                self.clear_lookup_caches();
+            }
+        }
+        if let Some(entry) = observed {
+            let class_raw = entry.class.raw();
+            if !self.class_meta.contains_key(&class_raw) {
+                let class_name = self.name(entry.class);
+                if let Some(name) = &class_name {
+                    self.class_pointer_by_name
+                        .entry(name.clone())
+                        .or_insert(class_raw);
+                }
+                self.class_meta.insert(
+                    class_raw,
+                    class_name.as_deref().is_some_and(is_class_object_name),
+                );
+            }
+            let is_class = self.class_meta.get(&class_raw).copied().unwrap_or(false);
+            self.instance_by_class
+                .entry(class_raw)
+                .or_default()
+                .insert(index, entry);
+            if let Some(path) = &path {
+                if let Some(previous) = self.path_index.get(path).copied() {
+                    let duplicates = self.path_duplicates.entry(path.clone()).or_default();
+                    duplicates.insert(previous.index, previous);
+                    duplicates.insert(index, entry);
+                    if index < previous.index {
+                        self.path_index.insert(path.clone(), entry);
+                    }
+                } else {
+                    self.path_index.insert(path.clone(), entry);
+                }
+            }
+            let object_class_name = if is_class {
+                self.name(entry.object)
+            } else {
+                None
+            };
+            if let Some(name) = &object_class_name {
+                self.class_index
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(index, entry);
+                // Its identity is validated from live memory on lookup.
+            }
+            let retry_path_after = path
+                .is_none()
+                .then(|| Instant::now() + Duration::from_secs(5));
+            self.slots[index as usize] = Some(IndexedSlot {
+                entry,
+                path,
+                outer_chain,
+                retry_path_after,
+                object_class_name,
+            });
+        }
+        self.index_generation = self.index_generation.wrapping_add(1);
     }
 
     /// Cheap revalidation of a cached class entry.  A class object can be freed
@@ -822,7 +1087,11 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         let Some(class) = self.array.class_ptr(object) else {
             return false;
         };
-        if self.class_meta.get(&class.raw()) != Some(&true) {
+        if !self
+            .name(class)
+            .as_deref()
+            .is_some_and(is_class_object_name)
+        {
             return false;
         }
         self.array
