@@ -109,35 +109,53 @@ impl ObjectRef {
     }
 }
 
-/// A slot identity with an assigned serial, suitable for retaining across calls.
-///
-/// Serial zero cannot distinguish an object from a later object allocated at the
-/// same address, so capturing one fails until the engine assigns a serial.
+/// A retained slot identity. Zero-serial objects use class and name as a
+/// fallback; identical reuse at the same address remains indistinguishable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrictObjectRef {
     object: ObjPtr,
     index: u32,
     serial: u32,
+    class: Option<ObjPtr>,
+    name: Option<(u32, u32)>,
 }
 
 impl StrictObjectRef {
     pub fn capture<M: Memory>(array: &ObjectArray<'_, M>, object: ObjPtr) -> Option<Self> {
         let index = array.internal_index(object)?;
         let serial = array.serial_number(index)?;
-        if serial == 0 || array.get(index) != Some(object) {
+        if !array.slot_live(index)?
+            || array.get(index) != Some(object)
+            || flags_mark_garbage(array.flags(object)?)
+        {
             return None;
         }
+        let (class, name) = if serial == 0 {
+            (
+                Some(array.class_ptr(object)?),
+                Some(array.name_key(object)?),
+            )
+        } else {
+            (None, None)
+        };
         Some(Self {
             object,
             index,
             serial,
+            class,
+            name,
         })
     }
 
     pub fn resolve<M: Memory>(&self, array: &ObjectArray<'_, M>) -> Option<ObjPtr> {
-        if array.get(self.index) != Some(self.object)
-            || array.serial_number(self.index) != Some(self.serial)
+        if !array.slot_live(self.index)?
+            || array.get(self.index) != Some(self.object)
+            || (self.serial != 0 && array.serial_number(self.index) != Some(self.serial))
             || array.internal_index(self.object) != Some(self.index)
+            || flags_mark_garbage(array.flags(self.object)?)
+            || (self.serial == 0
+                && (array.class_ptr(self.object) != self.class
+                    || array.name_key(self.object) != self.name))
         {
             return None;
         }
@@ -233,6 +251,20 @@ impl<'m, M: Memory> ObjectArray<'m, M> {
         chunk
             .checked_add(within_chunk.checked_mul(self.layout.item_size as usize)?)?
             .checked_add(self.layout.object_offset as usize)
+    }
+
+    // EInternalObjectFlags are separate from UObject::ObjectFlags. UE 5.8
+    // moves the pointer behind the flags and cluster index.
+    fn slot_live(&self, index: u32) -> Option<bool> {
+        const GARBAGE: u32 = 1 << 21;
+        const UNREACHABLE: u32 = 1 << 28;
+        let pointer = self.item_address(index)?;
+        let flags = match self.layout.object_offset {
+            0 => pointer.checked_add(8)?,
+            8 => pointer.checked_sub(4)?,
+            _ => return None,
+        };
+        Some(read_u32(self.memory, flags)? & (GARBAGE | UNREACHABLE) == 0)
     }
 
     /// Read a bounded contiguous block of item pointers and serials with one
@@ -625,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_object_ref_rejects_freed_reused_and_unassigned_slots() {
+    fn strict_object_ref_rejects_freed_reused_and_garbage_slots() {
         let global = 0x1_0000usize;
         let objects = 0x2_0000usize;
         let chunk = 0x3_0000usize;
@@ -638,10 +670,39 @@ mod tests {
         put_u64(&mut memory, chunk, object as u64);
         put_u32(&mut memory, object + 0x0c, 0);
         let ptr = ObjPtr::from_raw(object);
+        put_u64(&mut memory, object + 0x10, 0x5000);
+        put_u32(&mut memory, object + 0x18, 123);
+        let zero =
+            StrictObjectRef::capture(&ObjectArray::new(&memory, global, layout()), ptr).unwrap();
         assert_eq!(
-            StrictObjectRef::capture(&ObjectArray::new(&memory, global, layout()), ptr),
+            zero.resolve(&ObjectArray::new(&memory, global, layout())),
+            Some(ptr)
+        );
+        for flag in [1 << 21, 1 << 28] {
+            put_u32(&mut memory, chunk + 8, flag);
+            let array = ObjectArray::new(&memory, global, layout());
+            assert_eq!(zero.resolve(&array), None);
+            assert_eq!(StrictObjectRef::capture(&array, ptr), None);
+        }
+        put_u32(&mut memory, chunk + 8, 0);
+        put_u64(&mut memory, object + 0x10, 0x6000);
+        assert_eq!(
+            zero.resolve(&ObjectArray::new(&memory, global, layout())),
             None
         );
+        put_u64(&mut memory, object + 0x10, 0x5000);
+        put_u32(&mut memory, object + 0x18, 124);
+        assert_eq!(
+            zero.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
+        put_u32(&mut memory, object + 0x18, 123);
+        put_u32(&mut memory, object + 0x08, RF_BEGIN_DESTROYED);
+        assert_eq!(
+            zero.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
+        put_u32(&mut memory, object + 0x08, 0);
         put_u32(&mut memory, chunk + 0x10, 7);
         let reference =
             StrictObjectRef::capture(&ObjectArray::new(&memory, global, layout()), ptr).unwrap();
@@ -721,5 +782,15 @@ mod tests {
         let array = ObjectArray::new(&memory, global, layout);
         assert_eq!(array.get(0).map(ObjPtr::raw), Some(object));
         assert_eq!(array.serial_number(0), Some(7));
+        let identity = StrictObjectRef::capture(&array, ObjPtr::from_raw(object)).unwrap();
+        for flag in [1 << 21, 1 << 28] {
+            put_u32(&mut memory, chunk + 4, flag);
+            let array = ObjectArray::new(&memory, global, layout);
+            assert_eq!(identity.resolve(&array), None);
+            assert_eq!(
+                StrictObjectRef::capture(&array, ObjPtr::from_raw(object)),
+                None
+            );
+        }
     }
 }

@@ -163,7 +163,7 @@ fn delegate_dispatch_uses_the_signature_layout_and_skips_the_helper() {
     let id = delegates.register(
         0x5000,
         helper,
-        signature,
+        move || Some(signature),
         Arc::new(move |ctx| {
             if let Some(Value::Int32(value)) = ctx.read_param_named("Amount") {
                 sink.store(value as usize, Ordering::SeqCst);

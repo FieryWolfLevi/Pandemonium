@@ -75,6 +75,10 @@ impl Mock {
 }
 
 impl Backend for Mock {
+    fn capture(&self, object: usize) -> Result<pndm_lua::Handle, String> {
+        Ok(std::rc::Rc::new(move || Ok(object)))
+    }
+
     fn is_valid(&self, object: Obj) -> bool {
         self.objects.borrow().contains_key(&object)
     }

@@ -42,6 +42,14 @@ static PROCESS_EVENT_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static STATIC_CONSTRUCT_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HOOK_ENV: OnceLock<HookEnv> = OnceLock::new();
 
+pub(crate) fn object_array() -> Option<ObjectArray<'static, ProcessMemory>> {
+    let env = HOOK_ENV.get()?;
+    Some(
+        ObjectArray::new(&M4_MEMORY, env.array_global, env.array_layout)
+            .with_uobject_layout(env.layouts.uobject),
+    )
+}
+
 struct HookEnv {
     layouts: Layouts,
     ops: &'static LiveEngine,
@@ -128,9 +136,11 @@ fn publish_created(object: usize) {
     }
     let array = ObjectArray::new(&M4_MEMORY, env.array_global, env.array_layout)
         .with_uobject_layout(env.layouts.uobject);
-    // A zero serial cannot identify the original object after slot reuse.
-    // Drop deferred notifications until the engine has assigned a serial.
-    let reference = StrictObjectRef::capture(&array, ObjPtr::from_raw(object));
+    // Zero-serial identities are guarded by class and name as well as slot.
+    let Some(reference) = StrictObjectRef::capture(&array, ObjPtr::from_raw(object)) else {
+        crate::crash::write_line("[PandemoniumLoader] skipping invalid UObject notification");
+        return;
+    };
     OBJECT_NOTIFICATIONS.dispatch(
         &env.layouts,
         &M4_MEMORY,
@@ -145,9 +155,7 @@ fn publish_created(object: usize) {
                 let _ = catch_unwind(AssertUnwindSafe(|| (entry.callback)(created)));
                 return;
             }
-            let Some(reference) = reference else {
-                return;
-            };
+
             let callback = entry.callback.clone();
             let array_global = env.array_global;
             let array_layout = env.array_layout;
@@ -157,6 +165,10 @@ fn publish_created(object: usize) {
                     .with_uobject_layout(uobject);
                 if let Some(object) = reference.resolve(&array) {
                     let _ = catch_unwind(AssertUnwindSafe(|| callback(object.raw())));
+                } else {
+                    crate::crash::write_line(
+                        "[PandemoniumLoader] stale UObject in deferred notification",
+                    );
                 }
             };
             if pndm_lua::in_lua() {
@@ -289,7 +301,25 @@ pub fn hook(
     post: Vec<HookCallback>,
 ) -> Result<HookId, String> {
     let (_class, function) = resolve_function_path(reflection, path)?;
-    Ok(register_process_event(function.address, pre, post))
+    let id = StrictObjectRef::capture(reflection.array(), ObjPtr::from_raw(function.address))
+        .ok_or("invalid hook UFunction")?;
+    let guard = |callback: HookCallback| -> HookCallback {
+        Arc::new(move |ctx| {
+            if object_array()
+                .and_then(|array| id.resolve(&array))
+                .is_some()
+            {
+                callback(ctx);
+            } else {
+                crate::crash::write_line("[PandemoniumLoader] stale hook UFunction");
+            }
+        })
+    };
+    Ok(register_process_event(
+        function.address,
+        pre.into_iter().map(guard).collect(),
+        post.into_iter().map(guard).collect(),
+    ))
 }
 
 /// Public M4 API: remove a ProcessEvent registration.
@@ -305,7 +335,7 @@ pub fn unhook(id: HookId) -> bool {
 pub fn register_delegate_hook(
     object: usize,
     function: usize,
-    signature: usize,
+    signature: impl Fn() -> Option<usize> + Send + Sync + 'static,
     callback: DelegateCallback,
 ) -> DelegateId {
     DELEGATE_HOOKS.register(object, function, signature, callback)
