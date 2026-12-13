@@ -77,7 +77,7 @@ struct LiveState {
     /// `/Script/Engine.Default__GameplayStatics`, verified at startup.  When
     /// present, `StaticConstructObject` uses its reflected `SpawnObject`
     /// instead of the raw `StaticConstructObject_Internal` fallback.
-    spawn_object: Option<Obj>,
+    spawn_object: Option<pndm_ue::StrictObjectRef>,
     /// Native script-delegate bindings created through Lua.
     delegates: RefCell<DelegateManager>,
 }
@@ -85,6 +85,8 @@ struct LiveState {
 /// One Lua callback bound into an engine script delegate.
 #[derive(Clone)]
 struct DelegateBinding {
+    owner: pndm_ue::StrictObjectRef,
+    helper: pndm_ue::StrictObjectRef,
     hook: DelegateId,
     /// Address of the `FDelegateProperty` / `FMulticastDelegateProperty`.
     property: usize,
@@ -99,7 +101,6 @@ struct DelegateBinding {
 #[derive(Default)]
 struct DelegateManager {
     next_handle: u64,
-    helper: Option<HelperTarget>,
     bindings: HashMap<u64, DelegateBinding>,
 }
 
@@ -130,7 +131,7 @@ struct LiveBackend {
 fn probe_spawn_object(
     reflection: &mut Reflection<'static, ProcessMemory, EngineNameSourceHolder>,
     log: &mut Log,
-) -> Option<Obj> {
+) -> Option<pndm_ue::StrictObjectRef> {
     const CDO: &str = "/Script/Engine.Default__GameplayStatics";
     let Some(library) = reflection.find_object_by_path(CDO) else {
         log.log(&format!(
@@ -150,7 +151,7 @@ fn probe_spawn_object(
                 "M6: StaticConstructObject: using reflected UGameplayStatics::SpawnObject at {:#x} on {CDO}",
                 function.address
             ));
-            Some(library.raw())
+            pndm_ue::StrictObjectRef::capture(reflection.array(), library)
         }
         None => {
             log.log(
@@ -193,9 +194,6 @@ impl LiveBackend {
         &self,
         reflection: &mut Reflection<'_, ProcessMemory, EngineNameSourceHolder>,
     ) -> Result<HelperTarget, String> {
-        if let Some(target) = self.state.delegates.borrow().helper {
-            return Ok(target);
-        }
         const PATHS: &[&str] = &[
             "/Script/Engine.GameplayStatics",
             "/Script/Engine.KismetSystemLibrary",
@@ -248,7 +246,7 @@ impl LiveBackend {
                 function: function.address,
                 function_name: pndm_ue::FNameValue::new(comparison_index, number),
             };
-            self.state.delegates.borrow_mut().helper = Some(target);
+
             return Ok(target);
         }
         Err("no engine class with a UFunction is available for delegate helpers".to_string())
@@ -311,10 +309,8 @@ fn object_is_live(
         return false;
     }
     let object = ObjPtr::from_raw(object);
-    let Some(index) = reflection.array().internal_index(object) else {
-        return false;
-    };
-    reflection.array().get(index) == Some(object) && reflection.class(object).is_some()
+    pndm_ue::StrictObjectRef::capture(reflection.array(), object).is_some()
+        && reflection.class(object).is_some()
 }
 
 /// Resolve an `ImportTexture` path against the game working directory and
@@ -375,6 +371,15 @@ fn remove_binding_invocation(
     binding: &DelegateBinding,
     names: pndm_ue::FNameLayout,
 ) -> Result<(), String> {
+    let array = m4::object_array().ok_or("UObject array unavailable")?;
+    binding
+        .owner
+        .resolve(&array)
+        .ok_or("stale delegate owner UObject")?;
+    binding
+        .helper
+        .resolve(&array)
+        .ok_or("stale delegate helper UObject")?;
     if binding.multicast {
         remove_invocations(&MEMORY, binding.property, names, |invocation| {
             invocation.same_object(binding.helper_index, binding.helper_serial)
@@ -1332,6 +1337,19 @@ fn resolve_ref(
 }
 
 impl Backend for LiveBackend {
+    fn capture(&self, object: Obj) -> Result<pndm_lua::Handle, String> {
+        let array = m4::object_array().ok_or("UObject array unavailable")?;
+        let identity = pndm_ue::StrictObjectRef::capture(&array, ObjPtr::from_raw(object))
+            .ok_or_else(|| {
+                format!("invalid UObject {object:#x}: missing slot, garbage or unreachable")
+            })?;
+        Ok(Rc::new(move || {
+            identity.resolve(&array).map(ObjPtr::raw).ok_or_else(|| {
+                format!("stale UObject {identity:?}: freed, reused, garbage or unreachable")
+            })
+        }))
+    }
+
     fn is_valid(&self, object: Obj) -> bool {
         if object == 0 {
             return false;
@@ -1677,6 +1695,21 @@ impl Backend for LiveBackend {
     }
 
     fn delegate_add(&self, reference: &ValueRef, callback: u64) -> Result<u64, String> {
+        let array = m4::object_array().ok_or("UObject array unavailable")?;
+        let capture = |o| {
+            pndm_ue::StrictObjectRef::capture(&array, ObjPtr::from_raw(o))
+                .ok_or_else(|| format!("invalid delegate UObject {o:#x}"))
+        };
+        let mut root = reference;
+        let owner = loop {
+            match root {
+                ValueRef::Property { object, .. } => break capture(*object)?,
+                ValueRef::Field { base, .. }
+                | ValueRef::Element { base, .. }
+                | ValueRef::MapKey { base, .. }
+                | ValueRef::MapValue { base, .. } => root = base,
+            }
+        };
         let (address, multicast, signature) = {
             let mut reflection = self
                 .state
@@ -1719,6 +1752,9 @@ impl Backend for LiveBackend {
                 .map_err(|_| "reflection is busy".to_string())?;
             self.helper_target(&mut reflection)?
         };
+        let signature = capture(signature)?;
+        let function = capture(target.function)?;
+        capture(target.class)?;
         // Root the helper so GC keeps it alive for as long as the entry exists.
         let helper_object = self.construct_ex(
             target.class,
@@ -1729,6 +1765,10 @@ impl Backend for LiveBackend {
             false,
             false,
         )?;
+        let helper = capture(helper_object)?;
+        owner
+            .resolve(&array)
+            .ok_or("stale delegate owner UObject")?;
         let (helper_index, helper_serial) = {
             let reflection = self
                 .state
@@ -1742,8 +1782,25 @@ impl Backend for LiveBackend {
         let invocation = Invocation::new(helper_index, helper_serial, target.function_name);
         let hook = m4::register_delegate_hook(
             helper_object,
-            target.function,
-            signature,
+            function
+                .resolve(&array)
+                .ok_or("stale delegate UFunction")?
+                .raw(),
+            move || {
+                let array = m4::object_array()?;
+                if owner.resolve(&array).is_none()
+                    || helper.resolve(&array).is_none()
+                    || function.resolve(&array).is_none()
+                {
+                    crate::crash::write_line("[PandemoniumLoader] stale delegate UObject");
+                    return None;
+                }
+                let resolved = signature.resolve(&array);
+                if resolved.is_none() {
+                    crate::crash::write_line("[PandemoniumLoader] stale delegate signature");
+                }
+                resolved.map(ObjPtr::raw)
+            },
             delegate_callback(callback),
         );
 
@@ -1764,6 +1821,8 @@ impl Backend for LiveBackend {
         manager.bindings.insert(
             handle,
             DelegateBinding {
+                owner,
+                helper,
                 hook,
                 property: address,
                 multicast,
@@ -2522,6 +2581,16 @@ impl Backend for LiveBackend {
         let library = self.state.spawn_object.ok_or_else(|| {
             "UGameplayStatics::SpawnObject was unavailable at startup".to_string()
         })?;
+        let library = library
+            .resolve(
+                self.state
+                    .reflection
+                    .try_borrow()
+                    .map_err(|_| "reflection busy")?
+                    .array(),
+            )
+            .ok_or("stale UObject: GameplayStatics")?
+            .raw();
         let result = self.call(
             library,
             "SpawnObject",
@@ -2882,6 +2951,26 @@ fn pending_remove_notify(id: u64) -> Option<bool> {
     }
 }
 
+fn register_lua_notify(
+    class: ObjPtr,
+    callback: pndm_ue::NotifyCallback,
+) -> Result<pndm_ue::NotifyId, String> {
+    let array = m4::object_array().ok_or("UObject array unavailable")?;
+    let identity = pndm_ue::StrictObjectRef::capture(&array, class)
+        .ok_or("invalid notification class UObject")?;
+    Ok(m4::notify_on_new_object(
+        class.raw(),
+        false,
+        Arc::new(move |object| {
+            if identity.resolve(&array).is_some() {
+                callback(object);
+            } else {
+                crate::crash::write_line("M6: stale notification class UObject");
+            }
+        }),
+    ))
+}
+
 /// Retry every pending registration.  Returns `false` (stop the timer) once
 /// nothing is pending.  A retry is a hash probe against the incremental class /
 /// path indexes plus a negative cache, so an idle poll costs microseconds.
@@ -2932,7 +3021,10 @@ fn poll_pending() -> bool {
     for notify in notifies {
         match resolve_notify_class(&mut reflection, &notify.class_path) {
             Some(class) => {
-                let real = m4::notify_on_new_object(class.raw(), false, notify.callback.clone());
+                let Ok(real) = register_lua_notify(class, notify.callback.clone()) else {
+                    crate::crash::write_line("M6: invalid pending notification class");
+                    continue;
+                };
                 crate::crash::write_line(&format!(
                     "[PandemoniumLoader] M6: pending notification installed: {}",
                     notify.class_path
@@ -3038,7 +3130,15 @@ impl Services for LiveServices {
                 // Post-callbacks only observe; replay them on the game thread
                 // with a snapshot of the parameter block.
                 log_off_thread_hook();
-                let snapshot = HookSnapshot::from_context(context);
+                let snapshot = match HookSnapshot::from_context(context) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        crate::crash::write_line(&format!(
+                            "M6 hook {callback} snapshot failed: {error}"
+                        ));
+                        return;
+                    }
+                };
                 pndm_hook::submit(move || run_snapshot_hook(callback, snapshot));
             }));
         }
@@ -3088,7 +3188,7 @@ impl Services for LiveServices {
             // soon as the class appears.
             return Ok(pending_add_notify(class_path, notify));
         };
-        let id = m4::notify_on_new_object(class.raw(), false, notify);
+        let id = register_lua_notify(class, notify)?;
         Ok(id.0)
     }
 
@@ -3190,36 +3290,79 @@ fn step_boot_marker(paths: LoaderPaths, started: Instant) {
     });
 }
 
-/// A Send-able snapshot of one hook call, used to marshal post-callbacks from
-/// a non-game thread onto the game thread.
+/// Keep only self-contained parameter bytes. A shallow copy of a container
+/// or opaque struct could dereference freed storage on the game thread.
 struct HookSnapshot {
-    object: usize,
-    function: usize,
+    object: pndm_ue::StrictObjectRef,
+    function: pndm_ue::StrictObjectRef,
+    objects: Vec<(usize, pndm_ue::StrictObjectRef)>,
     parms: Vec<u8>,
-    parms_len: usize,
     layout: Option<pndm_ue::FunctionLayout>,
 }
 
 impl HookSnapshot {
-    fn from_context(context: &HookCtx<'_>) -> Self {
-        Self {
-            object: context.object(),
-            function: context.function(),
-            parms: context
-                .parms_bytes()
-                .map(|bytes| bytes.to_vec())
-                .unwrap_or_default(),
-            parms_len: context.parms_len(),
-            layout: context.function_layout(),
+    fn from_context(context: &HookCtx<'_>) -> Result<Self, String> {
+        let array = m4::object_array().ok_or("UObject array unavailable")?;
+        let capture = |address| {
+            pndm_ue::StrictObjectRef::capture(&array, ObjPtr::from_raw(address))
+                .ok_or_else(|| format!("invalid hook UObject {address:#x}"))
+        };
+        let mut layout = context.function_layout();
+        let bytes = context.parms_bytes().unwrap_or_default();
+        let mut parms = vec![0; bytes.len()];
+        let mut objects = Vec::new();
+        for param in layout.iter_mut().flat_map(|l| &mut l.params) {
+            use PropertyKind::*;
+            param.struct_type = 0;
+            param.inner = 0;
+            let range = param.offset..param.offset.saturating_add(param.size());
+            let data = bytes.get(range.clone()).ok_or("truncated hook parameter")?;
+            match param.kind {
+                Object | Class if data.len() == 8 => {
+                    let ptr =
+                        usize::from_le_bytes(data.try_into().map_err(|_| "invalid object size")?);
+                    if ptr != 0 {
+                        objects.push((param.offset, capture(ptr)?));
+                    }
+                }
+                Bool | Int8 | Int16 | Int32 | Int64 | UInt16 | UInt32 | UInt64 | Float | Double
+                | Byte | Enum | Name => parms[range].copy_from_slice(data),
+                _ => {
+                    return Err(format!(
+                        "cannot safely defer {} parameter {:?}",
+                        param.kind, param.name
+                    ))
+                }
+            }
         }
+        Ok(Self {
+            object: capture(context.object())?,
+            function: capture(context.function())?,
+            objects,
+            parms,
+            layout,
+        })
     }
 }
 
 fn run_snapshot_hook(callback: u64, snapshot: HookSnapshot) {
-    let Some(state) = live() else {
-        return;
+    if let Err(error) = dispatch_snapshot(callback, snapshot) {
+        crate::crash::write_line(&format!("M6 hook {callback} failed: {error}"));
+    }
+}
+
+fn dispatch_snapshot(callback: u64, snapshot: HookSnapshot) -> Result<(), String> {
+    let state = live().ok_or("Lua host unavailable")?;
+    let array = m4::object_array().ok_or("UObject array unavailable")?;
+    let resolve = |id: pndm_ue::StrictObjectRef| {
+        id.resolve(&array)
+            .map(ObjPtr::raw)
+            .ok_or_else(|| format!("stale hook UObject {id:?}"))
     };
     let mut parms = snapshot.parms;
+    for (offset, identity) in snapshot.objects {
+        parms[offset..offset + 8].copy_from_slice(&resolve(identity)?.to_le_bytes());
+    }
     let parm_ptr = if parms.is_empty() {
         core::ptr::null_mut()
     } else {
@@ -3229,10 +3372,10 @@ fn run_snapshot_hook(callback: u64, snapshot: HookSnapshot) {
         &state.layouts,
         &MEMORY,
         state.engine,
-        snapshot.object,
-        snapshot.function,
+        resolve(snapshot.object)?,
+        resolve(snapshot.function)?,
         parm_ptr,
-        snapshot.parms_len,
+        parms.len(),
         snapshot.layout,
     );
     let adapter = HookAdapter {
@@ -3240,11 +3383,7 @@ fn run_snapshot_hook(callback: u64, snapshot: HookSnapshot) {
         context: &context,
         pre: false,
     };
-    if let Err(error) = pndm_lua::dispatch_hook(callback, &adapter) {
-        crate::crash::write_line(&format!(
-            "[PandemoniumLoader] M6 hook {callback} failed: {error}"
-        ));
-    }
+    pndm_lua::dispatch_hook(callback, &adapter)
 }
 
 fn log_off_thread_hook() {

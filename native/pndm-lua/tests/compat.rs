@@ -137,6 +137,8 @@ type SpawnedObjects = Arc<Mutex<Vec<(Obj, Option<Obj>)>>>;
 
 #[derive(Default)]
 struct Mock {
+    generation: std::rc::Rc<Cell<u32>>,
+    fail_map_read: std::rc::Rc<Cell<bool>>,
     objects: RefCell<HashMap<Obj, MockObject>>,
     props: RefCell<HashMap<(Obj, String), BValue>>,
     live: RefCell<Vec<(ValueRef, BValue)>>,
@@ -276,6 +278,18 @@ impl Mock {
 }
 
 impl Backend for Mock {
+    fn capture(&self, object: usize) -> Result<pndm_lua::Handle, String> {
+        let generation = self.generation.clone();
+        let original = generation.get();
+        Ok(std::rc::Rc::new(move || {
+            if generation.get() == original && original != u32::MAX {
+                Ok(object)
+            } else {
+                Err("stale UObject".into())
+            }
+        }))
+    }
+
     fn is_valid(&self, object: Obj) -> bool {
         self.objects
             .borrow()
@@ -366,6 +380,9 @@ impl Backend for Mock {
     }
 
     fn read_ref(&self, reference: &ValueRef) -> Result<BValue, String> {
+        if self.fail_map_read.get() && matches!(reference, ValueRef::MapValue { .. }) {
+            return Err("map slot disappeared".into());
+        }
         if let Some(value) = self
             .live
             .borrow()
@@ -2344,4 +2361,116 @@ fn lua_errors_are_logged_with_a_traceback_and_do_not_escape() {
         .run_script("this is not valid lua", "@test")
         .unwrap_err();
     assert!(error.contains("Lua load error"), "{error}");
+}
+
+#[test]
+fn cached_nested_and_delayed_handles_reject_freed_and_reused_slots() {
+    for generation in [u32::MAX, 1] {
+        let mock = demo();
+        let slot = mock.generation.clone();
+        let fixture = fixture(mock);
+        fixture.run(
+            r#"
+ local o=FindFirstOf("BCS_PlayerProgressSubsystem")
+ local a,s,m,t=o.DrinkList,o.DrinkStruct,o.SkillDataMap,o.DrinkSet
+ local p=m:Find("one")
+ local d=a[1].OnClicked
+ local f=o.GetCoin
+ assert(f()==7 and s.Power==3 and p:get():GetName()=="DrinkData")
+ ExecuteWithDelay(1,function()
+    local function stale(fn)
+        local ok,err=pcall(fn)
+        assert(not ok and tostring(err):find("stale UObject"), tostring(err))
+    end
+    stale(function() return o:GetAddress() end)
+    stale(function() return o:IsValid() end)
+    stale(function() return tostring(o) end)
+    stale(function() return o.DrinkList end)
+    stale(function() o.X=1 end)
+    stale(function() return #a end)
+    stale(function() return s.Power end)
+    stale(function() return m:Find("one") end)
+    stale(function() return t:Contains("one") end)
+    stale(function() return p:get() end)
+    stale(function() return d:Clear() end)
+    stale(function() return RestoreReferences({{object=o,property="X",old=o}}) end)
+    stale(function() return InspectObject(o) end)
+    stale(f)
+    print("all rejected")
+ end)
+ "#,
+        );
+        let callback = fixture.services.timers.lock().unwrap()[0].1;
+        let lines = fixture.lines.clone();
+        install(fixture.host).unwrap();
+        slot.set(generation);
+        dispatch_delay(callback);
+        shutdown();
+        let log = read_log(&lines);
+        assert!(log.contains("all rejected"), "{log}");
+    }
+}
+
+#[test]
+fn cached_hook_snapshot_rejects_reused_nested_object() {
+    let mock = demo();
+    let slot = mock.generation.clone();
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+ RegisterHook("/Script/Foo.Bar:Baz",function(_,p)
+    assert(p:get()[1].Child:GetName()=="DrinkData")
+    ExecuteWithDelay(1,function()
+        local ok,err=pcall(function() return p:get() end)
+        assert(not ok and tostring(err):find("stale UObject"))
+        print("snapshot rejected")
+    end)
+ end,nil)
+ "#,
+    );
+    let pre = fixture.services.hooks.lock().unwrap()[0].1.unwrap();
+    let hook = MockHook::new(
+        PROGRESS,
+        vec![(
+            ParamInfo {
+                name: None,
+                class_name: "ArrayProperty".into(),
+                writable: false,
+            },
+            BValue::Array(vec![BValue::Struct(vec![(
+                "Child".into(),
+                BValue::Object(DRINK),
+            )])]),
+        )],
+    );
+    let lines = fixture.lines.clone();
+    install(fixture.host).unwrap();
+    dispatch_hook(pre, &hook).unwrap();
+    slot.set(1);
+    let callback = fixture.services.timers.lock().unwrap()[0].1;
+    dispatch_delay(callback);
+    shutdown();
+    let log = read_log(&lines);
+    assert!(log.contains("snapshot rejected"), "{log}");
+}
+
+#[test]
+fn failed_live_parameter_read_does_not_replay_snapshot() {
+    let mock = demo();
+    let fail = mock.fail_map_read.clone();
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+        local o=FindFirstOf("BCS_PlayerProgressSubsystem")
+        cachedParam=o.SkillDataMap:Find("one")
+        assert(cachedParam:get():GetName()=="DrinkData")
+    "#,
+    );
+    fail.set(true);
+    fixture.run(
+        r#"
+        local ok,err=pcall(function() return cachedParam:get() end)
+        assert(not ok and tostring(err):find("map slot disappeared"),tostring(err))
+    "#,
+    );
 }
