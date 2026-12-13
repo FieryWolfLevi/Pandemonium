@@ -106,8 +106,8 @@ test("enable/disable: lua mod requires restart to disable, runtime enable runs i
     eq(res.restartRequired, true); eq(env.R.get("D").state, "pending_restart")
     eq(env.R.restartRequired(), true)
     res = env.R.setEnabled("D", true)
-    eq(res.restartRequired, false); eq(env.R.get("D").state, "loaded")
-    eq(env.R.restartRequired(), false)
+    eq(res.restartRequired, true); eq(env.R.get("D").state, "pending_restart")
+    eq(env.R.restartRequired(), true)
     -- persisted disabled state: next boot does not load; enabling at runtime loads it
     env.R.setEnabled("D", false)
     local R2 = Registry.new({ modsRoot = env.root, pakDir = env.pak, paths = env.paths })

@@ -29,9 +29,13 @@ function E.forMod(m, alive, bus)
         bus.handlers[full] = list
         local entry = { id = id, fn = fn, alive = alive }
         list[#list + 1] = entry
-        return function()
+        local function off()
             for i, e in ipairs(list) do if e == entry then table.remove(list, i) break end end
+            if #list == 0 and bus.handlers[full] == list then bus.handlers[full] = nil end
         end
+        m.cleanups = m.cleanups or {}
+        m.cleanups[#m.cleanups + 1] = off
+        return off
     end
 
     -- emit("name", ...) publishes "<ModId>:name" (or a fully qualified own name). Returns the number of handlers run.
@@ -52,7 +56,12 @@ function E.forMod(m, alive, bus)
     -- export(tbl): publishes this mod's API; other mods get it with import("ThisMod").
     function api.export(tbl)
         if type(tbl) ~= "table" then error("Mod.export expects a table", 2) end
-        bus.exports[id] = { api = tbl, alive = alive }
+        local entry = { api = tbl, alive = alive }
+        bus.exports[id] = entry
+        m.cleanups = m.cleanups or {}
+        m.cleanups[#m.cleanups + 1] = function()
+            if bus.exports[id] == entry then bus.exports[id] = nil end
+        end
         return tbl
     end
 
