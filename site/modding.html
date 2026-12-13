@@ -45,6 +45,16 @@ end)</code></pre>
   <li><a href="@REPO@/tree/main/AGENTS.md">AGENTS.md</a>: A full guide for you or your coding agents to create mods</li>
 </ul>
 
+<h2 id="local-sdk">Local reflection SDK</h2>
+<p>
+  For editor completion based on your own reflected game build, use the local <code>snapshot</code>,
+  <code>usmap</code>, <code>index</code>, <code>diff</code> and <code>sdk</code> workflows in the
+  <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level guide</a>.
+  The SDK generator reads a local JSON snapshot, compressed snapshot, or SQLite index and writes package-grouped
+  LuaLS annotations. Keep its inputs and output outside the repository. Add the output folder to the existing
+  <code>workspace.library</code> setting in <code>.luarc.json</code>, alongside <code>api/types</code>.
+</p>
+
 <h2 id="custom-language-mods">Custom language mods</h2>
 <p>
   A mod can translate its own labels and messages with <a href="docs/MODDING.html#modlang"><code>Mod.lang</code></a>.

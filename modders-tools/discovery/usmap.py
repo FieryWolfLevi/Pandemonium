@@ -7,6 +7,8 @@ Matches the binary layout produced by `repo/native/pndm-ue/src/dump.rs`.
 from __future__ import annotations
 
 import hashlib
+import argparse
+import json
 import struct
 from pathlib import Path
 from typing import Any
@@ -378,3 +380,17 @@ def validate_usmap_file(path: Path) -> dict[str, Any]:
         "structs": len(parsed["structs"]),
         "properties": prop_total,
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    validate = sub.add_parser("validate", help="Validate a local .usmap and print its summary")
+    validate.add_argument("path", type=Path)
+    args = parser.parse_args(argv)
+    print(json.dumps(validate_usmap_file(args.path), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

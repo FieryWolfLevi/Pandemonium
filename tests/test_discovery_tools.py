@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "modders-tools" / "discovery"))
 
 import build_snapshot  # noqa: E402
 import diff_snapshots  # noqa: E402
+import generate_sdk  # noqa: E402
 import index_snapshot  # noqa: E402
 import usmap  # noqa: E402
 
@@ -508,6 +509,40 @@ class PrivateIndexTests(unittest.TestCase):
             self.assertEqual(res["count"], 1)
 
 
+class LocalSdkTests(unittest.TestCase):
+    def test_synthetic_snapshot_and_index_emit_luals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw, assets = _make_synthetic_raw(root)
+            snap_dir = root / "snapshot"
+            build_snapshot.build_snapshot(raw, snap_dir, assets_dir=assets, version_id="sdk-test")
+            snap = generate_sdk.read_snapshot(snap_dir / "snapshot.json")
+            out = root / "sdk-snapshot"
+            counts = generate_sdk.generate(snap, out, "/Script/Bacchus")
+            self.assertEqual(counts, {"packages": 1, "classes": 3, "structs": 1, "enums": 2})
+            lua = (out / "Script_Bacchus.lua").read_text(encoding="utf-8")
+            self.assertIn("---@class BCS_Board : Actor", lua)
+            self.assertIn("---@field MaxAlcohol integer", lua)
+            self.assertIn("---@param Amount integer", lua)
+            self.assertIn("---@return boolean", lua)
+            self.assertIn("---@enum EGamePhase", lua)
+            self.assertIn("DrawCard = 0", lua)
+            # Basic syntax check: generated declarations are deliberately plain Lua.
+            import shutil, subprocess
+            if shutil.which("luac"):
+                check = subprocess.run(["luac", "-p", str(out / "Script_Bacchus.lua")], capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)
+
+            db = root / "discovery.sqlite"
+            index_snapshot.build_index(snap_dir, db)
+            indexed_out = root / "sdk-index"
+            generate_sdk.generate(generate_sdk.read_snapshot(db), indexed_out, "/Script/Bacchus")
+            indexed_lua = (indexed_out / "Script_Bacchus.lua").read_text(encoding="utf-8")
+            self.assertIn("---@class BCS_Board : Actor", indexed_lua)
+            self.assertIn("---@enum EGamePhase", indexed_lua)
+            self.assertIn("---@field DrinkMap table<integer, BCS_DrinkEntry>", indexed_lua)
+
+
 class ModdersToolsCliUnitTests(unittest.TestCase):
     def test_cli_dispatch_help(self) -> None:
         import subprocess
@@ -521,6 +556,7 @@ class ModdersToolsCliUnitTests(unittest.TestCase):
             ["index", "--help"],
             ["diff", "--help"],
             ["usmap", "--help"],
+            ["sdk", "--help"],
         ):
             res = subprocess.run([sys.executable, str(cli), *args], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, msg=f"CLI failed for {args}: {res.stderr}")

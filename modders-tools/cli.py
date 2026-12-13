@@ -25,6 +25,7 @@ DISCOVERY_TOOLS = {
     "index": ROOT / "discovery" / "index_snapshot.py",
     "diff": ROOT / "discovery" / "diff_snapshots.py",
     "usmap": ROOT / "discovery" / "usmap.py",
+    "sdk": ROOT / "discovery" / "generate_sdk.py",
 }
 
 
@@ -54,6 +55,7 @@ def _usage() -> str:
         "  index ...       Build or query local discovery.sqlite\n"
         "  diff ...        Compare two snapshots for patch breakage\n"
         "  usmap ...       Validate or inspect a .usmap file\n"
+        "  sdk ...         Generate local LuaLS annotations from a snapshot or index\n"
     )
 
 
