@@ -823,19 +823,27 @@ impl LuaHost {
                     Err(err) => return lua_nil_error(lua, err.to_string()),
                 };
                 // Resolve only after all Lua table reads, which may run metamethods.
-                let changes = changes
-                    .into_iter()
-                    .map(|(object, property, old)| {
+                let mut resolved = Vec::new();
+                let mut stale = None;
+                for (object, property, old) in changes {
+                    match object().and_then(|object| {
                         Ok(ReferenceChange {
-                            object: object()?,
+                            object,
                             property,
                             old: old()?,
                         })
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-                    .map_err(runtime)?;
+                    }) {
+                        Ok(change) => resolved.push(change),
+                        Err(err) => stale = Some(err),
+                    }
+                }
+                if resolved.is_empty() {
+                    if let Some(err) = stale {
+                        return Err(runtime(err));
+                    }
+                }
                 let restored = timed("RestoreReferences", "changes", || {
-                    restore.backend.restore_references(&changes)
+                    restore.backend.restore_references(&resolved)
                 });
                 match restored {
                     Ok(count) => Ok(MultiValue::from_vec(vec![Value::Integer(count as i64)])),
@@ -1223,20 +1231,9 @@ impl LuaHost {
                             )))
                         }
                     }
-                    let callback = bind_delegate.add_callback(lua, function)?;
-                    match bind_delegate.backend.delegate_add(&reference, callback) {
-                        Ok(handle) => {
-                            bind_delegate
-                                .delegate_callbacks
-                                .borrow_mut()
-                                .insert(handle, callback);
-                            Ok(handle as i64)
-                        }
-                        Err(err) => {
-                            bind_delegate.remove_callback(lua, callback);
-                            Err(runtime(format!("BindDelegate: {err}")))
-                        }
-                    }
+                    let location = retain_location(&bind_delegate, &reference)?;
+                    add_delegate(lua, &bind_delegate, &location, function)
+                        .map_err(|err| runtime(format!("BindDelegate: {err}")))
                 },
             )?,
         )?;
@@ -2833,42 +2830,79 @@ struct DelegateUserdata {
     reference: Location,
 }
 
+fn remove_delegate(lua: &Lua, core: &Core, location: &Location, handle: u64) -> mlua::Result<bool> {
+    if !core.delegate_callbacks.borrow().contains_key(&handle) {
+        return Ok(false);
+    }
+    let reference = location.resolve().map_err(runtime)?;
+    match core
+        .backend
+        .delegate_remove(&reference, handle)
+        .map_err(runtime)?
+    {
+        Some(callback) => {
+            core.delegate_callbacks.borrow_mut().remove(&handle);
+            core.remove_callback(lua, callback);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn add_delegate(
+    lua: &Lua,
+    core: &Rc<Core>,
+    location: &Location,
+    function: Function,
+) -> mlua::Result<i64> {
+    let reference = location.resolve().map_err(runtime)?;
+    let tracker = lua.globals().get::<Option<Function>>("_PNDMOwnDelegate")?;
+    let source = tracker.as_ref().and_then(|_| function.info().source);
+    let callback = core.add_callback(lua, function)?;
+    let handle = match core.backend.delegate_add(&reference, callback) {
+        Ok(handle) => handle,
+        Err(err) => {
+            core.remove_callback(lua, callback);
+            return Err(runtime(err));
+        }
+    };
+    core.delegate_callbacks
+        .borrow_mut()
+        .insert(handle, callback);
+    if let Some(track) = tracker {
+        let owner = core.clone();
+        let location = location.clone();
+        let cleanup = lua.create_function(move |lua, ()| {
+            if !owner.delegate_callbacks.borrow().contains_key(&handle) {
+                return Ok(true);
+            }
+            let result = remove_delegate(lua, &owner, &location, handle);
+            // Even when the engine binding cannot be removed, Lua must stop
+            // dispatching the disabled mod's callback.
+            if let Some(callback) = owner.delegate_callbacks.borrow_mut().remove(&handle) {
+                owner.remove_callback(lua, callback);
+            }
+            if result? {
+                Ok(true)
+            } else {
+                Err(runtime("delegate removal was rejected"))
+            }
+        })?;
+        track.call::<()>((cleanup, source))?;
+    }
+    Ok(handle as i64)
+}
+
 impl UserData for DelegateUserdata {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("Add", |lua, this, function: Function| {
-            let reference = this.reference.resolve().map_err(runtime)?;
-            let callback = this.core.add_callback(lua, function)?;
-            match this.core.backend.delegate_add(&reference, callback) {
-                Ok(handle) => {
-                    this.core
-                        .delegate_callbacks
-                        .borrow_mut()
-                        .insert(handle, callback);
-                    Ok(handle as i64)
-                }
-                Err(err) => {
-                    this.core.remove_callback(lua, callback);
-                    Err(runtime(err))
-                }
-            }
+            add_delegate(lua, &this.core, &this.reference, function)
         });
 
         methods.add_method("Remove", |lua, this, handle: i64| {
             let handle = u64::try_from(handle)
                 .map_err(|_| runtime("delegate Remove: handle must be non-negative"))?;
-            match this
-                .core
-                .backend
-                .delegate_remove(&this.reference.resolve().map_err(runtime)?, handle)
-            {
-                Ok(Some(callback)) => {
-                    this.core.delegate_callbacks.borrow_mut().remove(&handle);
-                    this.core.remove_callback(lua, callback);
-                    Ok(true)
-                }
-                Ok(None) => Ok(false),
-                Err(err) => Err(runtime(err)),
-            }
+            remove_delegate(lua, &this.core, &this.reference, handle)
         });
 
         methods.add_method("Clear", |lua, this, ()| {

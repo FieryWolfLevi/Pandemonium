@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_drinks_ext: extended `Mod.game.drinks` fields (dynamic ABV, pool, card weights, localized
 -- name/description, reaction keys) and the editable `lineup` event.
@@ -523,6 +524,34 @@ local function findDrinkObject(id)
     return first
 end
 
+local extraSlots, extraDefinitions, ruleSlots = {}, {}, {}
+
+local function writeExtra(extra, owner, key, readOriginal, setter, value)
+    if not extra.undo then return setter(value) end
+    local ok, address = pcall(function() return owner:GetAddress() end)
+    local identity = ok and address or owner
+    local slots = extraSlots[identity] or {}
+    extraSlots[identity] = slots
+    return ownership.run(function()
+        local fields = extra.applied[identity] or {}
+        extra.applied[identity] = fields
+        if fields[key] then return setter(value) end
+        fields[key] = true
+        return ownership.patch(extra.undo, slots, key, readOriginal, setter, value)
+    end)
+end
+
+local function writeAlcohol(extra, drink, value)
+    local changed = false
+    for _, field in ipairs({ "Alcohol", "DefaultAlcohol" }) do
+        local ok = writeExtra(extra, drink, field, function() return drink[field] end, function(v)
+            if valid(drink) then drink[field] = v end
+        end, value)
+        if ok then changed = true end
+    end
+    return changed
+end
+
 local function applyDynamicAlcohol(id, extra, ctx)
     local value, err = M.evalAlcohol(extra.dynamicAlcohol, ctx)
     if value == nil then
@@ -533,10 +562,7 @@ local function applyDynamicAlcohol(id, extra, ctx)
     if #objs == 0 then return false end
     local changed = 0
     for _, d in ipairs(objs) do
-        local ok = pcall(function()
-            d.Alcohol = value
-            d.DefaultAlcohol = value
-        end)
+        local ok = writeAlcohol(extra, d, value)
         if ok then changed = changed + 1 end
     end
     if changed == 0 then return false end
@@ -545,18 +571,21 @@ local function applyDynamicAlcohol(id, extra, ctx)
     return true
 end
 
-local function writeStructWeight(entry, id, weight)
+local function writeStructWeight(extra, owner, prop, index, entry, weight)
     for _, field in ipairs({ "Weight", "Rate", "DrawRate" }) do
         local ok, v = pcall(function() return entry[field] end)
         if ok and v ~= nil then
-            local ok2 = pcall(function() entry[field] = weight end)
+            local ok2 = writeExtra(extra, owner, prop .. ":" .. index .. ":" .. field,
+                function() return v end, function(value)
+                    if valid(owner) then entry[field] = value end
+                end, weight)
             if ok2 then return true end
         end
     end
     return false
 end
 
-local function applyCardWeights(obj, cards)
+local function applyCardWeights(obj, cards, extra)
     for _, prop in ipairs(PATHS.cardProps) do
         local v = objectField(obj, prop)
         if v ~= nil then
@@ -564,8 +593,21 @@ local function applyCardWeights(obj, cards)
             local add = method(v, "Add")
             local find = method(v, "Find")
             if add and find then
-                for id, weight in pairs(cards) do
-                    if pcall(add, v, id, weight) then applied = true end
+                local ids = {}
+                for id in pairs(cards) do ids[#ids + 1] = id end
+                table.sort(ids)
+                for _, id in ipairs(ids) do
+                    local ok = writeExtra(extra, obj, prop .. ":" .. id, function()
+                        local old = find(v, id)
+                        if type(old) == "userdata" then return old:get() end
+                        return old
+                    end, function(value)
+                        if not valid(obj) then return true end
+                        if value == nil and method(v, "Remove") then v:Remove(id)
+                        else add(v, id, value) end
+                        if value == nil and find(v, id) ~= nil then return false, "card weight could not be removed" end
+                    end, cards[id])
+                    if ok then applied = true end
                 end
             else
                 local n = call0(v, "GetArrayNum")
@@ -576,7 +618,7 @@ local function applyCardWeights(obj, cards)
                         if ok and entry ~= nil then
                             local sid = anyField(entry, "SkillItemID") or anyField(entry, "SkillID")
                             if sid ~= nil and cards[sid] ~= nil then
-                                if writeStructWeight(entry, sid, cards[sid]) then applied = true end
+                                if writeStructWeight(extra, obj, prop, i, entry, cards[sid]) then applied = true end
                             end
                         end
                     end
@@ -594,7 +636,7 @@ local function applyCards(id, extra)
     local cards = M.resolveCards(extra.cards)
     local any = false
     for _, d in ipairs(objs) do
-        local ok, prop = applyCardWeights(d, cards)
+        local ok, prop = applyCardWeights(d, cards, extra)
         if ok then any = true; extra.cardsProp = prop end
     end
     if not any then
@@ -731,19 +773,24 @@ local function processLineup(mg)
     return true
 end
 
+local function writeRuleField(patch, target, field)
+    return writeExtra(patch, target, field, function() return target[field] end, function(v)
+        if valid(target) then
+            target[field] = v
+            if target[field] ~= v then return false, field .. " read-back differs" end
+        end
+    end, patch.value)
+end
+
 local function applyStoredRules()
-    for name, value in pairs(S.ruleValues) do
-        local fields = RULE_FIELDS[name]
-        if fields then
-            local targets = {}
-            for _, a in ipairs(findAll(PATHS.ruleAssetClass)) do if valid(a) then targets[#targets + 1] = a end end
-            local mg = findFirst(PATHS.stationClass)
-            if mg then targets[#targets + 1] = mg end
-            for _, t in ipairs(targets) do
-                for _, field in ipairs(fields) do
-                    local v = objectField(t, field)
-                    if v ~= nil then pcall(function() t[field] = value end) end
-                end
+    for name, patch in pairs(S.ruleValues) do
+        local targets = {}
+        for _, a in ipairs(findAll(PATHS.ruleAssetClass)) do if valid(a) then targets[#targets + 1] = a end end
+        local mg = findFirst(PATHS.stationClass)
+        if mg then targets[#targets + 1] = mg end
+        for _, t in ipairs(targets) do
+            for _, field in ipairs(RULE_FIELDS[name]) do
+                if objectField(t, field) ~= nil then writeRuleField(patch, t, field) end
             end
         end
     end
@@ -819,7 +866,7 @@ local function rerollPost()
         for id, extra in pairs(S.extras) do
             if type(extra) == "table" and extra.dynamicAlcohol and extra.lastAlcohol ~= nil then
                 for _, d in ipairs(drinkObjects(id)) do
-                    pcall(function() d.Alcohol = extra.lastAlcohol; d.DefaultAlcohol = extra.lastAlcohol end)
+                    writeAlcohol(extra, d, extra.lastAlcohol)
                 end
             end
         end
@@ -920,7 +967,7 @@ local function findRuleField(targets, fields)
     return nil
 end
 
-local function setExtRule(name, value)
+local function setExtRule(name, value, mod)
     local fields = RULE_FIELDS[name]
     if not fields then return nil, "unknown rule '" .. tostring(name) .. "'" end
     if type(value) ~= "number" or value ~= value then return nil, "rule '" .. name .. "' expects a number" end
@@ -938,21 +985,25 @@ local function setExtRule(name, value)
             name, PATHS.ruleAssetClass, table.concat(fields, ", "))
         return nil, "rule '" .. name .. "': field not found (probe at runtime)"
     end
+    local patch = { undo = {}, applied = {}, value = value }
+    ownership.defer(mod, "extended rule " .. name, function() return ownership.drain(patch.undo) end)
     local changed = 0
     for _, t in ipairs(targets) do
         if objectField(t, field) ~= nil then
-            if pcall(function() t[field] = value end) then changed = changed + 1 end
+            local ok = writeRuleField(patch, t, field)
+            if ok then changed = changed + 1 end
         end
     end
     if changed == 0 then return nil, "rule '" .. name .. "': field is not writable" end
-    S.ruleValues[name] = value
+    ownership.patch(patch.undo, ruleSlots, name, function() return S.ruleValues[name] end,
+        function(v) S.ruleValues[name] = v end, patch)
     return true
 end
 
 local function getExtRule(name)
     local fields = RULE_FIELDS[name]
     if not fields then return nil, "unknown rule '" .. tostring(name) .. "'" end
-    if S.ruleValues[name] ~= nil then return S.ruleValues[name] end
+    if S.ruleValues[name] ~= nil then return S.ruleValues[name].value end
     local field, _, value = findRuleField(ruleTargets(), fields)
     if field then return value end
     return nil, "rule '" .. name .. "': field not found (probe at runtime)"
@@ -1065,12 +1116,6 @@ function M.forMod(modInfo, api, Mod)
     local gameDefs = require("api.game_defs")
     local souls = require("api.game_souls")
     local unbind = {}
-    if modInfo and type(modInfo.cleanups) == "table" then
-        modInfo.cleanups[#modInfo.cleanups + 1] = function()
-            for _, off in pairs(unbind) do off() end
-            unbind = {}
-        end
-    end
 
     local function fail(fmt, ...)
         local msg = string.format(fmt, ...)
@@ -1082,8 +1127,12 @@ function M.forMod(modInfo, api, Mod)
         return M.currentLanguage(Mod)
     end
 
-    local function mergeExtra(drinkId, extra)
-        local cur = S.extras[drinkId] or {}
+    local function mergeExtra(drinkId, extra, replace)
+        local cur = {}
+        local previous = S.extras[drinkId]
+        if not replace and previous and previous.owner == modInfo then
+            for k, v in pairs(previous) do cur[k] = v end
+        end
         for k, v in pairs(extra) do
             if k == "staticAlcohol" then
                 cur.dynamicAlcohol = nil
@@ -1095,7 +1144,15 @@ function M.forMod(modInfo, api, Mod)
                 cur[k] = v
             end
         end
-        S.extras[drinkId] = cur
+        cur.owner, cur.undo, cur.applied = modInfo, {}, {}
+        ownership.patch(cur.undo, extraDefinitions, drinkId, function() return previous end,
+            function(v) S.extras[drinkId] = v end, cur)
+        ownership.defer(modInfo, "drink extras " .. drinkId, function()
+            local ok, err = ownership.drain(cur.undo)
+            local current = S.extras[drinkId]
+            S.lastAlcohol[drinkId] = current and current.lastAlcohol or nil
+            return ok, err
+        end)
         return cur
     end
 
@@ -1153,13 +1210,14 @@ function M.forMod(modInfo, api, Mod)
         if not core then return fail("drinks.add: %s", err) end
         local ok, e = baseDrinks.add(core)
         if not ok then return ok, e end
-        unbind[core.id] = souls._registerDrink(modInfo or {}, baseDrinks, core.id, extra.unlockedBySoul)
-        -- a re-add of the same id replaces the definition, so old extras must not leak through
-        S.extras[core.id] = nil
-        if next(extra) then
-            mergeExtra(core.id, extra)
-            applyById(core.id)
-        end
+        local detach = souls._registerDrink(modInfo, baseDrinks, core.id, extra.unlockedBySoul)
+        unbind[core.id] = detach
+        ownership.defer(modInfo, "drink soul link " .. core.id, function()
+            if unbind[core.id] == detach then unbind[core.id] = nil; return detach() end
+        end)
+        -- A re-add replaces the definition and its extras.
+        mergeExtra(core.id, extra, true)
+        applyById(core.id)
         wireReaction(core.id, extra.reaction)
         wireConsumed(core.id, extra.onConsumed)
         M._installHook(Mod)
@@ -1180,6 +1238,7 @@ function M.forMod(modInfo, api, Mod)
     end
 
     function d.modify(drinkId, patch)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         if not baseDrinks then return fail("Mod.game unavailable") end
         local core, extra, err = M.splitDrink(patch, { Mod = Mod, lang = lang(), patch = true })
         if not core then return fail("drinks.modify: %s", err) end
@@ -1272,8 +1331,9 @@ function M.forMod(modInfo, api, Mod)
 
     local r = {}
     function r.set(name, value)
+        if modInfo.enabled == false then return false, "mod is disabled" end
         if RULE_FIELDS[name] then
-            local ok, err = setExtRule(name, value)
+            local ok, err = setExtRule(name, value, modInfo)
             if ok then
                 local mg = findFirst(PATHS.stationClass)
                 if mg then pcall(applyStoredRules) end

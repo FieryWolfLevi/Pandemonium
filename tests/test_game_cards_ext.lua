@@ -298,3 +298,33 @@ test("cards-ext: levels fail soft without a game", function()
     local ok, merr = ext.levels.modify(1, { lives = 1 }); T.falsy(ok); T.truthy(merr)
     local p = ext.levels.probe(); eq(p.found, false); T.truthy(p.error)
 end)
+
+test("cards-ext: owned level patches survive out-of-order disable and report write failures", function()
+    local backing = { XP = 200, AlcoholMax = 20, HandLimit = 5, LP = 1 }
+    local reject = false
+    local row = setmetatable({}, {
+        __index = backing,
+        __newindex = function(_, key, value)
+            if reject and key == "LP" then error("row is read-only") end
+            backing[key] = value
+        end,
+    })
+    local dt = fakeDataTable({ { key = "Lv3", row = row } })
+    local a, b = { id = "LevelA" }, { id = "LevelB" }
+    local g = fakeGame()
+    local x = cards.forMod(a, {}, { game = g })
+    local y = cards.forMod(b, {}, { game = g })
+    local drain = require("core.ownership").drain
+    withGlobals({ StaticFindObject = function(path) if path == cards.PATHS.levelTable then return dt end end }, function()
+        T.truthy(x.levels.modify(3, { lives = 2 }))
+        T.truthy(y.levels.modify(3, { lives = 3 }))
+        T.truthy(drain(a.cleanups)); eq(row.LP, 3)
+        T.truthy(drain(b.cleanups)); eq(row.LP, 1)
+        T.truthy(x.levels.modify(3, { lives = 2, alcoholMax = 21 }))
+        reject = true
+        local ok, err = drain(a.cleanups)
+        eq(ok, false); T.contains(err, "row is read-only")
+        eq(row.AlcoholMax, 20)
+        eq(row.LP, 2)
+    end)
+end)

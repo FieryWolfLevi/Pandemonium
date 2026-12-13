@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.world: Mod.world / Mod.fx / Mod.console. World movement, camera, HUD, zones and interaction
 -- events, plus post-processing and console commands.
@@ -155,7 +156,6 @@ M.pure = P
 -- engine helpers
 ---------------------------------------------------------------------------------------------------
 local S = {
-    mods = {},       -- mod id -> per-mod state
     visualOwners = {}, -- component key -> field -> mod id
     bus = nil,       -- interaction event bus
     hookPaths = {},  -- path -> true|false
@@ -457,10 +457,9 @@ end
 ---------------------------------------------------------------------------------------------------
 -- per-mod state and restore
 ---------------------------------------------------------------------------------------------------
-local function newState(id)
-    local st = { id = id, post = {}, drunk = {}, visuals = {}, hud = nil, freeCam = nil,
-        timeScale = nil, walkSpeed = nil, warned = {} }
-    S.mods[id] = st
+local function newState(mod)
+    local id = mod.id
+    local st = { id = id, mod = mod, fxUndo = {}, effectUpdates = {}, visuals = {}, warned = {} }
     return st
 end
 
@@ -480,54 +479,54 @@ end
 ---------------------------------------------------------------------------------------------------
 -- camera restore for post processing
 ---------------------------------------------------------------------------------------------------
-local function postEntry(st, cam)
-    local addr = address(cam)
-    for _, e in ipairs(st.post) do
-        if (addr ~= nil and address(e.cam) == addr) or (addr == nil and e.cam == cam) then return e end
+local effectSlots = {}
+
+local function applyEffect(st, group, key, readOriginal, setter, value, resetWithFx)
+    local updates = st.effectUpdates[group] or {}
+    st.effectUpdates[group] = updates
+    local current = updates[key]
+    if current then
+        local ok, err = current(value)
+        if ok ~= nil then return ok, err end
     end
-    local e = { cam = cam, fields = {} }
-    st.post[#st.post + 1] = e
-    return e
+    local slots = effectSlots[group] or {}
+    effectSlots[group] = slots
+    local undo = {}
+    local active, update = true, nil
+    local function restore()
+        if not active then return true end
+        active = false
+        if updates[key] == update then updates[key] = nil end
+        if next(updates) == nil then st.effectUpdates[group] = nil end
+        local ok, err = ownership.drain(undo)
+        if next(slots) == nil then effectSlots[group] = nil end
+        return ok, err
+    end
+    ownership.defer(st.mod, "effect " .. tostring(key), restore)
+    if resetWithFx ~= false then st.fxUndo[#st.fxUndo + 1] = { group = group, key = key, restore = restore } end
+    local ok, err
+    ok, err, update = ownership.patch(undo, slots, key, readOriginal, setter, value)
+    updates[key] = update
+    return ok, err
 end
 
-local function restorePost(st)
-    for _, e in ipairs(st.post) do
-        if valid(e.cam) then
-            local ps = read(e.cam, "PostProcessSettings")
-            if open(ps) then
-                for _, f in pairs(e.fields) do
-                    if f.override ~= nil then pcall(function() ps[f.overrideName] = f.override end) end
-                    if f.original ~= nil then pcall(function() ps[f.prop] = f.original end) end
-                end
-            end
+local function restoreFx(st, group, key)
+    local undo = {}
+    for i = #st.fxUndo, 1, -1 do
+        local entry = st.fxUndo[i]
+        if group == nil or (entry.group == group and entry.key == key) then
+            table.remove(st.fxUndo, i)
+            table.insert(undo, 1, entry.restore)
         end
     end
-    st.post = {}
+    return ownership.drain(undo)
 end
 
----------------------------------------------------------------------------------------------------
--- drunk-effect restore
----------------------------------------------------------------------------------------------------
-local function restoreDrunk(st)
-    for _, change in ipairs(st.drunk) do
-        if change.kind == "prop" then
-            if valid(change.obj) then pcall(function() change.obj[change.name] = change.original end) end
-        elseif change.kind == "weight" then
-            local target = change.entry
-            if open(target) then pcall(function() target.Weight = change.original end) end
-        elseif change.kind == "scalar" then
-            if valid(change.mat) then
-                local ok = invoke(change.mat, "SetScalarParameterValue", change.name, change.original)
-                if not ok then invoke(change.mat, "K2_SetScalarParameterValue", change.name, change.original) end
-            end
-        end
-    end
-    st.drunk = {}
-end
-
-local function restoreFx(st)
-    restorePost(st)
-    restoreDrunk(st)
+local function callSetter(obj, name, ...)
+    local ok, result = invoke(obj, name, ...)
+    if not ok then return false, result end
+    if result == false then return false, name .. " rejected the write" end
+    return true
 end
 
 -- Explicit component targets only. These names/signatures are documented UE component APIs;
@@ -540,18 +539,24 @@ local VISUAL_FIELDS = {
     },
 }
 
-local function restoreVisuals(st)
-    for _, entry in ipairs(st.visuals or {}) do
-        local owners = S.visualOwners[entry.key]
-        for name, field in pairs(entry.fields) do
-            if valid(entry.component) and field.original ~= nil then
-                invoke(entry.component, field.setter, field.original)
-            end
-            if owners and owners[name] == st.id then owners[name] = nil end
-        end
-        if owners and next(owners) == nil then S.visualOwners[entry.key] = nil end
-    end
-    st.visuals = {}
+local function onGameThread(fn, onAsyncFailure)
+    local run = rawget(_G, "ExecuteInGameThread")
+    if type(run) ~= "function" then return fn() end
+    local completed, scheduled, result, detail = false, false, nil, nil
+    local ok, err = pcall(run, function()
+        local called, a, b = pcall(fn)
+        completed = true
+        if called then result, detail = a, b else result, detail = false, tostring(a) end
+        if scheduled and result == false and onAsyncFailure then onAsyncFailure(detail) end
+    end)
+    if not ok then return false, tostring(err) end
+    if not completed then scheduled = true; return true, "scheduled on game thread" end
+    return result, detail
+end
+
+
+local function cleanupOnGameThread(mod, label, undo)
+    return onGameThread(undo, function(err) ownership.failed(mod, label, err) end)
 end
 
 local function applyVisual(st, kind, component, opts)
@@ -590,6 +595,7 @@ local function applyVisual(st, kind, component, opts)
     end
     owners = owners or {}
     S.visualOwners[addressKey] = owners
+    table.sort(prepared, function(a, b) return a.key < b.key end)
     local newlyClaimed = {}
     for _, item in ipairs(prepared) do
         local field = entry.fields[item.key]
@@ -601,42 +607,33 @@ local function applyVisual(st, kind, component, opts)
         end
     end
     for _, item in ipairs(prepared) do
-        local ok, err = invoke(component, item.spec.setter, item.value)
+        local key, field = item.key, entry.fields[item.key]
+        if newlyClaimed[key] then
+            ownership.defer(st.mod, kind .. "." .. key, function()
+                return cleanupOnGameThread(st.mod, kind .. "." .. key, function()
+                    local ok, err = true, nil
+                    if valid(component) then ok, err = callSetter(component, field.setter, field.original) end
+                    owners[key], entry.fields[key] = nil, nil
+                    if next(owners) == nil then S.visualOwners[addressKey] = nil end
+                    return ok, err
+                end)
+            end)
+        end
+    end
+    for _, item in ipairs(prepared) do
+        local ok, err = callSetter(component, item.spec.setter, item.value)
         if not ok then
-            -- Roll back values applied by this call; retain earlier ownership snapshots.
-            invoke(component, item.spec.setter, item.old)
-            for _, prior in ipairs(prepared) do
-                if prior == item then break end
-                invoke(component, prior.spec.setter, prior.old)
+            for i = #prepared, 1, -1 do
+                local prior = prepared[i]
+                local restored, detail = callSetter(component, prior.spec.setter, prior.old)
+                if not restored then ownership.failed(st.mod, kind .. "." .. prior.key, detail) end
             end
-            for key in pairs(newlyClaimed) do
-                entry.fields[key] = nil
-                if owners[key] == st.id then owners[key] = nil end
-            end
-            if next(entry.fields) == nil then
-                for i, existing in ipairs(st.visuals) do
-                    if existing == entry then table.remove(st.visuals, i); break end
-                end
-            end
-            if owners and next(owners) == nil then S.visualOwners[addressKey] = nil end
             return false, item.spec.setter .. " failed: " .. tostring(err)
         end
     end
     return true
 end
 
-local function onGameThread(fn)
-    local run = rawget(_G, "ExecuteInGameThread")
-    if type(run) ~= "function" then return fn() end
-    local completed, result, detail = false, nil, nil
-    local ok, err = pcall(run, function()
-        local called, a, b = pcall(fn)
-        completed, result, detail = true, called and a or false, called and b or tostring(a)
-    end)
-    if not ok then return false, tostring(err) end
-    if not completed then return true, "scheduled on game thread" end
-    return result, detail
-end
 
 ---------------------------------------------------------------------------------------------------
 -- world API implementation
@@ -667,14 +664,17 @@ local function hudApply(st, visible)
     end
 
     if not st.hud or not st.hud.hidden then return true end
-    for _, s in ipairs(st.hud.saved) do
-        if valid(s.widget) then
-            local setOk = invoke(s.widget, "SetVisibility", s.visibility)
-            if not setOk then write(s.widget, "Visibility", s.visibility) end
+    local undo = {}
+    for _, saved in ipairs(st.hud.saved) do
+        undo[#undo + 1] = function()
+            if not valid(saved.widget) then return true end
+            if callSetter(saved.widget, "SetVisibility", saved.visibility) then return true end
+            return write(saved.widget, "Visibility", saved.visibility)
         end
     end
-    st.hud = nil
-    return true
+    local ok, err = ownership.drain(undo)
+    if ok then st.hud = nil end
+    return ok, err
 end
 
 local function applyPostProcess(st, opts)
@@ -688,45 +688,48 @@ local function applyPostProcess(st, opts)
     if #active == 0 and #cameras > 0 then active[1] = cameras[1] end
     if #active == 0 then return false, "no camera component found" end
 
-    local seenSettings = false
+    local actions, seenSettings = {}, false
+    local keys = {}
+    for key in pairs(opts) do keys[#keys + 1] = key end
+    table.sort(keys)
     for _, cam in ipairs(active) do
         local ps = read(cam, "PostProcessSettings")
         if open(ps) then
             seenSettings = true
-            local entry = postEntry(st, cam)
-            for key, value in pairs(opts) do
-                local spec = FX_SPEC[key]
-                local f = entry.fields[key]
-                if value == false then
-                    if f then
-                        pcall(function() ps[f.overrideName] = f.override end)
-                        if f.original ~= nil then pcall(function() ps[f.prop] = f.original end) end
-                        entry.fields[key] = nil
+            for _, key in ipairs(keys) do
+                local spec, value = FX_SPEC[key], opts[key]
+                local group = address(cam) or cam
+                actions[#actions + 1] = function()
+                    if value == false then
+                        local ok, err = restoreFx(st, group, key)
+                        if not ok then ownership.failed(st.mod, "effect " .. key, err) end
+                        return ok, err
                     end
-                else
-                    local oldOverride = read(ps, spec.override)
-                    local oldValue = read(ps, spec.prop)
-                    if not f then
-                        f = { overrideName = spec.override, prop = spec.prop,
-                            override = oldOverride, original = oldValue }
-                        entry.fields[key] = f
+                    local function set(pair)
+                        if not valid(cam) then return true end
+                        local current = read(cam, "PostProcessSettings")
+                        if not open(current) then return false, "PostProcessSettings is unavailable" end
+                        -- Undo attempts both fields even if either setter fails.
+                        return ownership.drain({
+                            function() return write(current, spec.prop, pair[2]) end,
+                            function() return write(current, spec.override, pair[1]) end,
+                        })
                     end
-                    pcall(function() ps[spec.override] = true end)
-                    pcall(function() ps[spec.prop] = value end)
-                    f.applied = value
+                    local original = { read(ps, spec.override), read(ps, spec.prop) }
+                    if original[1] == nil or original[2] == nil then return false, key .. " original value is unavailable" end
+                    return applyEffect(st, group, key, function() return original end, set, { true, value })
                 end
             end
         end
     end
     if not seenSettings then return false, "could not write PostProcessSettings" end
-    return true
-end
-
-local function addDrunkChange(st, change)
-    for _, c in ipairs(st.drunk) do
-        if c.kind == change.kind and c.key == change.key and c.name == change.name then return end
+    local errors = {}
+    for _, action in ipairs(actions) do
+        local ok, err = ownership.run(action)
+        if not ok then errors[#errors + 1] = err end
     end
-    st.drunk[#st.drunk + 1] = change
+    if #errors > 0 then return false, table.concat(errors, "; ") end
+    return true
 end
 
 local function applyDrunkWeights(settings, level, st, count)
@@ -753,10 +756,10 @@ local function applyDrunkWeights(settings, level, st, count)
                     elseif level > 0 then
                         weight = 1
                     end
-                    addDrunkChange(st, { kind = "weight", key = address(material) or material,
-                        entry = entry, original = oldWeight })
-                    write(entry, "Weight", weight)
-                    count = count + 1
+                    local group = address(settings) or settings
+                    local ok = applyEffect(st, group, "drunk weight " .. i, function() return oldWeight end,
+                        function(v) return write(entry, "Weight", v) end, weight)
+                    if ok then count = count + 1 end
                 end
             end
         end
@@ -773,10 +776,11 @@ local function applyDrunkSettings(obj, level, st, count, seen, depth)
     for _, prop in ipairs(PATHS.drunkLevelProps) do
         local old = read(obj, prop)
         if type(old) == "number" then
-            addDrunkChange(st, { kind = "prop", key = address(obj) or obj,
-                obj = obj, name = prop, original = old })
-            write(obj, prop, level)
-            count = count + 1
+            local ok = applyEffect(st, key, prop, function() return old end, function(v)
+                if type(read(obj, "IsValid")) == "function" and not valid(obj) then return true end
+                return write(obj, prop, v)
+            end, level)
+            if ok then count = count + 1 end
         end
     end
 
@@ -796,13 +800,13 @@ local function applyDrunkMaterial(mat, level, st, count)
             ok, old = invoke(mat, "GetScalarParameterValue", param)
         end
         if ok and type(old) == "number" then
-            local setOk = invoke(mat, "SetScalarParameterValue", param, level)
-            if not setOk then setOk = invoke(mat, "K2_SetScalarParameterValue", param, level) end
-            if setOk then
-                addDrunkChange(st, { kind = "scalar", key = address(mat) or mat,
-                    mat = mat, name = param, original = old })
-                count = count + 1
-            end
+            local setOk = applyEffect(st, address(mat) or mat, param, function() return old end, function(v)
+                if not valid(mat) then return true end
+                local ok = callSetter(mat, "SetScalarParameterValue", param, v)
+                if ok then return true end
+                return callSetter(mat, "K2_SetScalarParameterValue", param, v)
+            end, level)
+            if setOk then count = count + 1 end
             return count -- first matching parameter per material
         end
     end
@@ -842,10 +846,9 @@ local function executeConsole(cmd)
 end
 
 local function freeCamera(st, on)
-    local pc = playerController()
-    if not valid(pc) then return false, "no player controller" end
-
     if on then
+        local pc = playerController()
+        if not valid(pc) then return false, "no player controller" end
         if st.freeCam and st.freeCam.active then return true end
         local spectator = read(pc, "SpectatorPawn")
         if not valid(spectator) then spectator = firstOf({ "SpectatorPawn" }) end
@@ -867,30 +870,18 @@ local function freeCamera(st, on)
 
     local fc = st.freeCam
     if not fc then return true end
+    local ok, err
     if fc.mode == "spectator" then
-        if valid(fc.controller) and valid(fc.original) then invoke(fc.controller, "Possess", fc.original) end
-    elseif fc.mode == "console" then
-        local ok = invoke(fc.controller, "ConsoleCommand", "ToggleDebugCamera", true)
-        if not ok then executeConsole("ToggleDebugCamera") end
+        if not valid(fc.controller) or not valid(fc.original) then
+            return false, "original player possession is unavailable"
+        end
+        ok, err = callSetter(fc.controller, "Possess", fc.original)
+    else
+        ok, err = callSetter(fc.controller, "ConsoleCommand", "ToggleDebugCamera", true)
+        if not ok then ok, err = executeConsole("ToggleDebugCamera") end
     end
-    st.freeCam = nil
-    return true
-end
-
-local function restoreWorld(st)
-    local w = worldContext()
-    local gs = gameplayStatics()
-    if st.timeScale and gs and w then
-        local original = st.timeScale.original
-        if type(original) ~= "number" then original = 1.0 end
-        pcall(function() gs:SetGlobalTimeDilation(w, original) end)
-    end
-    if st.walkSpeed and valid(st.walkSpeed.component) and type(st.walkSpeed.original) == "number" then
-        pcall(function() st.walkSpeed.component.MaxWalkSpeed = st.walkSpeed.original end)
-    end
-    if st.freeCam then pcall(freeCamera, st, false) end
-    if st.hud and st.hud.hidden then pcall(hudApply, st, true) end
-    st.timeScale, st.walkSpeed, st.freeCam, st.hud = nil, nil, nil, nil
+    if ok then st.freeCam = nil end
+    return ok, err
 end
 
 local function zoneNow()
@@ -946,7 +937,7 @@ end
 function M.forMod(m, api, Mod)
     local id = m.id
     local alive = function() return m.enabled ~= false end
-    local st = newState(id)
+    local st = newState(m)
     S.bus = S.bus or makeBus()
     local bus = S.bus
 
@@ -955,12 +946,18 @@ function M.forMod(m, api, Mod)
 
     function world.light(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
-        return onGameThread(function() return applyVisual(st, "light", component, opts) end)
+        return onGameThread(function()
+            if not alive() then return false, "mod is disabled" end
+            return applyVisual(st, "light", component, opts)
+        end)
     end
 
     function world.fog(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
-        return onGameThread(function() return applyVisual(st, "fog", component, opts) end)
+        return onGameThread(function()
+            if not alive() then return false, "mod is disabled" end
+            return applyVisual(st, "fog", component, opts)
+        end)
     end
 
     function world.setTimeScale(scale)
@@ -972,14 +969,11 @@ function M.forMod(m, api, Mod)
         if not w then return fail(id, "no world context") end
         if not gs then return fail(id, "GameplayStatics unavailable") end
         local original = readGlobalDilation(gs, w)
-        local ok, err = invoke(gs, "SetGlobalTimeDilation", w, n)
-        if not ok then return fail(id, "setTimeScale: " .. tostring(err)) end
-        if st.timeScale == nil then
-            st.timeScale = { original = type(original) == "number" and original or 1.0, applied = n }
-        else
-            st.timeScale.applied = n
-        end
-        return true
+        if original == nil then return fail(id, "original time scale unavailable") end
+        return applyEffect(st, address(w) or w, "time scale", function() return original end, function(v)
+            if not valid(w) then return true end
+            return callSetter(gs, "SetGlobalTimeDilation", w, v)
+        end, n, false)
     end
 
     function world.player()
@@ -996,15 +990,12 @@ function M.forMod(m, api, Mod)
         local cm = read(pawn, "CharacterMovement")
         if not valid(cm) then local ok, c = invoke(pawn, "GetCharacterMovement"); if ok then cm = c end end
         if not valid(cm) then return fail(id, "pawn has no CharacterMovement") end
-        local old = read(cm, "MaxWalkSpeed")
-        local ok, err = write(cm, "MaxWalkSpeed", n)
-        if not ok then return fail(id, "setWalkSpeed: " .. tostring(err)) end
-        if st.walkSpeed == nil and type(old) == "number" then
-            st.walkSpeed = { component = cm, original = old, applied = n }
-        elseif st.walkSpeed then
-            st.walkSpeed.applied = n
-        end
-        return true
+        local original = read(cm, "MaxWalkSpeed")
+        if type(original) ~= "number" then return fail(id, "original walk speed unavailable") end
+        return applyEffect(st, address(cm) or cm, "walk speed", function() return original end, function(v)
+            if not valid(cm) then return true end
+            return write(cm, "MaxWalkSpeed", v)
+        end, n, false)
     end
 
     function world.teleport(x, y, z)
@@ -1038,7 +1029,14 @@ function M.forMod(m, api, Mod)
     function world.freeCamera(on)
         if not alive() then return fail(id, "mod is disabled") end
         if type(on) ~= "boolean" then return fail(id, "freeCamera needs true or false") end
+        local previous = st.freeCam
         local ok, err = freeCamera(st, on)
+        local current = st.freeCam
+        if ok and on and current ~= previous and current then
+            ownership.defer(m, "free camera", function()
+                if st.freeCam == current then return freeCamera(st, false) end
+            end)
+        end
         if not ok then
             warnOnce(st, "freeCamera", "%s (untested path)", tostring(err))
             return false, err
@@ -1049,7 +1047,14 @@ function M.forMod(m, api, Mod)
     function world.hud(visible)
         if not alive() then return fail(id, "mod is disabled") end
         if type(visible) ~= "boolean" then return fail(id, "hud needs true or false") end
+        local previous = st.hud
         local ok, err = hudApply(st, visible)
+        local current = st.hud
+        if ok and not visible and current ~= previous and current then
+            ownership.defer(m, "HUD visibility", function()
+                if st.hud == current then return hudApply(st, true) end
+            end)
+        end
         if not ok then
             warnOnce(st, "hud", "%s (untested widget names)", tostring(err))
             return false, err
@@ -1072,7 +1077,7 @@ function M.forMod(m, api, Mod)
             return fn(pointId)
         end, id)
         ensureInteractHooks()
-        return off
+        return ownership.subscription(m, "world interact event", off)
     end
 
     function fx.drunk(level)
@@ -1110,8 +1115,9 @@ function M.forMod(m, api, Mod)
 
     function fx.reset()
         if not alive() then return fail(id, "mod is disabled") end
-        restoreFx(st)
-        return true
+        local ok, err = restoreFx(st)
+        if not ok then ownership.failed(m, "effect reset", err) end
+        return ok, err
     end
 
     local console = function(cmd)
@@ -1123,14 +1129,6 @@ function M.forMod(m, api, Mod)
         return true
     end
 
-    -- Restore on disable. Hooks and event subscriptions stay gated by alive().
-    m.cleanups = m.cleanups or {}
-    local cleanup = function()
-        pcall(restoreFx, st)
-        pcall(onGameThread, function() restoreVisuals(st) end)
-        pcall(restoreWorld, st)
-    end
-    m.cleanups[#m.cleanups + 1] = cleanup
 
     return { world = world, fx = fx, console = console }
 end

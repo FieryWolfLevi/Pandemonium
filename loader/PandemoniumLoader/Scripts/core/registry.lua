@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- core.registry: the mod registry (scan, state, paks, loading) and the API the UI uses.
 -- `require("core.registry")` returns a ready-to-configure singleton. `Registry.new(opts)` makes
 -- an independent instance (used by the tests). All public functions are closures: call them with
@@ -116,6 +117,7 @@ local function new(opts)
 
     local function needsRestart(m)
         if m.manifestError then return false end
+        if m.cleanupFailed or m.cleanedLua then return true end
         if m.hasLua and m.luaRan and not m.enabled then return true end
         if #m.pakEntries > 0 or next(m.bootPaks) then
             return not setsEqual(m.bootPaks, desiredSet(m))
@@ -535,7 +537,16 @@ local function new(opts)
         state.setEnabled(id, value)
         state.save()
         if not value then
-            for _, fn in ipairs(m.cleanups) do pcall(fn) end
+            if m.hasLua and m.luaRan then m.cleanedLua = true end
+            for i = #m.cleanups, 1, -1 do
+                local fn = m.cleanups[i]
+                m.cleanups[i] = nil
+                local ok, err = ownership.run(fn)
+                if not ok then
+                    m.cleanupFailed = true
+                    log.modError(m.id, "cleanup failed: %s", err)
+                end
+            end
         end
         if value then
             if m.depFailed then m.loadDone = false; m.error = nil end

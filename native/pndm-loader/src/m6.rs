@@ -85,8 +85,8 @@ struct LiveState {
 /// One Lua callback bound into an engine script delegate.
 #[derive(Clone)]
 struct DelegateBinding {
+    previous: Option<Invocation>,
     owner: pndm_ue::StrictObjectRef,
-    helper: pndm_ue::StrictObjectRef,
     hook: DelegateId,
     /// Address of the `FDelegateProperty` / `FMulticastDelegateProperty`.
     property: usize,
@@ -376,28 +376,42 @@ fn remove_binding_invocation(
         .owner
         .resolve(&array)
         .ok_or("stale delegate owner UObject")?;
-    binding
-        .helper
-        .resolve(&array)
-        .ok_or("stale delegate helper UObject")?;
     if binding.multicast {
         remove_invocations(&MEMORY, binding.property, names, |invocation| {
-            invocation.same_object(binding.helper_index, binding.helper_serial)
-                && invocation.function == binding.function_name
+            *invocation == binding.invocation()
         })?;
-    } else if let Some(invocation) = read_invocation(&MEMORY, binding.property, names) {
-        if invocation.same_object(binding.helper_index, binding.helper_serial)
-            && invocation.function == binding.function_name
-        {
-            write_invocation(
-                &MEMORY,
-                binding.property,
-                names,
-                Invocation::new(0, 0, pndm_ue::FNameValue::NONE),
-            );
+    } else {
+        let invocation = read_invocation(&MEMORY, binding.property, names)
+            .ok_or("cannot read the FScriptDelegate")?;
+        if invocation == binding.invocation() {
+            let previous = binding.previous.ok_or("original delegate invocation unavailable")?;
+            if !write_invocation(&MEMORY, binding.property, names, previous) {
+                return Err("cannot restore the FScriptDelegate".to_string());
+            }
         }
     }
     Ok(())
+}
+
+impl DelegateBinding {
+    fn invocation(&self) -> Invocation {
+        Invocation::new(self.helper_index, self.helper_serial, self.function_name)
+    }
+}
+
+impl DelegateManager {
+    fn forget(&mut self, handle: u64, binding: &DelegateBinding) {
+        self.bindings.remove(&handle);
+        if !binding.multicast {
+            for successor in self.bindings.values_mut() {
+                if successor.property == binding.property
+                    && successor.previous == Some(binding.invocation())
+                {
+                    successor.previous = binding.previous;
+                }
+            }
+        }
+    }
 }
 
 /// Package/object/generated-class spellings tried before asking the engine.
@@ -1780,6 +1794,11 @@ impl Backend for LiveBackend {
         };
         let names = self.state.engine.fname_layout();
         let invocation = Invocation::new(helper_index, helper_serial, target.function_name);
+        let previous = if multicast {
+            None
+        } else {
+            Some(read_invocation(&MEMORY, address, names).ok_or("cannot read the FScriptDelegate")?)
+        };
         let hook = m4::register_delegate_hook(
             helper_object,
             function
@@ -1821,8 +1840,8 @@ impl Backend for LiveBackend {
         manager.bindings.insert(
             handle,
             DelegateBinding {
+                previous,
                 owner,
-                helper,
                 hook,
                 property: address,
                 multicast,
@@ -1856,7 +1875,7 @@ impl Backend for LiveBackend {
         }
         remove_binding_invocation(&binding, self.state.engine.fname_layout())?;
         m4::unregister_delegate_hook(binding.hook);
-        self.state.delegates.borrow_mut().bindings.remove(&handle);
+        self.state.delegates.borrow_mut().forget(handle, &binding);
         Ok(Some(binding.callback))
     }
 
@@ -1869,21 +1888,21 @@ impl Backend for LiveBackend {
                 .map_err(|_| "reflection is busy".to_string())?;
             resolve_ref(&self.state, &mut reflection, reference)?.address
         };
-        let bindings = {
+        let mut handles = {
             let manager = self.state.delegates.borrow();
-            manager
-                .bindings
-                .iter()
+            manager.bindings.iter()
                 .filter(|(_, binding)| binding.property == address)
-                .map(|(handle, binding)| (*handle, binding.clone()))
+                .map(|(handle, _)| *handle)
                 .collect::<Vec<_>>()
         };
+        handles.sort_unstable_by(|a, b| b.cmp(a));
         let names = self.state.engine.fname_layout();
         let mut removed = Vec::new();
-        for (handle, binding) in bindings {
+        for handle in handles {
+            let binding = self.state.delegates.borrow().bindings[&handle].clone();
             remove_binding_invocation(&binding, names)?;
             m4::unregister_delegate_hook(binding.hook);
-            self.state.delegates.borrow_mut().bindings.remove(&handle);
+            self.state.delegates.borrow_mut().forget(handle, &binding);
             removed.push(binding.callback);
         }
         Ok(removed)

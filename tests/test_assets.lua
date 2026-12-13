@@ -585,7 +585,9 @@ test("assets: replaceFromFolder maps the folder tree and keeps restoring handles
         eq(env.mediaReplace[1].name, "/Game/Bacchus/Movie/Fam/T_FAM")
         eq(#env.textAdds, 1)
         eq(env.textAdds[1].group, "System")
-        eq(mod.assets.restoreAll(), 4)
+        local restored, detail = mod.assets.restoreAll()
+        eq(restored, 3)
+        T.contains(detail, "text row(s) could not be restored")
         eq(#env.restoreCalls, 1)
         eq(#env.mediaRestore, 1)
     end)
@@ -681,7 +683,7 @@ test("assets: replaceFromFolder distinguishes missing and empty folders", functi
     end)
 end)
 
-test("assets: restoreAll is registered as a mod cleanup", function()
+test("assets: successful replacements own a cleanup action", function()
     local env = makeEnv()
     local dir = T.tmpdir()
     T.write(dir .. "icon.png", "png")
@@ -690,8 +692,8 @@ test("assets: restoreAll is registered as a mod cleanup", function()
         local mod, m = newMod(env, "M", dir, newConflicts())
         mod.assets.replace("/Game/Bacchus/Art/UI/T_Drink", "icon.png")
         mod.assets.replace("T_FAM", "videos/fam.mp4")
-        eq(#m.cleanups, 1)
-        m.cleanups[1]()
+        eq(#m.cleanups, 2)
+        T.truthy(require("core.ownership").drain(m.cleanups))
         eq(#env.restoreCalls, 1)
         eq(#env.mediaRestore, 1)
         eq(mod.assets.restoreAll(), 0)
@@ -731,4 +733,30 @@ test("assets: every feature fails soft without engine globals", function()
     end)
     restore(env)
     if not ok then error(err, 0) end
+end)
+
+test("assets: partial native restoration reports failure and still restores earlier replacements", function()
+    local env, dir = makeEnv(), T.tmpdir()
+    T.write(dir .. "icon.png", "png")
+    T.write(dir .. "film.mp4", "mp4")
+    withEnv(env, function()
+        local Mod, mod = newMod(env, "PartialAsset", dir, newConflicts())
+        local video = assert(Mod.assets.replace("MS_First", "film.mp4"))
+        local image = assert(Mod.assets.replace("/Game/Bacchus/Art/UI/T_Drink", "icon.png"))
+        env.changes[2] = { object = env.oldTex, property = "OtherIcon", old = env.oldTex }
+        image.changes[2] = env.changes[2]
+        local count = 0
+        _G.RestoreReferences = function(changes)
+            eq(changes[1].property, "OtherIcon")
+            count = count + 1
+            return 1
+        end
+        mod.enabled = false
+        local ok, err = require("core.ownership").drain(mod.cleanups)
+        eq(ok, false); T.contains(err, "restored 1 of 2 texture references")
+        eq(count, 1)
+        eq(#env.replaceCalls, 1) -- the partial native result did not trigger a broad swap
+        eq(image:isActive(), true)
+        eq(video:isActive(), false)
+    end)
 end)

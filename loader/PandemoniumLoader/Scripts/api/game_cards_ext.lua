@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_cards_ext: script-effect cards, transient token cards and the player level DataTable.
 --
@@ -569,6 +570,8 @@ local function levelRows()
     return dt, nil, rerr
 end
 
+local levelPatchSlots = setmetatable({}, { __mode = "k" })
+
 local function fieldValue(row, name)
     if row == nil or type(row) == "number" then return nil end
     local ok, v = pcall(function() return row[name] end)
@@ -715,7 +718,11 @@ function M.forMod(m, api, Mod)
         if type(baseAdd) ~= "function" then return fail("tricks.add: base implementation unavailable") end
         local ok, err = baseAdd(card)
         if not ok then return false, err end
-        S.script[card.id] = { id = card.id, onUse = onUse, owner = owner, dir = dir }
+        local entry = { id = card.id, onUse = onUse, owner = owner, dir = dir }
+        S.script[card.id] = entry
+        ownership.defer(m, "script card " .. card.id, function()
+            if S.script[card.id] == entry then S.script[card.id] = nil end
+        end)
         ensureHook()
         return true
     end
@@ -731,7 +738,14 @@ function M.forMod(m, api, Mod)
         local entry = { id = card.id, name = card.name, owner = owner, dir = dir,
             turns = meta.turns, perGlass = meta.perGlass, template = meta.template, tuned = false }
         S.tokens[card.id] = entry
-        local function later() gameThread(function() pcall(tuneToken, entry) end) end
+        ownership.defer(m, "token card " .. card.id, function()
+            if S.tokens[card.id] == entry then S.tokens[card.id] = nil end
+        end)
+        local function later()
+            gameThread(function()
+                if S.tokens[card.id] == entry then pcall(tuneToken, entry) end
+            end)
+        end
         if type(Mod.timer) == "table" and type(Mod.timer.nextFrame) == "function" then
             pcall(Mod.timer.nextFrame, later)
         else
@@ -796,6 +810,7 @@ function M.forMod(m, api, Mod)
     end
 
     function ext.levels.modify(lv, patch)
+        if m.enabled == false then return false, "mod is disabled" end
         local clean, perr = M.normalizeLevelPatch(patch)
         if not clean then return fail("levels.modify: %s", tostring(perr)) end
         if not isInt(lv) or lv < 1 then return fail("levels.modify: level must be a positive integer") end
@@ -808,19 +823,31 @@ function M.forMod(m, api, Mod)
             return fail("levels.modify: row value is a raw pointer; runtime support is missing (see F1)")
         end
         local mapping = levelMapping(dt, rows)
-        local failed = {}
-        for key, value in pairs(clean) do
+        local failed, undo = {}, {}
+        local slots = levelPatchSlots[found.row] or {}
+        levelPatchSlots[found.row] = slots
+        ownership.defer(m, "level " .. lv .. " table patch", function() return ownership.drain(undo) end)
+        for _, key in ipairs(M.patchFields()) do
+            local value = clean[key]
+            if value == nil then goto continue end
             local name = mapping[key]
             if not name then
                 failed[#failed + 1] = key .. " (field name not resolved)"
             else
-                local ok = pcall(function() found.row[name] = value end)
+                local ok = ownership.run(function()
+                    return ownership.patch(undo, slots, name, function() return found.row[name] end, function(v)
+                        if not valid(dt) then return true end
+                        found.row[name] = v
+                        if fieldValue(found.row, name) ~= v then return false, name .. " read-back differs" end
+                    end, value)
+                end)
                 if not ok then
                     failed[#failed + 1] = key .. " (write failed)"
                 elseif fieldValue(found.row, name) ~= value then
                     failed[#failed + 1] = key .. " (read-back differs)"
                 end
             end
+            ::continue::
         end
         if #failed > 0 then
             warnOnce(owner, "level-write", "[cards-ext] levels.modify(%d): %s", lv, table.concat(failed, ", "))

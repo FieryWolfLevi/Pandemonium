@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Mod.anim: narrow wrappers for Unreal's UAnimInstance montage functions.
 -- Paths resolve already-loaded objects only; this module does not load assets.
 local M = {}
@@ -45,10 +46,13 @@ end
 
 local function stop(record, blendOut)
     if record.stopped then return false end
-    record.stopped = true
-    if not valid(record.instance) or not valid(record.montage) then return false end
-    local ok = pcall(function() record.instance:Montage_Stop(blendOut, record.montage) end)
-    return ok
+    if not valid(record.instance) or not valid(record.montage) then
+        record.stopped = true
+        return true
+    end
+    local ok, err = ownership.run(function() return record.instance:Montage_Stop(blendOut, record.montage) end)
+    if ok then record.stopped = true end
+    return ok, err
 end
 
 function M.forMod(m, _api, _Mod)
@@ -119,14 +123,17 @@ function M.forMod(m, _api, _Mod)
             instanceAddress = instanceAddress, montageAddress = montageAddress,
         }
         active[#active + 1] = record
+        ownership.defer(m, "animation montage", function()
+            if not record.stopped then return stop(record, record.blendOut) end
+        end)
         local handle = { duration = duration }
         function handle:stop(blendOut)
             if not enabled() then return false, "mod is disabled" end
             local safeBlend, safeErr = validBlend(blendOut, record.blendOut)
             if safeBlend == nil then return false, safeErr end
-            local ok = stop(record, safeBlend)
+            local ok, err = stop(record, safeBlend)
             prune()
-            return ok
+            return ok, err
         end
         return handle
     end
@@ -144,28 +151,26 @@ function M.forMod(m, _api, _Mod)
         if not instanceAddress or not montageAddress then return false, "could not identify stable instance and montage addresses" end
         for _, record in ipairs(active) do
             if record.instanceAddress == instanceAddress and record.montageAddress == montageAddress then
-                local ok = stop(record, safeBlend)
+                local ok, err = stop(record, safeBlend)
                 prune()
-                return ok
+                return ok, err
             end
         end
         return false, "this mod has not started that instance/montage pair"
     end
 
-    local function cleanup()
-        local count = 0
-        for i = #active, 1, -1 do
-            local record = active[i]
-            if not record.stopped and stop(record, record.blendOut) then count = count + 1 end
-            active[i] = nil
-        end
-        return count
-    end
-    m.cleanups = m.cleanups or {}
-    m.cleanups[#m.cleanups + 1] = cleanup
     function api.stopAll()
         if not enabled() then return 0, "mod is disabled" end
-        return cleanup()
+        local count, errors = 0, {}
+        for i = #active, 1, -1 do
+            local record = active[i]
+            if not record.stopped then
+                local ok, err = stop(record, record.blendOut)
+                if ok then count = count + 1 else errors[#errors + 1] = err end
+            end
+        end
+        prune()
+        return count, #errors > 0 and table.concat(errors, "; ") or nil
     end
     return api
 end

@@ -41,8 +41,7 @@ test("ui widgets: title entries validate callbacks and preserve ordering", funct
     registered[2].onClick(); eq(called, 1)
     registered[1].onClick()
     truthy(buttonHandle:off()); falsy(buttonHandle:isActive()); eq(#registered, 1)
-    eq(#rec.cleanups, 1)
-    rec.cleanups[1]()
+    truthy(require("core.ownership").drain(rec.cleanups))
     eq(#registered, 0)
     W.setTitleAdapter(nil)
 end)
@@ -155,3 +154,93 @@ test("overlay: game picture anchors cover the 16:9 area only", function()
     eq(i, 0); eq(j, 0); eq(k, 1); eq(l, 1)
 end)
 end
+
+test("overlay: cleanup cancels deferred preload and prevents new shows", function()
+    local savedDelay = ExecuteWithDelay
+    local queued = {}
+    ExecuteWithDelay = function(_, fn) queued[#queued + 1] = fn end
+    local m = { id = "overlay", cleanups = {} }
+    local facade = require("api.ui_overlay").forMod(m, {}, {})
+    local h = facade.overlay({ image = "image.png" })
+    eq(#queued, 1)
+    m.cleanups[#m.cleanups]()
+    queued[1]()
+    eq(#queued, 1)
+    eq(h:show(), false)
+    ExecuteWithDelay = savedDelay
+end)
+
+test("ui widgets: nested focus returns to the remaining owner and reports input restore failure", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+    local function widget()
+        return setmetatable({
+            IsValid = function() return true end,
+            IsInViewport = function() return true end,
+        }, { __index = function()
+            return function() return setmetatable({}, { __index = function() return function() end end }) end
+        end })
+    end
+    local focus, reject = nil, false
+    local pc = { IsValid = function() return true end, bShowMouseCursor = false }
+    function pc:SetShowMouseCursor(value) self.bShowMouseCursor = value end
+    local library = {
+        IsValid = function() return true end,
+        Create = widget,
+        SetInputModeGameAndUI = function(_, _, host) focus = host end,
+        SetInputModeGameOnly = function()
+            if reject then return false, "input mode rejected" end
+            focus = nil
+        end,
+    }
+    _G.StaticFindObject = function(path)
+        if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+        return widget()
+    end
+    _G.StaticConstructObject = widget
+    _G.FindFirstOf = function(class) if class == "PlayerController" then return pc end end
+    _G.FindAllOf = function() return {} end
+
+    local ok, err = pcall(function()
+        local a, b = { id = "FocusA" }, { id = "FocusB" }
+        local first = W.forMod(a, {}, nil).panel({})
+        local second = W.forMod(b, {}, nil).panel({})
+        eq(focus, second._host); eq(pc.bShowMouseCursor, true)
+        local drain = require("core.ownership").drain
+        b.enabled = false
+        truthy(drain(b.cleanups)); eq(focus, first._host); truthy(second:isDestroyed())
+        a.enabled, reject = false, true
+        local restored, detail = drain(a.cleanups)
+        falsy(restored); T.contains(detail, "UI focus")
+        eq(pc.bShowMouseCursor, false); truthy(first:isDestroyed())
+    end)
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    assert(ok, err)
+end)
+
+test("ui widgets: title registration cleanup reports adapter failure and leaves other owners active", function()
+    local a, b = { id = "RegisteredA" }, { id = "RegisteredB" }
+    local ua, ub = W.forMod(a, {}, nil), W.forMod(b, {}, nil)
+    local registered, reject = {}, false
+    W.setTitleAdapter({ replace = function(items)
+        registered = items
+        if reject then return false, "adapter rejected refresh" end
+    end })
+    local ok, err = pcall(function()
+        local _, aa = ua.title.addButton({ text = "A", onClick = function() end })
+        local _, ab = ua.title.addButton({ text = "B", onClick = function() end })
+        local _, other = ub.title.addButton({ text = "Other", onClick = function() end })
+        eq(#registered, 3)
+        a.enabled, reject = false, true
+        local drain = require("core.ownership").drain
+        local removed, detail = drain(a.cleanups)
+        falsy(removed); T.contains(detail, "title registration: adapter rejected refresh")
+        falsy(aa:isActive()); falsy(ab:isActive())
+        truthy(other:isActive()); eq(#registered, 1); eq(registered[1].text, "Other")
+        reject = false
+        truthy(drain(b.cleanups))
+    end)
+    W.setTitleAdapter(nil)
+    assert(ok, err)
+end)

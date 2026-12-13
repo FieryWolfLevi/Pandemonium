@@ -281,3 +281,37 @@ test("modenv wires the new API and keeps Mod.log callable", function()
     for _, k in ipairs({ "toast", "panel", "subtitle", "message" }) do eq(type(Mod.ui[k]), "function", "Mod.ui." .. k) end
     for _, k in ipairs({ "souls", "player", "keys", "famRules", "fam", "levels" }) do eq(type(Mod.game[k]), "table", "Mod.game." .. k) end
 end)
+
+test("events and exports are removed with their owning mod", function()
+    local bus = eventsMod.newBus()
+    local owner = { id = "Owner", cleanups = {} }
+    local other = { id = "Other", dependencies = { "Owner" }, cleanups = {} }
+    local ev, exported = eventsMod.forMod(owner, function() return true end, bus)
+    local _, imported = eventsMod.forMod(other, function() return true end, bus)
+    local calls = 0
+    local off = ev.on("signal", function() calls = calls + 1 end)
+    exported.export({ version = 1 })
+    exported.export({ version = 2 })
+    eq(imported.import("Owner").version, 2)
+    off() -- Explicit unsubscription and later teardown are both safe.
+    ev.on("signal", function() calls = calls + 1 end)
+    for i = #owner.cleanups, 1, -1 do owner.cleanups[i]() end
+    eq(imported.import("Owner"), nil)
+    eq(ev.emit("signal"), 0)
+    eq(calls, 0)
+    eq(next(bus.handlers), nil)
+    eq(next(bus.exports), nil)
+end)
+
+test("timer cleanup invalidates already queued next-frame callbacks", function()
+    local old = ExecuteInGameThread
+    local queued
+    ExecuteInGameThread = function(fn) queued = fn end
+    local t = timerMod.forMod({ id = "Queued" }, function() return true end)
+    local calls = 0
+    t.nextFrame(function() calls = calls + 1 end)
+    t.cancelAll()
+    queued()
+    eq(calls, 0)
+    ExecuteInGameThread = old
+end)

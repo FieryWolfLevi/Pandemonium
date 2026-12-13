@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.text: Mod.text, read/write access to the game's localized text tables.
 --
@@ -672,7 +673,8 @@ function M.forMod(m, api, Mod)
     local id, dir = m.id, m.dir
     local t = {}
 
-    local added = {}          -- group -> key -> canonical language table
+    local added = {}          -- group -> key -> owned row definition
+    local slots = {}
     local keyGroup = {}       -- key -> group (lookup cache)
     local indexCache         -- list of {group, key, text} (English, used by find)
     local indexVersion = -1
@@ -700,11 +702,41 @@ function M.forMod(m, api, Mod)
         return raw and M.canonicalGroup(raw) or nil
     end
 
+    local function applyRow(meta, key, entry)
+        if entry.originals[meta] then return writeRow(meta, key, entry.langs, warned) end
+        local old = mapFind(meta, key)
+        local original
+        if old then
+            original = {}
+            for _, lang in ipairs(meta.langCodes) do
+                original[lang] = rowValue(unwrap(old), lang, meta)
+            end
+            if original.en == nil then return false, "original localization row cannot be read" end
+        end
+        local ok, err = writeRow(meta, key, entry.langs, warned)
+        if ok then
+            entry.originals[meta] = true
+            entry.undo[#entry.undo + 1] = function()
+                if not validMeta(meta) then return true end
+                if original then return writeRow(meta, key, original, warned) end
+                local mapKey = makeKey(meta.keyKind, key)
+                if type(field(meta.map, "Remove")) == "function" then meta.map:Remove(mapKey)
+                else meta.map:Add(mapKey, nil) end
+                if mapFind(meta, key) then return false, "new localization row could not be removed" end
+                return true
+            end
+        end
+        return ok, err
+    end
+
     local function applyGroup(group, meta)
         local rows = added[group]
         if not rows then return end
-        for key, langs in pairs(rows) do
-            local ok, err = writeRow(meta, key, langs, warned)
+        local keys = {}
+        for key in pairs(rows) do keys[#keys + 1] = key end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            local ok, err = applyRow(meta, key, rows[key])
             if not ok then
                 warnOnce("apply:" .. group .. ":" .. key,
                     "could not add '%s' to %s: %s", key, group, tostring(err))
@@ -783,7 +815,7 @@ function M.forMod(m, api, Mod)
             -- The table may have been reloaded/reset without a new object.
             local meta = ensureGroup(mine, debugApi, warnOnce)
             if meta then
-                local ok = writeRow(meta, key, added[mine][key], warned)
+                local ok = applyRow(meta, key, added[mine][key])
                 if ok then
                     indexCache = nil
                     S.version = S.version + 1
@@ -896,6 +928,7 @@ function M.forMod(m, api, Mod)
     end
 
     function t.add(group, key, langs)
+        if m.enabled == false then return false, "mod is disabled" end
         local canonical = M.canonicalGroup(group)
         if not canonical then return false, "unknown text group '" .. tostring(group) .. "' (see Mod.text.groups())" end
         if type(key) ~= "string" or key == "" then return false, "key must be a non-empty string" end
@@ -910,7 +943,26 @@ function M.forMod(m, api, Mod)
         local conflicts = api and api.shared and api.shared.conflicts
         if conflicts then pcall(conflicts.claim, "text", canonical .. "/" .. key, id) end
         added[canonical] = added[canonical] or {}
-        added[canonical][key] = normalized
+        slots[canonical] = slots[canonical] or {}
+        local rows = added[canonical]
+        local entry = { langs = normalized, originals = {}, undo = {} }
+        local active, failure = true, nil
+        ownership.patch(entry.undo, slots[canonical], key, function() return rows[key] end,
+            function(value) rows[key] = value end, entry)
+        local function undo()
+            if not active then
+                if failure then return false, failure end
+                return true
+            end
+            active = false
+            local ok, err = ownership.drain(entry.undo)
+            failure = err
+            keyGroup[key], indexCache = nil, nil
+            S.version = S.version + 1
+            if conflicts and not rows[key] then conflicts.release("text", canonical .. "/" .. key, id) end
+            return ok, err
+        end
+        ownership.defer(m, "localization row " .. canonical .. "/" .. key, undo)
         keyGroup[key] = canonical
         indexCache = nil
         S.version = S.version + 1
@@ -918,7 +970,7 @@ function M.forMod(m, api, Mod)
 
         local meta = ensureGroup(canonical, debugApi, warnOnce)
         if meta then
-            local ok, werr = writeRow(meta, key, normalized, warned)
+            local ok, werr = applyRow(meta, key, entry)
             if not ok then
                 warnOnce("add:" .. canonical .. ":" .. key,
                     "could not add '%s' to %s yet: %s", key, canonical, tostring(werr))
@@ -926,7 +978,7 @@ function M.forMod(m, api, Mod)
         end
         -- The row is queued even when the game has not loaded the asset yet; it
         -- is applied when the asset appears (or on the next get()).
-        return true
+        return true, nil, undo
     end
 
     function t.addFromFile(rel)

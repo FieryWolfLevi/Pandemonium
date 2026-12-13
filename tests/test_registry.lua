@@ -106,8 +106,8 @@ test("enable/disable: lua mod requires restart to disable, runtime enable runs i
     eq(res.restartRequired, true); eq(env.R.get("D").state, "pending_restart")
     eq(env.R.restartRequired(), true)
     res = env.R.setEnabled("D", true)
-    eq(res.restartRequired, false); eq(env.R.get("D").state, "loaded")
-    eq(env.R.restartRequired(), false)
+    eq(res.restartRequired, true); eq(env.R.get("D").state, "pending_restart")
+    eq(env.R.restartRequired(), true)
     -- persisted disabled state: next boot does not load; enabling at runtime loads it
     env.R.setEnabled("D", false)
     local R2 = Registry.new({ modsRoot = env.root, pakDir = env.pak, paths = env.paths })
@@ -199,4 +199,52 @@ test("registry: missing optional icon warns without reporting a load error", fun
     local output = table.concat(lines, "\n")
     T.contains(output, "[NoIcon] WARN: icon file 'missing.png' not found")
     T.falsy(output:find("[NoIcon] ERROR:", 1, true))
+end)
+
+test("registry: cleanup continues in reverse order after failure", function()
+    local env = newEnv()
+    addMod(env, "CleanupOrder", {}, "")
+    local saved = package.loaded["api.ui_overlay"]
+    local order = {}
+    package.loaded["api.ui_overlay"] = { forMod = function(m)
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 1 end
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 2; error("cleanup test failure") end
+        m.cleanups[#m.cleanups + 1] = function() order[#order + 1] = 3 end
+        return { overlay = function() end }
+    end }
+    local ok, err = pcall(env.R.boot)
+    package.loaded["api.ui_overlay"] = saved
+    assert(ok, err)
+    local result = env.R.setEnabled("CleanupOrder", false)
+    eq(table.concat(order, ","), "3,2,1")
+    eq(result.restartRequired, true)
+    eq(env.R.setEnabled("CleanupOrder", true).restartRequired, true)
+end)
+
+test("registry: delegate handles retire in reverse order and report a rejected unbind", function()
+    local env = newEnv()
+    local output = ""
+    local log = require("core.log")
+    local savedSink = log.sink
+    local source = [[
+        for i = 1, 3 do
+            _PNDMOwnDelegate(function()
+                Mod.log("unbind %d", i)
+                if i == 2 then return false, "engine refused unbind" end
+            end)
+        end
+    ]]
+    addMod(env, "DelegateOwner", { lua = "main.lua" }, source)
+    log.sink = function(line) output = output .. tostring(line) .. "\n" end
+    local ok, err = pcall(function()
+        env.R.boot()
+        eq(env.R.setEnabled("DelegateOwner", false).restartRequired, true)
+    end)
+    log.sink = savedSink
+    assert(ok, err)
+    local third = assert(output:find("unbind 3", 1, true), output)
+    local second = assert(output:find("unbind 2", 1, true))
+    local first = assert(output:find("unbind 1", 1, true))
+    T.truthy(third < second and second < first)
+    T.contains(output, "cleanup failed: delegate: engine refused unbind")
 end)

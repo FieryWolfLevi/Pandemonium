@@ -210,3 +210,30 @@ test("keys: disabling the mod unbinds everything", function()
 
     Key, RegisterKeyBind, UnregisterKeyBind = sK, sR, sU
 end)
+
+test("hooks: cleanup is reverse ordered and reports native removal failure", function()
+    local savedReg, savedUn = RegisterHook, UnregisterHook
+    local nextId, removed = 0, {}
+    RegisterHook = function() nextId = nextId + 1; return nextId end
+    UnregisterHook = function(id) removed[#removed + 1] = id; return id ~= 2 end
+    local m = { id = "order", cleanups = {} }
+    local h = hooksMod.forMod(m, function() return true end)
+    h.hook("/A", function() end)
+    h.hook("/B", function() end)
+    h.hook("/C", function() end)
+    local ok = pcall(m.cleanups[1])
+    RegisterHook, UnregisterHook = savedReg, savedUn
+    eq(ok, false)
+    eq(table.concat(removed, ","), "3,2,1")
+end)
+
+test("keys: failed registration leaves no conflict entry", function()
+    local savedKey, savedReg = Key, RegisterKeyBind
+    Key, RegisterKeyBind = { F6 = 6 }, nil
+    local shared = keysMod.newShared()
+    local k = keysMod.forMod({ id = "missing" }, function() return true end, function() end, shared)
+    local handle = k.bind("F6", function() end)
+    Key, RegisterKeyBind = savedKey, savedReg
+    eq(handle, nil)
+    eq(next(shared.binds), nil)
+end)
