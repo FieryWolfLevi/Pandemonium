@@ -109,6 +109,42 @@ impl ObjectRef {
     }
 }
 
+/// A slot identity with an assigned serial, suitable for retaining across calls.
+///
+/// Serial zero cannot distinguish an object from a later object allocated at the
+/// same address, so capturing one fails until the engine assigns a serial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrictObjectRef {
+    object: ObjPtr,
+    index: u32,
+    serial: u32,
+}
+
+impl StrictObjectRef {
+    pub fn capture<M: Memory>(array: &ObjectArray<'_, M>, object: ObjPtr) -> Option<Self> {
+        let index = array.internal_index(object)?;
+        let serial = array.serial_number(index)?;
+        if serial == 0 || array.get(index) != Some(object) {
+            return None;
+        }
+        Some(Self {
+            object,
+            index,
+            serial,
+        })
+    }
+
+    pub fn resolve<M: Memory>(&self, array: &ObjectArray<'_, M>) -> Option<ObjPtr> {
+        if array.get(self.index) != Some(self.object)
+            || array.serial_number(self.index) != Some(self.serial)
+            || array.internal_index(self.object) != Some(self.index)
+        {
+            return None;
+        }
+        Some(self.object)
+    }
+}
+
 /// Pointer and serial read from one FUObjectItem. Values are only hints;
 /// consumers must re-read and validate a slot before indexing its object.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -586,6 +622,56 @@ mod tests {
         put_u32(&mut memory, chunk + 0x10, 8);
         let array = ObjectArray::new(&memory, global, layout());
         assert_eq!(array.resolve(reference), None);
+    }
+
+    #[test]
+    fn strict_object_ref_rejects_freed_reused_and_unassigned_slots() {
+        let global = 0x1_0000usize;
+        let objects = 0x2_0000usize;
+        let chunk = 0x3_0000usize;
+        let object = 0x4_0000usize;
+        let other = 0x4_1000usize;
+        let mut memory = Fake(vec![0u8; 0x5_0000]);
+        put_u64(&mut memory, global, objects as u64);
+        put_u32(&mut memory, global + 0x14, 1);
+        put_u64(&mut memory, objects, chunk as u64);
+        put_u64(&mut memory, chunk, object as u64);
+        put_u32(&mut memory, object + 0x0c, 0);
+        let ptr = ObjPtr::from_raw(object);
+        assert_eq!(
+            StrictObjectRef::capture(&ObjectArray::new(&memory, global, layout()), ptr),
+            None
+        );
+        put_u32(&mut memory, chunk + 0x10, 7);
+        let reference =
+            StrictObjectRef::capture(&ObjectArray::new(&memory, global, layout()), ptr).unwrap();
+        assert_eq!(
+            reference.resolve(&ObjectArray::new(&memory, global, layout())),
+            Some(ptr)
+        );
+        put_u64(&mut memory, chunk, 0);
+        assert_eq!(
+            reference.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
+        put_u64(&mut memory, chunk, other as u64);
+        put_u32(&mut memory, other + 0x0c, 0);
+        assert_eq!(
+            reference.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
+        put_u64(&mut memory, chunk, object as u64);
+        put_u32(&mut memory, chunk + 0x10, 8);
+        assert_eq!(
+            reference.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
+        put_u32(&mut memory, chunk + 0x10, 7);
+        put_u32(&mut memory, object + 0x0c, 1);
+        assert_eq!(
+            reference.resolve(&ObjectArray::new(&memory, global, layout())),
+            None
+        );
     }
 
     #[test]
