@@ -123,16 +123,34 @@ def decode_entry(enc, o):
     return method, encrypted, bsz, off, usize, sizes
 
 
+def entry_parts(mount, name):
+    """Return safe relative components for a pak entry, or None when unsafe.
+
+    Pak mounts and names always use forward slashes, but ``os.path.normpath``
+    turns them into backslashes on Windows.  Strip the mount's leading ``..``
+    components after normalising separators so extraction works on every OS.
+    """
+    raw = (mount + name).replace("\\", "/").lstrip("/")
+    parts = [part for part in raw.split("/") if part not in ("", ".")]
+    while parts and parts[0] == "..":
+        parts.pop(0)
+    if not parts or ".." in parts:
+        return None
+    if ":" in parts[0]:  # drive-relative or ADS path
+        return None
+    return parts
+
+
 def extract_pak(path, outdir, oodle, quiet):
     real_out = os.path.realpath(outdir)
     with open(path, "rb") as f:
         ver, mount, names, enc, files = read_index(f)
         ok = bad = missing_oodle = 0
         for name, eo in files:
-            rel = os.path.normpath(os.path.join(mount, name)).lstrip("/")
-            while rel.startswith("../"):
-                rel = rel[3:]
-            dest = os.path.join(real_out, rel)
+            parts = entry_parts(mount, name)
+            if parts is None:
+                print(f"  skip unsafe path {name}"); bad += 1; continue
+            dest = os.path.join(real_out, *parts)
             if not os.path.realpath(dest).startswith(real_out + os.sep):
                 print(f"  skip unsafe path {name}"); bad += 1; continue
             try:

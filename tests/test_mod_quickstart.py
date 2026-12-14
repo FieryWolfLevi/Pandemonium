@@ -160,6 +160,43 @@ class SetupTests(unittest.TestCase):
 
 
 class PakExtractTests(unittest.TestCase):
+    def test_entry_parts_strips_forward_slash_mount(self) -> None:
+        self.assertEqual(
+            pak_extract.entry_parts("../../../", "Engine/Config/Base.ini"),
+            ["Engine", "Config", "Base.ini"],
+        )
+
+    def test_entry_parts_strips_windows_backslash_mount(self) -> None:
+        # os.path.normpath() used to rewrite the mount to ..\..\..\ on Windows,
+        # so the forward-slash strip never ran and every entry was rejected.
+        self.assertEqual(
+            pak_extract.entry_parts("..\\..\\..\\", "Engine\\Config\\Base.ini"),
+            ["Engine", "Config", "Base.ini"],
+        )
+
+    def test_entry_parts_rejects_escaping_and_drive_paths(self) -> None:
+        self.assertIsNone(pak_extract.entry_parts("../../../", "C:/Windows/win.ini"))
+        self.assertIsNone(pak_extract.entry_parts("../../../", "Engine/../../escape.txt"))
+
+    def test_extract_pak_handles_windows_style_mount(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pak = root / "test.pak"
+            pak.write_bytes(b"\0" * 128)
+            outdir = root / "out"
+            with mock.patch.object(
+                pak_extract,
+                "read_index",
+                return_value=(11, "..\\..\\..\\", ["Oodle"], b"", [("Engine\\Config\\Base.ini", 0)]),
+            ), mock.patch.object(
+                pak_extract, "decode_entry", return_value=(0, False, 0, 0, 4, [])
+            ):
+                ok, bad, missing = pak_extract.extract_pak(
+                    str(pak), str(outdir), None, False
+                )
+            self.assertEqual((ok, bad, missing), (1, 0, 0))
+            self.assertTrue((outdir / "Engine" / "Config" / "Base.ini").is_file())
+
     def test_missing_oodle_is_quiet_per_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
