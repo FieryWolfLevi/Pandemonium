@@ -1,0 +1,7 @@
+# User-supplied vgmstream-cli executables and companion libraries; never commit them.
+vgmstream-cli
+vgmstream-cli.exe
+*.dll
+*.so
+*.so.*
+*.dylib

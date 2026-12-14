@@ -87,6 +87,37 @@ class VoiceExportTests(unittest.TestCase):
         (self.dubs / 'ONE.wav').write_bytes(b'broken')
         self.assertEqual(check()[0], 2)
 
+    def test_catalog_output_can_sit_beside_the_asset_tree(self):
+        asset_root = self.root / 'assets'
+        voice = asset_root / v.PROJECT_VOICE
+        voice.mkdir(parents=True)
+        wav(voice / 'ONE.wav')
+        workspace = self.root / 'reference'
+        workspace.mkdir()
+        refs(workspace, [ref('A', 'ONE')])
+        out = workspace / 'voices'
+        result = v.create_catalog(asset_root, workspace, out=out)
+        self.assertEqual(result['voices'], 1)
+        self.assertTrue((out / 'catalog.json').is_file())
+        self.assertFalse((out / 'voices').exists())
+        with self.assertRaisesRegex(v.VoiceError, 'separate'):
+            v.create_catalog(asset_root, workspace, out=voice / 'catalog')
+
+    def test_cli_catalog_out_option(self):
+        asset_root = self.root / 'assets'
+        voice = asset_root / v.PROJECT_VOICE
+        voice.mkdir(parents=True)
+        wav(voice / 'ONE.wav')
+        workspace = self.root / 'reference'
+        workspace.mkdir()
+        refs(workspace, [])
+        out = workspace / 'voices'
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            status = v.main(['catalog', str(asset_root), str(workspace), '--out', str(out)])
+        self.assertEqual(status, 0)
+        self.assertTrue((out / 'catalog.json').is_file())
+        json.loads(output.getvalue())
+
     def test_asset_export_root_and_invalid_custom_wav(self):
         voice = self.root / v.PROJECT_VOICE; voice.mkdir(parents=True)
         wav(voice / 'ONE.wav'); refs(self.workspace, [])

@@ -12,6 +12,8 @@ need a terminal.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import importlib.util
 import json
 import os
 import shutil
@@ -96,6 +98,71 @@ def _run(command: list[str], *, timeout: float, quiet: bool = False) -> bool:
         print(f"  warning: command exited with {completed.returncode}", file=sys.stderr)
         return False
     return True
+
+
+ASSET_PACKAGES = (("numpy", "numpy"), ("Pillow", "PIL"))
+
+
+def missing_python_packages() -> list[str]:
+    """Return pip package names needed for asset conversion that are not importable."""
+    missing: list[str] = []
+    for pip_name, module in ASSET_PACKAGES:
+        try:
+            available = importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError):
+            available = False
+        if not available:
+            missing.append(pip_name)
+    return missing
+
+
+def _install_packages(packages: list[str], timeout: float) -> bool:
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *packages]
+    print("  $ " + " ".join(command))
+    try:
+        completed = subprocess.run(command, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"  warning: could not install Python packages: {exc}", file=sys.stderr)
+        return False
+    if completed.returncode:
+        print(f"  warning: pip exited with {completed.returncode}", file=sys.stderr)
+        return False
+    return True
+
+
+def ensure_python_packages(*, yes: bool, timeout: float) -> bool:
+    """Offer to install numpy/Pillow for asset conversion. Never raises.
+
+    Returns True when nothing is missing (or it was installed successfully).
+    """
+    missing = missing_python_packages()
+    if not missing:
+        return True
+    names = " ".join(missing)
+    print(f"Optional Python packages for texture/asset conversion are missing: {names}.")
+    if yes:
+        install = True
+    else:
+        install = _confirm(f"Install them now with pip ({names})?", True)
+    if not install:
+        print(
+            f"  note: continuing without {names}. Texture (PNG) conversion will be skipped and "
+            f"those assets stay as raw .uasset/.uexp files. Install later with: "
+            f"{sys.executable} -m pip install {names}"
+        )
+        return False
+    if _install_packages(missing, timeout):
+        remaining = missing_python_packages()
+        if not remaining:
+            print(f"  installed {names}")
+            return True
+        print(f"  note: still missing after install: {' '.join(remaining)}", file=sys.stderr)
+    print(
+        f"  note: continuing without {names}. Texture (PNG) conversion will be skipped and "
+        f"those assets stay as raw .uasset/.uexp files. Install later with: "
+        f"{sys.executable} -m pip install {names}"
+    )
+    return False
 
 
 def _resolve_workspace(args: argparse.Namespace) -> Path | None:
@@ -304,6 +371,24 @@ manifest `id`; copy the folder into `<game>/Mods/` and restart the game.
 `reference/locales/` holds grouped game text, `reference/assets/` holds extracted asset exports, and
 `reference/voices/` holds a voice catalog. These contain game data: keep them private and out of any
 released mod. Re-run the exporters from `modders-tools` if the game updates.
+
+Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Put
+`oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/`, pass
+`--oodle <path>`, or set `PANDEMONIUM_OODLE`/`OODLE_LIB`. Uncompressed entries extract without it.
+
+`retoc` is required to extract the game's main content (Text/localization and most assets) from the
+`.utoc/.ucas` IoStore containers. Put `retoc.exe` (Windows) or `retoc` (Linux) in
+`modders-tools/retoc/`, pass `--retoc <path>`, or set `PANDEMONIUM_RETOC`.
+
+Bink audio (`.binka`) decoding to `.wav` (needed to catalog `reference/voices/` for custom dubs)
+uses `vgmstream-cli`. Put `vgmstream-cli.exe` (and its `.dll` files on Windows) or `vgmstream-cli`
+(Linux/macOS) in `modders-tools/vgmstream/`, pass `--vgmstream <path>`, or set
+`PANDEMONIUM_VGMSTREAM`/`VGMSTREAM`. Without it, audio stays `.binka` and voice cataloging is skipped.
+
+Texture conversion also needs the Python `numpy` and Pillow (`PIL`) packages. Setup offers to install
+them; if they are unavailable, textures are kept as raw `.uasset`/`.uexp` files and the rest of the
+export still runs. Install them later with
+`python -m pip install numpy Pillow`.
 """
 
 
@@ -329,10 +414,24 @@ OODLE_PATTERNS = (
     "oo2core*",
 )
 
+RETOC_DIR = TOOLS_ROOT / "retoc"
+RETOC_NAMES = ("retoc.exe", "retoc")
+VGMSTREAM_DIR = TOOLS_ROOT / "vgmstream"
+VGMSTREAM_NAMES = (
+    ("vgmstream-cli.exe", "vgmstream-cli") if os.name == "nt" else ("vgmstream-cli", "vgmstream-cli.exe")
+)
 
-def _oodle_candidates(game: Path) -> list[Path]:
+
+def _oodle_candidates(game: Path, hint: Path | None = None) -> list[Path]:
     """Likely Oodle libraries from the environment, game install and checkout."""
     candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            for pattern in OODLE_PATTERNS:
+                candidates.extend(hint.glob(pattern))
+        else:
+            candidates.append(hint)
     for variable in ("PANDEMONIUM_OODLE", "OODLE_LIB"):
         value = os.environ.get(variable)
         if not value:
@@ -352,6 +451,7 @@ def _oodle_candidates(game: Path) -> list[Path]:
         project / "Content" / "Paks",
         game / "Binaries" / "Win64",
         game / "Paks",
+        TOOLS_ROOT / "oodle",
         REPO_ROOT / "third_party" / "retoc" / "bin",
         REPO_ROOT.parent / "third_party" / "retoc" / "bin",
         Path.cwd(),
@@ -380,10 +480,241 @@ def _oodle_candidates(game: Path) -> list[Path]:
     return unique
 
 
-def find_oodle_library(game: Path) -> Path | None:
+def find_oodle_library(game: Path, hint: Path | None = None) -> Path | None:
     """Return a usable Oodle shared library, or ``None`` when none is installed."""
-    candidates = _oodle_candidates(Path(game))
+    candidates = _oodle_candidates(Path(game), hint)
     return candidates[0] if candidates else None
+
+
+def _retoc_candidates(hint: Path | None = None) -> list[Path]:
+    candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            candidates.extend(hint / name for name in RETOC_NAMES)
+        else:
+            candidates.append(hint)
+    env = os.environ.get("PANDEMONIUM_RETOC")
+    if env:
+        path = Path(os.path.expandvars(os.path.expanduser(env)))
+        if path.is_dir():
+            candidates.extend(path / name for name in RETOC_NAMES)
+        else:
+            candidates.append(path)
+    for root in (
+        RETOC_DIR,
+        REPO_ROOT / "third_party" / "retoc" / "bin",
+        REPO_ROOT.parent / "third_party" / "retoc" / "bin",
+    ):
+        candidates.extend(root / name for name in RETOC_NAMES)
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            key = os.path.normcase(os.path.realpath(candidate))
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_retoc(hint: Path | None = None) -> Path | None:
+    """Return the retoc executable, or ``None`` when it is not installed."""
+    candidates = _retoc_candidates(hint)
+    return candidates[0] if candidates else None
+
+
+def _vgmstream_candidates(hint: Path | None = None) -> list[Path]:
+    candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            candidates.extend(hint / name for name in VGMSTREAM_NAMES)
+        else:
+            candidates.append(hint)
+    for variable in ("PANDEMONIUM_VGMSTREAM", "VGMSTREAM"):
+        value = os.environ.get(variable)
+        if not value:
+            continue
+        path = Path(os.path.expandvars(os.path.expanduser(value)))
+        if path.is_dir():
+            candidates.extend(path / name for name in VGMSTREAM_NAMES)
+        else:
+            candidates.append(path)
+    for root in (
+        VGMSTREAM_DIR,
+        REPO_ROOT / "third_party" / "vgmstream",
+        REPO_ROOT.parent / "third_party" / "vgmstream",
+    ):
+        candidates.extend(root / name for name in VGMSTREAM_NAMES)
+    for name in VGMSTREAM_NAMES:
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            key = os.path.normcase(os.path.realpath(candidate))
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_vgmstream(hint: Path | None = None) -> Path | None:
+    """Return the vgmstream-cli executable, or ``None`` when it is not installed."""
+    candidates = _vgmstream_candidates(hint)
+    return candidates[0] if candidates else None
+
+
+def _test_retoc(path: Path) -> tuple[bool, str]:
+    if path.suffix.lower() == ".dll":
+        return False, "expected the retoc CLI executable, not a .dll"
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    if os.name != "nt" and not os.access(path, os.X_OK):
+        return False, f"not executable (run: chmod +x {path})"
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        part for part in (str(path.parent), env.get("LD_LIBRARY_PATH")) if part
+    )
+    try:
+        completed = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            env=env,
+        )
+    except OSError as exc:
+        return False, f"could not start: {exc}"
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        return False, detail[0] if detail else f"exited with {completed.returncode}"
+    lines = [line.strip() for line in (completed.stdout or "").splitlines() if line.strip()]
+    return True, lines[0] if lines else "ok"
+
+
+def _test_oodle(path: Path) -> tuple[bool, str]:
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    try:
+        lib = ctypes.CDLL(os.path.abspath(str(path)))
+    except OSError as exc:
+        return False, f"could not load library ({exc}); ensure it matches 64-bit Python"
+    if getattr(lib, "OodleLZ_Decompress", None) is None:
+        return False, "missing OodleLZ_Decompress export"
+    return True, "OodleLZ_Decompress loaded"
+
+
+def _test_vgmstream(path: Path) -> tuple[bool, str]:
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    if os.name != "nt" and not os.access(path, os.X_OK):
+        return False, f"not executable (run: chmod +x {path})"
+    try:
+        completed = subprocess.run(
+            [str(path), "-h"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+    except OSError as exc:
+        return False, f"could not start: {exc}"
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    combined = (completed.stdout or "") + "\n" + (completed.stderr or "")
+    lines = [line.strip() for line in combined.splitlines() if line.strip()]
+    if completed.returncode in (0, 1) and "vgmstream" in combined.lower():
+        banner = next((line for line in lines if "vgmstream" in line.lower()), "ok")
+        return True, banner
+    if completed.returncode in (-1073741515, 3221225781) or any(
+        token in combined.lower() for token in ("dll", "shared libraries")
+    ):
+        return (
+            False,
+            f"exited with {completed.returncode}; companion .dll/.so files may be missing "
+            f"(extract the full vgmstream archive into {VGMSTREAM_DIR})",
+        )
+    return False, lines[0] if lines else f"exited with {completed.returncode}"
+
+
+def check_external_tools(
+    game: Path | None = None,
+    *,
+    oodle_hint: Path | None = None,
+    retoc_hint: Path | None = None,
+    vgmstream_hint: Path | None = None,
+) -> bool:
+    """Check and quickly test retoc, Oodle, and vgmstream-cli; warn if any are missing or broken."""
+    print("Checking external tools for reference exports...")
+    checks = [
+        (
+            "retoc",
+            find_retoc(retoc_hint),
+            _test_retoc,
+            "IoStore (.utoc/.ucas) content will NOT be extracted — you will miss game Text/localization, "
+            "most textures/audio/data, and locale/voice exports (only loose .pak files extract).",
+            f"Put retoc.exe (Windows) or retoc (Linux) in {RETOC_DIR} "
+            "(https://github.com/trumank/retoc/releases), pass --retoc <path>, or set PANDEMONIUM_RETOC.",
+        ),
+        (
+            "Oodle",
+            find_oodle_library(game, oodle_hint) if game is not None else find_oodle_library(Path("."), oodle_hint),
+            _test_oodle,
+            "~1,600 Oodle-compressed .pak entries will be skipped (uncompressed .pak entries and retoc "
+            "IoStore assets still export).",
+            f"Put oo2core_9_win64.dll (Windows) or liboo2corelinux64.so.9 (Linux) in {TOOLS_ROOT / 'oodle'}, "
+            "pass --oodle <path>, or set PANDEMONIUM_OODLE/OODLE_LIB.",
+        ),
+        (
+            "vgmstream",
+            find_vgmstream(vgmstream_hint),
+            _test_vgmstream,
+            "Bink Audio (.binka) stays .binka instead of decoding to .wav, so reference/voices/ cannot "
+            "be cataloged for custom dubs (textures and locales still export).",
+            f"Extract vgmstream-win64.zip (vgmstream-cli.exe + companion .dll files) or put vgmstream-cli "
+            f"in {VGMSTREAM_DIR} (https://github.com/vgmstream/vgmstream/releases), pass --vgmstream <path>, "
+            "or put it on PATH.",
+        ),
+    ]
+    all_ok = True
+    for label, path, tester, impact, fix in checks:
+        if path is None:
+            all_ok = False
+            print(f"  {label + ':':<12} WARNING: not found.")
+            print(f"              Without it: {impact}")
+            print(f"              Setup:      {fix}")
+            continue
+        ok, detail = tester(path)
+        if ok:
+            print(f"  {label + ':':<12} OK ({path} - {detail})")
+        else:
+            all_ok = False
+            print(f"  {label + ':':<12} WARNING: found at {path}, but quick test failed ({detail}).")
+            print(f"              Without it: {impact}")
+            print(f"              Setup:      {fix}")
+    return all_ok
 
 
 def _export_reference(
@@ -392,16 +723,16 @@ def _export_reference(
     *,
     copy_voice_reference: bool,
     timeout: float,
+    oodle_hint: Path | None = None,
+    retoc_hint: Path | None = None,
+    vgmstream_hint: Path | None = None,
 ) -> None:
     reference = workspace / "reference"
     reference.mkdir(parents=True, exist_ok=True)
     assets = reference / "assets"
-    retoc = Path(os.environ.get("PANDEMONIUM_RETOC", REPO_ROOT / "third_party" / "retoc" / "bin" / "retoc"))
-    if not retoc.is_file():
-        sibling = REPO_ROOT.parent / "third_party" / "retoc" / "bin" / "retoc"
-        if sibling.is_file():
-            retoc = sibling
-    oodle = find_oodle_library(game)
+    retoc = find_retoc(retoc_hint)
+    oodle = find_oodle_library(game, oodle_hint)
+    vgmstream = find_vgmstream(vgmstream_hint)
 
     print("Exporting reference assets (this can take a while)...")
     asset_command = [
@@ -413,20 +744,46 @@ def _export_reference(
         "-o",
         str(assets),
     ]
-    if retoc.is_file():
+    if retoc is not None:
+        print(f"  using retoc {retoc}")
         asset_command.extend(["--iostore", "--retoc", str(retoc)])
     else:
-        print(f"  note: retoc not found at {retoc}; extracting .pak files only")
+        print(
+            "  note: retoc not found. The game's main content (Text/localization and most assets) "
+            "lives in .utoc/.ucas IoStore containers and will NOT be extracted; only loose .pak "
+            f"entries are. Place retoc.exe (Windows) or retoc (Linux) in {RETOC_DIR}, pass "
+            "--retoc <path>, or set PANDEMONIUM_RETOC."
+        )
     if oodle is not None:
         print(f"  using Oodle library {oodle}")
         asset_command.extend(["--oodle", str(oodle)])
     else:
         print(
             "  note: Oodle library not found; extraction will continue, but Oodle-compressed "
-            "entries may fail or be skipped. Set PANDEMONIUM_OODLE or pass --oodle to use one."
+            "entries will be skipped. Place oo2core_9_win64.dll (or liboo2corelinux64.so.9) in "
+            f"{TOOLS_ROOT / 'oodle'} or pass --oodle <path>."
         )
         asset_command.append("--quiet-missing-oodle")
+    if vgmstream is not None:
+        print(f"  using vgmstream-cli {vgmstream}")
+        asset_command.extend(["--vgmstream", str(vgmstream)])
+    else:
+        print(
+            "  note: vgmstream-cli not found; Bink audio will stay as .binka instead of decoding "
+            "to .wav (required to catalog reference voices for custom dubs). Place "
+            f"vgmstream-cli.exe (Windows) or vgmstream-cli (Linux/macOS) in {VGMSTREAM_DIR}, "
+            "pass --vgmstream <path>, or set PANDEMONIUM_VGMSTREAM/VGMSTREAM."
+        )
+        asset_command.append("--quiet-missing-vgmstream")
     _run(asset_command, timeout=timeout)
+
+    text_dir = assets / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus" / "Text"
+    if not text_dir.is_dir():
+        print(
+            "  note: no Text directory in the extracted assets; skipping locale and voice exports. "
+            "This normally means retoc did not extract the IoStore content."
+        )
+        return
 
     staging = workspace / ".pandemonium-setup" / "locales"
     if staging.exists():
@@ -467,7 +824,21 @@ def _export_reference(
         )
         return
 
-    if not (reference / "voices" / "catalog.json").is_file():
+    voice_dir = assets / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus" / "Audio" / "Voice"
+    if voice_dir.is_dir() and not any(
+        item.is_file() and item.suffix.lower() == ".wav" for item in voice_dir.rglob("*")
+    ):
+        print(
+            "  note: extracted voice files are not decoded to .wav (missing vgmstream-cli); "
+            "skipping voice catalog export."
+        )
+        return
+
+    voice_output = reference / "voices"
+    if not (voice_output / "catalog.json").is_file():
+        # A previous interrupted run may have left an empty/partial output folder.
+        if voice_output.is_dir():
+            shutil.rmtree(voice_output, ignore_errors=True)
         print("Cataloging reference voices...")
         command = [
             sys.executable,
@@ -477,6 +848,8 @@ def _export_reference(
             "catalog",
             str(assets),
             str(reference),
+            "--out",
+            str(voice_output),
         ]
         if copy_voice_reference:
             command.append("--copy-reference")
@@ -501,6 +874,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-reference", "--no-reference", dest="skip_reference", action="store_true", help="skip reference exports")
     parser.add_argument("--reference", "--with-reference", dest="reference", action="store_true", help="export reference data when a game folder is available")
     parser.add_argument("--copy-voice-reference", "--copy-reference", dest="copy_voice_reference", action="store_true", help="also copy private listening WAVs")
+    parser.add_argument("--oodle", type=Path, help="path to an Oodle library; default: auto-detect modders-tools/oodle/")
+    parser.add_argument("--retoc", type=Path, help="path to the retoc executable; default: auto-detect modders-tools/retoc/")
+    parser.add_argument("--vgmstream", type=Path, help="path to vgmstream-cli; default: auto-detect modders-tools/vgmstream/")
+    parser.add_argument("--check-tools", action="store_true", help="check and quickly test retoc, Oodle, and vgmstream-cli, then exit")
     parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
     parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
     parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
@@ -518,7 +895,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-input",
         dest="yes",
         action="store_true",
-        help="accept defaults; never prompt",
+        help="accept defaults; never prompt (also installs missing Python packages)",
     )
     parser.set_defaults(create_mod=None)
     return parser
@@ -526,6 +903,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.check_tools:
+        game = None
+        if not args.skip_game:
+            if args.game:
+                game = validate_root(args.game)
+                if game is None:
+                    print(
+                        f"setup failed: {args.game} does not contain "
+                        "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe",
+                        file=sys.stderr,
+                    )
+                    return 1
+            else:
+                games = find_game_dirs()
+                if games:
+                    game = games[0]
+        ok = check_external_tools(
+            game,
+            oodle_hint=args.oodle,
+            retoc_hint=args.retoc,
+            vgmstream_hint=args.vgmstream,
+        )
+        return 0 if ok else 1
 
     workspace = _resolve_workspace(args)
     if workspace is None:
@@ -557,6 +958,14 @@ def main(argv: list[str] | None = None) -> int:
 
     _copied_wrappers(workspace, force=args.force)
 
+    if game and not args.skip_reference:
+        check_external_tools(
+            game,
+            oodle_hint=args.oodle,
+            retoc_hint=args.retoc,
+            vgmstream_hint=args.vgmstream,
+        )
+
     want_reference = args.reference
     if args.skip_reference:
         want_reference = False
@@ -568,12 +977,16 @@ def main(argv: list[str] | None = None) -> int:
         if not game:
             print("setup failed: --reference needs a game folder (pass --game or run detection)", file=sys.stderr)
             return 1
+        ensure_python_packages(yes=args.yes, timeout=min(args.timeout, 600.0))
         try:
             _export_reference(
                 workspace,
                 game,
                 copy_voice_reference=args.copy_voice_reference,
                 timeout=args.timeout,
+                oodle_hint=args.oodle,
+                retoc_hint=args.retoc,
+                vgmstream_hint=args.vgmstream,
             )
         except Exception as exc:  # keep the workspace usable on partial exports
             print(f"warning: reference export did not finish: {exc}", file=sys.stderr)
