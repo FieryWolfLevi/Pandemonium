@@ -160,10 +160,18 @@ pub trait EngineOps {
     /// an input `FString` or for `FText` bytes (those are leaked on purpose;
     /// see the module ownership notes).
     fn free(&self, ptr: usize);
+    /// Free a buffer attributed to `subsystem` (`"call"`, `"write"`, etc.).
+    fn free_in(&self, _subsystem: &str, ptr: usize) {
+        self.free(ptr);
+    }
     /// Free a fresh allocation whose original requested size is still known.
     /// Implementations that do not track sizes retain the normal free behavior.
     fn free_sized(&self, ptr: usize, _requested_size: usize) {
         self.free(ptr);
+    }
+    /// Free a fresh allocation attributed to `subsystem` with known requested size.
+    fn free_sized_in(&self, _subsystem: &str, ptr: usize, requested_size: usize) {
+        self.free_sized(ptr, requested_size);
     }
     /// Report a non-fatal integrity problem of a call (e.g. a smashed canary).
     fn call_error(&self, _message: &str) {}
@@ -1354,9 +1362,9 @@ fn write_param(
             };
             if !memory.write_into(data, &bytes) {
                 if allocated.is_some() {
-                    ops.free_sized(data, bytes.len());
+                    ops.free_sized_in("call", data, bytes.len());
                 } else {
-                    ops.free(data);
+                    ops.free_in("call", data);
                 }
                 return Err(CallError::new(
                     "pack",
@@ -2040,6 +2048,12 @@ fn describe_call<const N: usize>(
 ///
 /// `args` are the non-return `CPF_Parm` values in declaration order.  An
 /// out-only parameter that is not given an argument is left zeroed.
+#[derive(Clone, Copy, Default)]
+struct CallOptions<'a> {
+    allow_borrowed_text: bool,
+    precomputed_layout: Option<&'a FunctionLayout>,
+}
+
 pub fn call_function(
     layouts: &Layouts,
     memory: &dyn Memory,
@@ -2048,7 +2062,40 @@ pub fn call_function(
     function: usize,
     args: &[Value],
 ) -> Result<Values, CallError> {
-    call_function_mode(layouts, memory, ops, object, function, args, false)
+    call_function_mode(
+        layouts,
+        memory,
+        ops,
+        object,
+        function,
+        args,
+        CallOptions::default(),
+    )
+}
+
+/// Call `UFunction` `function` on `object` using a pre-walked [`FunctionLayout`]
+/// when its `parms_size` matches the live header.
+pub fn call_function_with_layout(
+    layouts: &Layouts,
+    memory: &dyn Memory,
+    ops: &dyn EngineOps,
+    object: usize,
+    function: usize,
+    layout: &FunctionLayout,
+    args: &[Value],
+) -> Result<Values, CallError> {
+    call_function_mode(
+        layouts,
+        memory,
+        ops,
+        object,
+        function,
+        args,
+        CallOptions {
+            allow_borrowed_text: false,
+            precomputed_layout: Some(layout),
+        },
+    )
 }
 
 fn call_function_mode(
@@ -2058,8 +2105,10 @@ fn call_function_mode(
     object: usize,
     function: usize,
     args: &[Value],
-    allow_borrowed_text: bool,
+    options: CallOptions<'_>,
 ) -> Result<Values, CallError> {
+    let allow_borrowed_text = options.allow_borrowed_text;
+    let precomputed_layout = options.precomputed_layout;
     let mut initial = DetailBuf::<768>::new();
     let _ = write!(initial, "object={object:#x} function={function:#x}");
     let _diagnostic = CallDiagnosticGuard {
@@ -2097,8 +2146,16 @@ fn call_function_mode(
     ops.validate_process_event(object, function)
         .map_err(|message| CallError::new("call", message))?;
 
-    let kinds = KindTable::new(ops);
-    let params = function_params(memory, layouts, ops, &kinds, function, header)?;
+    let (mut kinds, params): (Option<KindTable>, Vec<Param>) = match precomputed_layout {
+        Some(layout) if layout.parms_size == header.parms_size => {
+            (None, layout.params.iter().map(ParamLayout::as_param).collect())
+        }
+        _ => {
+            let kinds = KindTable::new(ops);
+            let params = function_params(memory, layouts, ops, &kinds, function, header)?;
+            (Some(kinds), params)
+        }
+    };
     for param in params.iter().filter(|param| param.is_parm()) {
         let end = param
             .offset
@@ -2255,12 +2312,13 @@ fn call_function_mode(
                 None,
             )
         } else {
+            let kinds = kinds.get_or_insert_with(|| KindTable::new(ops));
             read_param(
                 &buffer,
                 memory,
                 ops,
                 layouts,
-                &kinds,
+                kinds,
                 param,
                 &owned_inputs,
                 0,
@@ -2289,7 +2347,7 @@ fn call_function_mode(
     // an out FString that aliases an input buffer.
     for ptr in &released {
         if !owned_inputs.contains(ptr) {
-            ops.free(*ptr);
+            ops.free_in("call", *ptr);
         }
     }
 
@@ -2388,7 +2446,10 @@ impl TextBridge {
             self.library,
             self.text_to_string,
             &[Value::TextRaw(text.to_vec())],
-            true,
+            CallOptions {
+                allow_borrowed_text: true,
+                precomputed_layout: None,
+            },
         )
         .ok()?;
         match values.return_value {

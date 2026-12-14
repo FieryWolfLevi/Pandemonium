@@ -283,15 +283,14 @@ impl LiveEngine {
 
 
 impl LiveEngine {
-    fn record_suppressed_free(ptr: usize, requested_size: Option<usize>) {
+    fn record_suppressed_free(subsystem: &str, ptr: usize, requested_size: Option<usize>) {
         if ptr == 0 {
             return;
         }
-        if let Some(stats) = RETAINED.record(requested_size) {
-            crash::write_line_args(format_args!(
-                "[PandemoniumLoader] retained memory: {} suppressed release attempts, {} known requested bytes, {} attempts with unknown size (excludes other retention and allocator overhead; not live heap usage)",
-                stats.attempts, stats.known_bytes, stats.unknown_size,
-            ));
+        let ctx = pndm_common::safeboot::context();
+        let mod_id = if ctx.as_str().is_empty() { "loader" } else { ctx.as_str() };
+        if let Some(snapshot) = RETAINED.record_attributed(subsystem, mod_id, requested_size) {
+            crash::write_line(&pndm_common::retained::Retained::format_summary(&snapshot));
         }
     }
 
@@ -431,13 +430,21 @@ impl EngineOps for LiveEngine {
         // Free remains disabled while the corruption involving LiveEngine is
         // unresolved. Returned engine buffers have no trustworthy size here.
         // The resolved Free slot stays pinned for entry-point integrity checks.
-        Self::record_suppressed_free(ptr, None);
+        Self::record_suppressed_free("engine", ptr, None);
+    }
+
+    fn free_in(&self, subsystem: &str, ptr: usize) {
+        Self::record_suppressed_free(subsystem, ptr, None);
     }
 
     fn free_sized(&self, ptr: usize, requested_size: usize) {
         // Only used for a fresh allocation that failed before engine exposure.
         // Requested size excludes allocator overhead and is not live heap usage.
-        Self::record_suppressed_free(ptr, Some(requested_size));
+        Self::record_suppressed_free("engine", ptr, Some(requested_size));
+    }
+
+    fn free_sized_in(&self, subsystem: &str, ptr: usize, requested_size: usize) {
+        Self::record_suppressed_free(subsystem, ptr, Some(requested_size));
     }
 
     fn string_to_text(
