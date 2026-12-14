@@ -132,6 +132,14 @@ jobs:
           rm -f dist/loader-scripts.zip
           ( cd loader/PandemoniumLoader && zip -qrX "$GITHUB_WORKSPACE/dist/loader-scripts.zip" . )
 
+      - name: Package modders-tools
+        run: |
+          mkdir -p dist
+          rm -f dist/PandemoniumModdersTools.zip
+          zip -qrX dist/PandemoniumModdersTools.zip \
+            modders-tools api/types api/*.schema.json \
+            -x '*/__pycache__/*' '*.pyc'
+
       - name: Build installer (skips if installer/ is absent)
         run: bash tools/build_installer.sh
 
@@ -186,3 +194,4 @@ jobs:
             dist/installer/*
             dist/PandemoniumLoader-*.zip
             dist/PandemoniumAPI-SDK-*.zip
+            dist/PandemoniumModdersTools.zip
