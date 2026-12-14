@@ -20,6 +20,8 @@ Supported (UE 5.x, PCD3D_SM5 cooked, unversioned properties):
   Player-level and staff-roll DataTables -> JSON keyed by row name, with values in serialized property order.
 Unsupported packages, including meshes and tables with unknown row layouts, are preserved.
 """
+from __future__ import annotations
+
 import importlib.util
 import io, json, os, re, shutil, struct, subprocess, sys, tempfile
 try:
