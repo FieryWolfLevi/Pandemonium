@@ -56,6 +56,10 @@ The game's main content (including `Text`/localization and most assets) is store
 put `retoc.exe` / `retoc` in `modders-tools/retoc/` or pass `--retoc <path>`. Without it, only the loose
 `.pak` entries are extracted and locale/voice exports are skipped.
 
+Texture conversion needs `numpy` and Pillow (`PIL`): `python -m pip install numpy Pillow`.
+`setup-workspace` offers to install them; if they are missing, textures stay as raw
+`.uasset`/`.uexp` files and the rest of the export still runs.
+
 ### 2. Localization & Voice Dubs (`modders-tools/localization/`)
 - `export_locales.py` (`cli.py locale export-locales ...`): Export game text tables for translation.
 - `locale_pack.py` (`cli.py locale pack ...`): Initialize and validate translation packs.

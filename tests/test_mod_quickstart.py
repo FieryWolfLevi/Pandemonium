@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "modders-tools" / "assets"))
 import create_mod  # noqa: E402
 import pak_extract  # noqa: E402
 import setup_workspace as setup_module  # noqa: E402
+import ue_convert  # noqa: E402
 
 try:  # jsonschema is an optional check dependency
     from jsonschema import Draft7Validator
@@ -157,6 +158,83 @@ class SetupTests(unittest.TestCase):
             mod_dir = workspace / "mods" / "Workspace_Starter"
             self.assertTrue((mod_dir / "mod.json").is_file())
             self.assertTrue((mod_dir / "main.lua").is_file())
+
+
+class SetupPackageTests(unittest.TestCase):
+    def test_missing_packages_are_reported(self) -> None:
+        def find_spec(name: str):
+            return None if name in {"numpy", "PIL"} else object()
+
+        with mock.patch.object(setup_module.importlib.util, "find_spec", side_effect=find_spec):
+            self.assertEqual(setup_module.missing_python_packages(), ["numpy", "Pillow"])
+
+    def test_non_interactive_install_invokes_pip(self) -> None:
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(
+            setup_module, "missing_python_packages", side_effect=[["numpy", "Pillow"], []]
+        ), mock.patch.object(setup_module.subprocess, "run", return_value=completed) as run, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertTrue(setup_module.ensure_python_packages(yes=True, timeout=5))
+        command = run.call_args.args[0]
+        self.assertEqual(command[:4], [sys.executable, "-m", "pip", "install"])
+        self.assertIn("numpy", command)
+        self.assertIn("Pillow", command)
+
+    def test_declined_install_continues_with_note(self) -> None:
+        output = StringIO()
+        with mock.patch.object(setup_module, "missing_python_packages", return_value=["numpy"]), \
+                mock.patch.object(setup_module, "_confirm", return_value=False), \
+                mock.patch.object(setup_module.subprocess, "run") as run, \
+                redirect_stdout(output), redirect_stderr(StringIO()):
+            self.assertFalse(setup_module.ensure_python_packages(yes=False, timeout=5))
+        run.assert_not_called()
+        self.assertIn("raw .uasset", output.getvalue())
+
+    def test_failed_pip_does_not_raise(self) -> None:
+        output = StringIO()
+        with mock.patch.object(
+            setup_module, "missing_python_packages", side_effect=[["numpy"], ["numpy"]]
+        ), mock.patch.object(setup_module.subprocess, "run", side_effect=OSError("no pip")), \
+                redirect_stdout(output), redirect_stderr(StringIO()):
+            self.assertFalse(setup_module.ensure_python_packages(yes=True, timeout=5))
+        self.assertIn("continuing without numpy", output.getvalue())
+
+
+class UeConvertDependencyTests(unittest.TestCase):
+    def test_missing_both_packages_is_reported_with_pip_hint(self) -> None:
+        with mock.patch.object(ue_convert, "np", None), \
+                mock.patch.object(ue_convert.importlib.util, "find_spec", return_value=None):
+            self.assertEqual(ue_convert.missing_dependencies(), ["numpy", "Pillow"])
+            note = ue_convert.conversion_dependency_note()
+        self.assertIsNotNone(note)
+        self.assertIn("numpy, Pillow", note)
+        self.assertIn("pip install numpy Pillow", note)
+        self.assertIn("kept raw", note)
+
+    def test_texture_decode_raises_missing_dependency(self) -> None:
+        with mock.patch.object(ue_convert, "np", None), \
+                mock.patch.object(ue_convert, "_pillow", return_value=object()):
+            with self.assertRaises(ue_convert.MissingDependency):
+                ue_convert._decode_slice("PF_G8", 1, 1, b"\x00")
+
+    def test_process_asset_keeps_textures_raw_without_numpy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stem = str(Path(tmp) / "tex")
+            (Path(tmp) / "tex.uasset").write_bytes(b"raw")
+            asset = mock.Mock()
+            asset.primary.return_value = {"cname": "Texture2D"}
+            with mock.patch.object(ue_convert, "Asset", return_value=asset), \
+                    mock.patch.object(
+                        ue_convert, "parse_texture",
+                        return_value={"w": 1, "h": 1, "slices": 1, "fmt": "PF_G8", "data": b"\x00"},
+                    ), \
+                    mock.patch.object(
+                        ue_convert, "texture_to_image",
+                        side_effect=ue_convert.MissingDependency("numpy"),
+                    ):
+                cls, status, info, err = ue_convert.process_asset((stem, stem, True, True))
+            self.assertEqual((cls, status), ("Texture2D", "raw"))
+            self.assertTrue((Path(tmp) / "tex.uasset").exists())
 
 
 class PakExtractTests(unittest.TestCase):
@@ -309,6 +387,42 @@ class ReferenceExportTests(unittest.TestCase):
             self.assertFalse(any("export-voices" in call for call in joined))
             self.assertIn("references.json is unavailable", output.getvalue())
             self.assertIn("skipping voice catalog export", output.getvalue())
+
+    def test_catalog_uses_separate_voices_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            reference = workspace / "reference"
+            (reference / "assets" / "PUKEY_GODDESS_SHOT_TRICK" / "Content" /
+             "Bacchus" / "Text").mkdir(parents=True)
+            reference.mkdir(parents=True, exist_ok=True)
+            (reference / "references.json").write_text(
+                json.dumps({"format": 1, "entries": []}), encoding="utf-8"
+            )
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            voice_call = next(call for call in calls if "export-voices" in call)
+            self.assertIn("--out", voice_call)
+            self.assertEqual(
+                voice_call[voice_call.index("--out") + 1], str(reference / "voices")
+            )
+            self.assertEqual(
+                voice_call[voice_call.index("catalog") + 2], str(reference)
+            )
+            self.assertNotIn(str(reference / "voices" / "voices"), voice_call)
 
     def test_oodle_library_is_autodetected_from_game_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -498,6 +612,7 @@ class ReferenceExportTests(unittest.TestCase):
             output = StringIO()
             errors = StringIO()
             with mock.patch.object(setup_module, "_run", return_value=False), \
+                    mock.patch.object(setup_module, "ensure_python_packages", return_value=True), \
                     mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
                     redirect_stdout(output), redirect_stderr(errors):
                 code = setup_module.main(

@@ -12,6 +12,7 @@ need a terminal.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -96,6 +97,71 @@ def _run(command: list[str], *, timeout: float, quiet: bool = False) -> bool:
         print(f"  warning: command exited with {completed.returncode}", file=sys.stderr)
         return False
     return True
+
+
+ASSET_PACKAGES = (("numpy", "numpy"), ("Pillow", "PIL"))
+
+
+def missing_python_packages() -> list[str]:
+    """Return pip package names needed for asset conversion that are not importable."""
+    missing: list[str] = []
+    for pip_name, module in ASSET_PACKAGES:
+        try:
+            available = importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError):
+            available = False
+        if not available:
+            missing.append(pip_name)
+    return missing
+
+
+def _install_packages(packages: list[str], timeout: float) -> bool:
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *packages]
+    print("  $ " + " ".join(command))
+    try:
+        completed = subprocess.run(command, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"  warning: could not install Python packages: {exc}", file=sys.stderr)
+        return False
+    if completed.returncode:
+        print(f"  warning: pip exited with {completed.returncode}", file=sys.stderr)
+        return False
+    return True
+
+
+def ensure_python_packages(*, yes: bool, timeout: float) -> bool:
+    """Offer to install numpy/Pillow for asset conversion. Never raises.
+
+    Returns True when nothing is missing (or it was installed successfully).
+    """
+    missing = missing_python_packages()
+    if not missing:
+        return True
+    names = " ".join(missing)
+    print(f"Optional Python packages for texture/asset conversion are missing: {names}.")
+    if yes:
+        install = True
+    else:
+        install = _confirm(f"Install them now with pip ({names})?", True)
+    if not install:
+        print(
+            f"  note: continuing without {names}. Texture (PNG) conversion will be skipped and "
+            f"those assets stay as raw .uasset/.uexp files. Install later with: "
+            f"{sys.executable} -m pip install {names}"
+        )
+        return False
+    if _install_packages(missing, timeout):
+        remaining = missing_python_packages()
+        if not remaining:
+            print(f"  installed {names}")
+            return True
+        print(f"  note: still missing after install: {' '.join(remaining)}", file=sys.stderr)
+    print(
+        f"  note: continuing without {names}. Texture (PNG) conversion will be skipped and "
+        f"those assets stay as raw .uasset/.uexp files. Install later with: "
+        f"{sys.executable} -m pip install {names}"
+    )
+    return False
 
 
 def _resolve_workspace(args: argparse.Namespace) -> Path | None:
@@ -312,6 +378,11 @@ Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Pu
 `retoc` is required to extract the game's main content (Text/localization and most assets) from the
 `.utoc/.ucas` IoStore containers. Put `retoc.exe` (Windows) or `retoc` (Linux) in
 `modders-tools/retoc/`, pass `--retoc <path>`, or set `PANDEMONIUM_RETOC`.
+
+Texture conversion also needs the Python `numpy` and Pillow (`PIL`) packages. Setup offers to install
+them; if they are unavailable, textures are kept as raw `.uasset`/`.uexp` files and the rest of the
+export still runs. Install them later with
+`python -m pip install numpy Pillow`.
 """
 
 
@@ -541,7 +612,11 @@ def _export_reference(
         )
         return
 
-    if not (reference / "voices" / "catalog.json").is_file():
+    voice_output = reference / "voices"
+    if not (voice_output / "catalog.json").is_file():
+        # A previous interrupted run may have left an empty/partial output folder.
+        if voice_output.is_dir():
+            shutil.rmtree(voice_output, ignore_errors=True)
         print("Cataloging reference voices...")
         command = [
             sys.executable,
@@ -551,6 +626,8 @@ def _export_reference(
             "catalog",
             str(assets),
             str(reference),
+            "--out",
+            str(voice_output),
         ]
         if copy_voice_reference:
             command.append("--copy-reference")
@@ -594,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-input",
         dest="yes",
         action="store_true",
-        help="accept defaults; never prompt",
+        help="accept defaults; never prompt (also installs missing Python packages)",
     )
     parser.set_defaults(create_mod=None)
     return parser
@@ -644,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
         if not game:
             print("setup failed: --reference needs a game folder (pass --game or run detection)", file=sys.stderr)
             return 1
+        ensure_python_packages(yes=args.yes, timeout=min(args.timeout, 600.0))
         try:
             _export_reference(
                 workspace,

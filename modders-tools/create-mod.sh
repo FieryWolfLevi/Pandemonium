@@ -3,10 +3,19 @@
 set -eu
 ROOT=${PANDEMONIUM_MODDERS_TOOLS:-}
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v python3 >/dev/null 2>&1; then
+    PYTHON=python3
+elif command -v python >/dev/null 2>&1; then
+    PYTHON=python
+else
+    echo "Python 3 was not found on PATH." >&2
+    echo "Install Python 3.9 or newer from https://www.python.org/downloads/ and run this script again." >&2
+    exit 1
+fi
 if [ -z "$ROOT" ] && [ -f "$HERE/.pandemonium-workspace.json" ]; then
-    ROOT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["moddersTools"])' "$HERE/.pandemonium-workspace.json")
+    ROOT=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["moddersTools"])' "$HERE/.pandemonium-workspace.json")
 fi
 if [ -z "$ROOT" ]; then
     ROOT=$HERE
 fi
-exec python3 "$ROOT/cli.py" create-mod "$@"
+exec "$PYTHON" "$ROOT/cli.py" create-mod "$@"

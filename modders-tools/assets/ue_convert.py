@@ -20,8 +20,12 @@ Supported (UE 5.x, PCD3D_SM5 cooked, unversioned properties):
   Player-level and staff-roll DataTables -> JSON keyed by row name, with values in serialized property order.
 Unsupported packages, including meshes and tables with unknown row layouts, are preserved.
 """
+import importlib.util
 import io, json, os, re, shutil, struct, subprocess, sys, tempfile
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # texture conversion stays disabled; callers keep textures raw
+    np = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW_EXT = (".uasset", ".uexp", ".ubulk", ".uptnl")
@@ -46,6 +50,59 @@ def find_vgmstream():
 
 class Unsupported(Exception):
     pass
+
+
+class MissingDependency(Unsupported):
+    """Raised when numpy or Pillow is required but unavailable."""
+
+
+CONVERSION_PACKAGES = ("numpy", "Pillow")
+
+
+def missing_dependencies() -> list[str]:
+    """Return pip package names needed for texture conversion but not importable."""
+    missing: list[str] = []
+    if np is None:
+        missing.append("numpy")
+    try:
+        if importlib.util.find_spec("PIL") is None:
+            missing.append("Pillow")
+    except (ImportError, ValueError):
+        missing.append("Pillow")
+    return missing
+
+
+def conversion_dependency_note() -> str | None:
+    """One-line explanation for a missing texture-conversion dependency."""
+    missing = missing_dependencies()
+    if not missing:
+        return None
+    return (
+        f"note: texture conversion is disabled; missing Python package(s): {', '.join(missing)}. "
+        f"Install them with: {sys.executable} -m pip install {' '.join(CONVERSION_PACKAGES)}. "
+        "Texture assets are kept raw."
+    )
+
+
+_DEPENDENCY_NOTE_PRINTED = False
+
+
+def _announce_dependencies() -> None:
+    global _DEPENDENCY_NOTE_PRINTED
+    if _DEPENDENCY_NOTE_PRINTED:
+        return
+    _DEPENDENCY_NOTE_PRINTED = True
+    note = conversion_dependency_note()
+    if note:
+        print(note, file=sys.stderr)
+
+
+def _pillow():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise MissingDependency("Pillow") from exc
+    return Image
 
 
 # --------------------------------------------------------------------------------------------- package
@@ -239,7 +296,9 @@ def _dds(w, h, dxgi, data):
 
 def _decode_slice(fmt, w, h, buf):
     """Decode one 2D slice to a PIL image."""
-    from PIL import Image
+    Image = _pillow()
+    if np is None:
+        raise MissingDependency("numpy")
     if fmt in BC_FORMATS:
         bs, dxgi = BC_FORMATS[fmt]
         # DDS decoders need whole blocks; pad is unnecessary since mip_size already rounds up
@@ -291,7 +350,7 @@ def _decode_slice(fmt, w, h, buf):
 
 
 def texture_to_image(t):
-    from PIL import Image
+    Image = _pillow()
     w, h, n, fmt = t["w"], t["h"], t["slices"], t["fmt"]
     ss = mip_size(fmt, w, h)
     if t["cube"] and n == 6:
@@ -468,6 +527,8 @@ def process_asset(job):
             if any(os.path.isfile(stem + ext)
                    for stem in (src_stem, out_stem) for ext in (".ufont", ".ttf", ".otf")):
                 status = "dropped"
+    except MissingDependency:
+        status = "raw"  # keep textures as .uasset/.uexp; conversion needs numpy/Pillow
     except Unsupported:
         pass
     except Exception as ex:
@@ -521,6 +582,7 @@ def run_conversion(src_root, out_root, keep_raw=False, workers=4, in_place=False
     Returns summary dict."""
     from multiprocessing.pool import ThreadPool
     from collections import Counter, defaultdict
+    _announce_dependencies()
     jobs = collect_jobs(src_root, out_root, keep_raw, in_place)
     stats = defaultdict(Counter)
     errors = defaultdict(list)

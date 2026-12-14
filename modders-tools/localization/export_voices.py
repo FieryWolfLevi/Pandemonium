@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Catalog exported voice WAVs and check custom dubs without copying game audio into the repo.
 
-  export_voices.py catalog ASSET_EXPORT_ROOT_OR_VOICE WORKSPACE [--copy-reference]
+  export_voices.py catalog ASSET_EXPORT_ROOT_OR_VOICE WORKSPACE [--out DIR] [--copy-reference]
   export_voices.py check WORKSPACE CUSTOM_DUB_DIRECTORY
 
-Catalog creation requires a new WORKSPACE/voices directory. --copy-reference puts
-private listening copies under voices/reference_audio, separate from custom dubs.
+Catalog creation writes to WORKSPACE/voices by default; --out chooses another
+directory, such as a sibling of the asset tree. --copy-reference puts private
+listening copies under reference_audio, separate from custom dubs.
 Check accepts a partial flat folder of WAV, OGG, MP3 or FLAC replacements and
 prints JSON. Only WAV duration is inspected; other formats are not decoded.
 """
@@ -88,13 +89,13 @@ def voice_dir(root: Path):
     direct = root / PROJECT_VOICE
     return directory(direct) if direct.is_dir() else root
 
-def create_catalog(root: Path, workspace: Path, copy_reference=False):
+def create_catalog(root: Path, workspace: Path, copy_reference=False, out: Path | None = None):
     root, workspace = directory(root), directory(workspace)
     voice = voice_dir(root)
-    output = workspace / 'voices'
-    if output.exists() or output.is_symlink(): raise VoiceError('workspace/voices already exists')
-    if workspace == voice or workspace.is_relative_to(voice) or voice.is_relative_to(workspace):
-        raise VoiceError('workspace and voice tree must be separate')
+    output = Path(os.path.abspath(out)) if out is not None else workspace / 'voices'
+    if output.exists() or output.is_symlink(): raise VoiceError(f'{output} already exists')
+    if output == voice or output.is_relative_to(voice) or voice.is_relative_to(output):
+        raise VoiceError('voice output and voice tree must be separate')
     refs = load_json(workspace / 'references.json')
     if not isinstance(refs, dict) or refs.get('format') != 1 or not isinstance(refs.get('entries'), list):
         raise VoiceError('unsupported references.json')
@@ -124,6 +125,7 @@ def create_catalog(root: Path, workspace: Path, copy_reference=False):
                 'counts': {'voices': len(catalog), 'matched': len(catalog) - len(unresolved) - len(ambiguous),
                            'unresolved': len(unresolved), 'ambiguous': len(ambiguous)},
                 'diagnostics': {'unresolved': unresolved, 'ambiguous': ambiguous}}
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.mkdir()
     try:
         if copy_reference:
@@ -191,12 +193,13 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     cat = sub.add_parser('catalog', help='create a new private voice catalog')
     cat.add_argument('input', type=Path); cat.add_argument('workspace', type=Path)
-    cat.add_argument('--copy-reference', action='store_true', help='copy private listening WAVs into voices/reference_audio')
+    cat.add_argument('--out', type=Path, help='catalog output directory (default: WORKSPACE/voices)')
+    cat.add_argument('--copy-reference', action='store_true', help='copy private listening WAVs into reference_audio')
     check = sub.add_parser('check', help='check a partial custom dub folder')
     check.add_argument('workspace', type=Path); check.add_argument('dubs', type=Path)
     args = parser.parse_args(argv)
     try:
-        result = create_catalog(args.input, args.workspace, args.copy_reference) if args.command == 'catalog' else check_dubs(args.workspace, args.dubs)
+        result = create_catalog(args.input, args.workspace, args.copy_reference, args.out) if args.command == 'catalog' else check_dubs(args.workspace, args.dubs)
     except (OSError, VoiceError) as exc:
         print(f'voice export failed: {exc}', file=sys.stderr); return 1
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))

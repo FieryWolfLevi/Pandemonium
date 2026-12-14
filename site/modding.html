@@ -29,6 +29,12 @@
   workspace still work, but only loose <code>.pak</code> entries are exported and locale/voice exports are
   skipped. They are not bundled; use copies you are licensed to use.
 </p>
+<p class="meta">
+  <strong>Python 3.9 or newer is required.</strong> The launchers check for it and print install
+  instructions instead of failing silently. Texture conversion also uses <code>numpy</code> and Pillow;
+  setup checks for them and offers to run <code>pip install numpy Pillow</code>. If they stay missing,
+  textures are kept as raw <code>.uasset</code> files and the rest of the export still runs.
+</p>
 <p>
   The <strong>workspace installer</strong> turns an empty folder into a complete modding setup. It asks where to put the
   workspace, detects the Steam game folder (with a manual path or skip option), and writes a standalone environment
