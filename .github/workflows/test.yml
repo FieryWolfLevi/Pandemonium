@@ -10,7 +10,35 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  test:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - name: Detect native/installer changes
+        id: filter
+        env:
+          TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(curl -fsSL \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}" \
+            | python3 -c 'import json,sys; print("\n".join(f["filename"] for f in json.load(sys.stdin).get("files", [])))')"
+          if printf '%s\n' "$files" | grep -qE '^(native/|installer/|tools/build_native\.sh|tools/build_installer\.sh|tools/third_party\.py|\.github/workflows/test\.yml)'; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (SHA-256 repo)
@@ -27,10 +55,8 @@ jobs:
       - name: Install check dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.4 gcc-mingw-w64-x86-64 pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev
+          sudo apt-get install -y lua5.4
           python3 -m pip install -r tools/requirements-checks.txt
-          rustup component add clippy
-          rustup target add x86_64-pc-windows-gnu
       - name: Lua, examples, schemas and packaging
         run: |
           ulimit -v 4194304
@@ -53,6 +79,29 @@ jobs:
           ulimit -v 4194304
           timeout 60 bash tools/build_site.sh _site
           timeout 30 python3 tests/check_site.py _site
+
+  native:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b main .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # Token is passed for this fetch only; it is not stored in .git/config.
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: Basic $auth" fetch -q --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev
+          rustup component add clippy
+          rustup target add x86_64-pc-windows-gnu
       - name: Native workspace and installer
         env:
           CARGO_BUILD_JOBS: "2"

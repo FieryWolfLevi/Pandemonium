@@ -28,6 +28,11 @@ DISCOVERY_TOOLS = {
     "sdk": ROOT / "discovery" / "generate_sdk.py",
 }
 
+WORKSPACE_TOOLS = {
+    "setup": ROOT / "workspace" / "setup_workspace.py",
+    "create-mod": ROOT / "workspace" / "create_mod.py",
+}
+
 
 def _dispatch(script: Path, argv: list[str]) -> int:
     parent = str(script.parent)
@@ -56,6 +61,8 @@ def _usage() -> str:
         "  diff ...        Compare two snapshots for patch breakage\n"
         "  usmap ...       Validate or inspect a .usmap file\n"
         "  sdk ...         Generate local LuaLS annotations from a snapshot or index\n"
+        "  setup ...       Create a VS Code-ready modding workspace (one-click installer)\n"
+        "  create-mod ...  Create a new mod folder with mod.json and main.lua\n"
     )
 
 
@@ -88,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd in DISCOVERY_TOOLS:
         return _dispatch(DISCOVERY_TOOLS[cmd], rest)
+
+    if cmd in WORKSPACE_TOOLS:
+        return _dispatch(WORKSPACE_TOOLS[cmd], rest)
 
     print(f"Unknown command: {cmd}\n\n{_usage()}", file=sys.stderr)
     return 2

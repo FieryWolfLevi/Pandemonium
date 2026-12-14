@@ -2,7 +2,11 @@
 
 Guidance for AI coding agents (and people) writing mods for PUKEY GODDESS SHOT TRICK with Pandemonium. It
 summarises the API, a working method, and the lessons learned building the example mods. For changes to the loader
-itself, read [CONTRIBUTING.md](CONTRIBUTING.md) instead.
+itself, read [CONTRIBUTING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/CONTRIBUTING.md) instead.
+
+> This guide is copied to the root of a generated modding workspace by
+> `modders-tools/setup-workspace.sh` / `setup-workspace.bat`, so coding agents opened in the workspace read it
+> automatically. The links below point at the public repository documentation.
 
 ## Ground rules
 
@@ -16,7 +20,7 @@ itself, read [CONTRIBUTING.md](CONTRIBUTING.md) instead.
   the smallest mod that shows the problem and what you expected. A workaround in your mod can stay, but mention it in
   the issue.
 - **Found a security problem** (a mod escaping what the loader promises, an installer or update weakness)? Don't open
-  a public issue. Follow [SECURITY.md](SECURITY.md).
+  a public issue. Follow [SECURITY.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/SECURITY.md).
 
 ## Where things are
 
@@ -26,13 +30,13 @@ itself, read [CONTRIBUTING.md](CONTRIBUTING.md) instead.
 | Loader log | `<game>/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log` (rewritten every start) |
 | Loader settings | `.../PandemoniumLoader/config/state.json` |
 | Switch files | `.../PandemoniumLoader/no-lua`, `perf`, `selftest` (create an empty file to turn one on) |
-| Getting started | [docs/MODDING.md](docs/MODDING.md) |
-| One guide per API area | [docs/api/](docs/api/README.md) |
-| Every class, field and function | [api/types/](api/types) (LuaLS annotations), also on the [website](https://fierywolflevi.github.io/Pandemonium/reference/index.html) |
-| What has been tested in the game | [docs/GAME_SYSTEMS.md](docs/GAME_SYSTEMS.md) |
-| Finding game asset paths | [docs/ASSET_EXPORT.md](docs/ASSET_EXPORT.md) |
-| Hooks and reflection | [docs/LOW_LEVEL_MODDING.md](docs/LOW_LEVEL_MODDING.md) |
-| Example mods | [examples/](examples): NewDrinks (data, art, events), SkipIntro (small, settings), Ultrawide (widgets, camera, performance) |
+| Getting started | [docs/MODDING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md) |
+| One guide per API area | [docs/api/](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/README.md) |
+| Every class, field and function | [api/types/](https://github.com/FieryWolfLevi/Pandemonium/tree/main/api/types) (LuaLS annotations), also on the [website](https://fierywolflevi.github.io/Pandemonium/reference/index.html) |
+| What has been tested in the game | [docs/GAME_SYSTEMS.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/GAME_SYSTEMS.md) |
+| Finding game asset paths | [docs/ASSET_EXPORT.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/ASSET_EXPORT.md) |
+| Hooks and reflection | [docs/LOW_LEVEL_MODDING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/LOW_LEVEL_MODDING.md) |
+| Example mods | [examples/](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples): NewDrinks (data, art, events), SkipIntro (small, settings), Ultrawide (widgets, camera, performance) |
 
 ## Making a mod, step by step
 
@@ -41,10 +45,10 @@ itself, read [CONTRIBUTING.md](CONTRIBUTING.md) instead.
 2. **Write `mod.json`.** The folder name must equal `id`. Declare the API range you need (`"api": "^1.4"`) and the
    game version you tested (`"game"`). Optional: `settings`, `dependencies`, `icon`, `touchesSave` (set it if you
    change save data; the loader then backs up the saves), `license`, `update`. All fields are in
-   [docs/MODDING.md](docs/MODDING.md#modjson); `api/mod.schema.json` validates the file.
+   [docs/MODDING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#modjson); `api/mod.schema.json` validates the file.
 3. **Set up autocomplete.** Point lua-language-server at `api/types` (the SDK in each release has a ready
    `.luarc.json`). Fix every warning it shows; wrong field names are the most common bug.
-4. **Check the status of each API you use** in the table in [docs/MODDING.md](docs/MODDING.md#api-areas). *Tested in
+4. **Check the status of each API you use** in the table in [docs/MODDING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#api-areas). *Tested in
    game* is safe. *Partly tested* names what works. *Experimental* may do nothing: it fails soft and returns
    `nil, err`, so handle that case. *Unavailable* always fails.
 5. **Start small.** Get one visible effect working (a toast, a log line) before adding more. Restart the game after
@@ -61,21 +65,21 @@ globals (`RegisterHook`, `FindFirstOf`, `FindAllOf`, `NotifyOnNewObject`, `Execu
 
 | Area | Main calls | Guide |
 |---|---|---|
-| Basics | `Mod.id/name/version/dir`, `Mod.apiVersion`, `Mod.require`, `Mod.onTitleScreen` | [MODDING](docs/MODDING.md#the-lua-api) |
-| Settings and data | `Mod.config.get/set`, `Mod.onConfigChanged`, `Mod.data.get/set/flush`, `Mod.lang.t` | [MODDING](docs/MODDING.md#utility-api) |
-| Logging | `Mod.log`, `Mod.log.info/warn/error/debug` | [MODDING](docs/MODDING.md#modlog) |
-| Timers and keys | `Mod.timer.after/every/nextFrame`, `Mod.keys.bind/fromSetting` | [MODDING](docs/MODDING.md#modtimer-callbacks-run-on-the-game-thread) |
-| Hooks and objects | `Mod.hook`, `Mod.onObject`, `Mod.find/findAll/findByName/isValid`, `Mod.findWhenReady`, `Mod.reflect.get/set` | [hooks](docs/api/hooks.md), [objects](docs/api/objects.md) |
-| Other mods | `Mod.events.emit/on`, `Mod.export`, `Mod.import` | [MODDING](docs/MODDING.md#modevents-modexport-modimport) |
-| Game state and events | `Mod.game.state()`, `Mod.game.on(event, fn)`, `Mod.game.addCoins/setCoins` | [MODDING](docs/MODDING.md#modgame-api), [game phases](docs/api/game_phases.md) |
-| Drinks, cards, rules | `Mod.game.drinks.add/modify/get/list/unlock`, `Mod.game.tricks.*`, `Mod.game.rules.*`, `Mod.game.famRules.*` | [drinks](docs/api/game_drinks_ext.md), [cards](docs/api/game_cards_ext.md), [Femme rules](docs/api/fam_rules.md) |
-| Souls, player, coins | `Mod.game.souls.*`, `Mod.game.player.*`, `Mod.ui.confirmSpend` | [souls and economy](docs/api/souls_economy.md) |
-| UI | `Mod.ui.toast/panel/message/subtitle/overlay`, `Mod.ui.title.addButton/addScreen` | [UI widgets](docs/api/ui_widgets.md) |
-| Assets and media | `Mod.assets.texture/replace/restore`, `Mod.audio.*`, `Mod.media.*`, `PndmAudio.*` | [assets](docs/api/assets.md), [media](docs/api/media.md), [native audio](docs/api/audio_native.md) |
-| Text and dialogue | `Mod.text.get/find`, `Mod.dialogue.*` | [text](docs/api/text.md), [dialogue](docs/api/dialogue.md) |
-| Runs and progress | `Mod.run.*`, `Mod.route.*`, `Mod.trophies.*`, `Mod.endings.*` | [lifecycle](docs/api/lifecycle.md), [route](docs/api/route.md), [trophies](docs/api/trophies.md) |
-| World and effects | `Mod.world.*`, `Mod.fx.*`, `Mod.console` | [world](docs/api/world.md) |
-| Developer tools | `Mod.debug.dump/inspect/classOf/functions`, `Mod.enum` | [debug](docs/api/debug.md), [enums](docs/api/enums.md) |
+| Basics | `Mod.id/name/version/dir`, `Mod.apiVersion`, `Mod.require`, `Mod.onTitleScreen` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#the-lua-api) |
+| Settings and data | `Mod.config.get/set`, `Mod.onConfigChanged`, `Mod.data.get/set/flush`, `Mod.lang.t` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#utility-api) |
+| Logging | `Mod.log`, `Mod.log.info/warn/error/debug` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#modlog) |
+| Timers and keys | `Mod.timer.after/every/nextFrame`, `Mod.keys.bind/fromSetting` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#modtimer-callbacks-run-on-the-game-thread) |
+| Hooks and objects | `Mod.hook`, `Mod.onObject`, `Mod.find/findAll/findByName/isValid`, `Mod.findWhenReady`, `Mod.reflect.get/set` | [hooks](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/hooks.md), [objects](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/objects.md) |
+| Other mods | `Mod.events.emit/on`, `Mod.export`, `Mod.import` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#modevents-modexport-modimport) |
+| Game state and events | `Mod.game.state()`, `Mod.game.on(event, fn)`, `Mod.game.addCoins/setCoins` | [MODDING](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#modgame-api), [game phases](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/game_phases.md) |
+| Drinks, cards, rules | `Mod.game.drinks.add/modify/get/list/unlock`, `Mod.game.tricks.*`, `Mod.game.rules.*`, `Mod.game.famRules.*` | [drinks](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/game_drinks_ext.md), [cards](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/game_cards_ext.md), [Femme rules](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/fam_rules.md) |
+| Souls, player, coins | `Mod.game.souls.*`, `Mod.game.player.*`, `Mod.ui.confirmSpend` | [souls and economy](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/souls_economy.md) |
+| UI | `Mod.ui.toast/panel/message/subtitle/overlay`, `Mod.ui.title.addButton/addScreen` | [UI widgets](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/ui_widgets.md) |
+| Assets and media | `Mod.assets.texture/replace/restore`, `Mod.audio.*`, `Mod.media.*`, `PndmAudio.*` | [assets](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/assets.md), [media](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/media.md), [native audio](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/audio_native.md) |
+| Text and dialogue | `Mod.text.get/find`, `Mod.dialogue.*` | [text](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/text.md), [dialogue](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/dialogue.md) |
+| Runs and progress | `Mod.run.*`, `Mod.route.*`, `Mod.trophies.*`, `Mod.endings.*` | [lifecycle](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/lifecycle.md), [route](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/route.md), [trophies](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/trophies.md) |
+| World and effects | `Mod.world.*`, `Mod.fx.*`, `Mod.console` | [world](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/world.md) |
+| Developer tools | `Mod.debug.dump/inspect/classOf/functions`, `Mod.enum` | [debug](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/debug.md), [enums](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/enums.md) |
 
 Game events tested in the game: `gameStart`, `turnStart`, `roundChange`, `coinsChanged`, `dialogue` (return a string
 to replace the line), `drink`, `trickUsed`, `lifeLost`, `levelChange`, `reroll`.
@@ -152,7 +156,7 @@ Pandemonium's share, and the time spent in hooks, timers and object notification
 - **Log generously while developing.** `Mod.log.debug` only prints when `"debug": true` is set in
   `config/state.json`, so debug lines can stay in a released mod.
 - **Find class, property and function names** with `Mod.debug.dump` and `Mod.debug.inspect` (keep filters narrow,
-  run them from a key bind), or by exporting the game's assets ([docs/ASSET_EXPORT.md](docs/ASSET_EXPORT.md)).
+  run them from a key bind), or by exporting the game's assets ([docs/ASSET_EXPORT.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/ASSET_EXPORT.md)).
 - **Check returns.** Most calls return `nil, err` or `false, err` instead of throwing; log `err`.
 - **Isolate.** Disable other mods, or create the `no-lua` file to start the game without any Lua mods.
 - **Say what you observed.** In READMEs and issues, keep "works in the game" apart from "should work": name the

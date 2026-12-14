@@ -1,0 +1,525 @@
+#!/usr/bin/env python3
+"""Set up a one-click Pandemonium modding workspace.
+
+The command creates a standalone folder with VS Code/LuaLS settings, the
+bundled API annotations, generated local-reflection stubs, the modder
+`AGENTS.md`, `create-mod` wrappers, and optional reference exports from a local
+game install.
+
+Interactive by default; every prompt has a flag so CI and the unit tests never
+need a terminal.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOOLS_ROOT = REPO_ROOT / "modders-tools"
+CLI = TOOLS_ROOT / "cli.py"
+DEFAULT_WORKSPACE = Path.home() / "PandemoniumModding"
+GLOBAL_LIBRARY = [
+    "Mod",
+    "FindFirstOf",
+    "FindAllOf",
+    "StaticFindObject",
+    "StaticConstructObject",
+    "FName",
+    "ExecuteInGameThread",
+]
+
+if str(TOOLS_ROOT / "workspace") not in sys.path:
+    sys.path.insert(0, str(TOOLS_ROOT / "workspace"))
+
+import create_mod  # noqa: E402
+from game import find_game_dirs, validate_root  # noqa: E402
+
+
+def _ask(prompt: str, default: str) -> str:
+    try:
+        answer = input(f"{prompt} [{default}]: ").strip()
+    except EOFError:
+        answer = ""
+    return answer or default
+
+
+def _confirm(prompt: str, default: bool = True) -> bool:
+    marker = "Y/n" if default else "y/N"
+    try:
+        answer = input(f"{prompt} [{marker}]: ").strip().casefold()
+    except EOFError:
+        answer = ""
+    if not answer:
+        return default
+    return answer in ("y", "yes")
+
+
+def _write_json(path: Path, value: object, *, force: bool, quiet: bool = False) -> None:
+    if path.exists() and not force:
+        if not quiet:
+            print(f"  kept existing {path}")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _write_text(path: Path, text: str, *, force: bool, mode: int | None = None) -> None:
+    if path.exists() and not force:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    if mode is not None:
+        path.chmod(mode)
+
+
+def _copy_file(src: Path, dst: Path, *, force: bool) -> None:
+    if dst.exists() and not force:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
+def _run(command: list[str], *, timeout: float, quiet: bool = False) -> bool:
+    if not quiet:
+        print("  $ " + " ".join(str(part) for part in command))
+    try:
+        completed = subprocess.run(command, timeout=timeout, text=True)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"  warning: {exc}", file=sys.stderr)
+        return False
+    if completed.returncode:
+        print(f"  warning: command exited with {completed.returncode}", file=sys.stderr)
+        return False
+    return True
+
+
+def _resolve_workspace(args: argparse.Namespace) -> Path | None:
+    requested = args.workspace or args.positional
+    if requested is None:
+        if args.yes:
+            requested = DEFAULT_WORKSPACE
+        else:
+            requested = Path(_ask("Workspace folder", str(DEFAULT_WORKSPACE)))
+    workspace = Path(requested).expanduser()
+    try:
+        workspace = workspace.resolve()
+    except OSError as exc:
+        print(f"setup failed: {exc}", file=sys.stderr)
+        return None
+    if workspace == REPO_ROOT or workspace.is_relative_to(REPO_ROOT):
+        print(
+            "setup failed: the workspace must be outside the repository checkout "
+            "(generated SDKs and reference data are local, not distributable).",
+            file=sys.stderr,
+        )
+        return None
+    return workspace
+
+
+def _prepare_workspace(workspace: Path, *, force: bool, yes: bool) -> bool:
+    if workspace.exists() and any(workspace.iterdir()):
+        marker = workspace / ".pandemonium-workspace.json"
+        if not marker.exists() and not force and not yes:
+            if not _confirm(f"{workspace} is not empty. Write setup files anyway?", False):
+                print(
+                    f"setup failed: {workspace} is not empty; pass --force to write into it.",
+                    file=sys.stderr,
+                )
+                return False
+    workspace.mkdir(parents=True, exist_ok=True)
+    return True
+
+
+def _choose_game(args: argparse.Namespace) -> Path | None:
+    if args.skip_game:
+        return None
+    if args.game:
+        valid = validate_root(args.game)
+        if valid is None:
+            print(
+                f"setup failed: {args.game} does not contain "
+                "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe",
+                file=sys.stderr,
+            )
+            return None
+        return valid
+
+    games = find_game_dirs()
+    if games:
+        detected = games[0]
+        if args.yes:
+            return detected
+        print(f"Detected game install: {detected}")
+        if _confirm("Use this game folder?", True):
+            return detected
+        if len(games) > 1:
+            print("Other detected installs:")
+            for index, game in enumerate(games[1:], start=2):
+                print(f"  {index}. {game}")
+            choice = _ask("Choose a number, or leave empty to enter a path", "")
+            if choice.isdigit() and 1 <= int(choice) <= len(games):
+                return games[int(choice) - 1]
+
+    if args.yes:
+        return None
+    answer = _ask("Game folder (leave empty to skip)", "")
+    if not answer:
+        return None
+    valid = validate_root(answer)
+    if valid is None:
+        print("  warning: that folder does not look like a game install; skipping game data.")
+        return None
+    return valid
+
+
+def _copy_api(workspace: Path) -> None:
+    api = workspace / "api"
+    (api / "types").mkdir(parents=True, exist_ok=True)
+    source_types = REPO_ROOT / "api" / "types"
+    if source_types.is_dir():
+        for item in source_types.iterdir():
+            if item.is_file():
+                shutil.copy2(item, api / "types" / item.name)
+    for schema in sorted((REPO_ROOT / "api").glob("*.schema.json")):
+        shutil.copy2(schema, api / schema.name)
+
+
+def _sdk(workspace: Path, args: argparse.Namespace) -> bool:
+    sdk_dir = workspace / ".sdk"
+    sdk_dir.mkdir(parents=True, exist_ok=True)
+    if args.snapshot:
+        snapshot = Path(args.snapshot).expanduser()
+        if not snapshot.exists():
+            print(f"setup failed: snapshot {snapshot} does not exist", file=sys.stderr)
+            return False
+        command = [
+            sys.executable,
+            str(CLI),
+            "sdk",
+            "--input",
+            str(snapshot),
+            "--out",
+            str(sdk_dir),
+        ]
+        if args.sdk_filter:
+            command.extend(["--filter", args.sdk_filter])
+        print("Generating local reflection SDK stubs...")
+        return _run(command, timeout=args.timeout)
+    readme = sdk_dir / "README.md"
+    readme.write_text(
+        "# Local reflection SDK\n\n"
+        "This folder is on the LuaLS `workspace.library` list. It stays empty until you export your own\n"
+        "reflection snapshot and generate annotations:\n\n"
+        "```sh\n"
+        f'python3 "{CLI}" snapshot --input /path/to/DumpReflection --out ../local-reflection --version local\n'
+        f'python3 "{CLI}" sdk --input ../local-reflection/snapshot.json --out "{sdk_dir}" --filter /Script/Bacchus\n'
+        "```\n\n"
+        "Generated stubs describe your local build and are private; do not publish them.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return True
+
+
+def _write_editor_config(workspace: Path, *, force: bool) -> None:
+    _write_json(
+        workspace / ".luarc.json",
+        {
+            "runtime.version": "Lua 5.4",
+            "workspace.library": ["api/types", ".sdk"],
+            "diagnostics.globals": GLOBAL_LIBRARY,
+        },
+        force=force,
+    )
+    _write_json(
+        workspace / ".vscode" / "extensions.json",
+        {"recommendations": ["sumneko.lua"]},
+        force=force,
+    )
+    _write_json(
+        workspace / ".vscode" / "settings.json",
+        {
+            "Lua.runtime.version": "Lua 5.4",
+            "Lua.workspace.library": ["api/types", ".sdk"],
+            "Lua.diagnostics.globals": GLOBAL_LIBRARY,
+            "files.associations": {"*.lua": "lua"},
+        },
+        force=force,
+    )
+    _write_json(
+        workspace / ".pandemonium-workspace.json",
+        {
+            "format": 1,
+            "moddersTools": str(TOOLS_ROOT),
+            "repository": str(REPO_ROOT),
+        },
+        force=True,
+    )
+
+
+def _workspace_readme(workspace: Path) -> str:
+    return """# Pandemonium modding workspace
+
+Created by `modders-tools/setup-workspace.sh` / `setup-workspace.bat`.
+
+## Start here
+
+- `AGENTS.md` - the full modder guide, also read by coding agents opened in this folder.
+- `create-mod.sh` (Linux/macOS) or `create-mod.bat` (Windows) - make a new mod in `mods/`.
+- `.luarc.json`, `.vscode/settings.json` - LuaLS autocomplete for `Mod` and the API.
+- `api/types/` - the bundled PandemoniumAPI annotations.
+- `.sdk/` - generated local reflection stubs from your own game build.
+- `reference/` - optional private reference exports (locales, assets, voices).
+
+## Create a mod
+
+```sh
+./create-mod.sh
+# Windows: create-mod.bat
+```
+
+Or non-interactively:
+
+```sh
+./create-mod.sh --yes --name "My Mod" --id MyMod --author "You" --template basic
+```
+
+The generator writes `mods/<id>/mod.json` and `mods/<id>/main.lua`. The folder name must equal the
+manifest `id`; copy the folder into `<game>/Mods/` and restart the game.
+
+## Documentation
+
+- Modding guide: https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md
+- API guides: https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/api/README.md
+- API reference: https://fierywolflevi.github.io/Pandemonium/reference/index.html
+- Example mods: https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples
+
+## Reference exports
+
+`reference/locales/` holds grouped game text, `reference/assets/` holds extracted asset exports, and
+`reference/voices/` holds a voice catalog. These contain game data: keep them private and out of any
+released mod. Re-run the exporters from `modders-tools` if the game updates.
+"""
+
+
+def _copied_wrappers(workspace: Path, *, force: bool) -> None:
+    for name in ("create-mod.sh", "create-mod.bat"):
+        source = TOOLS_ROOT / name
+        if source.is_file():
+            destination = workspace / name
+            _copy_file(source, destination, force=force)
+            if name.endswith(".sh") and destination.exists():
+                destination.chmod(0o755)
+    _write_text(
+        workspace / "README.md",
+        _workspace_readme(workspace),
+        force=force,
+    )
+
+
+def _export_reference(
+    workspace: Path,
+    game: Path,
+    *,
+    copy_voice_reference: bool,
+    timeout: float,
+) -> None:
+    reference = workspace / "reference"
+    reference.mkdir(parents=True, exist_ok=True)
+    assets = reference / "assets"
+    retoc = Path(os.environ.get("PANDEMONIUM_RETOC", REPO_ROOT / "third_party" / "retoc" / "bin" / "retoc"))
+    oodle = Path(os.environ.get("PANDEMONIUM_OODLE", REPO_ROOT / "third_party" / "retoc" / "bin" / "liboo2corelinux64.so.9"))
+
+    print("Exporting reference assets (this can take a while)...")
+    asset_command = [
+        sys.executable,
+        str(CLI),
+        "assets",
+        "pak-extract",
+        str(game),
+        "-o",
+        str(assets),
+    ]
+    if retoc.is_file():
+        asset_command.extend(["--iostore", "--retoc", str(retoc)])
+    else:
+        print(f"  note: retoc not found at {retoc}; extracting .pak files only")
+    if oodle.is_file():
+        asset_command.extend(["--oodle", str(oodle)])
+    _run(asset_command, timeout=timeout)
+
+    staging = workspace / ".pandemonium-setup" / "locales"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.parent.mkdir(parents=True, exist_ok=True)
+    print("Exporting reference locales...")
+    if _run(
+        [
+            sys.executable,
+            str(CLI),
+            "locale",
+            "export-locales",
+            str(assets),
+            "-o",
+            str(staging),
+        ],
+        timeout=timeout,
+    ):
+        locales = reference / "locales"
+        if (staging / "locales").is_dir():
+            locales.mkdir(parents=True, exist_ok=True)
+            for item in (staging / "locales").iterdir():
+                shutil.copy2(item, locales / item.name)
+        references = staging / "references.json"
+        if references.is_file():
+            shutil.copy2(references, reference / "references.json")
+        shutil.rmtree(staging.parent, ignore_errors=True)
+
+    if not (reference / "voices" / "catalog.json").is_file():
+        print("Cataloging reference voices...")
+        command = [
+            sys.executable,
+            str(CLI),
+            "locale",
+            "export-voices",
+            "catalog",
+            str(assets),
+            str(reference),
+        ]
+        if copy_voice_reference:
+            command.append("--copy-reference")
+        _run(command, timeout=timeout)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("positional", nargs="?", type=Path, help="workspace folder (optional)")
+    parser.add_argument("-w", "--workspace", type=Path, help="workspace folder")
+    parser.add_argument(
+        "-g",
+        "--game",
+        "--game-dir",
+        "--game-path",
+        "--game-root",
+        dest="game",
+        type=Path,
+        help="game install folder",
+    )
+    parser.add_argument("--skip-game", "--no-game", dest="skip_game", action="store_true", help="do not detect a game")
+    parser.add_argument("--skip-reference", "--no-reference", dest="skip_reference", action="store_true", help="skip reference exports")
+    parser.add_argument("--reference", "--with-reference", dest="reference", action="store_true", help="export reference data when a game folder is available")
+    parser.add_argument("--copy-voice-reference", "--copy-reference", dest="copy_voice_reference", action="store_true", help="also copy private listening WAVs")
+    parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
+    parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
+    parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
+    parser.add_argument("--no-create-mod", dest="create_mod", action="store_false", help="do not prompt to create a mod")
+    parser.add_argument("--mod-name", help="template mod name used with --create-mod")
+    parser.add_argument("--mod-id", help="template mod id used with --create-mod")
+    parser.add_argument("--author", help="mod author used with --create-mod")
+    parser.add_argument("--template", default="basic", help="template mod starter: basic or language")
+    parser.add_argument("--timeout", type=float, default=1800.0, help="timeout in seconds for each exporter (default: 1800)")
+    parser.add_argument("--force", "--overwrite", dest="force", action="store_true", help="overwrite existing generated files")
+    parser.add_argument(
+        "--yes",
+        "-y",
+        "--non-interactive",
+        "--no-input",
+        dest="yes",
+        action="store_true",
+        help="accept defaults; never prompt",
+    )
+    parser.set_defaults(create_mod=None)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    workspace = _resolve_workspace(args)
+    if workspace is None:
+        return 1
+    if not _prepare_workspace(workspace, force=args.force, yes=args.yes):
+        return 1
+
+    print(f"Setting up modding workspace at {workspace}")
+    game = _choose_game(args)
+    if args.game and not args.skip_game and game is None:
+        return 1
+    if game:
+        print(f"Using game folder {game}")
+    else:
+        print("No game folder selected; reference exports will be skipped.")
+
+    _copy_api(workspace)
+    if not _sdk(workspace, args):
+        return 1
+    _write_editor_config(workspace, force=args.force)
+    (workspace / "mods").mkdir(exist_ok=True)
+
+    agents = TOOLS_ROOT / "AGENTS.md"
+    if agents.is_file():
+        _copy_file(agents, workspace / "AGENTS.md", force=args.force)
+    else:
+        print(f"setup failed: {agents} is missing", file=sys.stderr)
+        return 1
+
+    _copied_wrappers(workspace, force=args.force)
+
+    want_reference = args.reference
+    if args.skip_reference:
+        want_reference = False
+    elif game and not args.yes and not args.reference:
+        want_reference = _confirm(
+            "Export private reference locales/assets/voices from the game now?", False
+        )
+    if want_reference:
+        if not game:
+            print("setup failed: --reference needs a game folder (pass --game or run detection)", file=sys.stderr)
+            return 1
+        _export_reference(
+            workspace,
+            game,
+            copy_voice_reference=args.copy_voice_reference,
+            timeout=args.timeout,
+        )
+
+    create_now = args.create_mod
+    if create_now is None:
+        if args.yes:
+            create_now = False
+        else:
+            create_now = _confirm("Create a template mod now?", True)
+    if create_now:
+        if args.yes:
+            name = args.mod_name or "My Mod"
+            mod_dir = create_mod.create_mod(
+                workspace,
+                name=name,
+                mod_id=args.mod_id or create_mod.slugify(name),
+                author=args.author or create_mod._default_author(),
+                template=args.template,
+                force=args.force,
+            )
+            print(f"Created {mod_dir}")
+        else:
+            create_mod.run_interactive(workspace, force=args.force)
+
+    print("\nWorkspace ready.")
+    print(f"  AGENTS.md:      {workspace / 'AGENTS.md'}")
+    print(f"  LuaLS config:   {workspace / '.luarc.json'}")
+    print(f"  VS Code:        {workspace / '.vscode'}")
+    print(f"  API types:      {workspace / 'api' / 'types'}")
+    print(f"  Local SDK:      {workspace / '.sdk'}")
+    print(f"  Create a mod:   {workspace / 'create-mod.sh'} (or create-mod.bat on Windows)")
+    if game:
+        print(f"  Game folder:    {game}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
