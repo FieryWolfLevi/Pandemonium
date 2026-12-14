@@ -322,6 +322,70 @@ def _copied_wrappers(workspace: Path, *, force: bool) -> None:
     )
 
 
+OODLE_PATTERNS = (
+    "oo2core_*_win64.dll",
+    "oo2core*.dll",
+    "liboo2core*.so*",
+    "oo2core*",
+)
+
+
+def _oodle_candidates(game: Path) -> list[Path]:
+    """Likely Oodle libraries from the environment, game install and checkout."""
+    candidates: list[Path] = []
+    for variable in ("PANDEMONIUM_OODLE", "OODLE_LIB"):
+        value = os.environ.get(variable)
+        if not value:
+            continue
+        path = Path(os.path.expandvars(os.path.expanduser(value)))
+        if path.is_dir():
+            for pattern in OODLE_PATTERNS:
+                candidates.extend(path.glob(pattern))
+        else:
+            candidates.append(path)
+
+    project = game / "PUKEY_GODDESS_SHOT_TRICK"
+    roots = [
+        game,
+        project,
+        project / "Binaries" / "Win64",
+        project / "Content" / "Paks",
+        game / "Binaries" / "Win64",
+        game / "Paks",
+        REPO_ROOT / "third_party" / "retoc" / "bin",
+        REPO_ROOT.parent / "third_party" / "retoc" / "bin",
+        Path.cwd(),
+        Path("/usr/lib"),
+        Path("/usr/local/lib"),
+        Path("/usr/lib/x86_64-linux-gnu"),
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for pattern in OODLE_PATTERNS:
+            candidates.extend(root.glob(pattern))
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            key = os.path.normcase(os.path.realpath(candidate))
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_oodle_library(game: Path) -> Path | None:
+    """Return a usable Oodle shared library, or ``None`` when none is installed."""
+    candidates = _oodle_candidates(Path(game))
+    return candidates[0] if candidates else None
+
+
 def _export_reference(
     workspace: Path,
     game: Path,
@@ -333,7 +397,11 @@ def _export_reference(
     reference.mkdir(parents=True, exist_ok=True)
     assets = reference / "assets"
     retoc = Path(os.environ.get("PANDEMONIUM_RETOC", REPO_ROOT / "third_party" / "retoc" / "bin" / "retoc"))
-    oodle = Path(os.environ.get("PANDEMONIUM_OODLE", REPO_ROOT / "third_party" / "retoc" / "bin" / "liboo2corelinux64.so.9"))
+    if not retoc.is_file():
+        sibling = REPO_ROOT.parent / "third_party" / "retoc" / "bin" / "retoc"
+        if sibling.is_file():
+            retoc = sibling
+    oodle = find_oodle_library(game)
 
     print("Exporting reference assets (this can take a while)...")
     asset_command = [
@@ -349,8 +417,15 @@ def _export_reference(
         asset_command.extend(["--iostore", "--retoc", str(retoc)])
     else:
         print(f"  note: retoc not found at {retoc}; extracting .pak files only")
-    if oodle.is_file():
+    if oodle is not None:
+        print(f"  using Oodle library {oodle}")
         asset_command.extend(["--oodle", str(oodle)])
+    else:
+        print(
+            "  note: Oodle library not found; extraction will continue, but Oodle-compressed "
+            "entries may fail or be skipped. Set PANDEMONIUM_OODLE or pass --oodle to use one."
+        )
+        asset_command.append("--quiet-missing-oodle")
     _run(asset_command, timeout=timeout)
 
     staging = workspace / ".pandemonium-setup" / "locales"
@@ -358,7 +433,7 @@ def _export_reference(
         shutil.rmtree(staging)
     staging.parent.mkdir(parents=True, exist_ok=True)
     print("Exporting reference locales...")
-    if _run(
+    locale_ok = _run(
         [
             sys.executable,
             str(CLI),
@@ -369,16 +444,28 @@ def _export_reference(
             str(staging),
         ],
         timeout=timeout,
-    ):
-        locales = reference / "locales"
-        if (staging / "locales").is_dir():
-            locales.mkdir(parents=True, exist_ok=True)
-            for item in (staging / "locales").iterdir():
-                shutil.copy2(item, locales / item.name)
-        references = staging / "references.json"
-        if references.is_file():
-            shutil.copy2(references, reference / "references.json")
-        shutil.rmtree(staging.parent, ignore_errors=True)
+    )
+    if locale_ok:
+        try:
+            locales = reference / "locales"
+            if (staging / "locales").is_dir():
+                locales.mkdir(parents=True, exist_ok=True)
+                for item in (staging / "locales").iterdir():
+                    shutil.copy2(item, locales / item.name)
+            references = staging / "references.json"
+            if references.is_file():
+                shutil.copy2(references, reference / "references.json")
+        except OSError as exc:
+            print(f"  warning: could not install reference locales: {exc}", file=sys.stderr)
+    shutil.rmtree(staging.parent, ignore_errors=True)
+
+    references = reference / "references.json"
+    if not references.is_file():
+        print(
+            "  note: reference/references.json is unavailable (the locale export did not produce it); "
+            "skipping voice catalog export."
+        )
+        return
 
     if not (reference / "voices" / "catalog.json").is_file():
         print("Cataloging reference voices...")
@@ -481,12 +568,16 @@ def main(argv: list[str] | None = None) -> int:
         if not game:
             print("setup failed: --reference needs a game folder (pass --game or run detection)", file=sys.stderr)
             return 1
-        _export_reference(
-            workspace,
-            game,
-            copy_voice_reference=args.copy_voice_reference,
-            timeout=args.timeout,
-        )
+        try:
+            _export_reference(
+                workspace,
+                game,
+                copy_voice_reference=args.copy_voice_reference,
+                timeout=args.timeout,
+            )
+        except Exception as exc:  # keep the workspace usable on partial exports
+            print(f"warning: reference export did not finish: {exc}", file=sys.stderr)
+            print("         The workspace is still usable; rerun setup later to retry exports.")
 
     create_now = args.create_mod
     if create_now is None:

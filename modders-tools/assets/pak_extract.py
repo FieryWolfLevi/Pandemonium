@@ -17,6 +17,10 @@ MAGIC = 0x5A6F12E1
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+class OodleUnavailable(ValueError):
+    """Raised when an entry needs Oodle but no usable library was supplied."""
+
+
 def find_oodle(hint):
     cands = [hint, os.environ.get("OODLE_LIB")]
     cands += [os.path.join(ROOT, "third_party/retoc/bin/liboo2corelinux64.so.9")]
@@ -123,7 +127,7 @@ def extract_pak(path, outdir, oodle, quiet):
     real_out = os.path.realpath(outdir)
     with open(path, "rb") as f:
         ver, mount, names, enc, files = read_index(f)
-        ok = bad = 0
+        ok = bad = missing_oodle = 0
         for name, eo in files:
             rel = os.path.normpath(os.path.join(mount, name)).lstrip("/")
             while rel.startswith("../"):
@@ -156,7 +160,7 @@ def extract_pak(path, outdir, oodle, quiet):
                             n = min(bsz or usize, left)
                             if mname == "oodle":
                                 if not oodle:
-                                    raise ValueError("Oodle library not found (use --oodle)")
+                                    raise OodleUnavailable("Oodle library not found (use --oodle)")
                                 dst = ctypes.create_string_buffer(n)
                                 if oodle.OodleLZ_Decompress(src, s, dst, n, 0, 0, 0, None, 0, None, None, None, 0, 3) != n:
                                     raise ValueError("oodle decompress failed")
@@ -167,12 +171,17 @@ def extract_pak(path, outdir, oodle, quiet):
                                 raise ValueError(f"unsupported compression '{mname}'")
                             left -= n
                 ok += 1
+            except OodleUnavailable:
+                bad += 1
+                missing_oodle += 1
+                if os.path.exists(dest):
+                    os.remove(dest)
             except Exception as e:
                 bad += 1
                 print(f"  FAIL {name}: {e}")
                 if os.path.exists(dest):
                     os.remove(dest)
-        return ok, bad
+        return ok, bad, missing_oodle
 
 
 def main():
@@ -180,6 +189,8 @@ def main():
     ap.add_argument("inputs", nargs="+", help=".pak files and/or directories to search recursively")
     ap.add_argument("-o", "--out", default="assets_export")
     ap.add_argument("--oodle", help="path to liboo2core*.so/.dll (default: third_party/retoc/bin)")
+    ap.add_argument("--quiet-missing-oodle", action="store_true",
+                    help="do not print one summary line for entries skipped without Oodle")
     ap.add_argument("--iostore", action="store_true", help="also convert .utoc/.ucas containers via retoc")
     ap.add_argument("--retoc", default=os.path.join(ROOT, "third_party/retoc/bin/retoc"))
     ap.add_argument("--keep-raw", action="store_true", help="keep original Unreal packages alongside converted assets")
@@ -202,15 +213,15 @@ def main():
         sys.exit("no matching archives found")
     os.makedirs(a.out, exist_ok=True)
     oodle = find_oodle(a.oodle)
-    tot_ok = tot_bad = 0
+    tot_ok = tot_bad = tot_missing_oodle = 0
     for p in paks:
         print(f"== {p}")
         try:
-            ok, bad = extract_pak(p, a.out, oodle, False)
+            ok, bad, missing_oodle = extract_pak(p, a.out, oodle, False)
         except Exception as e:
             print(f"  skipped: {e}"); tot_bad += 1; continue
         print(f"  {ok} files extracted, {bad} failed")
-        tot_ok += ok; tot_bad += bad
+        tot_ok += ok; tot_bad += bad; tot_missing_oodle += missing_oodle
     if a.iostore:
         import ue_convert
 
@@ -236,6 +247,11 @@ def main():
                 summary = ue_convert.run_conversion(stage, a.out, keep_raw=a.keep_raw)
                 ue_convert.print_summary(summary)
                 tot_bad += sum(len(paths) for paths in summary["errors"].values())
+    if tot_missing_oodle and not a.quiet_missing_oodle:
+        print(
+            f"note: {tot_missing_oodle} Oodle-compressed entries were skipped because no Oodle "
+            "library was found; pass --oodle <path> (or set OODLE_LIB) to extract them."
+        )
     print(f"done: {tot_ok} files, {tot_bad} problems -> {a.out}")
     sys.exit(1 if tot_bad else 0)
 
