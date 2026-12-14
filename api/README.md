@@ -7,6 +7,32 @@
 Editor support for writing PandemoniumLoader mods: LuaLS type annotations for the whole `Mod` table and JSON schemas for mod manifests, drinks and cards.
 Unofficial; not affiliated with the game's developers or publisher.
 
+## One-click setup (recommended)
+
+Install the **One-Click Modding Workspace** instead of wiring `.luarc.json` by hand. It creates a standalone
+folder with:
+
+- VS Code settings, `.luarc.json` and the `sumneko.lua` recommendation;
+- the bundled `api/types` annotations and `api/*.schema.json` files;
+- `.sdk/` for LuaLS stubs generated from your own reflection snapshot;
+- the `create-mod` wizard and workspace wrappers;
+- a copy of the modder `AGENTS.md` so coding agents pick it up;
+- optional private `reference/locales`, `reference/assets` and `reference/voices` exports.
+
+```bash
+# Linux / macOS
+bash modders-tools/setup-workspace.sh
+
+# Windows
+modders-tools\setup-workspace.bat
+```
+
+Or run `python3 modders-tools/cli.py setup` from a checkout. The
+[modding guide](https://fierywolflevi.github.io/Pandemonium/modding.html#one-click-workspace) walks through every tool
+and the `create-mod` prompts.
+
+## What is in this folder
+
 - `types/pandemonium.lua`: `---@meta` annotations (`Mod`, `Mod.game`, `Mod.timer`, events, ...), including every field of `Mod`.
 - `types/*.lua`: one file per area (`text`, `dialogue`, `media`, `world`, `enum`, `softobject`, `debug`, `hooks`,
   `delegates`, `game_*`, `trophies`, `route`, `endings`, `modes`, `ui_widgets`, `loader`) with the classes of that area.
@@ -14,10 +40,13 @@ Unofficial; not affiliated with the game's developers or publisher.
 - Guide and reference: [docs/MODDING.md](../docs/MODDING.md).
 - Cooked game asset export tools: [docs/ASSET_EXPORT.md](../docs/ASSET_EXPORT.md).
 
-## VS Code
+## Manual fallback
+
+Use this only if you do not want the workspace installer.
 
 1. Install the [Lua](https://marketplace.visualstudio.com/items?itemName=sumneko.lua) extension (lua-language-server).
-2. Put a `.luarc.json` in your mods folder (adjust the path to wherever you unpacked the SDK):
+2. Unpack the standalone SDK from a [release](https://github.com/FieryWolfLevi/Pandemonium/releases) (or use this
+   `api/` folder from a checkout) and point `.luarc.json` at its `types` folder:
 
 ```json
 {
