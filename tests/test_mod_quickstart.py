@@ -10,15 +10,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "modders-tools" / "cli.py"
 MOD_SCHEMA = ROOT / "api" / "mod.schema.json"
 
 sys.path.insert(0, str(ROOT / "modders-tools" / "workspace"))
+sys.path.insert(0, str(ROOT / "modders-tools" / "assets"))
 
 import create_mod  # noqa: E402
+import pak_extract  # noqa: E402
+import setup_workspace as setup_module  # noqa: E402
 
 try:  # jsonschema is an optional check dependency
     from jsonschema import Draft7Validator
@@ -151,6 +157,166 @@ class SetupTests(unittest.TestCase):
             mod_dir = workspace / "mods" / "Workspace_Starter"
             self.assertTrue((mod_dir / "mod.json").is_file())
             self.assertTrue((mod_dir / "main.lua").is_file())
+
+
+class PakExtractTests(unittest.TestCase):
+    def test_missing_oodle_is_quiet_per_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pak = root / "test.pak"
+            pak.write_bytes(b"\0" * 128)
+            outdir = root / "out"
+            outdir.mkdir()
+            output = StringIO()
+            with mock.patch.object(
+                pak_extract,
+                "read_index",
+                return_value=(11, "../../../", ["Oodle"], b"", [("file.bin", 0)]),
+            ), mock.patch.object(
+                pak_extract, "decode_entry", return_value=(1, False, 0, 0, 10, [10])
+            ), redirect_stdout(output):
+                ok, bad, missing = pak_extract.extract_pak(
+                    str(pak), str(outdir), None, False
+                )
+            self.assertEqual((ok, bad, missing), (0, 1, 1))
+            self.assertEqual(output.getvalue(), "")
+            self.assertFalse((outdir / "file.bin").exists())
+
+    def test_cli_prints_one_oodle_summary_without_per_file_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pak = root / "test.pak"
+            pak.write_bytes(b"\0" * 128)
+            outdir = root / "out"
+            output = StringIO()
+            with mock.patch.object(
+                pak_extract,
+                "read_index",
+                return_value=(11, "../../../", ["Oodle"], b"", [("one.bin", 0), ("two.bin", 0)]),
+            ), mock.patch.object(
+                pak_extract, "decode_entry", return_value=(1, False, 0, 0, 10, [10])
+            ), mock.patch.object(
+                pak_extract, "find_oodle", return_value=None
+            ), mock.patch.object(
+                sys, "argv", ["pak_extract.py", str(pak), "-o", str(outdir)]
+            ), redirect_stdout(output):
+                with self.assertRaises(SystemExit) as raised:
+                    pak_extract.main()
+            self.assertEqual(raised.exception.code, 1)
+            text = output.getvalue()
+            self.assertEqual(text.count("note: 2 Oodle-compressed entries were skipped"), 1)
+            self.assertNotIn("FAIL one.bin", text)
+            self.assertNotIn("FAIL two.bin", text)
+
+
+class ReferenceExportTests(unittest.TestCase):
+    def _fake_game(self, root: Path) -> Path:
+        game = root / "game"
+        (game / "PUKEY_GODDESS_SHOT_TRICK" / "Binaries" / "Win64").mkdir(parents=True)
+        (game / "PUKEY_GODDESS_SHOT_TRICK" / "Binaries" / "Win64" /
+         "PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe").write_text("", encoding="utf-8")
+        return game
+
+    def test_missing_references_json_skips_voice_export_without_raising(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            output = StringIO()
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            self.assertFalse((workspace / "reference" / "references.json").exists())
+            joined = [" ".join(call) for call in calls]
+            self.assertTrue(any("pak-extract" in call for call in joined))
+            self.assertFalse(any("export-voices" in call for call in joined))
+            self.assertIn("references.json is unavailable", output.getvalue())
+            self.assertIn("skipping voice catalog export", output.getvalue())
+
+    def test_oodle_library_is_autodetected_from_game_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            oodle = game / "PUKEY_GODDESS_SHOT_TRICK" / "Binaries" / "Win64" / "oo2core_9_win64.dll"
+            oodle.write_bytes(b"not a real library")
+            self.assertEqual(setup_module.find_oodle_library(game), oodle)
+
+    def test_detected_oodle_is_passed_to_pak_extract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            oodle = root / "liboo2corelinux64.so.9"
+            oodle.write_bytes(b"not a real library")
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=oodle), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertIn("--oodle", pak_call)
+            self.assertEqual(pak_call[pak_call.index("--oodle") + 1], str(oodle))
+            self.assertNotIn("--quiet-missing-oodle", pak_call)
+
+    def test_missing_oodle_continues_with_one_note_and_quiet_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            output = StringIO()
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertNotIn("--oodle", pak_call)
+            self.assertIn("--quiet-missing-oodle", pak_call)
+            self.assertEqual(output.getvalue().count("Oodle library not found"), 1)
+
+    def test_setup_finishes_and_prints_summary_when_reference_exports_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            output = StringIO()
+            errors = StringIO()
+            with mock.patch.object(setup_module, "_run", return_value=False), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(errors):
+                code = setup_module.main(
+                    [str(workspace), "--yes", "--game", str(game), "--reference"]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn("Workspace ready.", output.getvalue())
+            self.assertTrue((workspace / ".luarc.json").is_file())
 
 
 class CreateModTests(unittest.TestCase):
