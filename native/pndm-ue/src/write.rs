@@ -50,7 +50,7 @@ fn write_bytes(memory: &dyn Memory, addr: usize, bytes: &[u8]) -> Result<(), Str
 pub fn alloc_zeroed(ops: &dyn EngineOps, memory: &dyn Memory, bytes: usize) -> Option<usize> {
     let address = ops.malloc(bytes)?;
     if bytes > 0 && !memory.write_into(address, &vec![0u8; bytes]) {
-        ops.free_sized(address, bytes);
+        ops.free_sized_in("write", address, bytes);
         return None;
     }
     Some(address)
@@ -561,9 +561,9 @@ pub fn write_property_value(
                     };
                     if let Err(err) = write_bytes(memory, data, &bytes) {
                         if allocated.is_some() {
-                            ops.free_sized(data, bytes.len());
+                            ops.free_sized_in("write", data, bytes.len());
                         } else {
-                            ops.free(data);
+                            ops.free_in("write", data);
                         }
                         return Err(err);
                     }

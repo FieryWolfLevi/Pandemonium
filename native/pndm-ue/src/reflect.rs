@@ -12,6 +12,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pndm_scan::layout::{read_array, read_ptr, read_u16, read_u32, read_u64, Memory};
@@ -187,6 +188,8 @@ pub struct Reflection<'m, M: Memory, S: NameSource> {
     /// Only built from a non-empty chain, so a class seen before it finished
     /// loading is walked again next time.
     property_index: HashMap<usize, HashMap<String, Property>>,
+    /// Struct/Class pointer -> cached property list across its `SuperStruct` chain.
+    struct_properties_cache: HashMap<usize, Arc<[Property]>>,
     /// `(class pointer, function name)` -> resolved function, for the same
     /// reason as [`Reflection::property_cache`].
     function_cache: HashMap<usize, HashMap<String, FunctionInfo>>,
@@ -240,6 +243,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             path_duplicates: HashMap::new(),
             property_cache: HashMap::new(),
             property_index: HashMap::new(),
+            struct_properties_cache: HashMap::new(),
             function_cache: HashMap::new(),
             class_index: HashMap::new(),
             class_meta: HashMap::new(),
@@ -290,6 +294,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     fn clear_lookup_caches(&mut self) {
         self.property_cache.clear();
         self.property_index.clear();
+        self.struct_properties_cache.clear();
         self.function_cache.clear();
         self.super_cache.clear();
     }
@@ -539,19 +544,52 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     /// Falls back to subclasses when no object has exactly this class (scripts
     /// ask for `BCS_Drinker_Player` and the live object is a `BP_Drinker_Player_C`).
     pub fn find_first_instance_of(&mut self, class_name: &str) -> Option<ObjPtr> {
-        self.find_all_instances_of(class_name).into_iter().next()
+        let class = match self.find_class_by_name(class_name) {
+            Some(class) => class,
+            None => ObjPtr::from_raw(*self.class_pointer_by_name.get(class_name)?),
+        };
+        if let Some(objects) = self.instance_by_class.get(&class.raw()) {
+            if let Some(entry) = objects
+                .values()
+                .copied()
+                .find(|entry| self.indexed_is_live(*entry) && !self.is_flagged_template(entry.object))
+            {
+                return Some(entry.object);
+            }
+        }
+        self.first_instance_within(class)
     }
 
     /// Like [`find_all_of`](Self::find_all_of) without class default objects and archetypes.
     pub fn find_all_instances_of(&mut self, class_name: &str) -> Vec<ObjPtr> {
+        let class = match self.find_class_by_name(class_name) {
+            Some(class) => Some(class),
+            None => self
+                .class_pointer_by_name
+                .get(class_name)
+                .copied()
+                .map(ObjPtr::from_raw),
+        };
+        let Some(class) = class else {
+            return Vec::new();
+        };
         let mut all: Vec<ObjPtr> = self
-            .find_all_of(class_name)
-            .into_iter()
-            .filter(|object| !self.is_flagged_template(*object))
-            .collect();
+            .instance_by_class
+            .get(&class.raw())
+            .map(|objects| {
+                objects
+                    .values()
+                    .copied()
+                    .filter(|entry| {
+                        self.indexed_is_live(*entry) && !self.is_flagged_template(entry.object)
+                    })
+                    .map(|entry| entry.object)
+                    .collect()
+            })
+            .unwrap_or_default();
         if all.is_empty() {
             all = self
-                .find_all_of_including_subclasses(class_name)
+                .instances_within(class)
                 .into_iter()
                 .filter(|object| !self.is_flagged_template(*object))
                 .collect();
@@ -559,22 +597,83 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         all
     }
 
+    fn ensure_super_chains_for_instances(&mut self) -> Vec<usize> {
+        let uncached: Vec<usize> = self
+            .instance_by_class
+            .keys()
+            .copied()
+            .filter(|class| !self.super_cache.contains_key(class))
+            .collect();
+        for &class in &uncached {
+            let _ = self.super_chain(ObjPtr::from_raw(class));
+        }
+        uncached
+    }
+
+    fn first_instance_within(&mut self, base: ObjPtr) -> Option<ObjPtr> {
+        let base_raw = base.raw();
+        for (&class, entries) in &self.instance_by_class {
+            let matches = class == base_raw
+                || self
+                    .super_cache
+                    .get(&class)
+                    .is_some_and(|chain| chain.contains(&base_raw));
+            if !matches {
+                continue;
+            }
+            if let Some(entry) = entries
+                .values()
+                .copied()
+                .find(|entry| self.indexed_is_live(*entry) && !self.is_flagged_template(entry.object))
+            {
+                return Some(entry.object);
+            }
+        }
+        let uncached = self.ensure_super_chains_for_instances();
+        for class in uncached {
+            let matches = class == base_raw
+                || self
+                    .super_cache
+                    .get(&class)
+                    .is_some_and(|chain| chain.contains(&base_raw));
+            if !matches {
+                continue;
+            }
+            if let Some(entries) = self.instance_by_class.get(&class) {
+                if let Some(entry) = entries
+                    .values()
+                    .copied()
+                    .find(|entry| {
+                        self.indexed_is_live(*entry) && !self.is_flagged_template(entry.object)
+                    })
+                {
+                    return Some(entry.object);
+                }
+            }
+        }
+        None
+    }
+
     /// All live instances whose class is `base` or derives from it, from the per-class instance index.
     ///
     /// Walks the (few thousand) classes that have instances instead of every object in the engine's
     /// array, so a base-class lookup costs well under a millisecond rather than ~200 ms.
     fn instances_within(&mut self, base: ObjPtr) -> Vec<ObjPtr> {
-        let classes: Vec<usize> = self.instance_by_class.keys().copied().collect();
+        let _ = self.ensure_super_chains_for_instances();
+        let base_raw = base.raw();
         let mut found = Vec::new();
-        for class in classes {
-            if !self.class_is_within(ObjPtr::from_raw(class), base) {
+        for (&class, entries) in &self.instance_by_class {
+            let matches = class == base_raw
+                || self
+                    .super_cache
+                    .get(&class)
+                    .is_some_and(|chain| chain.contains(&base_raw));
+            if !matches {
                 continue;
             }
-            if let Some(entries) = self.instance_by_class.get(&class) {
-                for entry in entries.values() {
-                    if self.indexed_is_live(*entry) {
-                        found.push(entry.object);
-                    }
+            for entry in entries.values() {
+                if self.indexed_is_live(*entry) {
+                    found.push(entry.object);
                 }
             }
         }
@@ -1268,10 +1367,13 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     }
 
     /// All properties of `struct_obj`, including its `SuperStruct` chain
-    /// (derived first, base last).
-    pub fn properties(&mut self, struct_obj: ObjPtr) -> Vec<Property> {
+    /// (derived first, base last), cached per `UStruct` pointer as a shared slice.
+    pub fn properties_arc(&mut self, struct_obj: ObjPtr) -> Arc<[Property]> {
+        if let Some(cached) = self.struct_properties_cache.get(&struct_obj.raw()) {
+            return Arc::clone(cached);
+        }
         let Some(layouts) = self.layouts else {
-            return Vec::new();
+            return Arc::from([]);
         };
         let mut out = Vec::new();
         let mut current = Some(struct_obj);
@@ -1286,7 +1388,18 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
                 .filter(|value| *value != 0)
                 .map(ObjPtr::from_raw);
         }
-        out
+        let arc: Arc<[Property]> = Arc::from(out);
+        if !arc.is_empty() {
+            self.struct_properties_cache
+                .insert(struct_obj.raw(), Arc::clone(&arc));
+        }
+        arc
+    }
+
+    /// All properties of `struct_obj`, including its `SuperStruct` chain
+    /// (derived first, base last).
+    pub fn properties(&mut self, struct_obj: ObjPtr) -> Vec<Property> {
+        self.properties_arc(struct_obj).to_vec()
     }
 
     /// Try one `FMapProperty` payload offset.
