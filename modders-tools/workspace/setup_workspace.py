@@ -379,6 +379,11 @@ Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Pu
 `.utoc/.ucas` IoStore containers. Put `retoc.exe` (Windows) or `retoc` (Linux) in
 `modders-tools/retoc/`, pass `--retoc <path>`, or set `PANDEMONIUM_RETOC`.
 
+Bink audio (`.binka`) decoding to `.wav` (needed to catalog `reference/voices/` for custom dubs)
+uses `vgmstream-cli`. Put `vgmstream-cli.exe` (and its `.dll` files on Windows) or `vgmstream-cli`
+(Linux/macOS) in `modders-tools/vgmstream/`, pass `--vgmstream <path>`, or set
+`PANDEMONIUM_VGMSTREAM`/`VGMSTREAM`. Without it, audio stays `.binka` and voice cataloging is skipped.
+
 Texture conversion also needs the Python `numpy` and Pillow (`PIL`) packages. Setup offers to install
 them; if they are unavailable, textures are kept as raw `.uasset`/`.uexp` files and the rest of the
 export still runs. Install them later with
@@ -410,6 +415,10 @@ OODLE_PATTERNS = (
 
 RETOC_DIR = TOOLS_ROOT / "retoc"
 RETOC_NAMES = ("retoc.exe", "retoc")
+VGMSTREAM_DIR = TOOLS_ROOT / "vgmstream"
+VGMSTREAM_NAMES = (
+    ("vgmstream-cli.exe", "vgmstream-cli") if os.name == "nt" else ("vgmstream-cli", "vgmstream-cli.exe")
+)
 
 
 def _oodle_candidates(game: Path, hint: Path | None = None) -> list[Path]:
@@ -518,6 +527,54 @@ def find_retoc(hint: Path | None = None) -> Path | None:
     return candidates[0] if candidates else None
 
 
+def _vgmstream_candidates(hint: Path | None = None) -> list[Path]:
+    candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            candidates.extend(hint / name for name in VGMSTREAM_NAMES)
+        else:
+            candidates.append(hint)
+    for variable in ("PANDEMONIUM_VGMSTREAM", "VGMSTREAM"):
+        value = os.environ.get(variable)
+        if not value:
+            continue
+        path = Path(os.path.expandvars(os.path.expanduser(value)))
+        if path.is_dir():
+            candidates.extend(path / name for name in VGMSTREAM_NAMES)
+        else:
+            candidates.append(path)
+    for root in (
+        VGMSTREAM_DIR,
+        REPO_ROOT / "third_party" / "vgmstream",
+        REPO_ROOT.parent / "third_party" / "vgmstream",
+    ):
+        candidates.extend(root / name for name in VGMSTREAM_NAMES)
+    for name in VGMSTREAM_NAMES:
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            key = os.path.normcase(os.path.realpath(candidate))
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_vgmstream(hint: Path | None = None) -> Path | None:
+    """Return the vgmstream-cli executable, or ``None`` when it is not installed."""
+    candidates = _vgmstream_candidates(hint)
+    return candidates[0] if candidates else None
+
+
 def _export_reference(
     workspace: Path,
     game: Path,
@@ -526,12 +583,14 @@ def _export_reference(
     timeout: float,
     oodle_hint: Path | None = None,
     retoc_hint: Path | None = None,
+    vgmstream_hint: Path | None = None,
 ) -> None:
     reference = workspace / "reference"
     reference.mkdir(parents=True, exist_ok=True)
     assets = reference / "assets"
     retoc = find_retoc(retoc_hint)
     oodle = find_oodle_library(game, oodle_hint)
+    vgmstream = find_vgmstream(vgmstream_hint)
 
     print("Exporting reference assets (this can take a while)...")
     asset_command = [
@@ -563,6 +622,17 @@ def _export_reference(
             f"{TOOLS_ROOT / 'oodle'} or pass --oodle <path>."
         )
         asset_command.append("--quiet-missing-oodle")
+    if vgmstream is not None:
+        print(f"  using vgmstream-cli {vgmstream}")
+        asset_command.extend(["--vgmstream", str(vgmstream)])
+    else:
+        print(
+            "  note: vgmstream-cli not found; Bink audio will stay as .binka instead of decoding "
+            "to .wav (required to catalog reference voices for custom dubs). Place "
+            f"vgmstream-cli.exe (Windows) or vgmstream-cli (Linux/macOS) in {VGMSTREAM_DIR}, "
+            "pass --vgmstream <path>, or set PANDEMONIUM_VGMSTREAM/VGMSTREAM."
+        )
+        asset_command.append("--quiet-missing-vgmstream")
     _run(asset_command, timeout=timeout)
 
     text_dir = assets / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus" / "Text"
@@ -612,6 +682,16 @@ def _export_reference(
         )
         return
 
+    voice_dir = assets / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus" / "Audio" / "Voice"
+    if voice_dir.is_dir() and not any(
+        item.is_file() and item.suffix.lower() == ".wav" for item in voice_dir.rglob("*")
+    ):
+        print(
+            "  note: extracted voice files are not decoded to .wav (missing vgmstream-cli); "
+            "skipping voice catalog export."
+        )
+        return
+
     voice_output = reference / "voices"
     if not (voice_output / "catalog.json").is_file():
         # A previous interrupted run may have left an empty/partial output folder.
@@ -654,6 +734,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--copy-voice-reference", "--copy-reference", dest="copy_voice_reference", action="store_true", help="also copy private listening WAVs")
     parser.add_argument("--oodle", type=Path, help="path to an Oodle library; default: auto-detect modders-tools/oodle/")
     parser.add_argument("--retoc", type=Path, help="path to the retoc executable; default: auto-detect modders-tools/retoc/")
+    parser.add_argument("--vgmstream", type=Path, help="path to vgmstream-cli; default: auto-detect modders-tools/vgmstream/")
     parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
     parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
     parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
@@ -730,6 +811,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 oodle_hint=args.oodle,
                 retoc_hint=args.retoc,
+                vgmstream_hint=args.vgmstream,
             )
         except Exception as exc:  # keep the workspace usable on partial exports
             print(f"warning: reference export did not finish: {exc}", file=sys.stderr)

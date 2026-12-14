@@ -236,6 +236,47 @@ class UeConvertDependencyTests(unittest.TestCase):
             self.assertEqual((cls, status), ("Texture2D", "raw"))
             self.assertTrue((Path(tmp) / "tex.uasset").exists())
 
+    def test_find_vgmstream_searches_canonical_vgmstream_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vg_dir = root / "vgmstream"
+            vg = vg_dir / "vgmstream-cli.exe"
+            vg_dir.mkdir()
+            vg.write_bytes(b"not a real executable")
+            with mock.patch.object(ue_convert, "ROOT", str(root)), \
+                    mock.patch.object(ue_convert, "REPO_ROOT", str(root)), \
+                    mock.patch.object(ue_convert, "VGMSTREAM_DIR", str(vg_dir)), \
+                    mock.patch.object(ue_convert.shutil, "which", return_value=None), \
+                    mock.patch.dict(os.environ, {"PANDEMONIUM_VGMSTREAM": "", "VGMSTREAM": ""}):
+                self.assertEqual(ue_convert.find_vgmstream(), str(vg))
+
+    def test_find_vgmstream_accepts_directory_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = Path(tmp) / "custom"
+            custom.mkdir()
+            vg = custom / "vgmstream-cli.exe"
+            vg.write_bytes(b"not a real executable")
+            self.assertEqual(ue_convert.find_vgmstream(str(custom)), str(vg))
+
+    def test_process_asset_falls_back_to_binka_when_vgmstream_fails_to_start(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stem = str(Path(tmp) / "voice")
+            (Path(tmp) / "voice.uasset").write_bytes(b"raw")
+            asset = mock.Mock()
+            asset.primary.return_value = {"cname": "SoundWave"}
+            with mock.patch.object(ue_convert, "Asset", return_value=asset), \
+                    mock.patch.object(
+                        ue_convert, "parse_soundwave",
+                        return_value=(".binka", b"UEBA" + b"\x00" * 16, {"rate": 48000, "channels": 1}),
+                    ), \
+                    mock.patch.object(ue_convert.subprocess, "run", side_effect=OSError("not executable")):
+                cls, status, info, err = ue_convert.process_asset(
+                    (stem, stem, False, True, str(Path(tmp) / "vgmstream-cli"))
+                )
+            self.assertEqual((cls, status, err), ("SoundWave", "converted", None))
+            self.assertEqual(info["extension"], ".binka")
+            self.assertTrue((Path(tmp) / "voice.binka").is_file())
+
 
 class PakExtractTests(unittest.TestCase):
     def test_find_oodle_searches_canonical_oodle_folder(self) -> None:
@@ -468,6 +509,114 @@ class ReferenceExportTests(unittest.TestCase):
             self.assertIn("--oodle", pak_call)
             self.assertEqual(pak_call[pak_call.index("--oodle") + 1], str(oodle))
             self.assertNotIn("--quiet-missing-oodle", pak_call)
+
+    def test_vgmstream_is_autodetected_from_tools_vgmstream_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "modders-tools"
+            vg = tools / "vgmstream" / "vgmstream-cli.exe"
+            vg.parent.mkdir(parents=True)
+            vg.write_bytes(b"not a real executable")
+            with mock.patch.object(setup_module, "TOOLS_ROOT", tools), \
+                    mock.patch.object(setup_module, "REPO_ROOT", root), \
+                    mock.patch.object(setup_module, "VGMSTREAM_DIR", tools / "vgmstream"), \
+                    mock.patch.object(setup_module.shutil, "which", return_value=None), \
+                    mock.patch.dict(os.environ, {"PANDEMONIUM_VGMSTREAM": "", "VGMSTREAM": ""}):
+                self.assertEqual(setup_module.find_vgmstream(), vg)
+
+    def test_vgmstream_hint_is_passed_to_pak_extract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            vg = root / "custom" / "vgmstream-cli.exe"
+            vg.parent.mkdir()
+            vg.write_bytes(b"not a real executable")
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5, vgmstream_hint=vg
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertIn("--vgmstream", pak_call)
+            self.assertEqual(pak_call[pak_call.index("--vgmstream") + 1], str(vg))
+            self.assertNotIn("--quiet-missing-vgmstream", pak_call)
+
+    def test_missing_vgmstream_skips_binka_voice_catalog_with_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            reference = workspace / "reference"
+            assets = reference / "assets" / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus"
+            (assets / "Text").mkdir(parents=True)
+            voice_dir = assets / "Audio" / "Voice"
+            voice_dir.mkdir(parents=True)
+            (voice_dir / "LINE_001.binka").write_bytes(b"UEBA")
+            (reference / "references.json").write_text(
+                json.dumps({"format": 1, "entries": []}), encoding="utf-8"
+            )
+            calls: list[list[str]] = []
+            output = StringIO()
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    mock.patch.object(setup_module, "find_vgmstream", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertNotIn("--vgmstream", pak_call)
+            self.assertIn("--quiet-missing-vgmstream", pak_call)
+            self.assertFalse(any("export-voices" in call for call in calls))
+            text = output.getvalue()
+            self.assertIn("vgmstream-cli not found", text)
+            self.assertIn(str(setup_module.VGMSTREAM_DIR), text)
+            self.assertIn("not decoded to .wav", text)
+
+    def test_wav_voices_still_run_voice_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            reference = workspace / "reference"
+            assets = reference / "assets" / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus"
+            (assets / "Text").mkdir(parents=True)
+            voice_dir = assets / "Audio" / "Voice"
+            voice_dir.mkdir(parents=True)
+            (voice_dir / "LINE_001.wav").write_bytes(b"RIFF")
+            (reference / "references.json").write_text(
+                json.dumps({"format": 1, "entries": []}), encoding="utf-8"
+            )
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            self.assertTrue(any("export-voices" in call for call in calls))
 
     def test_retoc_is_autodetected_from_tools_retoc_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

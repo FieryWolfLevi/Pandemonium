@@ -60,6 +60,11 @@ Texture conversion needs `numpy` and Pillow (`PIL`): `python -m pip install nump
 `setup-workspace` offers to install them; if they are missing, textures stay as raw
 `.uasset`/`.uexp` files and the rest of the export still runs.
 
+Bink audio (`.binka`) decoding to `.wav` uses [vgmstream-cli](https://github.com/vgmstream/vgmstream/releases):
+put `vgmstream-cli.exe` (and its `.dll` files on Windows) or `vgmstream-cli` (Linux/macOS) in
+`modders-tools/vgmstream/` (see its README), pass `--vgmstream <path>`, or install it on `PATH`.
+Without it, Bink audio stays `.binka`, which `export-voices catalog` cannot read.
+
 ### 2. Localization & Voice Dubs (`modders-tools/localization/`)
 - `export_locales.py` (`cli.py locale export-locales ...`): Export game text tables for translation.
 - `locale_pack.py` (`cli.py locale pack ...`): Initialize and validate translation packs.

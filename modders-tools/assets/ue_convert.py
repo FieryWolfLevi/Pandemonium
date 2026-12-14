@@ -11,10 +11,10 @@ Supported (UE 5.x, PCD3D_SM5 cooked, unversioned properties):
           into B (z = sqrt(1-x^2-y^2)); HDR formats are clipped to 0..1 (8-bit PNG); G16 -> 16-bit PNG;
           cubemaps -> one horizontal strip of the six faces (+X -X +Y -Y +Z -Z).
         * No gamma conversion is done (the sRGB flag lives in unversioned properties and is ignored).
-  SoundWave (Bink Audio) -> .wav via the vendored vgmstream-cli (third_party/vgmstream; the cooked
-                                     payload is Epic's 'UEBA' container, decoded by its BINKA codec).
-                                     Without a vgmstream binary it falls back to .binka (UEBA header +
-                                     the raw streamed chunks from .ubulk, playable by vgmstream/Foobar).
+  SoundWave (Bink Audio) -> .wav via vgmstream-cli (modders-tools/vgmstream, $PANDEMONIUM_VGMSTREAM/$VGMSTREAM,
+                                     third_party/vgmstream, or PATH; the cooked payload is Epic's 'UEBA' container,
+                                     decoded by its BINKA codec). Without a vgmstream binary it falls back to
+                                     .binka (UEBA header + raw streamed chunks from .ubulk, playable by vgmstream/Foobar).
         * RIFF/Ogg payloads, if any, would be written as .wav/.ogg.
   FileMediaSource / FontFace -> wrapper dropped when the corresponding media exists.
   Player-level and staff-roll DataTables -> JSON keyed by row name, with values in serialized property order.
@@ -30,24 +30,51 @@ except ImportError:  # texture conversion stays disabled; callers keep textures 
     np = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(ROOT)
+VGMSTREAM_DIR = os.path.join(ROOT, "vgmstream")
+VGMSTREAM_NAMES = (
+    ("vgmstream-cli.exe", "vgmstream-cli") if os.name == "nt" else ("vgmstream-cli", "vgmstream-cli.exe")
+)
 RAW_EXT = (".uasset", ".uexp", ".ubulk", ".uptnl")
 PACKAGE_TAG = 0x9E2A83C1
 
-_VG = _VG_DONE = False
+
+def _expand_vgmstream_path(value):
+    path = os.path.expandvars(os.path.expanduser(os.fspath(value)))
+    if os.path.isdir(path):
+        return [os.path.join(path, name) for name in VGMSTREAM_NAMES]
+    return [path]
 
 
-def find_vgmstream():
-    """Path to a vgmstream-cli binary (or None).  Checks $VGMSTREAM, third_party/vgmstream, PATH."""
-    global _VG, _VG_DONE
-    if not _VG_DONE:
-        _VG_DONE = True
-        for c in (os.environ.get("VGMSTREAM"),
-                  os.path.join(ROOT, "third_party", "vgmstream", "vgmstream-cli"),
-                  shutil.which("vgmstream-cli")):
-            if c and os.path.isfile(c) and os.access(c, os.X_OK):
-                _VG = c
-                break
-    return _VG
+def vgmstream_candidates(hint=None):
+    """Return the paths searched for vgmstream-cli, in priority order."""
+    cands = []
+    if hint:
+        cands.extend(_expand_vgmstream_path(hint))
+    for var in ("PANDEMONIUM_VGMSTREAM", "VGMSTREAM"):
+        env = os.environ.get(var)
+        if env:
+            cands.extend(_expand_vgmstream_path(env))
+    for root in (
+        VGMSTREAM_DIR,
+        os.path.join(REPO_ROOT, "third_party", "vgmstream"),
+        os.path.join(ROOT, "third_party", "vgmstream"),
+    ):
+        for name in VGMSTREAM_NAMES:
+            cands.append(os.path.join(root, name))
+    for name in VGMSTREAM_NAMES:
+        found = shutil.which(name)
+        if found:
+            cands.append(found)
+    return cands
+
+
+def find_vgmstream(hint=None):
+    """Path to a vgmstream-cli binary (or None)."""
+    for c in vgmstream_candidates(hint):
+        if c and os.path.isfile(c):
+            return c
+    return None
 
 
 class Unsupported(Exception):
@@ -453,10 +480,14 @@ def _raw_files(src_stem):
 
 
 def process_asset(job):
-    """job = (src_stem, out_stem, keep_raw, in_place).  Returns (class, status, info, error).
+    """job = (src_stem, out_stem, keep_raw, in_place[, vgmstream]).  Returns (class, status, info, error).
 
     status: converted | dropped | raw (kept, unsupported class) | failed (kept raw, error)."""
-    src_stem, out_stem, keep_raw, in_place = job
+    if len(job) == 5:
+        src_stem, out_stem, keep_raw, in_place, vg_path = job
+    else:
+        src_stem, out_stem, keep_raw, in_place = job
+        vg_path = None
     cls, status, info, err = "?", "raw", None, None
     outs = []
     try:
@@ -475,21 +506,30 @@ def process_asset(job):
             ext, blob, info = parse_soundwave(a, e)
             os.makedirs(os.path.dirname(out_stem), exist_ok=True)
             info["extension"] = ext
-            vg = find_vgmstream() if ext == ".binka" else None
+            if ext == ".binka":
+                vg = find_vgmstream() if vg_path is None else (vg_path or None)
+            else:
+                vg = None
             if vg:
                 with tempfile.TemporaryDirectory(dir=os.path.dirname(out_stem)) as temp:
                     source = os.path.join(temp, "sound.binka")
                     target = os.path.join(temp, "sound.wav")
                     with open(source, "wb") as f:
                         f.write(blob)
-                    r = subprocess.run([vg, "-o", target, source],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if r.returncode == 0 and os.path.isfile(target) and os.path.getsize(target) > 44:
+                    try:
+                        r = subprocess.run([os.path.abspath(vg), "-o", target, source],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        ok = r.returncode == 0 and os.path.isfile(target) and os.path.getsize(target) > 44
+                    except OSError:
+                        ok = False
+                    if ok:
                         info["decoded"] = True
                         info["extension"] = ".wav"
                         os.replace(target, out_stem + ".wav")
+                        outs.append(out_stem + ".wav")
                     else:
                         os.replace(source, out_stem + ".binka")
+                        outs.append(out_stem + ".binka")
             else:
                 with open(out_stem + ext, "wb") as f:
                     f.write(blob)
@@ -556,14 +596,17 @@ def process_asset(job):
     return cls, status, info, err
 
 
-def collect_jobs(src_root, out_root, keep_raw, in_place):
+def collect_jobs(src_root, out_root, keep_raw, in_place, vgmstream=None):
     jobs = []
     for dp, _, fs in os.walk(src_root):
         for fn in fs:
             if fn.endswith(".uasset"):
                 stem = os.path.join(dp, fn[:-7])
                 rel = os.path.relpath(stem, src_root)
-                jobs.append((stem, os.path.join(out_root, rel), keep_raw, in_place))
+                if vgmstream is None:
+                    jobs.append((stem, os.path.join(out_root, rel), keep_raw, in_place))
+                else:
+                    jobs.append((stem, os.path.join(out_root, rel), keep_raw, in_place, vgmstream))
     jobs.sort()
     return jobs
 
@@ -579,13 +622,14 @@ def move_leftovers(stage, out_root):
                 shutil.move(s, d)
 
 
-def run_conversion(src_root, out_root, keep_raw=False, workers=4, in_place=False, quiet=False):
+def run_conversion(src_root, out_root, keep_raw=False, workers=4, in_place=False, quiet=False, vgmstream=None):
     """Convert every .uasset under src_root.  Output lands in out_root (== src_root when in_place).
     Returns summary dict."""
     from multiprocessing.pool import ThreadPool
     from collections import Counter, defaultdict
     _announce_dependencies()
-    jobs = collect_jobs(src_root, out_root, keep_raw, in_place)
+    vg_resolved = find_vgmstream(vgmstream) or ""
+    jobs = collect_jobs(src_root, out_root, keep_raw, in_place, vgmstream=vg_resolved)
     stats = defaultdict(Counter)
     errors = defaultdict(list)
     infos = defaultdict(list)
@@ -636,11 +680,12 @@ def main():
     ap.add_argument("-o", "--out", required=True, help="output tree (may equal src for in-place conversion)")
     ap.add_argument("--keep-raw", action="store_true")
     ap.add_argument("-j", "--workers", type=int, default=4)
+    ap.add_argument("--vgmstream", help="path to vgmstream-cli (default: modders-tools/vgmstream/)")
     a = ap.parse_args()
     same = os.path.realpath(a.src) == os.path.realpath(a.out)
     if not same:
         print("note: raw files of unconverted assets are MOVED from the source tree", file=sys.stderr)
-    res = run_conversion(a.src, a.out, a.keep_raw, a.workers, in_place=same)
+    res = run_conversion(a.src, a.out, a.keep_raw, a.workers, in_place=same, vgmstream=a.vgmstream)
     print_summary(res)
 
 

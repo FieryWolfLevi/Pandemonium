@@ -8,7 +8,7 @@ These tools inspect cooked game assets for mod development. They are local analy
 - `numpy` and Pillow (`PIL`) for `ue_convert.py`: `python3 -m pip install numpy Pillow`. `setup-workspace` offers to install them; if they are absent, texture conversion is skipped with one note and texture assets are kept as raw `.uasset`/`.uexp` files while other conversion continues.
 - For `.pak` entries compressed with Oodle, the matching Oodle shared library is required. Public source checkouts do not include it. Put `oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/` and `pak_extract.py` finds it automatically; otherwise pass `--oodle /path/to/library` or set `OODLE_LIB`. The script also checks `third_party/retoc/bin/liboo2corelinux64.so.9` if present. About 1,600 of the Pandemonium pak entries use Oodle; without a library they are skipped and the rest still extract.
 - For IoStore `.utoc/.ucas` conversion, install/build `retoc`; public source checkouts do not include its binary. The game's main content (including `Text`/localization and most assets) lives in those containers, so `retoc` is required for a complete export. Put `retoc.exe` (Windows) or `retoc` (Linux) in `modders-tools/retoc/` and `pak_extract.py` finds it automatically; otherwise pass `--retoc /path/to/retoc` or set `PANDEMONIUM_RETOC`. Without it, only loose `.pak` entries are extracted.
-- Optional audio decoding: executable `vgmstream-cli` (found through `VGMSTREAM`, `third_party/vgmstream/vgmstream-cli`, or `PATH`). Without it, Bink audio is retained as `.binka`.
+- Optional audio decoding (required for `.wav` output and `export-voices catalog`): executable `vgmstream-cli`; public source checkouts do not include its binary. Put `vgmstream-cli.exe` (with its `.dll` files on Windows) or `vgmstream-cli` (Linux/macOS) in `modders-tools/vgmstream/` and `ue_convert.py` finds it automatically; otherwise pass `--vgmstream /path/to/vgmstream-cli`, set `PANDEMONIUM_VGMSTREAM`/`VGMSTREAM`, or put it on `PATH`. The script also checks `third_party/vgmstream/` if present. Without it, Bink audio is retained as `.binka`.
 
 `pak_extract.py` uses only Python's standard library for ordinary pak extraction. Extraction supports pak index versions 10 and newer, with no compression, zlib/gzip, or Oodle. Encrypted pak content is skipped; AES keys are not supported.
 
@@ -104,9 +104,9 @@ python3 tools/pak_extract.py /path/to/game --iostore \
   -o assets_export
 ```
 
-`--iostore` discovers directories containing `.utoc` files (or directories named by `.utoc`/`.ucas` inputs), runs `retoc to-legacy` for each, then passes recovered legacy packages through `ue_convert.py`. `--retoc PATH` selects the executable. `--keep-raw` retains original Unreal package sidecars alongside converted outputs; otherwise supported packages are replaced by converted files and unsupported packages are kept raw. A nonzero result from `retoc` may still leave recoverable files, which the script processes and reports.
+`--iostore` discovers directories containing `.utoc` files (or directories named by `.utoc`/`.ucas` inputs), runs `retoc to-legacy` for each, then passes recovered legacy packages through `ue_convert.py`. `--retoc PATH` selects the executable. `--vgmstream PATH` selects `vgmstream-cli` for `.binka` -> `.wav` decoding. `--keep-raw` retains original Unreal package sidecars alongside converted outputs; otherwise supported packages are replaced by converted files and unsupported packages are kept raw. A nonzero result from `retoc` may still leave recoverable files, which the script processes and reports.
 
-Oodle is only needed for pak entries that use Oodle compression. `--oodle PATH` overrides library discovery. The `--retoc` option is relevant only with `--iostore`.
+Oodle is only needed for pak entries that use Oodle compression. `--oodle PATH` overrides library discovery. The `--retoc` and `--vgmstream` options are relevant only with `--iostore` (or `--vgmstream PATH` directly on `ue_convert.py`).
 
 ## Convert a legacy package tree
 

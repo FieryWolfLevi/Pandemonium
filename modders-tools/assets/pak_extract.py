@@ -259,6 +259,9 @@ def main():
                     help="do not print one summary line for entries skipped without Oodle")
     ap.add_argument("--iostore", action="store_true", help="also convert .utoc/.ucas containers via retoc")
     ap.add_argument("--retoc", help="path to the retoc executable (default: modders-tools/retoc/)")
+    ap.add_argument("--vgmstream", help="path to the vgmstream-cli executable (default: modders-tools/vgmstream/)")
+    ap.add_argument("--quiet-missing-vgmstream", action="store_true",
+                    help="do not print one summary line when .binka audio was left undecoded")
     ap.add_argument("--keep-raw", action="store_true", help="keep original Unreal packages alongside converted assets")
     a = ap.parse_args()
 
@@ -288,6 +291,9 @@ def main():
             print(f"  skipped: {e}"); tot_bad += 1; continue
         print(f"  {ok} files extracted, {bad} failed")
         tot_ok += ok; tot_bad += bad; tot_missing_oodle += missing_oodle
+    saw_binka = False
+    vgmstream_path = None
+    vgmstream_dir = os.path.join(ROOT, "vgmstream")
     if a.iostore:
         retoc_path = find_retoc(a.retoc)
         if retoc_path is None:
@@ -301,6 +307,8 @@ def main():
         else:
             import ue_convert
 
+            vgmstream_dir = ue_convert.VGMSTREAM_DIR
+            vgmstream_path = ue_convert.find_vgmstream(a.vgmstream)
             retoc = os.path.abspath(retoc_path)
             env = dict(os.environ)
             env["LD_LIBRARY_PATH"] = os.pathsep.join(
@@ -320,14 +328,26 @@ def main():
                         print(f"  retoc exited with {result.returncode}. Processing recovered files.")
                         if not os.path.isdir(stage) or not any(os.scandir(stage)):
                             tot_bad += 1
-                    summary = ue_convert.run_conversion(stage, a.out, keep_raw=a.keep_raw)
+                    summary = ue_convert.run_conversion(
+                        stage, a.out, keep_raw=a.keep_raw, vgmstream=vgmstream_path
+                    )
                     ue_convert.print_summary(summary)
+                    saw_binka = saw_binka or any(
+                        s.get("extension") == ".binka" for s in summary["sounds"]
+                    )
                     tot_bad += sum(len(paths) for paths in summary["errors"].values())
     if tot_missing_oodle and not a.quiet_missing_oodle:
         print(
             f"note: {tot_missing_oodle} Oodle-compressed entries were skipped because no Oodle "
             "library was found. Place oo2core_*_win64.dll (or liboo2core*.so*) in "
             f"{OODLE_DIR}, pass --oodle <path>, or set OODLE_LIB to extract them."
+        )
+    if saw_binka and vgmstream_path is None and not a.quiet_missing_vgmstream:
+        print(
+            "note: vgmstream-cli not found; Bink audio was kept as .binka instead of decoding to .wav "
+            "(needed for export-voices catalog). Place vgmstream-cli.exe (Windows) or vgmstream-cli "
+            f"(Linux/macOS) in {vgmstream_dir}, pass --vgmstream <path>, or set "
+            "PANDEMONIUM_VGMSTREAM/VGMSTREAM."
         )
     print(f"done: {tot_ok} files, {tot_bad} problems -> {a.out}")
     sys.exit(1 if tot_bad else 0)
