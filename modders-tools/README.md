@@ -65,6 +65,10 @@ put `vgmstream-cli.exe` (and its `.dll` files on Windows) or `vgmstream-cli` (Li
 `modders-tools/vgmstream/` (see its README), pass `--vgmstream <path>`, or install it on `PATH`.
 Without it, Bink audio stays `.binka`, which `export-voices catalog` cannot read.
 
+`setup-workspace` automatically checks and quickly tests `retoc`, Oodle, and `vgmstream-cli`
+before exporting reference data and warns if any are missing or fail to start. You can also run
+that check by itself with `setup-workspace.bat --check-tools` (or `bash modders-tools/setup-workspace.sh --check-tools`).
+
 ### 2. Localization & Voice Dubs (`modders-tools/localization/`)
 - `export_locales.py` (`cli.py locale export-locales ...`): Export game text tables for translation.
 - `locale_pack.py` (`cli.py locale pack ...`): Initialize and validate translation packs.

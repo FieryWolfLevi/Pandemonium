@@ -772,6 +772,117 @@ class ReferenceExportTests(unittest.TestCase):
             self.assertIn("Workspace ready.", output.getvalue())
             self.assertTrue((workspace / ".luarc.json").is_file())
 
+    def test_check_external_tools_warns_with_impact_when_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            game = self._fake_game(Path(tmp))
+            output = StringIO()
+            with mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    mock.patch.object(setup_module, "find_vgmstream", return_value=None), \
+                    redirect_stdout(output):
+                ok = setup_module.check_external_tools(game)
+
+            self.assertFalse(ok)
+            text = output.getvalue()
+            self.assertEqual(text.count("WARNING: not found."), 3)
+            self.assertIn("Text/localization", text)
+            self.assertIn("Oodle-compressed .pak entries", text)
+            self.assertIn("reference/voices/", text)
+
+    def test_check_external_tools_tests_found_tools_and_reports_broken_setup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            retoc = root / "retoc.exe"
+            oodle = root / "oo2core_9_win64.dll"
+            vg = root / "vgmstream-cli.exe"
+            for item in (retoc, oodle, vg):
+                item.write_bytes(b"bad")
+                item.chmod(0o755)
+
+            def fake_subproc(cmd, **kwargs):
+                if str(vg) in cmd[0]:
+                    return mock.Mock(returncode=3221225781, stdout="", stderr="")
+                raise OSError("bad executable")
+
+            output = StringIO()
+            with mock.patch.object(setup_module, "find_retoc", return_value=retoc), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=oodle), \
+                    mock.patch.object(setup_module, "find_vgmstream", return_value=vg), \
+                    mock.patch.object(setup_module.subprocess, "run", side_effect=fake_subproc), \
+                    mock.patch.object(setup_module.ctypes, "CDLL", side_effect=OSError("bad arch")), \
+                    redirect_stdout(output):
+                ok = setup_module.check_external_tools(game)
+
+            self.assertFalse(ok)
+            text = output.getvalue()
+            self.assertEqual(text.count("quick test failed"), 3)
+            self.assertIn("companion .dll/.so files may be missing", text)
+            self.assertIn("64-bit Python", text)
+
+    def test_check_external_tools_passes_when_all_tools_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            retoc = root / "retoc"
+            oodle = root / "liboo2corelinux64.so.9"
+            vg = root / "vgmstream-cli"
+            for item in (retoc, oodle, vg):
+                item.write_bytes(b"ok")
+                item.chmod(0o755)
+
+            def fake_subproc(cmd, **kwargs):
+                if str(retoc) in cmd[0]:
+                    return mock.Mock(returncode=0, stdout="retoc_cli 0.1.5\n", stderr="")
+                return mock.Mock(returncode=1, stdout="vgmstream CLI decoder r2168\n", stderr="")
+
+            fake_lib = mock.Mock(OodleLZ_Decompress=object())
+            output = StringIO()
+            with mock.patch.object(setup_module, "find_retoc", return_value=retoc), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=oodle), \
+                    mock.patch.object(setup_module, "find_vgmstream", return_value=vg), \
+                    mock.patch.object(setup_module.subprocess, "run", side_effect=fake_subproc), \
+                    mock.patch.object(setup_module.ctypes, "CDLL", return_value=fake_lib), \
+                    redirect_stdout(output):
+                ok = setup_module.check_external_tools(game)
+
+            self.assertTrue(ok)
+            text = output.getvalue()
+            self.assertNotIn("WARNING", text)
+            self.assertIn("retoc_cli 0.1.5", text)
+            self.assertIn("OodleLZ_Decompress loaded", text)
+            self.assertIn("vgmstream CLI decoder r2168", text)
+
+    def test_cli_check_tools_returns_nonzero_when_tool_missing(self) -> None:
+        output = StringIO()
+        with mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                mock.patch.object(setup_module, "find_vgmstream", return_value=None), \
+                redirect_stdout(output):
+            code = setup_module.main(["--check-tools", "--skip-game"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("Checking external tools", output.getvalue())
+
+    def test_setup_main_runs_external_tool_check_before_reference_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            events: list[str] = []
+            with mock.patch.object(
+                setup_module, "check_external_tools",
+                side_effect=lambda *a, **kw: events.append("check") or False,
+            ), mock.patch.object(
+                setup_module, "_confirm",
+                side_effect=lambda prompt, default=True: events.append("confirm") or False,
+            ), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                code = setup_module.main([str(workspace), "--game", str(game)])
+
+            self.assertEqual(code, 0)
+            self.assertEqual(events[0], "check")
+            self.assertIn("confirm", events)
+
 
 class CreateModTests(unittest.TestCase):
     def assert_valid_manifest(self, manifest: dict, folder_name: str) -> None:

@@ -12,6 +12,7 @@ need a terminal.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib.util
 import json
 import os
@@ -575,6 +576,147 @@ def find_vgmstream(hint: Path | None = None) -> Path | None:
     return candidates[0] if candidates else None
 
 
+def _test_retoc(path: Path) -> tuple[bool, str]:
+    if path.suffix.lower() == ".dll":
+        return False, "expected the retoc CLI executable, not a .dll"
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    if os.name != "nt" and not os.access(path, os.X_OK):
+        return False, f"not executable (run: chmod +x {path})"
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        part for part in (str(path.parent), env.get("LD_LIBRARY_PATH")) if part
+    )
+    try:
+        completed = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            env=env,
+        )
+    except OSError as exc:
+        return False, f"could not start: {exc}"
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        return False, detail[0] if detail else f"exited with {completed.returncode}"
+    lines = [line.strip() for line in (completed.stdout or "").splitlines() if line.strip()]
+    return True, lines[0] if lines else "ok"
+
+
+def _test_oodle(path: Path) -> tuple[bool, str]:
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    try:
+        lib = ctypes.CDLL(os.path.abspath(str(path)))
+    except OSError as exc:
+        return False, f"could not load library ({exc}); ensure it matches 64-bit Python"
+    if getattr(lib, "OodleLZ_Decompress", None) is None:
+        return False, "missing OodleLZ_Decompress export"
+    return True, "OodleLZ_Decompress loaded"
+
+
+def _test_vgmstream(path: Path) -> tuple[bool, str]:
+    try:
+        if path.stat().st_size == 0:
+            return False, "file is empty"
+    except OSError as exc:
+        return False, str(exc)
+    if os.name != "nt" and not os.access(path, os.X_OK):
+        return False, f"not executable (run: chmod +x {path})"
+    try:
+        completed = subprocess.run(
+            [str(path), "-h"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+    except OSError as exc:
+        return False, f"could not start: {exc}"
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    combined = (completed.stdout or "") + "\n" + (completed.stderr or "")
+    lines = [line.strip() for line in combined.splitlines() if line.strip()]
+    if completed.returncode in (0, 1) and "vgmstream" in combined.lower():
+        banner = next((line for line in lines if "vgmstream" in line.lower()), "ok")
+        return True, banner
+    if completed.returncode in (-1073741515, 3221225781) or any(
+        token in combined.lower() for token in ("dll", "shared libraries")
+    ):
+        return (
+            False,
+            f"exited with {completed.returncode}; companion .dll/.so files may be missing "
+            f"(extract the full vgmstream archive into {VGMSTREAM_DIR})",
+        )
+    return False, lines[0] if lines else f"exited with {completed.returncode}"
+
+
+def check_external_tools(
+    game: Path | None = None,
+    *,
+    oodle_hint: Path | None = None,
+    retoc_hint: Path | None = None,
+    vgmstream_hint: Path | None = None,
+) -> bool:
+    """Check and quickly test retoc, Oodle, and vgmstream-cli; warn if any are missing or broken."""
+    print("Checking external tools for reference exports...")
+    checks = [
+        (
+            "retoc",
+            find_retoc(retoc_hint),
+            _test_retoc,
+            "IoStore (.utoc/.ucas) content will NOT be extracted — you will miss game Text/localization, "
+            "most textures/audio/data, and locale/voice exports (only loose .pak files extract).",
+            f"Put retoc.exe (Windows) or retoc (Linux) in {RETOC_DIR} "
+            "(https://github.com/trumank/retoc/releases), pass --retoc <path>, or set PANDEMONIUM_RETOC.",
+        ),
+        (
+            "Oodle",
+            find_oodle_library(game, oodle_hint) if game is not None else find_oodle_library(Path("."), oodle_hint),
+            _test_oodle,
+            "~1,600 Oodle-compressed .pak entries will be skipped (uncompressed .pak entries and retoc "
+            "IoStore assets still export).",
+            f"Put oo2core_9_win64.dll (Windows) or liboo2corelinux64.so.9 (Linux) in {TOOLS_ROOT / 'oodle'}, "
+            "pass --oodle <path>, or set PANDEMONIUM_OODLE/OODLE_LIB.",
+        ),
+        (
+            "vgmstream",
+            find_vgmstream(vgmstream_hint),
+            _test_vgmstream,
+            "Bink Audio (.binka) stays .binka instead of decoding to .wav, so reference/voices/ cannot "
+            "be cataloged for custom dubs (textures and locales still export).",
+            f"Extract vgmstream-win64.zip (vgmstream-cli.exe + companion .dll files) or put vgmstream-cli "
+            f"in {VGMSTREAM_DIR} (https://github.com/vgmstream/vgmstream/releases), pass --vgmstream <path>, "
+            "or put it on PATH.",
+        ),
+    ]
+    all_ok = True
+    for label, path, tester, impact, fix in checks:
+        if path is None:
+            all_ok = False
+            print(f"  {label + ':':<12} WARNING: not found.")
+            print(f"              Without it: {impact}")
+            print(f"              Setup:      {fix}")
+            continue
+        ok, detail = tester(path)
+        if ok:
+            print(f"  {label + ':':<12} OK ({path} - {detail})")
+        else:
+            all_ok = False
+            print(f"  {label + ':':<12} WARNING: found at {path}, but quick test failed ({detail}).")
+            print(f"              Without it: {impact}")
+            print(f"              Setup:      {fix}")
+    return all_ok
+
+
 def _export_reference(
     workspace: Path,
     game: Path,
@@ -735,6 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--oodle", type=Path, help="path to an Oodle library; default: auto-detect modders-tools/oodle/")
     parser.add_argument("--retoc", type=Path, help="path to the retoc executable; default: auto-detect modders-tools/retoc/")
     parser.add_argument("--vgmstream", type=Path, help="path to vgmstream-cli; default: auto-detect modders-tools/vgmstream/")
+    parser.add_argument("--check-tools", action="store_true", help="check and quickly test retoc, Oodle, and vgmstream-cli, then exit")
     parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
     parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
     parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
@@ -760,6 +903,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.check_tools:
+        game = None
+        if not args.skip_game:
+            if args.game:
+                game = validate_root(args.game)
+                if game is None:
+                    print(
+                        f"setup failed: {args.game} does not contain "
+                        "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe",
+                        file=sys.stderr,
+                    )
+                    return 1
+            else:
+                games = find_game_dirs()
+                if games:
+                    game = games[0]
+        ok = check_external_tools(
+            game,
+            oodle_hint=args.oodle,
+            retoc_hint=args.retoc,
+            vgmstream_hint=args.vgmstream,
+        )
+        return 0 if ok else 1
 
     workspace = _resolve_workspace(args)
     if workspace is None:
@@ -790,6 +957,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     _copied_wrappers(workspace, force=args.force)
+
+    if game and not args.skip_reference:
+        check_external_tools(
+            game,
+            oodle_hint=args.oodle,
+            retoc_hint=args.retoc,
+            vgmstream_hint=args.vgmstream,
+        )
 
     want_reference = args.reference
     if args.skip_reference:
