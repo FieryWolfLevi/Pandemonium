@@ -306,9 +306,8 @@ manifest `id`; copy the folder into `<game>/Mods/` and restart the game.
 released mod. Re-run the exporters from `modders-tools` if the game updates.
 
 Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Put
-`oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in the `oodle/` folder beside
-`modders-tools`, pass `--oodle <path>`, or set `PANDEMONIUM_OODLE`/`OODLE_LIB`. Uncompressed entries
-extract without it.
+`oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/`, pass
+`--oodle <path>`, or set `PANDEMONIUM_OODLE`/`OODLE_LIB`. Uncompressed entries extract without it.
 """
 
 
