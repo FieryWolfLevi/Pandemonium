@@ -11,22 +11,47 @@
   staged packages and exports supported assets alongside the pak files.
 * Encrypted paks are reported and skipped (no AES support).
 """
-import argparse, ctypes, os, struct, subprocess, sys, tempfile, zlib
+import argparse, ctypes, glob, os, struct, subprocess, sys, tempfile, zlib
 
 MAGIC = 0x5A6F12E1
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OODLE_DIR = os.path.join(ROOT, "oodle")
+OODLE_GLOBS = (
+    "oo2core_*_win64.dll",
+    "oo2core*.dll",
+    "liboo2core*.so*",
+    "oo2core*.so*",
+    "liboo2core*.dylib",
+    "oo2core*.dylib",
+)
 
 
 class OodleUnavailable(ValueError):
     """Raised when an entry needs Oodle but no usable library was supplied."""
 
 
+def oodle_candidates(hint=None):
+    """Return the paths searched for an Oodle library, in priority order."""
+    cands = []
+    if hint:
+        cands.append(os.fspath(hint))
+    env = os.environ.get("OODLE_LIB")
+    if env:
+        cands.append(env)
+    cands.append(os.path.join(ROOT, "third_party/retoc/bin/liboo2corelinux64.so.9"))
+    if os.path.isdir(OODLE_DIR):
+        for pattern in OODLE_GLOBS:
+            cands.extend(sorted(glob.glob(os.path.join(OODLE_DIR, pattern))))
+    return cands
+
+
 def find_oodle(hint):
-    cands = [hint, os.environ.get("OODLE_LIB")]
-    cands += [os.path.join(ROOT, "third_party/retoc/bin/liboo2corelinux64.so.9")]
-    for c in cands:
+    for c in oodle_candidates(hint):
         if c and os.path.isfile(c):
-            lib = ctypes.CDLL(os.path.abspath(c))
+            try:
+                lib = ctypes.CDLL(os.path.abspath(c))
+            except OSError:
+                continue
             lib.OodleLZ_Decompress.restype = ctypes.c_longlong
             lib.OodleLZ_Decompress.argtypes = [ctypes.c_char_p, ctypes.c_longlong, ctypes.c_char_p,
                                                ctypes.c_longlong, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -268,7 +293,8 @@ def main():
     if tot_missing_oodle and not a.quiet_missing_oodle:
         print(
             f"note: {tot_missing_oodle} Oodle-compressed entries were skipped because no Oodle "
-            "library was found; pass --oodle <path> (or set OODLE_LIB) to extract them."
+            "library was found. Place oo2core_*_win64.dll (or liboo2core*.so*) in "
+            f"{OODLE_DIR}, pass --oodle <path>, or set OODLE_LIB to extract them."
         )
     print(f"done: {tot_ok} files, {tot_bad} problems -> {a.out}")
     sys.exit(1 if tot_bad else 0)

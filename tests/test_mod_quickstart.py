@@ -160,6 +160,20 @@ class SetupTests(unittest.TestCase):
 
 
 class PakExtractTests(unittest.TestCase):
+    def test_find_oodle_searches_canonical_oodle_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oodle_dir = root / "oodle"
+            oodle = oodle_dir / "oo2core_9_win64.dll"
+            oodle_dir.mkdir()
+            oodle.write_bytes(b"not a real library")
+            with mock.patch.object(pak_extract, "ROOT", str(root)), \
+                    mock.patch.object(pak_extract, "OODLE_DIR", str(oodle_dir)), \
+                    mock.patch.dict(os.environ, {"OODLE_LIB": ""}), \
+                    mock.patch.object(pak_extract.ctypes, "CDLL") as cdll:
+                pak_extract.find_oodle(None)
+            cdll.assert_called_once_with(str(oodle))
+
     def test_entry_parts_strips_forward_slash_mount(self) -> None:
         self.assertEqual(
             pak_extract.entry_parts("../../../", "Engine/Config/Base.ini"),
@@ -287,6 +301,43 @@ class ReferenceExportTests(unittest.TestCase):
             oodle = game / "PUKEY_GODDESS_SHOT_TRICK" / "Binaries" / "Win64" / "oo2core_9_win64.dll"
             oodle.write_bytes(b"not a real library")
             self.assertEqual(setup_module.find_oodle_library(game), oodle)
+
+    def test_oodle_library_is_autodetected_from_tools_oodle_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            tools = root / "modders-tools"
+            oodle = tools / "oodle" / "oo2core_9_win64.dll"
+            oodle.parent.mkdir(parents=True)
+            oodle.write_bytes(b"not a real library")
+            with mock.patch.object(setup_module, "TOOLS_ROOT", tools), \
+                    mock.patch.dict(os.environ, {"PANDEMONIUM_OODLE": "", "OODLE_LIB": ""}):
+                self.assertEqual(setup_module.find_oodle_library(game), oodle)
+
+    def test_oodle_hint_is_passed_to_pak_extract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            oodle = root / "custom" / "liboo2corelinux64.so.9"
+            oodle.parent.mkdir()
+            oodle.write_bytes(b"not a real library")
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5, oodle_hint=oodle
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertIn("--oodle", pak_call)
+            self.assertEqual(pak_call[pak_call.index("--oodle") + 1], str(oodle))
+            self.assertNotIn("--quiet-missing-oodle", pak_call)
 
     def test_detected_oodle_is_passed_to_pak_extract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

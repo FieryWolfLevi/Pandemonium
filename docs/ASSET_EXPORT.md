@@ -6,7 +6,7 @@ These tools inspect cooked game assets for mod development. They are local analy
 
 - Python 3.9 or newer (the source uses `str.removeprefix`, introduced in Python 3.9).
 - `numpy` and Pillow (`PIL`) for `ue_convert.py`: `python3 -m pip install numpy Pillow`.
-- For `.pak` entries compressed with Oodle, the matching Oodle shared library is required. Public source checkouts do not include it. Supply the library with `--oodle /path/to/liboo2core*.so` or `--oodle /path/to/oo2core_*.dll`; alternatively set `OODLE_LIB`. The script also checks `third_party/retoc/bin/liboo2corelinux64.so.9` if present.
+- For `.pak` entries compressed with Oodle, the matching Oodle shared library is required. Public source checkouts do not include it. Put `oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/` and `pak_extract.py` finds it automatically; otherwise pass `--oodle /path/to/library` or set `OODLE_LIB`. The script also checks `third_party/retoc/bin/liboo2corelinux64.so.9` if present. About 1,600 of the Pandemonium pak entries use Oodle; without a library they are skipped and the rest still extract.
 - For IoStore `.utoc/.ucas` conversion, install/build `retoc`; public source checkouts do not include its binary. Pass its location with `--retoc /path/to/retoc`. The default expected path is `third_party/retoc/bin/retoc`. IoStore conversion requires `--iostore`.
 - Optional audio decoding: executable `vgmstream-cli` (found through `VGMSTREAM`, `third_party/vgmstream/vgmstream-cli`, or `PATH`). Without it, Bink audio is retained as `.binka`.
 

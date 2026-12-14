@@ -304,6 +304,11 @@ manifest `id`; copy the folder into `<game>/Mods/` and restart the game.
 `reference/locales/` holds grouped game text, `reference/assets/` holds extracted asset exports, and
 `reference/voices/` holds a voice catalog. These contain game data: keep them private and out of any
 released mod. Re-run the exporters from `modders-tools` if the game updates.
+
+Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Put
+`oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in the `oodle/` folder beside
+`modders-tools`, pass `--oodle <path>`, or set `PANDEMONIUM_OODLE`/`OODLE_LIB`. Uncompressed entries
+extract without it.
 """
 
 
@@ -330,9 +335,16 @@ OODLE_PATTERNS = (
 )
 
 
-def _oodle_candidates(game: Path) -> list[Path]:
+def _oodle_candidates(game: Path, hint: Path | None = None) -> list[Path]:
     """Likely Oodle libraries from the environment, game install and checkout."""
     candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            for pattern in OODLE_PATTERNS:
+                candidates.extend(hint.glob(pattern))
+        else:
+            candidates.append(hint)
     for variable in ("PANDEMONIUM_OODLE", "OODLE_LIB"):
         value = os.environ.get(variable)
         if not value:
@@ -352,6 +364,7 @@ def _oodle_candidates(game: Path) -> list[Path]:
         project / "Content" / "Paks",
         game / "Binaries" / "Win64",
         game / "Paks",
+        TOOLS_ROOT / "oodle",
         REPO_ROOT / "third_party" / "retoc" / "bin",
         REPO_ROOT.parent / "third_party" / "retoc" / "bin",
         Path.cwd(),
@@ -380,9 +393,9 @@ def _oodle_candidates(game: Path) -> list[Path]:
     return unique
 
 
-def find_oodle_library(game: Path) -> Path | None:
+def find_oodle_library(game: Path, hint: Path | None = None) -> Path | None:
     """Return a usable Oodle shared library, or ``None`` when none is installed."""
-    candidates = _oodle_candidates(Path(game))
+    candidates = _oodle_candidates(Path(game), hint)
     return candidates[0] if candidates else None
 
 
@@ -392,6 +405,7 @@ def _export_reference(
     *,
     copy_voice_reference: bool,
     timeout: float,
+    oodle_hint: Path | None = None,
 ) -> None:
     reference = workspace / "reference"
     reference.mkdir(parents=True, exist_ok=True)
@@ -401,7 +415,7 @@ def _export_reference(
         sibling = REPO_ROOT.parent / "third_party" / "retoc" / "bin" / "retoc"
         if sibling.is_file():
             retoc = sibling
-    oodle = find_oodle_library(game)
+    oodle = find_oodle_library(game, oodle_hint)
 
     print("Exporting reference assets (this can take a while)...")
     asset_command = [
@@ -423,7 +437,8 @@ def _export_reference(
     else:
         print(
             "  note: Oodle library not found; extraction will continue, but Oodle-compressed "
-            "entries may fail or be skipped. Set PANDEMONIUM_OODLE or pass --oodle to use one."
+            "entries will be skipped. Place oo2core_9_win64.dll (or liboo2corelinux64.so.9) in "
+            f"{TOOLS_ROOT / 'oodle'} or pass --oodle <path>."
         )
         asset_command.append("--quiet-missing-oodle")
     _run(asset_command, timeout=timeout)
@@ -501,6 +516,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-reference", "--no-reference", dest="skip_reference", action="store_true", help="skip reference exports")
     parser.add_argument("--reference", "--with-reference", dest="reference", action="store_true", help="export reference data when a game folder is available")
     parser.add_argument("--copy-voice-reference", "--copy-reference", dest="copy_voice_reference", action="store_true", help="also copy private listening WAVs")
+    parser.add_argument("--oodle", type=Path, help="path to an Oodle library; default: auto-detect modders-tools/oodle/")
     parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
     parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
     parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
@@ -574,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
                 game,
                 copy_voice_reference=args.copy_voice_reference,
                 timeout=args.timeout,
+                oodle_hint=args.oodle,
             )
         except Exception as exc:  # keep the workspace usable on partial exports
             print(f"warning: reference export did not finish: {exc}", file=sys.stderr)

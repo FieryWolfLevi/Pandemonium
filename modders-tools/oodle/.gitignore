@@ -1,0 +1,5 @@
+# User-supplied Oodle binaries; never commit them.
+*.dll
+*.so
+*.so.*
+*.dylib

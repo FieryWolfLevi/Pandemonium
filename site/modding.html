@@ -145,13 +145,17 @@ Mod.ui.toast(Mod.lang.t("greeting", { name = "Riley" }))</code></pre>
   the checkout. Both exporters accept the resulting export root directly.
 </p>
 
-<pre><code>python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/optional-library -o ../assets_export
+<pre><code>python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/oo2core_library -o ../assets_export
 python3 modders-tools/cli.py locale export-locales ../assets_export -o ../translation-workspace
 python3 modders-tools/cli.py locale pack init ../translation-workspace uk --reference en
 python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en
 python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en --strict</code></pre>
 
-<p>Oodle is optional. Omit <code>--oodle</code> when the archives do not need it. Bink audio decoding requires <code>vgmstream-cli</code>.</p>
+<p>Some assets are Oodle-compressed and need an Oodle library; uncompressed assets do not. Put a
+user-supplied <code>oo2core_*_win64.dll</code> (Windows) or <code>liboo2core*.so*</code> (Linux) in
+<code>modders-tools/oodle/</code>, pass <code>--oodle &lt;path&gt;</code>, or set
+<code>OODLE_LIB</code>. Without it, extraction continues and reports how many entries were skipped.
+Bink audio decoding requires <code>vgmstream-cli</code>.</p>
 
 <p>
   The private workspace contains grouped reference JSON such as <code>{"Demo":{"WELCOME":"Hello {0}"}}</code>;

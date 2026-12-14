@@ -46,6 +46,11 @@ Or run any script directly from its subdirectory (existing `tools/*.py` paths ar
 - `pak_extract.py` (`cli.py assets pak-extract ...`): Extract `.pak` / `.utoc` archives from a local game install.
 - `ue_convert.py` (`cli.py assets ue-convert ...`): Convert extracted UE assets into standard formats.
 
+Oodle-compressed entries need an Oodle library; uncompressed entries do not. Drop a user-supplied
+`oo2core_*_win64.dll` / `liboo2core*.so*` in `modders-tools/oodle/` (see its README) or pass
+`--oodle <path>`. Without it, extraction continues and reports how many entries were skipped. About
+1,600 of the Pandemonium pak entries use Oodle.
+
 ### 2. Localization & Voice Dubs (`modders-tools/localization/`)
 - `export_locales.py` (`cli.py locale export-locales ...`): Export game text tables for translation.
 - `locale_pack.py` (`cli.py locale pack ...`): Initialize and validate translation packs.
