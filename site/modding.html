@@ -2,13 +2,66 @@
 <h1>Write your first mod</h1>
 
 <p>
-  Create <code>Mods/MyMod/</code> in the game folder and save these two files inside it. The folder name and the
-  manifest <code>id</code> must match.
+  The fastest route is the one-click modding workspace: it installs VS Code autocomplete, the SDK, a
+  <code>create-mod</code> wizard, the modder <code>AGENTS.md</code> and private reference exporters in one folder.
+  You can also create the two files below by hand.
 </p>
 
-<p>Jump to <a href="#custom-language-mods">Custom language mods</a> or <a href="#custom-dubs">Custom dubs</a>.</p>
+<p>Jump to <a href="#one-click-workspace">One-click workspace</a>, <a href="#custom-language-mods">Custom language mods</a> or <a href="#custom-dubs">Custom dubs</a>.</p>
 
-<h2>mod.json</h2>
+<h2 id="one-click-workspace">One-Click Modding Workspace</h2>
+<p>
+  The <strong>workspace installer</strong> turns an empty folder into a complete modding setup. It asks where to put the
+  workspace, detects the Steam game folder (with a manual path or skip option), and writes a standalone environment
+  outside the repository. Download or open the scripts from
+  <a href="@REPO@/tree/main/modders-tools">modders-tools</a>:
+</p>
+
+<pre><code># Windows
+modders-tools\setup-workspace.bat
+
+# Linux / macOS
+bash modders-tools/setup-workspace.sh</code></pre>
+
+<p>
+  Or run it from a checkout: <code>python3 modders-tools/cli.py setup</code>. Every prompt has a non-interactive flag for
+  scripts and tests (<code>--yes</code>, <code>--workspace</code>, <code>--game</code>, <code>--skip-game</code>,
+  <code>--skip-reference</code>, <code>--snapshot</code>, <code>--create-mod</code>); see
+  <code>setup --help</code>.
+</p>
+
+<p>The generated workspace contains:</p>
+<ul>
+  <li><strong>VS Code autocomplete and SDK:</strong> <code>.luarc.json</code>, <code>.vscode/settings.json</code>,
+    <code>.vscode/extensions.json</code> (recommends <code>sumneko.lua</code>), the bundled
+    <code>api/types/</code> annotations, and <code>.sdk/</code> for stubs generated from your own game build.</li>
+  <li><strong><code>create-mod</code> wizard:</strong> the interactive mod creator plus standalone
+    <code>create-mod.sh</code> / <code>create-mod.bat</code> wrappers and a cheat-sheet <code>README.md</code>.</li>
+  <li><strong><code>AGENTS.md</code>:</strong> a copy of the full
+    <a href="@REPO@/blob/main/modders-tools/AGENTS.md">modder guide for coding agents</a>, placed at the workspace root
+    so AI assistants opened there read it automatically.</li>
+  <li><strong>Reference exporters:</strong> optional private <code>reference/locales/</code>,
+    <code>reference/assets/</code> and <code>reference/voices/</code> exports from your installed game.</li>
+  <li><strong>Local reflection SDK:</strong> the <code>snapshot</code>, <code>index</code>, <code>usmap</code>,
+    <code>diff</code> and <code>sdk</code> workflows for annotations matching your exact game build.</li>
+</ul>
+
+<p>
+  Then create a mod from the workspace root:
+</p>
+<pre><code>./create-mod.sh          # Windows: create-mod.bat</code></pre>
+<p>
+  It prompts for Mod Name, Mod ID (the folder name, auto-filled from the name), Author, Target Game Version,
+  Description and a starter template (basic Lua mod or language mod). Non-interactive flags such as
+  <code>--name</code>, <code>--id</code>, <code>--author</code>, <code>--game-version</code>, <code>--description</code>,
+  <code>--template</code> and <code>--yes</code> are supported for automation.
+</p>
+
+<h2 id="mod-json">mod.json</h2>
+<p>
+  Create <code>Mods/MyMod/</code> in the game folder and save these two files inside it. The folder name and the
+  manifest <code>id</code> must match. <code>api/mod.schema.json</code> validates the file.
+</p>
 <pre><code>{
   "format": 1,
   "id": "MyMod",
@@ -23,7 +76,7 @@
   ]
 }</code></pre>
 
-<h2>main.lua</h2>
+<h2 id="main-lua">main.lua</h2>
 <pre><code>Mod.keys.bind("hotkey", function()
     Mod.ui.toast("Cheers!")
 end)</code></pre>
@@ -42,7 +95,8 @@ end)</code></pre>
   <li><a href="@REPO@/tree/main/examples/NewDrinks">NewDrinks</a>: custom drinks with their own bottle art, and how to
     <a href="docs/ASSET_EXPORT.html#find-the-asset-path-for-a-loose-replacement">find an asset path</a></li>
   <li><a href="@REPO@/tree/main/examples/Ultrawide">Ultrawide</a>: widget and camera changes</li>
-  <li><a href="@REPO@/tree/main/AGENTS.md">AGENTS.md</a>: A full guide for you or your coding agents to create mods</li>
+  <li><a href="@REPO@/blob/main/modders-tools/AGENTS.md">AGENTS.md</a>: a full guide for you or your coding agents to
+    create mods</li>
 </ul>
 
 <h2 id="local-sdk">Local reflection SDK</h2>
@@ -50,9 +104,10 @@ end)</code></pre>
   For editor completion based on your own reflected game build, use the local <code>snapshot</code>,
   <code>usmap</code>, <code>index</code>, <code>diff</code> and <code>sdk</code> workflows in the
   <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level guide</a>.
-  The SDK generator reads a local JSON snapshot, compressed snapshot, or SQLite index and writes package-grouped
-  LuaLS annotations. Keep its inputs and output outside the repository. Add the output folder to the existing
-  <code>workspace.library</code> setting in <code>.luarc.json</code>, alongside <code>api/types</code>.
+  The <a href="#one-click-workspace">workspace installer</a> creates <code>.sdk/</code> and adds it to
+  <code>workspace.library</code> alongside <code>api/types</code>; pass <code>--snapshot</code> to generate the stubs during
+  setup. The generator reads a local JSON snapshot, compressed snapshot, or SQLite index and writes package-grouped
+  LuaLS annotations. Keep its inputs and output outside the repository.
 </p>
 
 <h2 id="custom-language-mods">Custom language mods</h2>
@@ -76,17 +131,18 @@ Mod.ui.toast(Mod.lang.t("greeting", { name = "Riley" }))</code></pre>
 
 <p>
   If you are building a larger community translation, the repository’s
-  <a href="@REPO@/blob/main/tools/export_locales.py">locale exporter</a> creates a private grouped reference pack;
-  <a href="@REPO@/blob/main/tools/locale_pack.py">locale_pack.py</a> creates and checks blank translations. From the
-  repository root, use the linked <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> to
-  extract your own game files outside the checkout. Both exporters accept the resulting export root directly.
+  <a href="@REPO@/blob/main/modders-tools/localization/export_locales.py">locale exporter</a> creates a private grouped
+  reference pack; <a href="@REPO@/blob/main/modders-tools/localization/locale_pack.py">locale_pack.py</a> creates and
+  checks blank translations. From the repository root, use the linked
+  <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> to extract your own game files outside
+  the checkout. Both exporters accept the resulting export root directly.
 </p>
 
-<pre><code>python3 tools/pak_extract.py /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/optional-library -o ../assets_export
-python3 tools/export_locales.py ../assets_export -o ../translation-workspace
-python3 tools/locale_pack.py init ../translation-workspace uk --reference en
-python3 tools/locale_pack.py check ../translation-workspace translations/uk.json --reference en
-python3 tools/locale_pack.py check ../translation-workspace translations/uk.json --reference en --strict</code></pre>
+<pre><code>python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/optional-library -o ../assets_export
+python3 modders-tools/cli.py locale export-locales ../assets_export -o ../translation-workspace
+python3 modders-tools/cli.py locale pack init ../translation-workspace uk --reference en
+python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en
+python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en --strict</code></pre>
 
 <p>Oodle is optional. Omit <code>--oodle</code> when the archives do not need it. Bink audio decoding requires <code>vgmstream-cli</code>.</p>
 
@@ -103,8 +159,8 @@ python3 tools/locale_pack.py check ../translation-workspace translations/uk.json
 <p>
   Voice replacements use the game’s line key and a loose audio file in your mod. First create the locale workspace
   above so <code>references.json</code> is available, then point the
-  <a href="@REPO@/blob/main/tools/export_voices.py">voice catalog and checker</a> at your export root. It reads WAV
-  source files. The
+  <a href="@REPO@/blob/main/modders-tools/localization/export_voices.py">voice catalog and checker</a> at your export
+  root. It reads WAV source files. The
   <a href="docs/ASSET_EXPORT.html#convert-a-legacy-package-tree">legacy package conversion guide</a> and its
   <a href="docs/ASSET_EXPORT.html#what-conversion-supports">supported formats</a> section explain audio conversion.
   SoundWave payloads can become WAV or OGG. The catalog needs WAV sources. Bink audio needs
@@ -112,8 +168,8 @@ python3 tools/locale_pack.py check ../translation-workspace translations/uk.json
   cannot use as a source.
 </p>
 
-<pre><code>python3 tools/export_voices.py catalog ../assets_export ../translation-workspace --copy-reference
-python3 tools/export_voices.py check ../translation-workspace ../my-dubs</code></pre>
+<pre><code>python3 modders-tools/cli.py locale export-voices catalog ../assets_export ../translation-workspace --copy-reference
+python3 modders-tools/cli.py locale export-voices check ../translation-workspace ../my-dubs</code></pre>
 
 <p>
   The optional <code>--copy-reference</code> stores private listening copies under
@@ -126,12 +182,13 @@ python3 tools/export_voices.py check ../translation-workspace ../my-dubs</code><
 
 <p>
   Build a partial dialogue translation and/or custom dub as a new mod directory with the
-  <a href="@REPO@/blob/main/tools/build_language_mod.py">language mod builder</a>. Create the voice catalog first,
-  edit the translation template, and use your own recordings in a separate folder. Either option may be omitted.
+  <a href="@REPO@/blob/main/modders-tools/localization/build_language_mod.py">language mod builder</a>. Create the voice
+  catalog first, edit the translation template, and use your own recordings in a separate folder. Either option may be
+  omitted.
 </p>
-<pre><code>python3 tools/build_language_mod.py ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en
-python3 tools/build_language_mod.py ../translation-workspace ../MyDub --dubs ../my-dubs
-python3 tools/build_language_mod.py ../translation-workspace ../MyLanguageDub --translation translations/uk.json --dubs ../my-dubs --reference en</code></pre>
+<pre><code>python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en
+python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyDub --dubs ../my-dubs
+python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguageDub --translation translations/uk.json --dubs ../my-dubs --reference en</code></pre>
 <p>
   The builder packages changed, nonempty translations only when the voice catalog uniquely links them to a dialogue
   key; it reports other changed entries, such as menus, as unsupported. These dialogue translations apply through

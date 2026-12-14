@@ -2,6 +2,34 @@
 
 Public, standalone utilities for extracting game assets, building localization/dub mods, and indexing local `DumpReflection` outputs.
 
+## Quick start: one-click workspace
+
+Install a complete VS Code modding workspace (outside this repository) with:
+
+```bash
+# Linux / macOS
+bash modders-tools/setup-workspace.sh
+
+# Windows
+modders-tools\setup-workspace.bat
+```
+
+The setup asks for a workspace folder, detects the Steam install (or lets you skip it), and writes
+`.luarc.json`, `.vscode/settings.json`, `.vscode/extensions.json`, bundled `api/types`, generated
+`.sdk/` reflection stubs, a copy of `modders-tools/AGENTS.md`, `create-mod` wrappers and an optional
+private `reference/` export. Run `python3 modders-tools/cli.py setup --help` for the non-interactive flags.
+
+Create a mod with the interactive generator:
+
+```bash
+./create-mod.sh          # or create-mod.bat on Windows
+python3 modders-tools/cli.py create-mod --yes --name "My Mod" --author "You"
+```
+
+It writes `mods/<id>/mod.json` (valid against `api/mod.schema.json`) and a working `main.lua`.
+The starter can be a basic Lua mod or a language mod with `lang/en.json`. Coding agents opened in the
+workspace pick up `AGENTS.md` automatically.
+
 ## Entry Point
 
 Run any tool via the unified CLI:
@@ -32,7 +60,7 @@ Use these tools on your own local `DumpReflection` outputs (see `docs/LOW_LEVEL_
 - `diff_snapshots.py` (`cli.py diff ...`): Compare two local snapshots to report renamed properties, changed signatures, or shifted offsets.
 - `generate_sdk.py` (`cli.py sdk ...`): Generate package-grouped EmmyLua annotations from `snapshot.json`, `snapshot.json.gz`, or `discovery.sqlite`; use `--filter /Script/Bacchus` to limit packages.
 
-For example, write generated files to a private sibling folder and add that folder to `workspace.library` in the existing `repo/.luarc.json` alongside `api/types`:
+For example, write generated files to a private sibling folder and add that folder to `workspace.library` in the existing `.luarc.json` alongside `api/types`:
 
 ```sh
 python3 modders-tools/cli.py sdk --input ../local-reflection/snapshot.json.gz --out ../local-sdk --filter /Script/Bacchus
