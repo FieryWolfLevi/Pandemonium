@@ -941,11 +941,23 @@ function M.forMod(m, api, Mod)
     S.bus = S.bus or makeBus()
     local bus = S.bus
 
+    local function isEarlyStage()
+        return type(api) == "table" and type(api.stage) == "function" and api.stage() == "early"
+    end
+
+    local function rejectEarly(name, isNil)
+        local msg = name .. " is unavailable during early stage (loadStage='early'); defer until ready"
+        log.modWarn(id, "[early] %s", msg)
+        if isNil then return nil, msg end
+        return false, msg
+    end
+
     local world = {}
     local fx = {}
 
     function world.light(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.light") end
         return onGameThread(function()
             if not alive() then return false, "mod is disabled" end
             return applyVisual(st, "light", component, opts)
@@ -954,6 +966,7 @@ function M.forMod(m, api, Mod)
 
     function world.fog(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.fog") end
         return onGameThread(function()
             if not alive() then return false, "mod is disabled" end
             return applyVisual(st, "fog", component, opts)
@@ -962,6 +975,7 @@ function M.forMod(m, api, Mod)
 
     function world.setTimeScale(scale)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.setTimeScale") end
         local n = tonumber(scale)
         if type(n) ~= "number" or n ~= n or n <= 0 then return fail(id, "setTimeScale needs a positive number") end
         if n < 0.01 then n = 0.01 elseif n > 20 then n = 20 end
@@ -978,11 +992,13 @@ function M.forMod(m, api, Mod)
 
     function world.player()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.player", true) end
         return playerPawn()
     end
 
     function world.setWalkSpeed(speed)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.setWalkSpeed") end
         local n = tonumber(speed)
         if type(n) ~= "number" or n ~= n or n < 0 then return fail(id, "setWalkSpeed needs a number >= 0") end
         local pawn = playerPawn()
@@ -1000,6 +1016,7 @@ function M.forMod(m, api, Mod)
 
     function world.teleport(x, y, z)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.teleport") end
         local px, py, pz = tonumber(x), tonumber(y), tonumber(z)
         if type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number"
             or px ~= px or py ~= py or pz ~= pz then
@@ -1019,6 +1036,7 @@ function M.forMod(m, api, Mod)
 
     function world.location()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.location", true) end
         local pawn = playerPawn()
         if not valid(pawn) then return nil end
         local ok, vec = invoke(pawn, "K2_GetActorLocation")
@@ -1028,6 +1046,7 @@ function M.forMod(m, api, Mod)
 
     function world.freeCamera(on)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.freeCamera") end
         if type(on) ~= "boolean" then return fail(id, "freeCamera needs true or false") end
         local previous = st.freeCam
         local ok, err = freeCamera(st, on)
@@ -1046,6 +1065,7 @@ function M.forMod(m, api, Mod)
 
     function world.hud(visible)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.hud") end
         if type(visible) ~= "boolean" then return fail(id, "hud needs true or false") end
         local previous = st.hud
         local ok, err = hudApply(st, visible)
@@ -1064,6 +1084,7 @@ function M.forMod(m, api, Mod)
 
     function world.zone()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.zone", true) end
         return zoneNow()
     end
 
@@ -1082,6 +1103,7 @@ function M.forMod(m, api, Mod)
 
     function fx.drunk(level)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.drunk") end
         local n, err = P.normalizeDrunkLevel(level)
         if n == nil then return fail(id, "drunk: " .. tostring(err)) end
         local count = applyDrunk(st, n)
@@ -1094,6 +1116,7 @@ function M.forMod(m, api, Mod)
 
     function fx.postProcess(opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.postProcess") end
         local norm, err = P.normalizePostProcess(opts)
         if not norm then return fail(id, "postProcess: " .. tostring(err)) end
         local ok, msg = applyPostProcess(st, norm)
@@ -1115,6 +1138,7 @@ function M.forMod(m, api, Mod)
 
     function fx.reset()
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.reset") end
         local ok, err = restoreFx(st)
         if not ok then ownership.failed(m, "effect reset", err) end
         return ok, err
@@ -1123,6 +1147,12 @@ function M.forMod(m, api, Mod)
     local console = function(cmd)
         if not alive() then return fail(id, "mod is disabled") end
         if type(cmd) ~= "string" or cmd == "" then return fail(id, "console needs a non-empty string") end
+        if isEarlyStage() then
+            S.deferredConsole = S.deferredConsole or {}
+            S.deferredConsole[#S.deferredConsole + 1] = { id = id, cmd = cmd, alive = alive }
+            log.mod(id, "[early] console command deferred until ready: %s", cmd)
+            return true, "deferred"
+        end
         local ok, err = executeConsole(cmd)
         if not ok then return fail(id, "console: " .. tostring(err)) end
         info(id, "console command sent (shipping builds may ignore some commands)")
@@ -1131,6 +1161,26 @@ function M.forMod(m, api, Mod)
 
 
     return { world = world, fx = fx, console = console }
+end
+
+function M.flushDeferred()
+    local queue = S.deferredConsole
+    if not queue or #queue == 0 then return 0, 0 end
+    S.deferredConsole = nil
+    local ran, failed = 0, 0
+    for _, item in ipairs(queue) do
+        if item.alive() then
+            local ok, err = executeConsole(item.cmd)
+            if ok then
+                ran = ran + 1
+                log.mod(item.id, "[early] flushed deferred console command: %s", item.cmd)
+            else
+                failed = failed + 1
+                log.modWarn(item.id, "[early] deferred console command failed (%s): %s", item.cmd, tostring(err))
+            end
+        end
+    end
+    return ran, failed
 end
 
 return M

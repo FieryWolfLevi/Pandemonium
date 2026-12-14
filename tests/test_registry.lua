@@ -248,3 +248,31 @@ test("registry: delegate handles retire in reverse order and report a rejected u
     T.truthy(third < second and second < first)
     T.contains(output, "cleanup failed: delegate: engine refused unbind")
 end)
+
+test("registry: bootEarly loads early mods before ready mods without re-running them", function()
+    local env = newEnv()
+    local order = {}
+    _G.__earlyTestOrder = order
+    addMod(env, "ReadyA", { lua = "main.lua" }, [[
+        _G.__earlyTestOrder[#_G.__earlyTestOrder + 1] = "ready:" .. Mod.loadStage
+    ]])
+    addMod(env, "EarlyB", { lua = "main.lua", loadStage = "early" }, [[
+        _G.__earlyTestOrder[#_G.__earlyTestOrder + 1] = "early:" .. Mod.loadStage
+    ]])
+    addMod(env, "BadEarlyDep", { lua = "main.lua", loadStage = "early", dependencies = { "ReadyA" } }, [[
+        _G.__earlyTestOrder[#_G.__earlyTestOrder + 1] = "bad"
+    ]])
+
+    local earlyCount = env.R.bootEarly()
+    eq(earlyCount, 2)
+    eq(env.R.get("EarlyB").loadStage, "early")
+    eq(env.R.get("EarlyB").state, "loaded")
+    eq(env.R.get("ReadyA").loadStage, "ready")
+    eq(env.R.get("BadEarlyDep").state, "error")
+    T.contains(env.R.get("BadEarlyDep").error, "early-stage mod cannot depend on ready-stage mod")
+
+    env.R.boot()
+    eq(env.R.get("ReadyA").state, "loaded")
+    eq(table.concat(order, ","), "early:early,ready:ready")
+    _G.__earlyTestOrder = nil
+end)

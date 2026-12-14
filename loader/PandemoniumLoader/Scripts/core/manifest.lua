@@ -172,6 +172,14 @@ function manifest.validate(m, folderName)
         if type(m.paks) ~= "boolean" then return nil, "'paks' must be true or false" end
         out.paks = m.paks
     end
+    if m.loadStage ~= nil then
+        if m.loadStage ~= "ready" and m.loadStage ~= "early" then
+            return nil, "'loadStage' must be \"ready\" or \"early\""
+        end
+        out.loadStage = m.loadStage
+    else
+        out.loadStage = "ready"
+    end
     if m.dependencies ~= nil then
         if type(m.dependencies) ~= "table" then return nil, "'dependencies' must be an array of mod ids" end
         for i, d in ipairs(m.dependencies) do

@@ -356,3 +356,55 @@ test("world: reverse effect teardown reports a rejected restore and continues", 
         eq(light.Intensity, 4)
     end)
 end)
+
+test("world: early stage rejects world/fx APIs and defers console commands until ready", function()
+    local log = require("core.log")
+    local savedSink = log.sink
+    local logged = {}
+    log.sink = function(line) logged[#logged + 1] = tostring(line) end
+
+    local stage = "early"
+    local sent = {}
+    local ksl = obj("KismetSystemLibrary", {
+        ExecuteConsoleCommand = function(_, _, cmd, _)
+            sent[#sent + 1] = cmd
+        end,
+    })
+    local worldObj = obj("World", {})
+    local pc = obj("PlayerController", {})
+    local ok, err = pcall(withGlobals, {
+        FindFirstOf = function(name)
+            if name == "World" then return worldObj end
+            if name == "PlayerController" then return pc end
+            return nil
+        end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__KismetSystemLibrary" then return ksl end
+            return nil
+        end,
+    }, function()
+        local mod = { id = "EarlyWorldTest", enabled = true, cleanups = {}, loadStage = "early" }
+        local facade = worldMod.forMod(mod, { stage = function() return stage end }, {})
+
+        local okW, errW = facade.world.setTimeScale(2)
+        eq(okW, false); T.contains(errW, "early stage")
+        local p, errP = facade.world.player()
+        eq(p, nil); T.contains(errP, "early stage")
+        local okF, errF = facade.fx.drunk(1)
+        eq(okF, false); T.contains(errF, "early stage")
+
+        local okC, noteC = facade.console("r.VSync 0")
+        eq(okC, true); eq(noteC, "deferred")
+        eq(#sent, 0)
+
+        stage = "ready"
+        local ran, failed = worldMod.flushDeferred()
+        eq(ran, 1); eq(failed, 0)
+        eq(#sent, 1); eq(sent[1], "r.VSync 0")
+    end)
+    log.sink = savedSink
+    assert(ok, err)
+    local joined = table.concat(logged, "\n")
+    T.contains(joined, "[EarlyWorldTest]")
+    T.contains(joined, "deferred until ready")
+end)

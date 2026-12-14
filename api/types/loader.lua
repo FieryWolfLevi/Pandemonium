@@ -7,6 +7,7 @@
 ---@class Pndm.Manifest
 ---@field touchesSave? boolean true when the mod changes save data; the loader backs up before its first run
 ---@field permissions? Pndm.Permission[] reserved capability names, e.g. "network"
+---@field loadStage? "ready"|"early" when the mod loads; "ready" (default) or "early"
 
 ---@alias Pndm.Permission
 ---| "network" # reserved: the mod uses HTTP
@@ -45,3 +46,4 @@
 ---@field update? Pndm.Update
 ---@field touchesSave boolean
 ---@field permissions Pndm.Permission[]
+---@field loadStage "ready"|"early"
