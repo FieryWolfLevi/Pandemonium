@@ -13,33 +13,9 @@
 <div class="actions">
   <a class="btn" href="@REPO@/releases/latest/download/PandemoniumModdersTools.zip">Download Modders Tools (.zip)</a>
 </div>
-<p class="meta">
+<p class="meta" style="text-align: center;">
   Unzip anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>setup-workspace.sh</code> (Linux / macOS)
   · <a href="@REPO@/releases/latest">All downloads</a>
-</p>
-<p class="meta">
-  <strong>Full asset de-packing needs two external, user-supplied tools (and optionally a third for voice WAVs).</strong>
-  <a href="https://github.com/trumank/retoc/releases">retoc</a> converts the IoStore
-  <code>.utoc/.ucas</code> containers that hold localization <code>Text</code> and most game assets, and an
-  <a href="https://dev.epicgames.com/documentation/unreal-engine/oodle-data">Oodle library</a>
-  (<code>oo2core_9_win64.dll</code> on Windows, <code>liboo2core*.so*</code> on Linux) decompresses
-  Oodle entries inside the <code>.pak</code>. Oodle is proprietary and has no public standalone
-  download; it ships with Unreal Engine and some games. Place the files in
-  <code>modders-tools/retoc/</code> and <code>modders-tools/oodle/</code>. Without them, setup and the
-  workspace still work, but only loose <code>.pak</code> entries are exported and locale/voice exports are
-  skipped. For decoding Bink audio (<code>.binka</code>) to <code>.wav</code> (needed to catalog
-  <code>reference/voices/</code> for custom dubs), also place
-  <a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a>
-  (<code>vgmstream-cli.exe</code> and its companion <code>.dll</code> files from
-  <code>vgmstream-win64.zip</code> on Windows, or <code>vgmstream-cli</code> on Linux/macOS) in
-  <code>modders-tools/vgmstream/</code> or on <code>PATH</code>. Without it, Bink audio stays
-  <code>.binka</code> and voice cataloging is skipped. They are not bundled; use copies you are licensed to use.
-</p>
-<p class="meta">
-  <strong>Python 3.9 or newer is required.</strong> The launchers check for it and print install
-  instructions instead of failing silently. Texture conversion also uses <code>numpy</code> and Pillow;
-  setup checks for them and offers to run <code>pip install numpy Pillow</code>. If they stay missing,
-  textures are kept as raw <code>.uasset</code> files and the rest of the export still runs.
 </p>
 <p>
   The <strong>workspace installer</strong> turns an empty folder into a complete modding setup. It asks where to put the
@@ -53,6 +29,44 @@ modders-tools\setup-workspace.bat
 
 # Linux / macOS
 bash modders-tools/setup-workspace.sh</code></pre>
+
+<h3>Requirements for reference exports</h3>
+<p>
+  Workspace creation only needs <strong>Python 3.9 or newer</strong>. If you also want to export private reference
+  assets, localization tables, and voice audio from your game install, add the external tools below. They are not
+  bundled; <code>setup-workspace</code> checks and tests them before exporting and warns if any are missing.
+</p>
+<table>
+  <thead>
+    <tr>
+      <th>Tool</th>
+      <th>What it unlocks</th>
+      <th>Where to put it</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Python 3.9+</strong> + <code>numpy</code> / <code>Pillow</code></td>
+      <td>Runs setup and converts cooked textures to PNG (setup offers to run <code>pip install numpy Pillow</code>; otherwise textures stay raw <code>.uasset</code>)</td>
+      <td><code>python</code> on <code>PATH</code></td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/trumank/retoc/releases">retoc</a></td>
+      <td>Extracts IoStore <code>.utoc/.ucas</code> containers (<code>Text</code>/localization and most game assets); without it, only loose <code>.pak</code> files export</td>
+      <td><code>modders-tools/retoc/</code> (<code>retoc.exe</code> / <code>retoc</code>)</td>
+    </tr>
+    <tr>
+      <td><a href="https://dev.epicgames.com/documentation/unreal-engine/oodle-data">Oodle library</a></td>
+      <td>Decompresses ~1,600 Oodle <code>.pak</code> entries (proprietary, ships with UE/some games; use a copy you are licensed to use)</td>
+      <td><code>modders-tools/oodle/</code> (<code>oo2core_9_win64.dll</code> / <code>liboo2core*.so*</code>)</td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a></td>
+      <td>Decodes Bink audio (<code>.binka</code>) to <code>.wav</code> for <code>reference/voices/</code> custom dubs (on Windows, extract the full <code>vgmstream-win64.zip</code> with its <code>.dll</code>s)</td>
+      <td><code>modders-tools/vgmstream/</code> or on <code>PATH</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <p>
   Or run it from a checkout: <code>python3 modders-tools/cli.py setup</code>. Every prompt has a non-interactive flag for
