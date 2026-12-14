@@ -31,6 +31,12 @@ end
 Registry.configure({ modsRoot = MODS_ROOT, pakDir = PAK_DIR, paths = loaderPaths.table() })
 
 local configured = os.clock()
+if type(Registry.bootEarly) == "function" then
+    local okEarly, earlyErr = pcall(Registry.bootEarly)
+    if not okEarly then
+        log.error("early boot failed: %s", tostring(earlyErr))
+    end
+end
 local okBoot, bootErr = pcall(Registry.boot)
 if not okBoot then
     log.error("boot failed: %s", tostring(bootErr))

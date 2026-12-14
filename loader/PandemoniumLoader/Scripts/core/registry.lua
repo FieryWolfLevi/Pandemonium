@@ -41,6 +41,8 @@ local function new(opts)
     local firedTitles = {}
     local lastTitle
     local booted = false
+    local earlyScanned = false
+    local currentStage = "ready"
     local steamManifest = gameversion.STEAM_MANIFEST
     local game = {}          -- { version, build, source } of the running game
     local saveBackupOpts = {}
@@ -202,6 +204,7 @@ local function new(opts)
         i.warnings = w
         i.compat = m.compat or "ok"
         i.api, i.gameTested = m.api, m.gameTested
+        i.loadStage = m.loadStage or "ready"
     end
 
     -- Version compatibility: sets m.apiError (mod must not load), m.compatWarnings and m.compat.
@@ -241,6 +244,7 @@ local function new(opts)
         local m = {
             id = id, name = id, version = "", author = "", description = "", dir = dir,
             enabled = false, state = "disabled", hasLua = false, hasPaks = false,
+            loadStage = "ready",
             settings = {}, dependencies = {}, warnings = {}, compatWarnings = {}, deprecations = {}, cleanups = {}, compat = "ok", handlers = { config = {}, title = {} },
             pakEntries = {}, bootPaks = {}, values = {}, info = {},
             authors = {}, permissions = {}, touchesSave = false,
@@ -267,6 +271,7 @@ local function new(opts)
         m.name, m.version, m.author, m.description = mf.name, mf.version, mf.author, mf.description
         m.settings, m.dependencies = mf.settings, mf.dependencies
         m.luaFile = mf.lua
+        m.loadStage = mf.loadStage or "ready"
         m.api, m.gameTested = mf.api, mf.game
         m.homepage, m.issues, m.license, m.update = mf.homepage, mf.issues, mf.license, mf.update
         m.authors, m.permissions = mf.authors or {}, mf.permissions or {}
@@ -399,6 +404,7 @@ local function new(opts)
                 notify()
             end,
             gameInfo = function() return game end,
+            stage = function() return currentStage end,
         }
         local env = modenv.create(m, api)
         local chunk, cerr = load(src, "@" .. path, "t", env)
@@ -458,6 +464,8 @@ local function new(opts)
             if not d then why = "missing dependency '" .. depId .. "'"
             elseif d.manifestError then why = "dependency '" .. depId .. "' has an invalid mod.json"
             elseif not d.enabled then why = "dependency '" .. depId .. "' is disabled"
+            elseif m.loadStage == "early" and (d.loadStage or "ready") ~= "early" then
+                why = "early-stage mod cannot depend on ready-stage mod '" .. depId .. "'"
             else
                 loadMod(d)
                 if d.error then why = "dependency '" .. depId .. "' failed to load" end
@@ -486,7 +494,57 @@ local function new(opts)
         return ok
     end
 
+    function R.stage() return currentStage end
+    function R.setStage(stage)
+        if stage == "early" or stage == "ready" then currentStage = stage end
+        return currentStage
+    end
+
+    function R.hasEarlyMods()
+        for _, id in ipairs(orderIds) do
+            local m = mods[id]
+            if m and m.enabled and not m.manifestError and m.loadStage == "early" then
+                return true
+            end
+        end
+        return false
+    end
+
+    function R.loadEarly()
+        currentStage = "early"
+        local count = 0
+        for _, id in ipairs(orderIds) do
+            local m = mods[id]
+            if m.enabled and not m.manifestError and m.loadStage == "early" then
+                count = count + 1
+                loadMod(m)
+            end
+        end
+        syncAllInfo()
+        return count
+    end
+
+    function R.bootEarly()
+        local ok, err = fs.mkdirs(modsRoot)
+        if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
+        if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+        local start = os.clock()
+        R.scan()
+        local scanned = os.clock()
+        R.syncPaks()
+        local synced = os.clock()
+        earlyScanned = true
+        local loaded = 0
+        if R.hasEarlyMods() then
+            loaded = R.loadEarly()
+            log.info("early: scan %.1f ms, pak sync %.1f ms, load %d early mod(s) %.1f ms",
+                (scanned - start) * 1000, (synced - scanned) * 1000, loaded, (os.clock() - synced) * 1000)
+        end
+        return loaded
+    end
+
     function R.loadAll()
+        currentStage = "ready"
         for _, id in ipairs(orderIds) do
             local m = mods[id]
             if m.enabled and not m.manifestError then loadMod(m) end
@@ -497,15 +555,26 @@ local function new(opts)
 
     -- Full startup sequence (used by main.lua).
     function R.boot()
-        local ok, err = fs.mkdirs(modsRoot)
-        if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
-        if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+        currentStage = "ready"
         local start = os.clock()
-        R.scan()
-        local scanned = os.clock()
-        R.syncPaks()
-        local synced = os.clock()
+        local scanned, synced
+        if earlyScanned then
+            earlyScanned = false
+            scanned, synced = start, start
+        else
+            local ok, err = fs.mkdirs(modsRoot)
+            if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
+            if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+            R.scan()
+            scanned = os.clock()
+            R.syncPaks()
+            synced = os.clock()
+        end
         R.loadAll()
+        local okW, worldMod = pcall(require, "api.world")
+        if okW and type(worldMod) == "table" and type(worldMod.flushDeferred) == "function" then
+            pcall(worldMod.flushDeferred)
+        end
         log.info("startup: scan %.1f ms, pak sync %.1f ms, load mods %.1f ms",
             (scanned - start) * 1000, (synced - scanned) * 1000, (os.clock() - synced) * 1000)
     end

@@ -314,6 +314,7 @@
 ---@field name string
 ---@field version string
 ---@field dir string mod folder relative to the game's working directory, ends with "/"
+---@field loadStage "ready"|"early" load stage declared in mod.json ("ready" or "early")
 ---@field apiVersion string mod API semver string
 ---@field log Pndm.Log
 ---@field config Pndm.Config

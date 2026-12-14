@@ -41,6 +41,7 @@ local modenv = {}
 function modenv.create(m, api)
     local Mod = {
         id = m.id, name = m.name, version = m.version, dir = m.dir,
+        loadStage = m.loadStage or "ready",
     }
 
     local function alive() return m.enabled ~= false end

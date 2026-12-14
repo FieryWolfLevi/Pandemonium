@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod backup;
+pub mod early;
 pub mod retained;
 pub mod safeboot;
 
