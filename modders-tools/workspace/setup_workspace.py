@@ -308,6 +308,10 @@ released mod. Re-run the exporters from `modders-tools` if the game updates.
 Some pak entries are Oodle-compressed and need a user-supplied Oodle library. Put
 `oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/`, pass
 `--oodle <path>`, or set `PANDEMONIUM_OODLE`/`OODLE_LIB`. Uncompressed entries extract without it.
+
+`retoc` is required to extract the game's main content (Text/localization and most assets) from the
+`.utoc/.ucas` IoStore containers. Put `retoc.exe` (Windows) or `retoc` (Linux) in
+`modders-tools/retoc/`, pass `--retoc <path>`, or set `PANDEMONIUM_RETOC`.
 """
 
 
@@ -332,6 +336,9 @@ OODLE_PATTERNS = (
     "liboo2core*.so*",
     "oo2core*",
 )
+
+RETOC_DIR = TOOLS_ROOT / "retoc"
+RETOC_NAMES = ("retoc.exe", "retoc")
 
 
 def _oodle_candidates(game: Path, hint: Path | None = None) -> list[Path]:
@@ -398,6 +405,48 @@ def find_oodle_library(game: Path, hint: Path | None = None) -> Path | None:
     return candidates[0] if candidates else None
 
 
+def _retoc_candidates(hint: Path | None = None) -> list[Path]:
+    candidates: list[Path] = []
+    if hint is not None:
+        hint = Path(os.path.expandvars(os.path.expanduser(str(hint))))
+        if hint.is_dir():
+            candidates.extend(hint / name for name in RETOC_NAMES)
+        else:
+            candidates.append(hint)
+    env = os.environ.get("PANDEMONIUM_RETOC")
+    if env:
+        path = Path(os.path.expandvars(os.path.expanduser(env)))
+        if path.is_dir():
+            candidates.extend(path / name for name in RETOC_NAMES)
+        else:
+            candidates.append(path)
+    for root in (
+        RETOC_DIR,
+        REPO_ROOT / "third_party" / "retoc" / "bin",
+        REPO_ROOT.parent / "third_party" / "retoc" / "bin",
+    ):
+        candidates.extend(root / name for name in RETOC_NAMES)
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            key = os.path.normcase(os.path.realpath(candidate))
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_retoc(hint: Path | None = None) -> Path | None:
+    """Return the retoc executable, or ``None`` when it is not installed."""
+    candidates = _retoc_candidates(hint)
+    return candidates[0] if candidates else None
+
+
 def _export_reference(
     workspace: Path,
     game: Path,
@@ -405,15 +454,12 @@ def _export_reference(
     copy_voice_reference: bool,
     timeout: float,
     oodle_hint: Path | None = None,
+    retoc_hint: Path | None = None,
 ) -> None:
     reference = workspace / "reference"
     reference.mkdir(parents=True, exist_ok=True)
     assets = reference / "assets"
-    retoc = Path(os.environ.get("PANDEMONIUM_RETOC", REPO_ROOT / "third_party" / "retoc" / "bin" / "retoc"))
-    if not retoc.is_file():
-        sibling = REPO_ROOT.parent / "third_party" / "retoc" / "bin" / "retoc"
-        if sibling.is_file():
-            retoc = sibling
+    retoc = find_retoc(retoc_hint)
     oodle = find_oodle_library(game, oodle_hint)
 
     print("Exporting reference assets (this can take a while)...")
@@ -426,10 +472,16 @@ def _export_reference(
         "-o",
         str(assets),
     ]
-    if retoc.is_file():
+    if retoc is not None:
+        print(f"  using retoc {retoc}")
         asset_command.extend(["--iostore", "--retoc", str(retoc)])
     else:
-        print(f"  note: retoc not found at {retoc}; extracting .pak files only")
+        print(
+            "  note: retoc not found. The game's main content (Text/localization and most assets) "
+            "lives in .utoc/.ucas IoStore containers and will NOT be extracted; only loose .pak "
+            f"entries are. Place retoc.exe (Windows) or retoc (Linux) in {RETOC_DIR}, pass "
+            "--retoc <path>, or set PANDEMONIUM_RETOC."
+        )
     if oodle is not None:
         print(f"  using Oodle library {oodle}")
         asset_command.extend(["--oodle", str(oodle)])
@@ -441,6 +493,14 @@ def _export_reference(
         )
         asset_command.append("--quiet-missing-oodle")
     _run(asset_command, timeout=timeout)
+
+    text_dir = assets / "PUKEY_GODDESS_SHOT_TRICK" / "Content" / "Bacchus" / "Text"
+    if not text_dir.is_dir():
+        print(
+            "  note: no Text directory in the extracted assets; skipping locale and voice exports. "
+            "This normally means retoc did not extract the IoStore content."
+        )
+        return
 
     staging = workspace / ".pandemonium-setup" / "locales"
     if staging.exists():
@@ -516,6 +576,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reference", "--with-reference", dest="reference", action="store_true", help="export reference data when a game folder is available")
     parser.add_argument("--copy-voice-reference", "--copy-reference", dest="copy_voice_reference", action="store_true", help="also copy private listening WAVs")
     parser.add_argument("--oodle", type=Path, help="path to an Oodle library; default: auto-detect modders-tools/oodle/")
+    parser.add_argument("--retoc", type=Path, help="path to the retoc executable; default: auto-detect modders-tools/retoc/")
     parser.add_argument("--snapshot", type=Path, help="reflection snapshot to generate local SDK stubs (.sdk/)")
     parser.add_argument("--sdk-filter", help="package filter for generated SDK stubs, e.g. /Script/Bacchus")
     parser.add_argument("--create-mod", dest="create_mod", action="store_true", help="create a template mod at the end")
@@ -590,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
                 copy_voice_reference=args.copy_voice_reference,
                 timeout=args.timeout,
                 oodle_hint=args.oodle,
+                retoc_hint=args.retoc,
             )
         except Exception as exc:  # keep the workspace usable on partial exports
             print(f"warning: reference export did not finish: {exc}", file=sys.stderr)

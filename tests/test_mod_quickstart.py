@@ -174,6 +174,18 @@ class PakExtractTests(unittest.TestCase):
                 pak_extract.find_oodle(None)
             cdll.assert_called_once_with(str(oodle))
 
+    def test_find_retoc_searches_canonical_retoc_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            retoc_dir = root / "retoc"
+            retoc = retoc_dir / "retoc.exe"
+            retoc_dir.mkdir()
+            retoc.write_bytes(b"not a real executable")
+            with mock.patch.object(pak_extract, "ROOT", str(root)), \
+                    mock.patch.object(pak_extract, "RETOC_DIR", str(retoc_dir)), \
+                    mock.patch.dict(os.environ, {"PANDEMONIUM_RETOC": ""}):
+                self.assertEqual(pak_extract.find_retoc(), str(retoc))
+
     def test_entry_parts_strips_forward_slash_mount(self) -> None:
         self.assertEqual(
             pak_extract.entry_parts("../../../", "Engine/Config/Base.ini"),
@@ -279,9 +291,13 @@ class ReferenceExportTests(unittest.TestCase):
                 calls.append([str(part) for part in command])
                 return True
 
+            (workspace / "reference" / "assets" / "PUKEY_GODDESS_SHOT_TRICK" / "Content" /
+             "Bacchus" / "Text").mkdir(parents=True)
+
             output = StringIO()
             with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
                     mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
                     redirect_stdout(output), redirect_stderr(StringIO()):
                 setup_module._export_reference(
                     workspace, game, copy_voice_reference=False, timeout=5
@@ -338,6 +354,92 @@ class ReferenceExportTests(unittest.TestCase):
             self.assertIn("--oodle", pak_call)
             self.assertEqual(pak_call[pak_call.index("--oodle") + 1], str(oodle))
             self.assertNotIn("--quiet-missing-oodle", pak_call)
+
+    def test_retoc_is_autodetected_from_tools_retoc_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "modders-tools"
+            retoc = tools / "retoc" / "retoc.exe"
+            retoc.parent.mkdir(parents=True)
+            retoc.write_bytes(b"not a real executable")
+            with mock.patch.object(setup_module, "TOOLS_ROOT", tools), \
+                    mock.patch.object(setup_module, "RETOC_DIR", tools / "retoc"), \
+                    mock.patch.dict(os.environ, {"PANDEMONIUM_RETOC": ""}):
+                self.assertEqual(setup_module.find_retoc(), retoc)
+
+    def test_retoc_hint_is_passed_to_pak_extract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            retoc = root / "custom" / "retoc.exe"
+            retoc.parent.mkdir()
+            retoc.write_bytes(b"not a real executable")
+            calls: list[list[str]] = []
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5, retoc_hint=retoc
+                )
+
+            pak_call = next(call for call in calls if "pak-extract" in call)
+            self.assertIn("--iostore", pak_call)
+            self.assertIn("--retoc", pak_call)
+            self.assertEqual(pak_call[pak_call.index("--retoc") + 1], str(retoc))
+
+    def test_missing_retoc_note_mentions_iostore_and_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            output = StringIO()
+
+            with mock.patch.object(setup_module, "_run", return_value=True), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            text = output.getvalue()
+            self.assertIn("retoc not found", text)
+            self.assertIn(".utoc/.ucas", text)
+            self.assertIn("Text/localization", text)
+            self.assertIn(str(setup_module.RETOC_DIR), text)
+            self.assertIn("only loose .pak", text)
+
+    def test_missing_text_directory_skips_locale_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = self._fake_game(root)
+            workspace = root / "workspace"
+            calls: list[list[str]] = []
+            output = StringIO()
+
+            def fake_run(command, *, timeout, quiet=False):
+                calls.append([str(part) for part in command])
+                return True
+
+            with mock.patch.object(setup_module, "_run", side_effect=fake_run), \
+                    mock.patch.object(setup_module, "find_retoc", return_value=None), \
+                    mock.patch.object(setup_module, "find_oodle_library", return_value=None), \
+                    redirect_stdout(output), redirect_stderr(StringIO()):
+                setup_module._export_reference(
+                    workspace, game, copy_voice_reference=False, timeout=5
+                )
+
+            joined = [" ".join(call) for call in calls]
+            self.assertTrue(any("pak-extract" in call for call in joined))
+            self.assertFalse(any("export-locales" in call for call in joined))
+            self.assertFalse(any("export-voices" in call for call in joined))
+            self.assertIn("no Text directory", output.getvalue())
+            self.assertIn("retoc did not extract", output.getvalue())
 
     def test_detected_oodle_is_passed_to_pak_extract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

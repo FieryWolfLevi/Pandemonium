@@ -5,7 +5,11 @@ uncompressed, zlib, and gzip entries without help, but **Oodle-compressed entrie
 shared library**. For the Pandemonium pak this is about 1,600 of the 4,600 entries, including many
 textures and other useful assets.
 
-Public checkouts and release zips do **not** include the library. Put your own copy here:
+Public checkouts and release zips do **not** include the library. Oodle is proprietary Epic Games
+technology; there is no public standalone download. It ships with Unreal Engine (and inside some UE
+games), so use a copy you are licensed to use. See the official
+[Oodle Data documentation](https://dev.epicgames.com/documentation/unreal-engine/oodle-data).
+Put your copy here:
 
 | Platform | Typical filename |
 | --- | --- |

@@ -51,6 +51,11 @@ Oodle-compressed entries need an Oodle library; uncompressed entries do not. Dro
 `--oodle <path>`. Without it, extraction continues and reports how many entries were skipped. About
 1,600 of the Pandemonium pak entries use Oodle.
 
+The game's main content (including `Text`/localization and most assets) is stored in IoStore
+`.utoc/.ucas` containers. A full export therefore also needs [retoc](https://github.com/trumank/retoc/releases):
+put `retoc.exe` / `retoc` in `modders-tools/retoc/` or pass `--retoc <path>`. Without it, only the loose
+`.pak` entries are extracted and locale/voice exports are skipped.
+
 ### 2. Localization & Voice Dubs (`modders-tools/localization/`)
 - `export_locales.py` (`cli.py locale export-locales ...`): Export game text tables for translation.
 - `locale_pack.py` (`cli.py locale pack ...`): Initialize and validate translation packs.

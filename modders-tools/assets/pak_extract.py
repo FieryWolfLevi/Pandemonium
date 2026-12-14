@@ -24,6 +24,8 @@ OODLE_GLOBS = (
     "liboo2core*.dylib",
     "oo2core*.dylib",
 )
+RETOC_DIR = os.path.join(ROOT, "retoc")
+RETOC_NAMES = ("retoc.exe", "retoc")
 
 
 class OodleUnavailable(ValueError):
@@ -58,6 +60,27 @@ def find_oodle(hint):
                                                ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p,
                                                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_int]
             return lib
+    return None
+
+
+def retoc_candidates(hint=None):
+    """Return the paths searched for the retoc executable, in priority order."""
+    cands = []
+    if hint:
+        cands.append(os.fspath(hint))
+    env = os.environ.get("PANDEMONIUM_RETOC")
+    if env:
+        cands.append(env)
+    for root in (RETOC_DIR, os.path.join(ROOT, "third_party/retoc/bin")):
+        for name in RETOC_NAMES:
+            cands.append(os.path.join(root, name))
+    return cands
+
+
+def find_retoc(hint=None):
+    for c in retoc_candidates(hint):
+        if c and os.path.isfile(c):
+            return c
     return None
 
 
@@ -235,7 +258,7 @@ def main():
     ap.add_argument("--quiet-missing-oodle", action="store_true",
                     help="do not print one summary line for entries skipped without Oodle")
     ap.add_argument("--iostore", action="store_true", help="also convert .utoc/.ucas containers via retoc")
-    ap.add_argument("--retoc", default=os.path.join(ROOT, "third_party/retoc/bin/retoc"))
+    ap.add_argument("--retoc", help="path to the retoc executable (default: modders-tools/retoc/)")
     ap.add_argument("--keep-raw", action="store_true", help="keep original Unreal packages alongside converted assets")
     a = ap.parse_args()
 
@@ -266,30 +289,40 @@ def main():
         print(f"  {ok} files extracted, {bad} failed")
         tot_ok += ok; tot_bad += bad; tot_missing_oodle += missing_oodle
     if a.iostore:
-        import ue_convert
+        retoc_path = find_retoc(a.retoc)
+        if retoc_path is None:
+            print(
+                "note: retoc not found. IoStore content in .utoc/.ucas (including Text/localization "
+                "and most game assets) will NOT be extracted; only loose .pak entries will be. "
+                f"Place retoc.exe (Windows) or retoc (Linux) in {RETOC_DIR}, pass --retoc <path>, "
+                "or set PANDEMONIUM_RETOC."
+            )
+            tot_bad += 1
+        else:
+            import ue_convert
 
-        retoc = os.path.abspath(a.retoc)
-        env = dict(os.environ)
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(
-            part for part in (os.path.dirname(retoc), env.get("LD_LIBRARY_PATH")) if part
-        )
-        for directory in sorted(utoc_dirs):
-            print(f"== retoc to-legacy {directory}", flush=True)
-            with tempfile.TemporaryDirectory(prefix=".iostore-", dir=a.out) as temp:
-                stage = os.path.join(temp, "legacy")
-                try:
-                    result = subprocess.run([retoc, "to-legacy", directory, stage], env=env)
-                except OSError as exc:
-                    print(f"  retoc could not start: {exc}", file=sys.stderr)
-                    tot_bad += 1
-                    continue
-                if result.returncode:
-                    print(f"  retoc exited with {result.returncode}. Processing recovered files.")
-                    if not os.path.isdir(stage) or not any(os.scandir(stage)):
+            retoc = os.path.abspath(retoc_path)
+            env = dict(os.environ)
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(
+                part for part in (os.path.dirname(retoc), env.get("LD_LIBRARY_PATH")) if part
+            )
+            for directory in sorted(utoc_dirs):
+                print(f"== retoc to-legacy {directory}", flush=True)
+                with tempfile.TemporaryDirectory(prefix=".iostore-", dir=a.out) as temp:
+                    stage = os.path.join(temp, "legacy")
+                    try:
+                        result = subprocess.run([retoc, "to-legacy", directory, stage], env=env)
+                    except OSError as exc:
+                        print(f"  retoc could not start: {exc}", file=sys.stderr)
                         tot_bad += 1
-                summary = ue_convert.run_conversion(stage, a.out, keep_raw=a.keep_raw)
-                ue_convert.print_summary(summary)
-                tot_bad += sum(len(paths) for paths in summary["errors"].values())
+                        continue
+                    if result.returncode:
+                        print(f"  retoc exited with {result.returncode}. Processing recovered files.")
+                        if not os.path.isdir(stage) or not any(os.scandir(stage)):
+                            tot_bad += 1
+                    summary = ue_convert.run_conversion(stage, a.out, keep_raw=a.keep_raw)
+                    ue_convert.print_summary(summary)
+                    tot_bad += sum(len(paths) for paths in summary["errors"].values())
     if tot_missing_oodle and not a.quiet_missing_oodle:
         print(
             f"note: {tot_missing_oodle} Oodle-compressed entries were skipped because no Oodle "
