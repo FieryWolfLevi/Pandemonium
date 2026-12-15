@@ -351,6 +351,11 @@
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements
+---@field random Pndm.Random deterministic seeded random streams
+---@field counters Pndm.Counters persistent progression counters with thresholds
+---@field effects Pndm.Effects shared cross-mod effect definitions and instances
+---@field loader Pndm.Loader loader state, conflict inspection, and mod profiles
+---@field input Pndm.Input controller and Steam Deck input awareness
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
 ---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch

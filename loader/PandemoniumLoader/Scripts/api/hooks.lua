@@ -9,6 +9,7 @@
 -- dispatch slot.  On an older runtime those functions are absent and unhook() only silences the
 -- callbacks.  Disabling a mod unhooks everything it registered (see m.cleanups).
 local log = require("core.log")
+local profiler = require("core.profiler").shared
 
 local H = {}
 local MAX_ERROR_LOGS = 5
@@ -102,8 +103,9 @@ function H.forMod(m, alive)
         ensure_cleanup()
     end
 
-    local function guard(label, fn)
+    local function guard(label, fn, kind)
         local failures = 0
+        fn = profiler.wrap(id, kind or "hook", label, fn)
         return function(...)
             if not alive() then return end
             local ok, res = pcall(fn, ...)
@@ -177,7 +179,7 @@ function H.forMod(m, alive)
             return nil, err
         end
         local record = { active = true }
-        local g = guard("onObject " .. classPath, fn)
+        local g = guard("onObject " .. classPath, fn, "event")
         local ok, notify_id = pcall(reg, classPath, function(obj)
             if record.active then g(obj) end
         end)

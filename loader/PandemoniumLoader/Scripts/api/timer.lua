@@ -3,6 +3,7 @@
 -- ExecuteWithDelay / ExecuteInGameThread are looked up at call time so tests can stub them.
 local log = require("core.log")
 local ownership = require("core.ownership")
+local profiler = require("core.profiler").shared
 
 local T = {}
 
@@ -26,7 +27,7 @@ function T.forMod(m, alive, Mod)
         return true
     end
     local function run(fn)
-        local ok, err = pcall(fn)
+        local ok, err = pcall(profiler.wrap(id, "timer", "timer callback", fn))
         if not ok then log.modError(id, "timer callback failed: %s", tostring(err)) end
     end
     local function check(ms, fn, what)

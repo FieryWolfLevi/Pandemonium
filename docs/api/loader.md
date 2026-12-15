@@ -65,6 +65,26 @@ conflicts.release("drink", id, modId) -- when a registration is removed
 
 `conflicts.list()` returns `{ { kind = "drink", id = "3001", mods = { "MyMod", "OtherMod" } }, ... }`.
 
+## Runtime loader inspection & mod profiles (`Mod.loader`)
+
+Tooling mods can query installed mods, inspect data conflicts, and manage named mod profiles stored in `config/state.json`:
+
+| Call | Purpose |
+|---|---|
+| `Mod.loader.mods()` | Lists all discovered mods in load order (`{ id, name, version, enabled, state, error?, warnings, hasLua, hasPaks }`). |
+| `Mod.loader.get(id)` | Returns the info table for one mod, or `nil`. |
+| `Mod.loader.conflicts()` | Returns a structured conflict report `{ claims, kinds, conflicts, mods }` for enabled mods. |
+| `Mod.loader.inspectConflict(kind, id)` | Inspects every claimant (active and inactive) for one `(kind, id)` pair. |
+| `Mod.loader.conflictText()` | Returns a readable multi-line summary of current claims and conflicts. |
+| `Mod.loader.profiles.list()` | Lists saved mod profiles (`{ name, mods, enabled, active, created }`). |
+| `Mod.loader.profiles.get(name)` | Returns a profile's full `{ name, mods, created, active }`, or `nil`. |
+| `Mod.loader.profiles.active()` | Returns the active profile name, or `nil`. |
+| `Mod.loader.profiles.save(name, opts?)` | Saves the current enabled/disabled states under `name` (`opts.only` limits to selected mod ids). |
+| `Mod.loader.profiles.diff(name, opts?)` | Computes `{ name, enable, disable, unchanged, missing }` without changing state (`opts.strict = true` also disables unlisted enabled mods). |
+| `Mod.loader.profiles.apply(name, opts?)` | Applies a profile via the registry (disables first so conflicting mods can swap cleanly; supports `opts.dryRun` and `opts.strict`). |
+| `Mod.loader.profiles.rename(old, new)` | Renames a saved profile. |
+| `Mod.loader.profiles.delete(name)` | Deletes a saved profile. |
+
 ## Save backup
 
 Before a mod with `"touchesSave": true` runs for the first time, the loader copies the game's save
