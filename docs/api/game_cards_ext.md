@@ -1,8 +1,8 @@
-# Script-effect cards, tokens and levels
+# Script-effect cards, `Mod.addCard`, tokens and levels
 
-Extends `Mod.game` with:
+Extends `Mod.game` and `Mod` with:
 
-* **script-effect cards** - a card whose behaviour is a Lua callback (`Mod.game.tricks.add{ onUse = ... }`);
+* **`Mod.addCard` & script-effect cards** - register custom 4-rank cards with per-rank art (`card_1.png`..`card_4.png` or explicit paths), background/fallback textures, localized text, dynamic rank transitions, and Lua `onUse` callbacks (`Mod.addCard`, `Mod.game.tricks.add`);
 * **transient tokens** - Demon's Liver / Bad Buzz style cards (`Mod.game.tricks.addToken`);
 * **the level table** - read and change `DT_PlayerLevelStatus` (`Mod.game.levels`).
 
@@ -56,7 +56,36 @@ Each helper returns `true` on success or `false, reason`. Unknown glass indices,
 an engine property the game does not have fail soft and do not interrupt the card.
 
 `def.template` chooses the card that is cloned; `def.neutralize = false` keeps that template's own
-effect numbers. Card art can be supplied with `icon` like any other card.
+effect numbers.
+
+### 4-rank art, localization & dynamic rank transitions
+
+`Mod.addCard` (and `Mod.game.tricks.add`) supports 4-rank artwork, localized text, and dynamic rank hooks:
+
+* **Auto-discovered rank art**: if `art`/`icons`/`icon` are omitted for a rank, the loader checks `card_1.png` through `card_4.png` in your mod root or `art/` folder.
+* **Explicit art, background & fallback**: pass `art = { "art/r1.png", "art/r2.png", "art/r3.png", "art/r4.png" }`, `icons = { ... }`, `ranks = { [1] = { art = ..., requiredAlcohol = ..., description = ..., params = ... }, ... }`, `background = "art/bg.png"`, and `fallback = "art/fallback.png"`.
+* **Localized text**: `name` and `description` accept either strings (passed through `Mod.lang.t`) or language maps (`{ en = "Chill", ja = "チル" }`).
+* **Dynamic rank transitions**: when player intoxication crosses a `requiredAlcohol` threshold, the card's detail icon updates automatically and `onRankChange(ctx)` runs with `ctx.rank` and `ctx.previousRank`.
+
+```lua
+Mod.addCard({
+    id = 4002,
+    name = { en = "Frost Sip", ja = "フロスト" },
+    template = 3,
+    drawRate = 30,
+    background = "art/CARD_BACKGROUND.png",
+    fallback = "art/LEVEL1.png",
+    ranks = {
+        [1] = { requiredAlcohol = 0,  art = "art/LEVEL1.png", description = "Rank 1", params = { Value = -10 } },
+        [2] = { requiredAlcohol = 10, art = "art/LEVEL2.png", description = "Rank 2", params = { Value = -15 } },
+        [3] = { requiredAlcohol = 20, art = "art/LEVEL3.png", description = "Rank 3", params = { Value = -20 } },
+        [4] = { requiredAlcohol = 30, art = "art/LEVEL4.png", description = "Rank 4", params = { Value = -30 } },
+    },
+    onRankChange = function(ctx)
+        Mod.log("card %d rank %d -> %d", ctx.id, ctx.previousRank or 1, ctx.rank)
+    end,
+})
+```
 
 ## Transient tokens
 

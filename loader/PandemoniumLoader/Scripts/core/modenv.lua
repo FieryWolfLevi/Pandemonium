@@ -149,6 +149,7 @@ function modenv.create(m, api)
             for k, v in pairs(ext.tricks or {}) do Mod.game.tricks[k] = v end
             Mod.game.levels = Mod.game.levels or {}
             for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
+            Mod.addCard = ext.addCard or Mod.game.tricks.add
         end)
         attach(Mod, m, "api.game_rules_ext", api, function(ext)
             Mod.game.famRules, Mod.game.fam = ext.famRules, ext.fam
