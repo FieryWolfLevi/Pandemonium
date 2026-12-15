@@ -1,5 +1,6 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_events: tiny pcall-protected event bus used by Mod.game.on(). Pure Lua (unit tested).
+local eventLogger = require("core.event_logger")
 local M = {}
 
 -- opts.onError(ownerId, eventName, err), opts.onFirst(eventName) called when an event gets its first subscriber.
@@ -34,6 +35,9 @@ function M.new(opts)
     -- when the first argument is a string and a handler returned a different string, the final replacement
     -- (each handler sees the text as changed by the previous ones).
     function bus.emit(name, ...)
+        if eventLogger.isEnabled() then
+            eventLogger.record("game", name, ...)
+        end
         local list = bus.handlers[name]
         if not list then return 0 end
         local copy = { table.unpack(list) }

@@ -5,6 +5,9 @@
 -- thread, so call them from a timer / key bind / hook (never from a per-frame
 -- loop) and keep the filter as narrow as possible.
 local loaderPaths = require("core.paths")
+local eventLogger = require("core.event_logger")
+local scenario = require("core.scenario")
+local ownership = require("core.ownership")
 
 local D = {}
 
@@ -105,6 +108,30 @@ function D.forMod(m, _api, Mod)
         end
         return list
     end
+
+    debug.eventLog = {
+        enable = eventLogger.enable,
+        disable = eventLogger.disable,
+        isEnabled = eventLogger.isEnabled,
+        entries = eventLogger.entries,
+        clear = eventLogger.clear,
+        record = eventLogger.record,
+        stats = eventLogger.stats,
+        onEvent = function(fn)
+            local off = eventLogger.onEvent(fn)
+            return ownership.subscription(m, "eventLog listener", off)
+        end,
+    }
+
+    debug.scenario = {
+        begin = scenario.begin,
+        finish = scenario.finish,
+        status = scenario.status,
+        defer = scenario.defer,
+        reload = function() return scenario.reload() end,
+        resetState = scenario.resetState,
+        run = scenario.run,
+    }
 
     debug.modId = id
     return debug
