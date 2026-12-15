@@ -1296,7 +1296,7 @@ fn static_construct_prefers_spawn_object_when_available() {
         r#"
         local d = StaticFindObject("/Game/Drinks/DA_Mojito.DA_Mojito")
         local o = StaticConstructObject(
-            d:GetClass(), d:GetOuter(), FName("PNDM_Spawn"), 0, 0, false, false, d)
+            d:GetClass(), d:GetOuter(), FName("PNDM_Spawn"))
         assert(o:GetAddress() == 0x1000)
         "#,
     );
@@ -1309,6 +1309,33 @@ fn static_construct_prefers_spawn_object_when_available() {
         &["PNDM_Spawn".to_string()]
     );
     assert!(constructed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn static_construct_uses_fallback_when_template_is_provided() {
+    let mock = demo();
+    mock.spawn_available.set(true);
+    let spawned = mock.spawned.clone();
+    let constructed = mock.constructed.clone();
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+        local d = StaticFindObject("/Game/Drinks/DA_Mojito.DA_Mojito")
+        local o = StaticConstructObject(
+            d:GetClass(), d:GetOuter(), FName("PNDM_Clone"), 0, 0, false, false, d)
+        assert(o:GetAddress() == 0x1000)
+        "#,
+    );
+    assert!(spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        constructed.lock().unwrap().as_slice(),
+        &[(
+            CLASS_DRINK,
+            Some(OUTER),
+            Some("PNDM_Clone".to_string()),
+            Some(DRINK)
+        )]
+    );
 }
 
 #[test]

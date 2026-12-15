@@ -388,10 +388,10 @@ pub trait Backend: 'static {
     ///
     /// When the reflected `UGameplayStatics::SpawnObject` is available it is the
     /// primary path (it is BlueprintCallable and goes through `ProcessEvent`);
-    /// the direct `StaticConstructObject_Internal` fallback is only entered when
-    /// that function is genuinely unavailable.  `SpawnObject` cannot apply the
-    /// optional flags/template and does not accept a name, so those arguments
-    /// are left to the fallback.
+    /// the direct `StaticConstructObject_Internal` fallback is entered when
+    /// `SpawnObject` is unavailable OR when a `template` object is requested
+    /// (`SpawnObject` cannot clone a template).  When no template is given,
+    /// `SpawnObject` is preferred even if a name is passed.
     #[allow(clippy::too_many_arguments)]
     fn construct_ex(
         &self,
@@ -403,7 +403,7 @@ pub trait Backend: 'static {
         copy_transients: bool,
         assume_template_is_archetype: bool,
     ) -> Result<Obj, String> {
-        if self.spawn_object_available() {
+        if self.spawn_object_available() && template.is_none() {
             if let Some(name) = name {
                 self.construct_name_ignored(name);
             }

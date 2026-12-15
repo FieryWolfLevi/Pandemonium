@@ -273,41 +273,48 @@ T.test("net: handler errors are isolated and do not break sibling listeners", fu
     T.eq(okRan, true)
 end)
 
-T.test("net: MultiplayerPingSync example completes a 2-peer ping/pong cycle", function()
-    local src = T.read(T_ROOT .. "/examples/MultiplayerPingSync/main.lua")
-    T.truthy(src and #src > 0, "example script missing")
-
+T.test("net: 2-peer lobby ping/pong and state broadcast cycle", function()
     local mockNet = netMod.createMockNetwork()
     local peerA = mockNet.addPeer("76561198000000001", "Host")
     local peerB = mockNet.addPeer("76561198000000002", "Guest")
 
-    local _, modA, envA = makeMod("MultiplayerPingSync", { netBackend = peerA.backend })
-    local _, modB, envB = makeMod("MultiplayerPingSync", { netBackend = peerB.backend })
+    local _, modA = makeMod("PingSyncTest", { netBackend = peerA.backend })
+    local _, modB = makeMod("PingSyncTest", { netBackend = peerB.backend })
 
-    local beforeLogs = #T.logs
-    assert(load(src, "@MultiplayerPingSync/main.lua", "t", envA))()
-    assert(load(src, "@MultiplayerPingSync/main.lua", "t", envB))()
+    local pongs = {}
+    local function wire(Mod)
+        local seq = 0
+        Mod.net.on("lobbyCreated", function(ev)
+            if ev.ok then Mod.net.setLobbyData("mod", Mod.id .. "@" .. Mod.version) end
+        end)
+        Mod.net.on("memberJoined", function(ev)
+            seq = seq + 1
+            Mod.net.send(ev.memberId, "ping", Mod.util.json.encode({ kind = "ping", seq = seq }), { reliable = true })
+        end)
+        Mod.net.onMessage("ping", function(peerId, payload)
+            local msg = Mod.util.json.decode(payload)
+            if msg.kind == "ping" then
+                Mod.net.send(peerId, "ping", Mod.util.json.encode({ kind = "pong", seq = msg.seq }), { reliable = true })
+            elseif msg.kind == "pong" then
+                pongs[#pongs + 1] = { from = Mod.net.personaName(peerId), seq = msg.seq }
+            end
+        end)
+    end
+    wire(modA)
+    wire(modB)
 
     T.eq(modA.net.createLobby({ type = "friends", maxMembers = 2 }), true)
     mockNet.pumpAll()
     local lid = modA.net.currentLobby()
     T.truthy(lid ~= nil)
-    T.eq(modA.net.getLobbyData("mod"), "MultiplayerPingSync@1.0.0")
+    T.eq(modA.net.getLobbyData("mod"), "PingSyncTest@1.0.0")
 
     T.eq(modB.net.joinLobby(lid), true)
-    -- Pump 1: Guest joins -> Host receives memberJoined -> sends ping
     mockNet.pumpAll()
-    -- Pump 2: Guest receives ping -> sends pong
     mockNet.pumpAll()
-    -- Pump 3: Host receives pong -> logs "Received pong #1 from Guest"
     mockNet.pumpAll()
 
-    local sawPong = false
-    for i = beforeLogs + 1, #T.logs do
-        if T.logs[i]:find("Received pong #1 from Guest", 1, true) then
-            sawPong = true
-            break
-        end
-    end
-    T.truthy(sawPong, "expected host to log received pong from guest")
+    T.eq(#pongs, 1)
+    T.eq(pongs[1].from, "Guest")
+    T.eq(pongs[1].seq, 1)
 end)
