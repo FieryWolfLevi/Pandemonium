@@ -91,35 +91,83 @@ The module looks for a readable level property on the drunk actor or ability, th
 build uses different names, the call returns `false, err` and the log says which part was not
 found.
 
-### Custom post-processing
+### Camera and screen effects
 
-`Mod.fx.postProcess(values)` writes the active camera's `PostProcessSettings` and turns on the
-matching `bOverride_*` flag.
+The visual-effects API writes only the fields owned by the effect. Every write records the
+camera's exact baseline value and its `bOverride_*` flag, so stopping an effect restores the
+previous parameter instead of forcing a hard-coded default. Unrelated color grading
+(`ColorSaturation`, `ColorGain`, `ColorGamma`, `ColorOffset`), tone mapping, bloom, and scene
+lighting are never touched unless the effect owns that field.
 
-| Key | Setting | Range |
-|---|---|---|
-| `vignette` | `VignetteIntensity` | 0..10 |
-| `grain` | `FilmGrainIntensity` | 0..10 |
-| `chromaticAberration` | `SceneFringeIntensity` | 0..10 |
-| `motionBlur` | `MotionBlurAmount` | 0..1 |
-| `bloom` | `BloomIntensity` | 0..50 |
-
-Pass `false` for one field to put that field back the way it was before the mod changed it.
-`Mod.fx.motionBlur(true)` is a named shortcut for amount `1`; pass a number from `0` to `1`
-for a specific amount, or `false` to restore the previous motion-blur setting. It uses the same
-per-field ownership and restore behavior as `postProcess`.
+| Effect | Camera setting | Range | Notes |
+|---|---|---|---|
+| `screenSmoke` | `SceneColorTint` | 0..1 | grey screen veil; 0 is neutral white, 1 is a 45% grey |
+| `motionBlur` | `MotionBlurAmount` | 0..1 | |
+| `drunkDistortion` | `BP_DrunkEffectPostProcess` | 0..4 | level 0 / `false` restores the baseline drunk state |
+| `vignette` | `VignetteIntensity` | 0..10 | |
+| `filmGrain` | `FilmGrainIntensity` | 0..10 | `grain` is the older spelling |
+| `chromaticAberration` | `SceneFringeIntensity` | 0..10 | |
+| `flashRim` | `BloomIntensity` | 0..50 | bloom pulse; `bloom` is the older spelling |
+| `cameraShake` | camera shake instance | 0..10 | game `CameraShake_Common` / `CameraShake_CommonSlow` |
+`Mod.fx.postProcess(values)` writes one or more camera settings at once and turns on the
+matching override flag. Pass `false` for one field to put that field back the way it was before
+this mod changed it. `filmGrain` and `flashRim` are aliases for `grain` and `bloom`; supplying
+both spellings in one call is an error.
 
 ```lua
-Mod.fx.postProcess({ vignette = 1.2, grain = 0.15, chromaticAberration = 0.5 })
--- later
-Mod.fx.postProcess({ vignette = false }) -- clear only the vignette
-Mod.fx.motionBlur(false)                 -- restore motion blur only
-Mod.fx.reset()                           -- restore every change this mod made
+Mod.fx.postProcess({
+    vignette = 1.2,
+    filmGrain = 0.15,
+    chromaticAberration = 0.5,
+    screenSmoke = 0.35,
+})
+
+-- Named shortcuts. true selects a sensible intensity, false restores, a number sets one.
+Mod.fx.vignette(1.5)
+Mod.fx.filmGrain(true)          -- 0.3
+Mod.fx.motionBlur(0.35)
+Mod.fx.screenSmoke(0.5)
+Mod.fx.flashRim(4)              -- bloom pulse
+Mod.fx.chromaticAberration(false)
+
+-- Drunk distortion reuses the game's drunk post-process levels 0..4.
+Mod.fx.drunkDistortion(2)
+Mod.fx.drunkDistortion(false)   -- restore the baseline
+
+-- Starts one camera-shake instance; only that instance is stopped.
+Mod.fx.cameraShake(1.5)
+Mod.fx.cameraShakeActive()      -- true, "asset" while it is running
+Mod.fx.cameraShake(false)
+
+-- Stop one effect, or restore everything this mod changed.
+Mod.fx.stop("screenSmoke")
+Mod.fx.stop("drunkDistortion")
+Mod.fx.stop()                   -- same as Mod.fx.reset()
 ```
 
-There is no `Mod.fx.screenSmoke` control: the available exported data and current API audit do
-not identify an independent bar-smoke actor, material parameter, or tested hook. Generic fog,
-smoke, and post-process controls are not used as substitutes.
+All effects are registered with the A5 ownership system. Disabling or reloading the mod runs the
+same reverse-order restore path as `Mod.fx.reset()`, including the exact `FLinearColor` baseline
+for `screenSmoke` and the original drunk levels/weights/material parameters.
+
+On this game build the shakes are Gameplay Cameras `CameraShakeAsset` objects, so
+`Mod.fx.cameraShake` starts them through `PlayerCameraManager:StartCameraShakeAsset` and keeps the
+returned `CameraShakeInstanceID`. The start is only reported as successful after
+`IsCameraShakeAssetPlaying` confirms the shake is running, and stopping checks that it is gone.
+Games that ship `UCameraShakeBase` classes instead are handled through `StartCameraShake` /
+`StopCameraShake`; if the engine accepts a class but exposes no instance, stopping falls back to
+`StopAllInstancesOfCameraShake` for that class so the shake can never leak.
+
+`Mod.fx.cameraShakeActive()` returns `true` while this mod owns a running shake, plus `"asset"` or
+`"instance"` for how it was started and whether the engine confirmed it. Use it after the
+asynchronous start to confirm activation.
+
+```lua
+Mod.fx.cameraShake(1.5)
+local active, kind, verified = Mod.fx.cameraShakeActive()
+if active and verified then
+    Mod.fx.cameraShake(false)
+end
+```
 
 ## Mod.console
 

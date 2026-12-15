@@ -75,6 +75,41 @@ local FX_SPEC = {
     chromaticAberration = { prop = "SceneFringeIntensity", override = "bOverride_SceneFringeIntensity", min = 0, max = 10 },
     motionBlur = { prop = "MotionBlurAmount", override = "bOverride_MotionBlurAmount", min = 0, max = 1 },
     bloom = { prop = "BloomIntensity", override = "bOverride_BloomIntensity", min = 0, max = 50 },
+    -- A grey screen tint is the closest reversible camera-only proxy for bar smoke: it never
+    -- touches scene lighting or a grading LUT, and the exact FLinearColor baseline is restored.
+    screenSmoke = { prop = "SceneColorTint", override = "bOverride_SceneColorTint", kind = "color", min = 0, max = 1 },
+}
+
+-- Public aliases. `filmGrain` is the descriptive name for the existing `grain` field and
+-- `flashRim` is a bloom pulse; both canonicalise before ownership is claimed so the two
+-- spellings cannot fight over the same property.
+local FX_ALIASES = {
+    filmGrain = "grain",
+    flashRim = "bloom",
+}
+
+local FX_NAMED = {
+    vignette = { key = "vignette", default = 1 },
+    filmGrain = { key = "grain", default = 0.3 },
+    chromaticAberration = { key = "chromaticAberration", default = 1 },
+    motionBlur = { key = "motionBlur", default = 1 },
+    screenSmoke = { key = "screenSmoke", default = 1 },
+    flashRim = { key = "bloom", default = 3 },
+}
+
+local SHAKE_CLASS_PATHS = {
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common.CameraShake_Common_C",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow.CameraShake_CommonSlow_C",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow",
+    "/Script/EngineCameras.LegacyCameraShake",
+}
+
+-- This game's shake assets are Gameplay Cameras `CameraShakeAsset` objects, which are played with
+-- StartCameraShakeAsset rather than the UCameraShakeBase StartCameraShake path.
+local SHAKE_ASSET_PATHS = {
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow",
 }
 
 local ZONE_TOKENS = {
@@ -210,20 +245,49 @@ function P.pointIdFromText(text)
         or text:match("CS_Search_([%w_]+)")
 end
 
--- Validates/normalises Mod.fx.postProcess options. Returns a table of field -> number|false.
+-- Copies a colour struct into a plain table so the undo can write it back through the Lua table
+-- bridge.  Writing the original struct userdata back is backend-dependent and can leave a
+-- partially updated FLinearColor behind.
+function P.snapshotColor(value)
+    if value == nil then return nil end
+    local function comp(primary, fallback)
+        local ok, v = pcall(function() return value[primary] end)
+        if ok and v ~= nil then return v end
+        ok, v = pcall(function() return value[fallback] end)
+        if ok then return v end
+        return nil
+    end
+    local r, g, b, a = comp("R", "X"), comp("G", "Y"), comp("B", "Z"), comp("A", "W")
+    if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+    if type(a) ~= "number" then a = 1 end
+    return { R = r, G = g, B = b, A = a }
+end
+
+-- Grey veil used by Mod.fx.screenSmoke. 0 is neutral white (no smoke) and 1 is a 45% grey.
+function P.smokeColor(value)
+    local k = 1 - 0.45 * value
+    return { R = k, G = k, B = k, A = 1 }
+end
+
+-- Validates/normalises Mod.fx.postProcess options. Returns a table of field -> value|false,
+-- where canonical fields hold numbers (or an FLinearColor-shaped table for screenSmoke).
 function P.normalizePostProcess(opts)
     if type(opts) ~= "table" then return nil, "postProcess expects a table" end
     local out = {}
     for key, value in pairs(opts) do
-        local spec = FX_SPEC[key]
+        local canonical = FX_ALIASES[key] or key
+        local spec = FX_SPEC[canonical]
         if not spec then return nil, "unknown postProcess field '" .. tostring(key) .. "'" end
+        if out[canonical] ~= nil then
+            return nil, "postProcess field '" .. canonical .. "' was supplied more than once"
+        end
         if value == false then
-            out[key] = false
+            out[canonical] = false
         elseif type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
             local v = value
             if v < spec.min then v = spec.min end
             if v > spec.max then v = spec.max end
-            out[key] = v
+            out[canonical] = spec.kind == "color" and P.smokeColor(v) or v
         else
             return nil, "postProcess." .. key .. " must be a number or false"
         end
@@ -610,11 +674,15 @@ local function applyEffect(st, group, key, readOriginal, setter, value, resetWit
     return ok, err
 end
 
-local function restoreFx(st, group, key)
+local function restoreFx(st, group, key, prefix)
     local undo = {}
     for i = #st.fxUndo, 1, -1 do
         local entry = st.fxUndo[i]
-        if group == nil or (entry.group == group and entry.key == key) then
+        local groupMatch = group == nil or entry.group == group
+        local keyMatch = key == nil or entry.key == key
+        local prefixMatch = prefix == nil
+            or (type(entry.key) == "string" and entry.key:sub(1, #prefix) == prefix)
+        if groupMatch and keyMatch and prefixMatch then
             table.remove(st.fxUndo, i)
             table.insert(undo, 1, entry.restore)
         end
@@ -816,6 +884,7 @@ local function applyPostProcess(st, opts)
                         })
                     end
                     local original = { read(ps, spec.override), read(ps, spec.prop) }
+                    if spec.kind == "color" then original[2] = P.snapshotColor(original[2]) end
                     if original[1] == nil or original[2] == nil then return false, key .. " original value is unavailable" end
                     return applyEffect(st, group, key, function() return original end, set, { true, value })
                 end
@@ -857,7 +926,7 @@ local function applyDrunkWeights(settings, level, st, count)
                         weight = 1
                     end
                     local group = address(settings) or settings
-                    local ok = applyEffect(st, group, "drunk weight " .. i, function() return oldWeight end,
+                    local ok = applyEffect(st, group, "drunk:weight:" .. i, function() return oldWeight end,
                         function(v) return write(entry, "Weight", v) end, weight)
                     if ok then count = count + 1 end
                 end
@@ -876,7 +945,7 @@ local function applyDrunkSettings(obj, level, st, count, seen, depth)
     for _, prop in ipairs(PATHS.drunkLevelProps) do
         local old = read(obj, prop)
         if type(old) == "number" then
-            local ok = applyEffect(st, key, prop, function() return old end, function(v)
+            local ok = applyEffect(st, key, "drunk:" .. prop, function() return old end, function(v)
                 if type(read(obj, "IsValid")) == "function" and not valid(obj) then return true end
                 return write(obj, prop, v)
             end, level)
@@ -900,7 +969,7 @@ local function applyDrunkMaterial(mat, level, st, count)
             ok, old = invoke(mat, "GetScalarParameterValue", param)
         end
         if ok and type(old) == "number" then
-            local setOk = applyEffect(st, address(mat) or mat, param, function() return old end, function(v)
+            local setOk = applyEffect(st, address(mat) or mat, "drunk:param:" .. param, function() return old end, function(v)
                 if not valid(mat) then return true end
                 local ok = callSetter(mat, "SetScalarParameterValue", param, v)
                 if ok then return true end
@@ -931,6 +1000,187 @@ local function applyDrunk(st, level)
         end
     end
     return count
+end
+
+local function playerCameraManager()
+    local pc = playerController()
+    local pcm = read(pc, "PlayerCameraManager")
+    if valid(pcm) then return pcm end
+    return firstOf({ "PlayerCameraManager" })
+end
+
+-- LoadClass resolves the game's cooked camera-shake Blueprint (or the engine legacy class as a
+-- last resort). It is only called when the mod first uses Mod.fx.cameraShake.
+local function loadShakeClass()
+    local load = G("LoadClass")
+    if type(load) ~= "function" then return nil end
+    for _, path in ipairs(SHAKE_CLASS_PATHS) do
+        local ok, cls = pcall(load, path)
+        if ok and cls ~= nil then return cls end
+    end
+    return nil
+end
+
+-- Camera shakes come in two engine shapes. This game ships Gameplay Cameras `CameraShakeAsset`
+-- objects, played through `PlayerCameraManager:StartCameraShakeAsset`, which returns a small
+-- `CameraShakeInstanceID` struct. Other titles ship `UCameraShakeBase` classes, played through
+-- `StartCameraShake`, which returns the created instance. Both are supported (asset first), and
+-- both are stopped through the matching API so gameplay shakes of other kinds keep playing.
+local ROTATION_ZERO = { Pitch = 0, Yaw = 0, Roll = 0 }
+
+local function shakeAsset()
+    local load, find = G("LoadAsset"), G("StaticFindObject")
+    for _, path in ipairs(SHAKE_ASSET_PATHS) do
+        local asset
+        if type(load) == "function" then
+            local ok, value = pcall(load, path)
+            if ok then asset = value end
+        end
+        if not valid(asset) and type(find) == "function" then
+            local ok, value = pcall(find, path)
+            if ok then asset = value end
+        end
+        if valid(asset) and className(asset) == "CameraShakeAsset" then return asset end
+    end
+    return nil
+end
+
+local function shakeIdValue(id)
+    local value = read(id, "Value")
+    if type(value) ~= "number" and value ~= nil then
+        local ok, unwrapped = pcall(function() return value:get() end)
+        if ok and type(unwrapped) == "number" then value = unwrapped end
+    end
+    return type(value) == "number" and value or nil
+end
+
+-- Returns true only when the engine itself says the asset shake is playing, so a recorded active
+-- state always means a real, visible shake rather than an accepted-but-ignored call.
+local function shakeAssetPlaying(pcm, id)
+    local ok, playing = invoke(pcm, "IsCameraShakeAssetPlaying", id)
+    return ok and playing == true
+end
+
+-- Stops exactly the shake this mod started; gameplay shakes keep playing.
+local function stopCameraShake(st, immediate)
+    local state = st.cameraShake
+    if not state then return true, "no active camera shake" end
+    st.cameraShake = nil
+    if not valid(state.pcm) then return true, "no active camera shake" end
+    if state.kind ~= "asset" and state.handle == nil and state.class == nil then
+        return true, "no active camera shake"
+    end
+    return onGameThread(function()
+        if not valid(state.pcm) then return true, "no active camera shake" end
+        if state.kind == "asset" then
+            local ok, err = invoke(state.pcm, "StopCameraShakeAsset", state.id, immediate ~= false)
+            if not ok then return false, err end
+            if shakeAssetPlaying(state.pcm, state.id) then
+                return false, "camera shake asset is still playing"
+            end
+            return true, "stopped camera shake asset"
+        end
+        if state.handle ~= nil then
+            local ok, err = invoke(state.pcm, "StopCameraShake", state.handle, immediate ~= false)
+            if not ok then return false, err end
+            return true, "stopped"
+        end
+        local ok, err = invoke(state.pcm, "StopAllInstancesOfCameraShake", state.class, immediate ~= false)
+        if not ok then return false, err end
+        return true, "stopped class instances"
+    end, function(err) ownership.failed(st.mod, "effect cameraShake", err) end)
+end
+
+-- One A5 cleanup per mod: any shake that is still owned when the mod is disabled or reloaded is
+-- stopped through the same path as fx.cameraShake(false).
+local function ensureShakeUndo(st)
+    if st.cameraShakeUndo then return end
+    st.cameraShakeUndo = true
+    ownership.defer(st.mod, "effect cameraShake", function()
+        return stopCameraShake(st, true)
+    end)
+end
+
+local function applyCameraShake(st, scale)
+    if scale == false then return stopCameraShake(st) end
+    -- StartCameraShake/StopCameraShake are UObject calls on the game thread; calling them from a
+    -- non-game-thread Lua callback (such as a title/UI hook) crashes the process.
+    return onGameThread(function()
+        if st.mod.enabled == false then return false, "mod is disabled" end
+        local pcm = playerCameraManager()
+        if not valid(pcm) then return false, "no player camera manager" end
+        ensureShakeUndo(st)
+        -- Replacing a shake: drop the previous one first so two never stack.
+        if st.cameraShake then
+            local previous = st.cameraShake
+            st.cameraShake = nil
+            if valid(previous.pcm) then
+                if previous.kind == "asset" then
+                    invoke(previous.pcm, "StopCameraShakeAsset", previous.id, true)
+                elseif previous.handle ~= nil then
+                    invoke(previous.pcm, "StopCameraShake", previous.handle, true)
+                elseif previous.class ~= nil then
+                    invoke(previous.pcm, "StopAllInstancesOfCameraShake", previous.class, true)
+                end
+            end
+        end
+
+        -- 1. Gameplay Cameras asset shake (this game).
+        if not st.cameraShakeAssetTried then
+            st.cameraShakeAssetTried = true
+            st.cameraShakeAsset = shakeAsset()
+        end
+        local asset = st.cameraShakeAsset
+        if valid(asset) then
+            local ok, id = invoke(pcm, "StartCameraShakeAsset", asset, scale, 0, ROTATION_ZERO)
+            if ok then
+                local state = { kind = "asset", pcm = pcm, asset = asset, id = id,
+                    value = shakeIdValue(id), verified = false }
+                if shakeAssetPlaying(pcm, id) then
+                    state.verified = true
+                else
+                    -- The shake may not be evaluated on the frame it was queued, so give it one
+                    -- more game-thread tick before calling it a no-op.
+                    onGameThread(function()
+                        if st.cameraShake ~= state then return true end
+                        state.verified = shakeAssetPlaying(state.pcm, state.id)
+                        if not state.verified then
+                            log.modWarn(st.mod.id,
+                                "[fx] camera shake asset is not playing (id=%s)",
+                                tostring(state.value))
+                        end
+                        return true
+                    end)
+                end
+                st.cameraShake = state
+                return true
+            end
+            log.modWarn(st.mod.id, "[fx] StartCameraShakeAsset failed: %s", tostring(id))
+        else
+            log.modWarn(st.mod.id, "[fx] no CameraShakeAsset found at the game shake paths")
+        end
+
+        -- 2. Legacy UCameraShakeBase class (engine games and other titles).
+        if st.cameraShakeClass == nil then st.cameraShakeClass = loadShakeClass() end
+        local cls = st.cameraShakeClass
+        if cls ~= nil then
+            local ok, handle = invoke(pcm, "StartCameraShake", cls, scale, 0, ROTATION_ZERO)
+            if ok and handle ~= nil then
+                st.cameraShake = { kind = "instance", pcm = pcm, class = cls, handle = handle }
+                return true
+            end
+            -- The call was accepted but exposed no instance: fall back to a class-based stop so
+            -- the shake can never leak.
+            if ok then
+                log.modWarn(st.mod.id,
+                    "[fx] StartCameraShake(%s) accepted but returned no instance", tostring(shortName(cls)))
+                st.cameraShake = { kind = "class", pcm = pcm, class = cls }
+                return true, "started without an instance handle"
+            end
+            return false, tostring(handle)
+        end
+        return false, "no camera shake asset or class found"
+    end, function(err) ownership.failed(st.mod, "effect cameraShake", err) end)
 end
 
 local function executeConsole(cmd)
@@ -1545,12 +1795,23 @@ function M.forMod(m, api, Mod)
         if isEarlyStage() then return rejectEarly("Mod.fx.drunk") end
         local n, err = P.normalizeDrunkLevel(level)
         if n == nil then return fail(id, "drunk: " .. tostring(err)) end
+        if n == 0 then
+            local ok, restoreErr = restoreFx(st, nil, nil, "drunk:")
+            if not ok then ownership.failed(m, "effect drunk", restoreErr) end
+            return ok, restoreErr
+        end
         local count = applyDrunk(st, n)
         if count == 0 then
             warnOnce(st, "drunk", "no drunk-effect actor/material readable (untested names)")
             return false, "no drunk effect target found"
         end
         return true
+    end
+
+    -- `drunkDistortion` is the descriptive name from the visual-effects task list.
+    function fx.drunkDistortion(level)
+        if level == true then level = 1 end
+        return fx.drunk(level)
     end
 
     function fx.postProcess(opts)
@@ -1566,7 +1827,23 @@ function M.forMod(m, api, Mod)
         return true
     end
 
+    local function namedPost(name, onOrAmount)
+        local spec = FX_NAMED[name]
+        if onOrAmount == true then onOrAmount = spec.default end
+        if onOrAmount == false then return fx.postProcess({ [spec.key] = false }) end
+        if type(onOrAmount) ~= "number" then
+            return fail(id, name .. " expects true, false, or a number")
+        end
+        return fx.postProcess({ [spec.key] = onOrAmount })
+    end
+
     -- Named convenience API over the same camera setting and ownership/restore path.
+    function fx.vignette(onOrAmount) return namedPost("vignette", onOrAmount) end
+    function fx.filmGrain(onOrAmount) return namedPost("filmGrain", onOrAmount) end
+    function fx.chromaticAberration(onOrAmount) return namedPost("chromaticAberration", onOrAmount) end
+    function fx.screenSmoke(onOrAmount) return namedPost("screenSmoke", onOrAmount) end
+    function fx.flashRim(onOrAmount) return namedPost("flashRim", onOrAmount) end
+
     function fx.motionBlur(onOrAmount)
         if onOrAmount == true then onOrAmount = 1 end
         if onOrAmount ~= false and type(onOrAmount) ~= "number" then
@@ -1575,12 +1852,66 @@ function M.forMod(m, api, Mod)
         return fx.postProcess({ motionBlur = onOrAmount })
     end
 
+    function fx.cameraShake(onOrScale)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.cameraShake") end
+        if onOrScale == true then onOrScale = 1 end
+        if onOrScale == false then return applyCameraShake(st, false) end
+        if type(onOrScale) ~= "number" or onOrScale ~= onOrScale or onOrScale == math.huge then
+            return fail(id, "cameraShake expects true, false, or a positive number")
+        end
+        if onOrScale <= 0 then return applyCameraShake(st, false) end
+        return applyCameraShake(st, math.min(onOrScale, 10))
+    end
+
+    -- cameraShakeActive reports whether this mod currently owns a running shake. A start is only
+    -- recorded after the engine confirms the shake is playing, so true here means a real shake.
+    function fx.cameraShakeActive()
+        local state = st.cameraShake
+        if state == nil then return false end
+        -- "asset" and "instance" are backed by an engine-provided id/handle; "class" means the
+        -- engine accepted the call but exposed nothing, so the shake cannot be confirmed.
+        if state.kind == "asset" then return true, state.kind, state.verified == true end
+        return true, state.kind, state.kind ~= "class"
+    end
+
+    function fx.stop(name)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.stop") end
+        if name == nil then return fx.reset() end
+        if name == "cameraShake" then
+            local ok, err = stopCameraShake(st, true)
+            if not ok then ownership.failed(m, "effect cameraShake", err) end
+            return ok, err
+        end
+        if name == "drunk" or name == "drunkDistortion" then
+            local ok, err = restoreFx(st, nil, nil, "drunk:")
+            if not ok then ownership.failed(m, "effect drunkDistortion", err) end
+            return ok, err
+        end
+        local canonical = FX_ALIASES[name] or name
+        if not FX_SPEC[canonical] then
+            return fail(id, "stop: unknown effect '" .. tostring(name) .. "'")
+        end
+        local ok, err = restoreFx(st, nil, canonical)
+        if not ok then ownership.failed(m, "effect " .. canonical, err) end
+        return ok, err
+    end
+
     function fx.reset()
         if not alive() then return fail(id, "mod is disabled") end
         if isEarlyStage() then return rejectEarly("Mod.fx.reset") end
+        local errors = {}
         local ok, err = restoreFx(st)
-        if not ok then ownership.failed(m, "effect reset", err) end
-        return ok, err
+        if not ok then errors[#errors + 1] = err end
+        local shakeOk, shakeErr = stopCameraShake(st, true)
+        if not shakeOk then errors[#errors + 1] = shakeErr end
+        if #errors > 0 then
+            local joined = table.concat(errors, "; ")
+            ownership.failed(m, "effect reset", joined)
+            return false, joined
+        end
+        return true
     end
 
     local console = function(cmd)
