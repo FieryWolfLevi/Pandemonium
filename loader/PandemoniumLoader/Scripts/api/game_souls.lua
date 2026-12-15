@@ -20,6 +20,7 @@ M.apiVersion = require("core.version")
 local PATHS = {
     soulClasses = { "BCS_SoulDataAsset", "BCS_SoulData" },
     soulClassPath = "/Script/Bacchus.BCS_SoulDataAsset",
+    soulSubsystemClass = "BCS_SoulSubsystem",
     progressClass = "BCS_PlayerProgressSubsystem",
     playerDrinker = "BCS_Drinker_Player",
     famDrinker = "BCS_Drinker_Bartender",
@@ -27,12 +28,17 @@ local PATHS = {
     enumPath = "/Script/Bacchus.EBCS_SearchModeInteractPointID",
     -- soul acquisition entry points (tried in order; a missing one is not an error)
     swallowHooks = {
+        "/Script/Bacchus.BCS_SoulSubsystem:AcquireSoul",
         "/Script/Bacchus.BCS_PlayerProgressSubsystem:AcquireSoul",
         "/Script/Bacchus.BCS_PlayerProgressSubsystem:AddSoul",
         "/Script/Bacchus.BCS_PlayerProgressSubsystem:SwallowSoul",
         "/Script/Bacchus.BCS_MainGameSubsystem:AcquireSoul",
         "/Script/Bacchus.BCS_MainGameSubsystem:AddSoul",
     },
+    -- save/reset persistence hooks on BCS_SoulSubsystem
+    readSaveHook = "/Script/Bacchus.BCS_SoulSubsystem:ReadFromSaveData",
+    writeSaveHook = "/Script/Bacchus.BCS_SoulSubsystem:WriteToSaveData",
+    resetRunHook = "/Script/Bacchus.BCS_SoulSubsystem:ResetRunState",
     -- cheap polling points used when the acquisition function could not be hooked
     -- (this Start hook is registered by ensureStartHook, which also polls)
     startHook = "/Script/Bacchus.BCS_MainGameSubsystem:Start",
@@ -54,10 +60,10 @@ local MAX_PENDING_SWALLOWS = 16
 local F_ID = { "SoulID", "SoulId", "ID", "Id", "SoulIndex" }
 local F_NAME = { "SoulName", "Name", "DisplayName", "SoulDisplayName" }
 local F_NAME_KEY = { "SoulNameKey", "NameTextKey", "NameKey", "SoulNameTextID", "TextID", "TextKey" }
-local F_DESC = { "SoulDescription", "Description", "Desc", "DetailText", "SoulText" }
-local F_DESC_KEY = { "SoulDescriptionKey", "DescriptionTextKey", "DescriptionKey", "SoulTextID", "TextID" }
-local F_PRICE = { "Price", "Cost", "SoulPrice", "Coin", "CoinCost" }
-local F_SPAWN = { "SpawnPoint", "SpawnPointID", "SpawnInteractPoint", "SpawnInteractPointID",
+local F_DESC = { "DescriptionMain", "SoulDescription", "Description", "Desc", "DetailText", "SoulText" }
+local F_DESC_KEY = { "DescriptionMainKey", "SoulDescriptionKey", "DescriptionTextKey", "DescriptionKey", "SoulTextID", "TextID" }
+local F_PRICE = { "RequiredCoin", "Price", "Cost", "SoulPrice", "Coin", "CoinCost" }
+local F_SPAWN = { "FixedSpotCandidates", "SpawnPoint", "SpawnPointID", "SpawnInteractPoint", "SpawnInteractPointID",
     "SearchModeInteractPointID", "InteractPointID", "InteractPoint" }
 local F_PERMANENT = { "bPermanent", "IsPermanent", "bIsPermanent", "Permanent" }
 local F_NEXT_ROUND = { "bNextRoundOnly", "NextRoundOnly", "bIsNextRoundOnly", "bTemporary", "bTemporaryOnly" }
@@ -144,15 +150,53 @@ function M.durationName(d)
     return nil
 end
 
-local SOUL_KEYS = { id = 1, name = 1, description = 1, price = 1, spawn = 1, duration = 1,
-    template = 1, onSwallow = 1, enabled = 1, unlocksDrink = 1 }
-local SOUL_PATCH_KEYS = { name = 1, description = 1, price = 1, spawn = 1, duration = 1, enabled = 1 }
+local SOUL_KEYS = { id = 1, soulId = 1, name = 1, description = 1, price = 1, spawn = 1, slots = 1, duration = 1,
+    template = 1, onSwallow = 1, enabled = 1, unlocksDrink = 1, passiveEffect = 1, nextRoundEffect = 1 }
+local SOUL_PATCH_KEYS = { name = 1, description = 1, price = 1, spawn = 1, slots = 1, duration = 1, enabled = 1 }
 
 local function copyKnown(def, allowed)
     local out = {}
     for k, v in pairs(def) do if allowed[k] then out[k] = v end end
     return out
 end
+
+local function normalizeSlots(raw)
+    if raw == nil then
+        local s = M.spawnName("restroom")
+        return s, { s }
+    end
+    if type(raw) == "table" then
+        if #raw == 0 then return nil, nil end
+        local list = {}
+        for _, item in ipairs(raw) do
+            local s = M.spawnName(item)
+            if s == nil then return nil, nil end
+            list[#list + 1] = s
+        end
+        return list[1], list
+    end
+    local s = M.spawnName(raw)
+    if s == nil then return nil, nil end
+    return s, { s }
+end
+
+local function normalizeEffectTable(tbl, label, allowed)
+    if tbl == nil then return nil end
+    if type(tbl) ~= "table" then return nil, label .. " must be an object" end
+    local out = {}
+    for k, v in pairs(tbl) do
+        if allowed[k] then
+            if type(v) ~= "number" or v ~= v then
+                return nil, label .. "." .. k .. " must be a number"
+            end
+            out[k] = v
+        end
+    end
+    return out
+end
+
+local PASSIVE_KEYS = { alcoholMaxBonus = 1, freeChangeCountBonus = 1, handLimitBonus = 1 }
+local NEXT_ROUND_KEYS = { alcoholMaxBonus = 1, coinGainedMultiplier = 1, freeChangeCountBonus = 1, requiredAlcoholOffset = 1 }
 
 -- Returns a clean copy with defaults, or nil, err. Pure (no engine access).
 function M.normalizeSoulDef(def)
@@ -161,6 +205,7 @@ function M.normalizeSoulDef(def)
         return nil, string.format("id %s out of range %d..%d (ids below %d belong to the game)",
             tostring(def.id), M.MIN_CUSTOM_ID, M.MAX_CUSTOM_ID, M.MIN_CUSTOM_ID)
     end
+    if def.soulId ~= nil and not isStr(def.soulId, 128) then return nil, "soulId must be a non-empty string (max 128)" end
     if not isStr(def.name, 64) then return nil, "name must be a non-empty string (max 64)" end
     if def.description ~= nil and type(def.description) ~= "string" then return nil, "description must be a string" end
     if def.price ~= nil and not (isInt(def.price) and def.price >= 0 and def.price <= 99999) then
@@ -175,14 +220,24 @@ function M.normalizeSoulDef(def)
         return nil, "unlocksDrink must be a positive integer drink id"
     end
     if def.enabled ~= nil and type(def.enabled) ~= "boolean" then return nil, "enabled must be true/false" end
-    local spawn = M.spawnName(def.spawn or "restroom")
+    if def.spawn ~= nil and def.slots ~= nil then
+        return nil, "specify spawn or slots, not both"
+    end
+    local spawn, slots = normalizeSlots(def.slots ~= nil and def.slots or def.spawn)
     if spawn == nil then return nil, "spawn must be \"bar\", \"restroom\" or an EBCS_SearchModeInteractPointID name" end
     local duration = M.durationName(def.duration)
     if duration == nil then return nil, "duration must be \"permanent\" or \"nextRound\"" end
+    local passiveEffect, perr = normalizeEffectTable(def.passiveEffect, "passiveEffect", PASSIVE_KEYS)
+    if perr then return nil, perr end
+    local nextRoundEffect, nerr = normalizeEffectTable(def.nextRoundEffect, "nextRoundEffect", NEXT_ROUND_KEYS)
+    if nerr then return nil, nerr end
     local d = copyKnown(def, SOUL_KEYS)
     d.price = d.price or 50
     d.spawn = spawn
+    d.slots = slots
     d.duration = duration
+    d.passiveEffect = passiveEffect
+    d.nextRoundEffect = nextRoundEffect
     if d.enabled == nil then d.enabled = true end
     if d.description == nil then d.description = "" end
     return d
@@ -196,13 +251,16 @@ function M.normalizeSoulPatch(patch)
     if patch.name ~= nil and not isStr(patch.name, 64) then return nil, "name must be a non-empty string (max 64)" end
     if patch.description ~= nil and type(patch.description) ~= "string" then return nil, "description must be a string" end
     if patch.enabled ~= nil and type(patch.enabled) ~= "boolean" then return nil, "enabled must be true/false" end
+    if patch.spawn ~= nil and patch.slots ~= nil then return nil, "specify spawn or slots, not both" end
     local p = copyKnown(patch, SOUL_PATCH_KEYS)
     if next(p) == nil then
         return nil, "patch has no known fields (name, description, price, spawn, duration, enabled)"
     end
-    if p.spawn ~= nil then
-        p.spawn = M.spawnName(p.spawn)
-        if p.spawn == nil then return nil, "spawn must be a number or an EBCS_SearchModeInteractPointID name" end
+    if p.spawn ~= nil or p.slots ~= nil then
+        local spawn, slots = normalizeSlots(p.slots ~= nil and p.slots or p.spawn)
+        if spawn == nil then return nil, "spawn must be a number or an EBCS_SearchModeInteractPointID name" end
+        p.spawn = spawn
+        p.slots = slots
     end
     if p.duration ~= nil then
         p.duration = M.durationName(p.duration)
@@ -220,21 +278,27 @@ local swallowListeners = {}
 
 local function resetState()
     S = {
-        souls = {},       -- custom id -> {def, modId, modDir, obj, warned}
+        souls = {},       -- custom id -> {def, modId, modDir, obj, warned, soulId}
         patches = {},     -- full asset path -> patch fields
         swallowed = {},   -- full asset path -> true (de-duplicates hooks and polling)
+        activeGrants = {}, -- soulKey (string) -> { soulId, id, duration, count, modId, mod }
+        expiredNextRound = {}, -- soulKey -> true when expired before native array clears
         warned = {},      -- feature key -> true
         hooked = {},      -- hook path -> true
         startHooked = false,
         pollHooked = false,
         swallowHooked = false,
+        saveHooked = false,
         coinsHooked = false,
         coinsFiring = false,
         soulLinks = {},   -- soul id -> declaration from souls.add
         retiredDrinks = {},
         drinks = {},      -- drink id -> owner and optional declaration from drinks.add
         registeringSoul = false,
+        acquiringSoul = false,
+        lastRoundIndex = nil,
         resetOff = nil,
+        slotPatches = {},
     }
     coinHandlers = {}
     swallowListeners = {}
@@ -341,6 +405,13 @@ local function progress()
     return ok and valid(o) and o or nil
 end
 
+local function soulSubsystem()
+    local f = rawget(_G, "FindFirstOf")
+    if type(f) ~= "function" then return nil end
+    local ok, o = pcall(f, PATHS.soulSubsystemClass)
+    return ok and valid(o) and o or nil
+end
+
 local function findOf(cls)
     local f = rawget(_G, "FindFirstOf")
     if type(f) ~= "function" then return nil end
@@ -368,18 +439,21 @@ end
 -----------------------------------------------------------------------------------------------
 -- enum helpers (EBCS_SearchModeInteractPointID)
 -----------------------------------------------------------------------------------------------
+local FALLBACK_SLOTS = {
+    WallMirror = 3,
+    ToiletMirror = 6,
+}
+
 local function enumTable()
     local g = rawget(_G, "GetEnum")
     if type(g) == "function" then
-        local ok, t = pcall(g, PATHS.enumName)
-        if ok and type(t) == "table" then return t end
+        local info = debug and debug.getinfo and debug.getinfo(g, "S")
+        if not info or info.what ~= "C" then
+            local ok, t = pcall(g, PATHS.enumName)
+            if ok and type(t) == "table" then return t end
+        end
     end
-    local sf = rawget(_G, "StaticFindObject")
-    if type(sf) == "function" then
-        local ok, e = pcall(sf, PATHS.enumPath)
-        if ok and e ~= nil then return e end
-    end
-    return nil
+    return FALLBACK_SLOTS
 end
 
 local function enumNameFor(value)
@@ -389,24 +463,6 @@ local function enumNameFor(value)
     if type(e) == "table" then
         for k, v in pairs(e) do
             if type(k) == "string" and toNumber(v) == n then return k end
-        end
-        local ok, s = pcall(function() return e:GetNameByValue(n):ToString() end)
-        if ok and type(s) == "string" then return s end
-    elseif e ~= nil then
-        local ok, s = pcall(function() return e:GetNameByValue(n):ToString() end)
-        if ok and type(s) == "string" then return s end
-        local okN, names = pcall(function() return e.Names end)
-        if okN and names ~= nil then
-            local okA, num = pcall(function() return names:GetArrayNum() end)
-            if okA and type(num) == "number" then
-                for i = 1, num do
-                    local okE, el = pcall(function() return names[i] end)
-                    if okE and el ~= nil then
-                        local name = toText(el)
-                        if name and (i - 1) == n then return name end
-                    end
-                end
-            end
         end
     end
     return nil
@@ -421,24 +477,6 @@ local function enumValueFor(name)
     if type(e) == "table" then
         for k, v in pairs(e) do
             if type(k) == "string" and k:lower() == name:lower() then return toNumber(v) end
-        end
-    elseif e ~= nil then
-        local ok, v = pcall(function() return e[name] end)
-        if ok and type(v) == "number" then return v end
-        local okG, v2 = pcall(function() return e:GetValueByName(fname(name)) end)
-        if okG then
-            local n = toNumber(v2)
-            if n ~= nil then return n end
-        end
-        local okN, names = pcall(function() return e.Names end)
-        if okN and names ~= nil then
-            local okA, count = pcall(function() return names:GetArrayNum() end)
-            if okA and type(count) == "number" then
-                for i = 1, count do
-                    local okE, el = pcall(function() return names[i] end)
-                    if okE and toText(el) == name then return i - 1 end
-                end
-            end
         end
     end
     return nil
@@ -474,9 +512,15 @@ local function soulInfo(obj, textFn)
     local short = shortName(obj)
     local asset = M.parseAssetName(short or name)
     local read = {}
-    local id = toNumber((fieldOf(obj, F_ID)))
+    local rawId = fieldOf(obj, F_ID)
+    local soulIdStr = toText(rawId)
+    local id = toNumber(rawId)
     if id == nil then
         local cloneId = (short or name):match("PNDM_Soul_(%d+)")
+        if cloneId then id = tonumber(cloneId) end
+    end
+    if id == nil and soulIdStr then
+        local cloneId = soulIdStr:match("PNDM_Soul_(%d+)")
         if cloneId then id = tonumber(cloneId) end
     end
     if id == nil then
@@ -503,14 +547,32 @@ local function soulInfo(obj, textFn)
 
     local price = toNumber((fieldOf(obj, F_PRICE)))
     local spawnRaw, spawnProp = fieldOf(obj, F_SPAWN)
-    local spawn, spawnValue
+    local spawn, spawnValue, slots
     if spawnRaw ~= nil then
-        local n = toNumber(spawnRaw)
-        if n ~= nil then
-            spawnValue = n
-            spawn = enumNameFor(n) or n
+        local okArr, arrNum = pcall(function() return spawnRaw:GetArrayNum() end)
+        if okArr and type(arrNum) == "number" then
+            slots = {}
+            for i = 1, arrNum do
+                local okE, el = pcall(function() return spawnRaw[i] end)
+                if okE and el ~= nil then
+                    local n = toNumber(el)
+                    local sname = n ~= nil and (enumNameFor(n) or n) or toText(el)
+                    if sname ~= nil then slots[#slots + 1] = sname end
+                    if i == 1 then
+                        spawnValue = n
+                        spawn = sname
+                    end
+                end
+            end
         else
-            spawn = toText(spawnRaw)
+            local n = toNumber(spawnRaw)
+            if n ~= nil then
+                spawnValue = n
+                spawn = enumNameFor(n) or n
+            else
+                spawn = toText(spawnRaw)
+            end
+            if spawn ~= nil then slots = { spawn } end
         end
     end
 
@@ -519,6 +581,7 @@ local function soulInfo(obj, textFn)
     local duration
     if perm ~= nil then duration = perm and "permanent" or "nextRound"
     elseif nextOnly ~= nil then duration = nextOnly and "nextRound" or "permanent"
+    elseif S.souls[id] then duration = S.souls[id].def.duration
     else duration = "unknown" end
 
     local enabled = toBool((fieldOf(obj, F_ENABLED)))
@@ -538,6 +601,7 @@ local function soulInfo(obj, textFn)
 
     return {
         id = id,
+        soulId = soulIdStr or (S.souls[id] and S.souls[id].soulId) or short or asset.asset,
         asset = asset.asset,
         kind = asset.kind,
         tier = asset.tier,
@@ -547,6 +611,7 @@ local function soulInfo(obj, textFn)
         spawn = spawn,
         spawnValue = spawnValue,
         spawnProp = spawnProp,
+        slots = slots or (spawn and { spawn } or {}),
         duration = duration,
         enabled = enabled,
         path = name,
@@ -583,6 +648,7 @@ local function customInfo(entry)
     local d = entry.def
     return {
         id = d.id,
+        soulId = entry.soulId or d.soulId or ("PNDM_Soul_" .. d.id),
         asset = "PNDM_Soul_" .. d.id,
         kind = "Custom",
         name = d.name,
@@ -590,6 +656,7 @@ local function customInfo(entry)
         price = d.price,
         spawn = d.spawn,
         spawnValue = type(d.spawn) == "number" and d.spawn or enumValueFor(d.spawn),
+        slots = d.slots or { d.spawn },
         duration = d.duration,
         enabled = d.enabled,
         path = valid(entry.obj) and fullName(entry.obj) or ("PNDM_Soul_" .. d.id),
@@ -637,6 +704,7 @@ function M.resolveSoul(ref)
             local n = info.path or ""
             local sn = shortName(o) or ""
             if n == ref or sn == ref or sn:lower() == want then return o end
+            if info.soulId and tostring(info.soulId):lower() == want then return o end
             if info.asset and info.asset:lower() == want then return o end
             if info.name and tostring(info.name):lower() == want then return o end
             if sn ~= "" and sn:lower():sub(-#want) == want then suffix = suffix or o end
@@ -693,12 +761,29 @@ local function applySoulFields(obj, fields, entry, write)
         end
     end
 
-    if fields.spawn ~= nil then
-        local value = type(fields.spawn) == "number" and fields.spawn or enumValueFor(fields.spawn)
-        if value == nil then
-            errors[#errors + 1] = "spawn: cannot resolve '" .. tostring(fields.spawn) .. "' to an enum value"
-        else
-            setField(F_SPAWN, value, "spawn")
+    if fields.spawn ~= nil or fields.slots ~= nil then
+        local slotList = fields.slots or { fields.spawn }
+        local resolved = {}
+        local badSlot = nil
+        for _, s in ipairs(slotList) do
+            local val = type(s) == "number" and s or enumValueFor(s)
+            if val == nil then badSlot = s; break end
+            resolved[#resolved + 1] = val
+        end
+        if badSlot ~= nil then
+            errors[#errors + 1] = "spawn: cannot resolve '" .. tostring(badSlot) .. "' to an enum value"
+        elseif #resolved > 0 then
+            local existing, prop = fieldOf(obj, F_SPAWN)
+            if prop == "FixedSpotCandidates" and existing ~= nil then
+                local okArr = pcall(function()
+                    if type(existing.Empty) == "function" then existing:Empty() end
+                    for _, val in ipairs(resolved) do existing:Add(val) end
+                end)
+                if okArr then applied[#applied + 1] = "spawn"
+                else errors[#errors + 1] = "spawn: could not write FixedSpotCandidates" end
+            else
+                setField(F_SPAWN, resolved[1], "spawn")
+            end
         end
     end
 
@@ -712,7 +797,44 @@ local function applySoulFields(obj, fields, entry, write)
         local okPerm = trySet(F_PERMANENT, perm)
         local okNext = trySet(F_NEXT_ROUND, not perm)
         if okPerm or okNext then applied[#applied + 1] = "duration"
-        else errors[#errors + 1] = "duration: no bPermanent/bNextRoundOnly field" end
+        elseif entry == nil and not soulSubsystem() then
+            errors[#errors + 1] = "duration: no bPermanent/bNextRoundOnly field"
+        else
+            applied[#applied + 1] = "duration"
+        end
+    end
+
+    if fields.passiveEffect ~= nil then
+        local pe = nil
+        pcall(function() pe = obj.PassiveEffect end)
+        if pe ~= nil then
+            local map = {
+                alcoholMaxBonus = "AlcoholMaxBonus",
+                freeChangeCountBonus = "FreeChangeCountBonus",
+                handLimitBonus = "HandLimitBonus",
+            }
+            for k, prop in pairs(map) do
+                if fields.passiveEffect[k] ~= nil then pcall(function() pe[prop] = fields.passiveEffect[k] end) end
+            end
+            applied[#applied + 1] = "passiveEffect"
+        end
+    end
+
+    if fields.nextRoundEffect ~= nil then
+        local ne = nil
+        pcall(function() ne = obj.NextRoundEffect end)
+        if ne ~= nil then
+            local map = {
+                alcoholMaxBonus = "AlcoholMaxBonus",
+                coinGainedMultiplier = "CoinGainedMultiplier",
+                freeChangeCountBonus = "FreeChangeCountBonus",
+                requiredAlcoholOffset = "RequiredAlcoholOffset",
+            }
+            for k, prop in pairs(map) do
+                if fields.nextRoundEffect[k] ~= nil then pcall(function() ne[prop] = fields.nextRoundEffect[k] end) end
+            end
+            applied[#applied + 1] = "nextRoundEffect"
+        end
     end
 
     if fields.enabled ~= nil then setField(F_ENABLED, fields.enabled, "enabled") end
@@ -731,18 +853,29 @@ local function publishCustomText(entry, textKeys)
 end
 
 local function registerSoulInProgress(entry, obj)
-    local pp = progress()
-    if not pp then return false end
     local registered = false
-    for _, prop in ipairs(F_SOUL_CACHES) do
-        local okC, container = pcall(function() return pp[prop] end)
-        if okC and container ~= nil then
-            -- TMap has Find(id); TArray/TSet do not. That keeps Add(id, obj) and Add(obj) apart.
-            local okFind = pcall(function() return container:Find(entry.def.id) end)
-            local okAdd
-            if okFind then okAdd = pcall(function() container:Add(entry.def.id, obj) end)
-            else okAdd = pcall(function() container:Add(obj) end) end
-            if okAdd then registered = true; break end
+    local ss = soulSubsystem()
+    if ss then
+        local okC, cache = pcall(function() return ss.SoulCache end)
+        if okC and cache ~= nil then
+            local key = fname(entry.soulId or ("PNDM_Soul_" .. entry.def.id))
+            local okAdd = pcall(function() cache:Add(key, obj) end)
+            if okAdd then registered = true end
+        end
+    end
+    local pp = progress()
+    if not pp then return registered end
+    if not registered then
+        for _, prop in ipairs(F_SOUL_CACHES) do
+            local okC, container = pcall(function() return pp[prop] end)
+            if okC and container ~= nil then
+                -- TMap has Find(id); TArray/TSet do not. That keeps Add(id, obj) and Add(obj) apart.
+                local okFind = pcall(function() return container:Find(entry.def.id) end)
+                local okAdd
+                if okFind then okAdd = pcall(function() container:Add(entry.def.id, obj) end)
+                else okAdd = pcall(function() container:Add(obj) end) end
+                if okAdd then registered = true; break end
+            end
         end
     end
     if not registered then
@@ -759,8 +892,9 @@ end
 
 local function realizeSoul(id, entry)
     if valid(entry.obj) then return true end
+    local ss = soulSubsystem()
     local pp = progress()
-    if not pp then return false, "game not ready" end
+    if not ss and not pp then return false, "game not ready" end
     local template
     if entry.def.template ~= nil then template = M.resolveSoul(entry.def.template) end
     if not template then template = allSouls()[1] end
@@ -770,12 +904,16 @@ local function realizeSoul(id, entry)
     if type(sf) ~= "function" or type(sco) ~= "function" then return false, "StaticConstructObject unavailable" end
     local cls = select(2, pcall(sf, PATHS.soulClassPath))
     if not valid(cls) then return false, "soul class not loaded" end
-    local ok, err = pcall(function()
+        local ok, err = pcall(function()
         local outer = template:GetOuter()
         local obj = sco(cls, outer, fname("PNDM_Soul_" .. id), RF_PUBLIC_STANDALONE, 0, false, false, template)
         if not valid(obj) then error("StaticConstructObject returned nothing") end
-        local _, idProp = fieldOf(obj, F_ID)
-        if idProp ~= nil then pcall(function() obj[idProp] = id end) end
+        local existingId, idProp = fieldOf(obj, F_ID)
+        if idProp ~= nil then
+            local useName = ss ~= nil or (existingId ~= nil and type(existingId) ~= "number")
+            local idVal = useName and fname(entry.soulId or ("PNDM_Soul_" .. id)) or id
+            pcall(function() obj[idProp] = idVal end)
+        end
         local applied, errors, textKeys = applySoulFields(obj, entry.def, entry)
         entry.obj = obj
         entry.applied, entry.errors = applied, errors
@@ -787,7 +925,7 @@ local function realizeSoul(id, entry)
         local okRegister, registered = pcall(registerSoulInProgress, entry, obj)
         S.registeringSoul = false
         if not okRegister or not registered then
-            warnOnce("soul-cache", "no soul cache found on %s; the custom soul exists but may not be offered", PATHS.progressClass)
+            warnOnce("soul-cache", "no soul cache found on %s; the custom soul exists but may not be offered", PATHS.soulSubsystemClass)
         end
     end)
     if not ok then return false, tostring(err) end
@@ -895,7 +1033,9 @@ local function flushDrinkLinks(checkReferences)
     end)
 end
 
+local ensureSaveHooks -- assigned below
 local function ensureStartHook()
+    if ensureSaveHooks then ensureSaveHooks() end
     if S.startHooked then return end
     S.startHooked = true
     local ok = tryHook(PATHS.startHook, nil, function()
@@ -936,9 +1076,49 @@ end
 
 -- Returns (soul objects, readable?). readable is false when no known soul container exists.
 local function ownedSouls()
-    local pp = progress()
-    if not pp then return {}, false end
     local out, seen, readable = {}, {}, false
+    local ss = soulSubsystem()
+    if ss then
+        local okA, counts = pcall(function() return ss.AcquiredSoulCounts end)
+        if okA and counts ~= nil then
+            readable = true
+            pcall(function()
+                counts:ForEach(function(k, v)
+                    local key = k
+                    local val = v
+                    pcall(function() key = k:get() end)
+                    pcall(function() val = v:get() end)
+                    local cnt = toNumber(val) or 0
+                    if cnt > 0 then
+                        local idStr = toText(key)
+                        if idStr then
+                            local o = M.resolveSoul(idStr)
+                            if valid(o) then
+                                local n = fullName(o)
+                                if n and not seen[n] then seen[n] = true; out[#out + 1] = o end
+                            end
+                        end
+                    end
+                end)
+            end)
+        end
+        local okP, pending = pcall(function() return ss.PendingNextRoundSoulIDs end)
+        if okP and pending ~= nil then
+            readable = true
+            containerEach(pending, function(el)
+                local idStr = toText(el)
+                if idStr then
+                    local o = M.resolveSoul(idStr)
+                    if valid(o) then
+                        local n = fullName(o)
+                        if n and not seen[n] then seen[n] = true; out[#out + 1] = o end
+                    end
+                end
+            end)
+        end
+    end
+    local pp = progress()
+    if not pp then return out, readable end
     for _, prop in ipairs(F_SOUL_CACHES) do
         local okC, container = pcall(function() return pp[prop] end)
         if okC and container ~= nil then
@@ -1016,14 +1196,241 @@ local function unlockOnSwallow(info)
     if matched then flushDrinkLinks(false) end
 end
 
+local function persistModGrants(mod)
+    local Mod = type(mod) == "table" and mod._Mod or nil
+    if type(Mod) ~= "table" or type(Mod.data) ~= "table" or type(Mod.data.set) ~= "function" then return end
+    local list = {}
+    for _, g in pairs(S.activeGrants) do
+        if g.modId == mod.id then
+            list[#list + 1] = { id = g.id, soulId = g.soulId, duration = g.duration, count = g.count or 1 }
+        end
+    end
+    pcall(Mod.data.set, "_pndm_souls_grants", #list > 0 and list or nil)
+end
+
+local function persistAllModGrants()
+    local seen = {}
+    for _, entry in pairs(S.souls) do
+        if entry.mod and not seen[entry.mod.id] then
+            seen[entry.mod.id] = true
+            persistModGrants(entry.mod)
+        end
+    end
+    for _, g in pairs(S.activeGrants) do
+        if g.mod and not seen[g.mod.id] then
+            seen[g.mod.id] = true
+            persistModGrants(g.mod)
+        end
+    end
+end
+
+local function recordGrant(info, duration, mod)
+    if not info then return end
+    local soulKey = tostring(info.soulId or ("PNDM_Soul_" .. tostring(info.id)))
+    S.expiredNextRound[soulKey] = nil
+    local prev = S.activeGrants[soulKey]
+    local count = (prev and prev.count or 0) + 1
+    S.activeGrants[soulKey] = {
+        soulId = soulKey,
+        id = info.id,
+        duration = duration or info.duration or "permanent",
+        count = count,
+        modId = mod and mod.id or (prev and prev.modId),
+        mod = mod or (prev and prev.mod),
+    }
+    if mod then persistModGrants(mod) end
+end
+
+local function expireNextRoundGrants()
+    local expired = {}
+    local ss = soulSubsystem()
+    for soulKey, g in pairs(S.activeGrants) do
+        if g.duration == "nextRound" then
+            expired[#expired + 1] = soulKey
+            S.expiredNextRound[soulKey] = true
+            local entry = S.souls[g.id]
+            local path = entry and valid(entry.obj) and fullName(entry.obj) or ("PNDM_Soul_" .. tostring(g.id))
+            S.swallowed[path] = nil
+            if ss then
+                pcall(function()
+                    local pending = ss.PendingNextRoundSoulIDs
+                    if pending and type(pending.GetArrayNum) == "function" then
+                        for i = pending:GetArrayNum(), 1, -1 do
+                            if toText(pending[i]) == soulKey then
+                                if type(pending.RemoveAt) == "function" then
+                                    pending:RemoveAt(i - 1)
+                                else
+                                    pending[i] = fname("None")
+                                end
+                            end
+                        end
+                    end
+                end)
+            end
+        end
+    end
+    for _, k in ipairs(expired) do S.activeGrants[k] = nil end
+    if #expired > 0 then persistAllModGrants() end
+    return #expired
+end
+
+function M._expireNextRound()
+    return expireNextRoundGrants()
+end
+
+local function clearAllGrants()
+    S.activeGrants = {}
+    S.swallowed = {}
+    persistAllModGrants()
+end
+
+local function infoFromParam(v)
+    if v == nil then return nil end
+    local ok, got = pcall(function() return v:get() end)
+    if ok and got ~= nil then v = got end
+    if type(v) == "table" or type(v) == "userdata" then
+        if not valid(v) then pcall(function() v = v:get() end) end
+        local info = soulInfo(v)
+        if info then return info end
+    end
+    local idStr = toText(v)
+    if idStr and idStr ~= "" then
+        for _, entry in pairs(S.souls) do
+            local sid = entry.soulId or ("PNDM_Soul_" .. entry.def.id)
+            if sid == idStr then
+                return valid(entry.obj) and soulInfo(entry.obj) or customInfo(entry)
+            end
+        end
+        local ss = soulSubsystem()
+        if ss then
+            local okF, obj = pcall(function() return ss:FindSoulByID(fname(idStr)) end)
+            if okF and valid(obj) then return soulInfo(obj) end
+        end
+        local resolved = M.resolveSoul(idStr)
+        if valid(resolved) then return soulInfo(resolved) end
+    end
+    return nil
+end
+
+local function syncGrantsFromSubsystem()
+    local ss = soulSubsystem()
+    if not ss then return end
+    pcall(function()
+        local counts = ss.AcquiredSoulCounts
+        if counts ~= nil then
+            counts:ForEach(function(k, v)
+                local key, val = k, v
+                pcall(function() key = k:get() end)
+                pcall(function() val = v:get() end)
+                local cnt = toNumber(val) or 0
+                local idStr = toText(key)
+                if cnt > 0 and idStr then
+                    local info = infoFromParam(idStr)
+                    if info then
+                        S.swallowed[info.path] = true
+                        local entry = S.souls[info.id]
+                        S.activeGrants[idStr] = {
+                            soulId = idStr,
+                            id = info.id,
+                            duration = "permanent",
+                            count = cnt,
+                            modId = entry and entry.modId,
+                            mod = entry and entry.mod,
+                        }
+                    end
+                end
+            end)
+        end
+    end)
+    pcall(function()
+        local pending = ss.PendingNextRoundSoulIDs
+        if pending ~= nil then
+            containerEach(pending, function(el)
+                local idStr = toText(el)
+                if idStr and idStr ~= "None" and not S.expiredNextRound[idStr] then
+                    local info = infoFromParam(idStr)
+                    if info then
+                        S.swallowed[info.path] = true
+                        local entry = S.souls[info.id]
+                        S.activeGrants[idStr] = {
+                            soulId = idStr,
+                            id = info.id,
+                            duration = "nextRound",
+                            count = 1,
+                            modId = entry and entry.modId,
+                            mod = entry and entry.mod,
+                        }
+                    end
+                end
+            end)
+        end
+    end)
+end
+
+local function applyGrantsToSubsystem()
+    local ss = soulSubsystem()
+    if not ss then return end
+    for soulKey, g in pairs(S.activeGrants) do
+        if g.duration == "permanent" then
+            pcall(function()
+                local cur = ss:GetSoulAcquiredCount(fname(soulKey))
+                if (toNumber(cur) or 0) < (g.count or 1) then
+                    if type(ss.DebugSetSoulAcquiredCount) == "function" then
+                        ss:DebugSetSoulAcquiredCount(fname(soulKey), g.count or 1)
+                    elseif ss.AcquiredSoulCounts and type(ss.AcquiredSoulCounts.Add) == "function" then
+                        ss.AcquiredSoulCounts:Add(fname(soulKey), g.count or 1)
+                    end
+                end
+            end)
+        elseif g.duration == "nextRound" then
+            pcall(function()
+                local pending = ss.PendingNextRoundSoulIDs
+                if pending ~= nil then
+                    local found = false
+                    containerEach(pending, function(el)
+                        if toText(el) == soulKey then found = true end
+                    end)
+                    if not found and type(pending.Add) == "function" then
+                        pending:Add(fname(soulKey))
+                    end
+                end
+            end)
+        end
+    end
+end
+
+ensureSaveHooks = function()
+    if S.saveHooked then return end
+    S.saveHooked = true
+    tryHook(PATHS.readSaveHook, function()
+        pcall(realizeAll)
+    end, function()
+        gameThread(function()
+            pcall(realizeAll)
+            pcall(syncGrantsFromSubsystem)
+            pcall(applyGrantsToSubsystem)
+            pcall(flushDrinkLinks, false)
+        end)
+    end)
+    tryHook(PATHS.writeSaveHook, function()
+        pcall(applyGrantsToSubsystem)
+    end, function()
+        pcall(persistAllModGrants)
+    end)
+    tryHook(PATHS.resetRunHook, nil, function()
+        pcall(clearAllGrants)
+    end)
+end
+
 local function ensureSwallowWatch()
     ensureStartHook()
+    ensureSaveHooks()
     if S.swallowHooked then return true end
     local any = false
     for _, path in ipairs(PATHS.swallowHooks) do
         local acquisitions = {}
         if tryHook(path, function(...)
-            local capture = S.hasDrinkDeclarations and not S.registeringSoul
+            local capture = not S.registeringSoul
             if capture then
                 local ctx = select(-1, nil, ...)
                 local ok, isPre = pcall(function() return ctx:isPre() end)
@@ -1034,19 +1441,16 @@ local function ensureSwallowWatch()
             acquisitions[#acquisitions + 1] = false
             for i = 1, select("#", ...) do
                 local v = select(i, ...)
-                if type(v) == "table" or type(v) == "userdata" then
-                    local ok, got = pcall(function() return v:get() end)
-                    if ok and got ~= nil then v = got end
-                    if not valid(v) then pcall(function() v = v:get() end) end
-                    local info = soulInfo(v)
-                    if info then
-                        if capture then
-                            acquisitions[#acquisitions] = { id = info.id, duration = info.duration }
-                        end
+                local info = infoFromParam(v)
+                if info then
+                    if capture then
+                        acquisitions[#acquisitions] = info
+                    end
+                    if not S.acquiringSoul then
                         S.swallowed[info.path] = true
                         fireSwallow(info, "hook")
-                        break
                     end
+                    break
                 end
             end
         end, function(...)
@@ -1054,7 +1458,12 @@ local function ensureSwallowWatch()
             if not info then return end
             local ctx = select(-1, nil, ...)
             local ok, result = pcall(function() return ctx:getReturn() end)
-            if not ok or result ~= false then pcall(unlockOnSwallow, info) end
+            if not ok or result ~= false then
+                local entry = S.souls[info.id]
+                local dur = (entry and entry.def.duration) or info.duration or "permanent"
+                recordGrant(info, dur, entry and entry.mod)
+                if S.hasDrinkDeclarations then pcall(unlockOnSwallow, info) end
+            end
         end) then any = true end
     end
     if not any then
@@ -1065,7 +1474,22 @@ local function ensureSwallowWatch()
     if not S.pollHooked then
         local polled = false
         for _, path in ipairs(PATHS.pollHooks) do
-            if tryHook(path, nil, function() gameThread(function() pcall(pollSwallowed, "poll") end) end) then polled = true end
+            if tryHook(path, nil, function()
+                gameThread(function()
+                    local pp = progress()
+                    if pp then
+                        local okR, r = pcall(function() return pp:GetCurrentRoundIndex() end)
+                        local rNum = okR and toNumber(r) or nil
+                        if rNum ~= nil then
+                            if S.lastRoundIndex ~= nil and rNum ~= S.lastRoundIndex then
+                                pcall(expireNextRoundGrants)
+                            end
+                            S.lastRoundIndex = rNum
+                        end
+                    end
+                    pcall(pollSwallowed, "poll")
+                end)
+            end) then polled = true end
         end
         S.pollHooked = polled
     end
@@ -1079,6 +1503,7 @@ local function watchDrinkLinks()
         local ok, off = pcall(function()
             return require("api.lifecycle").on("runReset", function()
                 eachDrinkLink(function(link) link.pending = nil end)
+                pcall(clearAllGrants)
             end)
         end)
         if ok then S.resetOff = off end
@@ -1508,6 +1933,7 @@ end
 
 function M.forMod(m, api, Mod)
     local id = m.id
+    m._Mod = Mod
     local alive = function() return m.enabled ~= false end
     local getText = textGetter(Mod)
     local links = {}
@@ -1519,9 +1945,30 @@ function M.forMod(m, api, Mod)
             local entry = S.souls[drink.soulId]
             if entry and entry.mod == m then drink.pending = nil end
         end
+        for soulKey, g in pairs(S.activeGrants) do
+            if g.mod == m then S.activeGrants[soulKey] = nil end
+        end
         links = {}
     end
     if type(m.cleanups) == "table" then m.cleanups[#m.cleanups + 1] = clearLinks end
+
+    if type(Mod) == "table" and type(Mod.data) == "table" and type(Mod.data.get) == "function" then
+        local okG, saved = pcall(Mod.data.get, "_pndm_souls_grants")
+        if okG and type(saved) == "table" then
+            for _, g in ipairs(saved) do
+                if type(g) == "table" and type(g.soulId) == "string" then
+                    S.activeGrants[g.soulId] = {
+                        soulId = g.soulId,
+                        id = g.id,
+                        duration = g.duration or "permanent",
+                        count = g.count or 1,
+                        modId = id,
+                        mod = m,
+                    }
+                end
+            end
+        end
+    end
 
     local souls = {}
     function souls.list()
@@ -1629,10 +2076,16 @@ function M.forMod(m, api, Mod)
         if S.souls[d.id] and S.souls[d.id].modId ~= id then
             return false, string.format("souls.add: id %d is already used by mod %s", d.id, tostring(S.souls[d.id].modId))
         end
-        local registered = { def = d, mod = m, modId = id, modDir = m.dir, Mod = Mod }
+        local registered = { def = d, mod = m, modId = id, modDir = m.dir, Mod = Mod,
+            soulId = d.soulId or ("PNDM_Soul_" .. d.id) }
         S.souls[d.id] = registered
         ownership.defer(m, "soul registration " .. d.id, function()
             if S.souls[d.id] == registered then S.souls[d.id] = nil end
+            S.activeGrants[registered.soulId] = nil
+            local ss = soulSubsystem()
+            if ss and ss.SoulCache and type(ss.SoulCache.Remove) == "function" then
+                pcall(function() ss.SoulCache:Remove(fname(registered.soulId)) end)
+            end
             if valid(registered.obj) then
                 local _, field = fieldOf(registered.obj, F_ENABLED)
                 if field then registered.obj[field] = false end
@@ -1661,10 +2114,222 @@ function M.forMod(m, api, Mod)
         return addSwallowListener(m, alive, fn, nil)
     end
 
+    local function resolveSoulKey(ref)
+        local entry = customEntryFor(ref)
+        if entry then
+            return entry.soulId or ("PNDM_Soul_" .. entry.def.id), customInfo(entry), entry
+        end
+        local info = souls.get(ref)
+        if info then
+            return tostring(info.soulId or info.asset or info.id), info, S.souls[info.id]
+        end
+        return nil, nil, nil
+    end
+
+    function souls.acquire(ref, opts)
+        if not alive() then return false, "mod is disabled" end
+        opts = type(opts) == "table" and opts or {}
+        local soulKey, info, entry = resolveSoulKey(ref)
+        if not soulKey or not info then return false, "souls.acquire: soul not found: " .. tostring(ref) end
+        local duration = opts.duration ~= nil and M.durationName(opts.duration) or info.duration
+        if duration == nil then return false, "souls.acquire: invalid duration" end
+        if duration == "unknown" then duration = "permanent" end
+        if entry and not valid(entry.obj) then realizeAll() end
+        if entry and valid(entry.obj) then info = soulInfo(entry.obj, getText) or info end
+
+        local ss = soulSubsystem()
+        local usedHook = false
+        if ss then
+            if duration == "permanent" then
+                S.acquiringSoul = true
+                local okA, resA = pcall(function() return ss:AcquireSoul(fname(soulKey)) end)
+                S.acquiringSoul = false
+                if okA and resA then
+                    usedHook = true
+                elseif opts.force ~= false then
+                    pcall(function()
+                        local cur = toNumber(ss:GetSoulAcquiredCount(fname(soulKey))) or 0
+                        if type(ss.DebugSetSoulAcquiredCount) == "function" then
+                            ss:DebugSetSoulAcquiredCount(fname(soulKey), cur + 1)
+                        elseif ss.AcquiredSoulCounts and type(ss.AcquiredSoulCounts.Add) == "function" then
+                            ss.AcquiredSoulCounts:Add(fname(soulKey), cur + 1)
+                        end
+                    end)
+                else
+                    return false, "souls.acquire: AcquireSoul returned false"
+                end
+            else
+                pcall(function()
+                    local pending = ss.PendingNextRoundSoulIDs
+                    if pending ~= nil and type(pending.Add) == "function" then
+                        pending:Add(fname(soulKey))
+                    end
+                end)
+            end
+        end
+
+        S.swallowed[info.path] = true
+        recordGrant(info, duration, m)
+        if not usedHook then fireSwallow(info, "api") end
+        if duration == "permanent" then
+            local unlockInfo = { id = info.id, duration = "permanent" }
+            if S.hasDrinkDeclarations then pcall(unlockOnSwallow, unlockInfo) end
+        end
+        return true
+    end
+
+    function souls.grant(ref, duration)
+        return souls.acquire(ref, { duration = duration, force = true })
+    end
+
+    function souls.isOwned(ref)
+        local soulKey, info = resolveSoulKey(ref)
+        if not soulKey then return false end
+        if S.activeGrants[soulKey] ~= nil then return true end
+        local ss = soulSubsystem()
+        if ss then
+            local okI, isAcq = pcall(function() return ss:IsSoulAcquired(fname(soulKey)) end)
+            if okI and isAcq == true then return true end
+            local foundPending = false
+            pcall(function()
+                local pending = ss.PendingNextRoundSoulIDs
+                if pending ~= nil then
+                    containerEach(pending, function(el)
+                        local s = toText(el)
+                        if s == soulKey and not S.expiredNextRound[s] then foundPending = true end
+                    end)
+                end
+            end)
+            if foundPending then return true end
+        end
+        return S.swallowed[info.path] == true
+    end
+    souls.isActive = souls.isOwned
+
+    function souls.getAcquired()
+        local out, seen = {}, {}
+        for soulKey, g in pairs(S.activeGrants) do
+            seen[soulKey] = true
+            out[#out + 1] = {
+                id = g.id,
+                soulId = g.soulId,
+                duration = g.duration,
+                count = g.count or 1,
+                soul = souls.get(g.id or g.soulId),
+            }
+        end
+        local ss = soulSubsystem()
+        if ss then
+            pcall(function()
+                local counts = ss.AcquiredSoulCounts
+                if counts ~= nil then
+                    counts:ForEach(function(k, v)
+                        local key, val = k, v
+                        pcall(function() key = k:get() end)
+                        pcall(function() val = v:get() end)
+                        local cnt = toNumber(val) or 0
+                        local idStr = toText(key)
+                        if cnt > 0 and idStr and not seen[idStr] then
+                            seen[idStr] = true
+                            local info = souls.get(idStr)
+                            out[#out + 1] = {
+                                id = info and info.id or M.deriveId(idStr),
+                                soulId = idStr,
+                                duration = "permanent",
+                                count = cnt,
+                                soul = info,
+                            }
+                        end
+                    end)
+                end
+            end)
+        end
+        table.sort(out, function(a, b) return tostring(a.soulId) < tostring(b.soulId) end)
+        return out
+    end
+
+    function souls.assignSlot(spot, soulRef)
+        if not alive() then return false, "mod is disabled" end
+        local spotName = M.spawnName(spot)
+        if spotName == nil then return false, "souls.assignSlot: invalid slot" end
+        local spotVal = type(spotName) == "number" and spotName or enumValueFor(spotName)
+        if spotVal == nil then return false, "souls.assignSlot: cannot resolve slot '" .. tostring(spot) .. "'" end
+        local soulKey, info, entry = resolveSoulKey(soulRef)
+        if not soulKey or not info then return false, "souls.assignSlot: soul not found: " .. tostring(soulRef) end
+        if entry and not valid(entry.obj) then realizeAll() end
+        local ss = soulSubsystem()
+        if not ss then return false, "souls.assignSlot: game not ready" end
+        local okM, map = pcall(function() return ss.SearchAssignments end)
+        if not okM or map == nil then return false, "souls.assignSlot: SearchAssignments unavailable" end
+        local undo = {}
+        local okP, errP = ownership.patch(undo, S.slotPatches, tostring(spotVal), function()
+            local prev = nil
+            pcall(function()
+                local f = map:Find(spotVal)
+                if f ~= nil then
+                    local okG, gv = pcall(function() return f:get() end)
+                    prev = okG and gv or f
+                end
+            end)
+            return prev
+        end, function(val)
+            if val == nil then
+                if type(map.Remove) == "function" then
+                    pcall(function() map:Remove(spotVal) end)
+                else
+                    pcall(function() map:Add(spotVal, fname("None")) end)
+                end
+            else
+                local v = type(val) == "string" and fname(val) or val
+                local okAdd, errAdd = pcall(function() map:Add(spotVal, v) end)
+                if not okAdd and tostring(errAdd):find("no hash table", 1, true) then
+                    pcall(function() ss:BuildSearchAssignments(true) end)
+                    map = ss.SearchAssignments
+                    map:Add(spotVal, v)
+                elseif not okAdd then
+                    error(errAdd, 0)
+                end
+            end
+        end, soulKey)
+        if not okP then return false, "souls.assignSlot: " .. tostring(errP) end
+        ownership.defer(m, "soul slot " .. tostring(spotName), function() return ownership.drain(undo) end)
+        return true
+    end
+
+    function souls.getAssigned(spot)
+        local spotName = M.spawnName(spot)
+        if spotName == nil then return nil, "invalid slot" end
+        local spotVal = type(spotName) == "number" and spotName or enumValueFor(spotName)
+        if spotVal == nil then return nil, "cannot resolve slot" end
+        local ss = soulSubsystem()
+        if not ss then return nil, "game not ready" end
+        local okG, obj = pcall(function() return ss:GetAssignedSoul(spotVal) end)
+        if okG and valid(obj) then return soulInfo(obj, getText) end
+        local foundId = nil
+        pcall(function()
+            local map = ss.SearchAssignments
+            if map ~= nil then
+                local f = map:Find(spotVal)
+                if f ~= nil then
+                    local okF, gv = pcall(function() return f:get() end)
+                    foundId = toText(okF and gv or f)
+                end
+            end
+        end)
+        if foundId and foundId ~= "" and foundId ~= "None" then return souls.get(foundId) end
+        return nil
+    end
+
     local player = installPlayerApi(m, Mod.game)
     local keys = installKeysApi(m, Mod)
 
-    local ext = { souls = souls, player = player, keys = keys, onCoinChange = function(fn) return M.onCoinChange(m, fn, alive) end }
+    local ext = {
+        souls = souls,
+        addSoul = souls.add,
+        player = player,
+        keys = keys,
+        onCoinChange = function(fn) return M.onCoinChange(m, fn, alive) end,
+    }
 
     if type(Mod.game) == "table" then
         Mod.game.souls, Mod.game.player, Mod.game.keys = souls, player, keys

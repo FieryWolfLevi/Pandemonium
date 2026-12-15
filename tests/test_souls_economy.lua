@@ -844,3 +844,263 @@ test("coins: confirmSpend rejects bad cost and short balance up front", function
     end)
 end)
 end
+
+-----------------------------------------------------------------------------------------------
+-- D06 & D07: BCS_SoulSubsystem, slots, permanent/nextRound grants, persistence, expiration, A5
+-----------------------------------------------------------------------------------------------
+do
+    local ownership = require("core.ownership")
+    local function makeMap()
+        local store = {}
+        local m = {}
+        function m:Add(k, v)
+            local ks = type(k) == "table" and k.ToString and k:ToString() or k
+            store[ks] = v
+        end
+        function m:Find(k)
+            local ks = type(k) == "table" and k.ToString and k:ToString() or k
+            return store[ks]
+        end
+        function m:Remove(k)
+            local ks = type(k) == "table" and k.ToString and k:ToString() or k
+            store[ks] = nil
+        end
+        function m:ForEach(fn)
+            for k, v in pairs(store) do fn(k, v) end
+        end
+        m._store = store
+        return m
+    end
+
+    local function makeArray()
+        local arr = {}
+        function arr:GetArrayNum() return #arr end
+        function arr:Add(v) arr[#arr + 1] = v end
+        function arr:Empty() for i = #arr, 1, -1 do arr[i] = nil end end
+        function arr:RemoveAt(idx0) table.remove(arr, idx0 + 1) end
+        return arr
+    end
+
+    test("d06-d07: slots, passiveEffect/nextRoundEffect normalization and BCS_SoulSubsystem realization", function()
+        soulsMod._clear()
+        local _, errBoth = normalize({ id = 2101, name = "X", spawn = "bar", slots = { "restroom" } })
+        T.contains(errBoth, "not both")
+        local d = assert(normalize({
+            id = 2101, name = "Slot Soul", slots = { "bar", "restroom" },
+            passiveEffect = { alcoholMaxBonus = 2 },
+            nextRoundEffect = { coinGainedMultiplier = 1.5 },
+        }))
+        eq(d.spawn, "WallMirror")
+        eq(#d.slots, 2); eq(d.slots[1], "WallMirror"); eq(d.slots[2], "ToiletMirror")
+        eq(d.passiveEffect.alcoholMaxBonus, 2)
+        eq(d.nextRoundEffect.coinGainedMultiplier, 1.5)
+
+        local assets = {}
+        local template = soulAsset("DA_Soul_Common_Blessed01", {
+            SoulID = { ToString = function() return "SOULS_COMMON_BLESSED01" end },
+            SoulName = "Blessed Soul",
+            RequiredCoin = 50,
+            FixedSpotCandidates = makeArray(),
+            PassiveEffect = { AlcoholMaxBonus = 0, FreeChangeCountBonus = 0, HandLimitBonus = 0 },
+            NextRoundEffect = { AlcoholMaxBonus = 0, CoinGainedMultiplier = 1, FreeChangeCountBonus = 0, RequiredAlcoholOffset = 0 },
+            bIsEnabled = true,
+        })
+        assets[1] = template
+        local soulCache = makeMap()
+        local searchAssignments = makeMap()
+        local acquiredCounts = makeMap()
+        local pendingNext = makeArray()
+        local ss = mkObj("/Script/Bacchus.BCS_SoulSubsystem", {
+            SoulCache = soulCache,
+            SearchAssignments = searchAssignments,
+            AcquiredSoulCounts = acquiredCounts,
+            PendingNextRoundSoulIDs = pendingNext,
+            FindSoulByID = function(_, sid)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                return soulCache._store[key]
+            end,
+            GetAssignedSoul = function(_, spotVal)
+                local sid = searchAssignments._store[spotVal]
+                return sid and soulCache._store[type(sid) == "table" and sid.ToString and sid:ToString() or sid] or nil
+            end,
+        })
+        local class = mkObj("/Script/Bacchus.BCS_SoulDataAsset", {})
+        withGlobals({
+            FindAllOf = function(cls) if cls == "BCS_SoulDataAsset" then return assets end end,
+            FindFirstOf = function(cls) if cls == "BCS_SoulSubsystem" then return ss end end,
+            StaticFindObject = function(path) if path == "/Script/Bacchus.BCS_SoulDataAsset" then return class end end,
+            StaticConstructObject = function(_, _, _, _, _, _, _, tmpl)
+                local o = mkObj("/Game/Bacchus/Gameplay/MainGame/Soul/PNDM_Soul_2101.PNDM_Soul_2101", {
+                    SoulID = tmpl.SoulID,
+                    SoulName = tmpl.SoulName,
+                    RequiredCoin = tmpl.RequiredCoin,
+                    FixedSpotCandidates = makeArray(),
+                    PassiveEffect = { AlcoholMaxBonus = 0 },
+                    NextRoundEffect = { CoinGainedMultiplier = 1 },
+                    bIsEnabled = true,
+                })
+                assets[#assets + 1] = o
+                return o
+            end,
+            GetEnum = function() return fakeEnum() end,
+            FText = function(s) return { ToString = function() return s end } end,
+            FName = function(s) return { ToString = function() return s end } end,
+            ExecuteInGameThread = function(fn) fn() end,
+        }, function()
+            local m = { id = "D06Mod", dir = "Mods/D06Mod/", enabled = true, cleanups = {} }
+            local ext = soulsMod.forMod(m, {}, {})
+            eq(type(ext.addSoul), "function")
+            T.truthy(ext.addSoul({
+                id = 2101, name = "Slot Soul", slots = { "bar", "restroom" },
+                passiveEffect = { alcoholMaxBonus = 2 },
+                nextRoundEffect = { coinGainedMultiplier = 1.5 },
+            }))
+            local obj = soulCache._store["PNDM_Soul_2101"]
+            T.truthy(obj, "registered in BCS_SoulSubsystem.SoulCache")
+            eq(obj.FixedSpotCandidates:GetArrayNum(), 2)
+            eq(obj.FixedSpotCandidates[1], 1)
+            eq(obj.FixedSpotCandidates[2], 2)
+            eq(obj.PassiveEffect.AlcoholMaxBonus, 2)
+            eq(obj.NextRoundEffect.CoinGainedMultiplier, 1.5)
+
+            -- assignSlot / getAssigned + A5 cleanup
+            T.truthy(ext.souls.assignSlot("bar", 2101))
+            local assigned = ext.souls.getAssigned("bar")
+            T.truthy(assigned); eq(assigned.id, 2101)
+
+            m.enabled = false
+            ownership.drain(m.cleanups)
+            eq(soulCache._store["PNDM_Soul_2101"], nil)
+            eq(searchAssignments._store[1], nil)
+            eq(obj.bIsEnabled, false)
+        end)
+    end)
+
+    test("d06-d07: acquisition, permanent vs nextRound grants, save persistence, expiration, and drink unlock", function()
+        soulsMod._clear()
+        local drinksExt = require("api.game_drinks_ext")
+        drinksExt._reset()
+        local hooks, assets, unlocks = {}, {}, {}
+        local template = soulAsset("DA_Soul_Unique_Greed_01", {
+            SoulID = { ToString = function() return "SOULS_UNIQUE_GREED01" end },
+            SoulName = "Greed",
+            RequiredCoin = 50,
+            FixedSpotCandidates = makeArray(),
+            bIsEnabled = true,
+        })
+        assets[1] = template
+        local soulCache = makeMap()
+        local acquiredCounts = makeMap()
+        local pendingNext = makeArray()
+        local ss = mkObj("/Script/Bacchus.BCS_SoulSubsystem", {
+            SoulCache = soulCache,
+            AcquiredSoulCounts = acquiredCounts,
+            PendingNextRoundSoulIDs = pendingNext,
+            AcquireSoul = function(_, sid)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                acquiredCounts._store[key] = (acquiredCounts._store[key] or 0) + 1
+                return true
+            end,
+            IsSoulAcquired = function(_, sid)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                return (acquiredCounts._store[key] or 0) > 0
+            end,
+            GetSoulAcquiredCount = function(_, sid)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                return acquiredCounts._store[key] or 0
+            end,
+            DebugSetSoulAcquiredCount = function(_, sid, cnt)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                acquiredCounts._store[key] = cnt
+            end,
+            FindSoulByID = function(_, sid)
+                local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                return soulCache._store[key]
+            end,
+        })
+        local class = mkObj("/Script/Bacchus.BCS_SoulDataAsset", {})
+        local modStore = {}
+        local Mod = {
+            data = {
+                get = function(k) return modStore[k] end,
+                set = function(k, v) modStore[k] = v; return true end,
+            },
+            game = {
+                drinks = {
+                    get = function(id) return id == 3101 and { id = 3101, name = "SoulBrew" } or nil end,
+                    unlock = function(id) unlocks[#unlocks + 1] = id; return true end,
+                },
+            },
+        }
+        local swallowed = {}
+        withGlobals({
+            FindAllOf = function(cls) if cls == "BCS_SoulDataAsset" then return assets end end,
+            FindFirstOf = function(cls) if cls == "BCS_SoulSubsystem" then return ss end end,
+            StaticFindObject = function(path) if path == "/Script/Bacchus.BCS_SoulDataAsset" then return class end end,
+            StaticConstructObject = function(_, _, nameF)
+                local sname = type(nameF) == "table" and nameF.ToString and nameF:ToString() or tostring(nameF)
+                local o = mkObj("/Game/Bacchus/Gameplay/MainGame/Soul/" .. sname .. "." .. sname, {
+                    SoulID = { ToString = function() return sname end },
+                    SoulName = sname,
+                    RequiredCoin = 25,
+                    FixedSpotCandidates = makeArray(),
+                    bIsEnabled = true,
+                })
+                assets[#assets + 1] = o
+                return o
+            end,
+            RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+            GetEnum = function() return fakeEnum() end,
+            FText = function(s) return { ToString = function() return s end } end,
+            FName = function(s) return { ToString = function() return s end } end,
+            ExecuteInGameThread = function(fn) fn() end,
+        }, function()
+            local m = { id = "D07Mod", dir = "Mods/D07Mod/", enabled = true, cleanups = {} }
+            local ext = soulsMod.forMod(m, {}, Mod)
+            T.truthy(ext.addSoul({
+                id = 2102, name = "PermSoul", duration = "permanent", unlocksDrink = 3101,
+                onSwallow = function(ctx) swallowed[#swallowed + 1] = ctx.id end,
+            }))
+            T.truthy(ext.addSoul({ id = 2103, name = "TempSoul", duration = "nextRound" }))
+
+            -- Acquire permanent soul via AcquireSoul hook
+            local acqHook = hooks["/Script/Bacchus.BCS_SoulSubsystem:AcquireSoul"]
+            T.truthy(acqHook, "AcquireSoul hook registered")
+            acqHook.pre(ss, { get = function() return { ToString = function() return "PNDM_Soul_2102" end } end })
+            acqHook.post(ss, { getReturn = function() return true end })
+            eq(#swallowed, 1); eq(swallowed[1], 2102)
+            eq(#unlocks, 1); eq(unlocks[1], 3101)
+            eq(ext.souls.isOwned(2102), true)
+
+            -- Grant temporary nextRound soul
+            T.truthy(ext.souls.grant(2103, "nextRound"))
+            eq(ext.souls.isOwned(2103), true)
+            eq(pendingNext:GetArrayNum(), 1)
+            eq(#ext.souls.getAcquired(), 2)
+
+            -- Simulate save & reload (wipe subsystem tables, then fire ReadFromSaveData)
+            acquiredCounts._store = {}
+            pendingNext:Empty()
+            local readHook = hooks["/Script/Bacchus.BCS_SoulSubsystem:ReadFromSaveData"]
+            T.truthy(readHook, "ReadFromSaveData hook registered")
+            readHook.pre(ss)
+            readHook.post(ss)
+            eq(acquiredCounts._store["PNDM_Soul_2102"], 1)
+            eq(pendingNext:GetArrayNum(), 1)
+
+            -- Next-round expiration clears 2103 while keeping permanent 2102
+            local expiredCount = soulsMod._expireNextRound()
+            eq(expiredCount, 1)
+            eq(ext.souls.isOwned(2103), false)
+            eq(ext.souls.isOwned(2102), true)
+            eq(pendingNext:GetArrayNum(), 0)
+
+            -- Run reset clears all grants
+            local resetHook = hooks["/Script/Bacchus.BCS_SoulSubsystem:ResetRunState"]
+            T.truthy(resetHook)
+            acquiredCounts._store = {}
+            resetHook.post(ss)
+            eq(ext.souls.isOwned(2102), false)
+        end)
+    end)
+end
