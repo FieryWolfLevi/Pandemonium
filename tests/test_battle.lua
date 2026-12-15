@@ -540,3 +540,39 @@ test("battle: setMaxIntox supports dynamic/round/battle modes and restores on cl
     eq(pp.CurrentAlcoholMax, 100)
     eq(famStatus.AlcoholMax, 100)
 end)
+
+test("battle: setMaxIntox snapshots live DrinkerStatus.AlcoholMax (99) even when pp differs (30)", function()
+    local game = {
+        on = function() return function() end end,
+        state = function() return { inGame = true, round = 1 } end,
+    }
+    local pp = uobj({
+        CurrentAlcoholMax = 30,
+        refreshed = 0,
+        SetAlcoholMax = function(self, v) self.CurrentAlcoholMax = v end,
+        RefreshEffectiveAlcoholMax = function(self) self.refreshed = self.refreshed + 1 end,
+    })
+    local pStatus = uobj({
+        AlcoholMax = 99,
+        SetAlcoholMax = function(self, v) self.AlcoholMax = v end,
+    })
+    local pDrinker = uobj({ DrinkerStatus = pStatus })
+
+    local ctrl = battleMod.new({
+        game = game,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_Drinker_Player" then return { pDrinker } end
+            return {}
+        end,
+    })
+
+    local tok = ctrl.setMaxIntox(60, { who = "player", mode = "dynamic" })
+    truthy(tok ~= nil)
+    eq(pp.CurrentAlcoholMax, 60)
+    eq(pStatus.AlcoholMax, 60)
+
+    eq(tok:clear(), true)
+    eq(pp.CurrentAlcoholMax, 30)
+    eq(pStatus.AlcoholMax, 99)
+end)
