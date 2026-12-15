@@ -101,6 +101,7 @@ function modenv.create(m, api)
         objects.find, objects.findAll, objects.findByName, objects.isValid
     local objectApi = objects.forMod(m, timer)
     Mod.findWhenReady, Mod.reflect = objectApi.findWhenReady, objectApi.reflect
+    attach(Mod, m, "api.safe", api, function(f) Mod.safe = f end)
     Mod.data = dataMod.new({ fs = api.fs, path = m.dir .. "data.json", id = m.id })
     do
         local ev, ex = eventsMod.forMod(m, alive, shared.events or eventsMod.newBus())

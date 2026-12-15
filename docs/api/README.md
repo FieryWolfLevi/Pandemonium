@@ -33,6 +33,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [objects](objects.md) | Object lookup and reflection |
 | [references](references.md) | Native references (`FindReferencers`, `ReplaceReferences`, `ImportTexture`) |
 | [route](route.md) | Mod.route |
+| [safe](safe.md) | Safe reflection, weak references, hooks and property patches (`Mod.safe`) |
 | [soft_objects](soft_objects.md) | Soft object properties |
 | [souls_economy](souls_economy.md) | Souls, player stats, keys and per-run data |
 | [status](status.md) | Status effects (`Mod.status`) |
