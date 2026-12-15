@@ -15,7 +15,7 @@ end
 test("integration: every 1.2.0 module is attached to Mod", function()
     local Mod = newMod("IntA")
     for _, k in ipairs({ "debug", "enum", "text", "dialogue", "audio", "media", "world", "fx", "trophies", "route",
-        "endings", "modes", "run", "assets", "status" }) do
+        "endings", "modes", "run", "assets", "status", "safe" }) do
         T.truthy(Mod[k] ~= nil, "Mod." .. k)
     end
     for _, k in ipairs({ "gameThread", "delay", "nextTick" }) do

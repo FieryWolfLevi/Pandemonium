@@ -65,6 +65,30 @@ Container metadata observed on the shipped game's `PUKEY_GODDESS_SHOT_TRICK-Wind
 
 Do not use save/progression changes as a pak validation technique. Validate against a non-progression target (such as loading the texture path or inspecting it on the title screen).
 
+## Advanced mesh and animation montage cooking (UE 5.8 IoStore)
+
+Loose runtime helpers (`Mod.assets`, `Mod.audio`, `Mod.media`) handle 2D textures, audio, and video without cooking, but **`UStaticMesh`, `USkeletalMesh`, `USkeleton`, `UAnimSequence`, and `UAnimMontage` assets must be cooked by Unreal Engine 5.8** into a matched `.pak`/`.utoc`/`.ucas` IoStore triple.
+
+### When cooking is required
+
+- **Static & skeletal meshes (`UStaticMesh`, `USkeletalMesh`):** Custom 3D props, bottles, cards, or character/avatar meshes require cooked mesh, material, and texture packages.
+- **Animation sequences & montages (`UAnimSequence`, `UAnimMontage`):** Custom animations played through `Mod.anim` (or replacing existing game montages) require cooked animation assets bound to a compatible `USkeleton`.
+- **Self-contained packages vs. `BCS_*` classes:** Do not reference game-specific `/Script/Bacchus` (`BCS_*`) C++ classes inside cooked assets unless your authoring project has matching class/struct definitions. Keep cooked mesh/montage paks self-contained (mesh, material, textures, skeleton, anim sequence, montage) and wire them at runtime via `Mod.anim`, `Mod.safe`, or `ReplaceReferences`.
+
+### Skeleton, slot, and material compatibility
+
+Before authoring a mesh or montage replacement, inspect the target asset's structure from your own local export (`retoc to-legacy` + `modders-tools/cli.py snapshot` / `index query`) and live reflection (`Mod.debug.dump` / `Mod.debug.inspect`):
+
+1. **Skeletal meshes (`USkeletalMesh`):** Match the target `USkeleton` bone hierarchy, bone names, root scale, pivot/origin, and material slot names/order so existing materials and animations bind without distortion.
+2. **Animation montages (`UAnimMontage`):** Match the target `USkeleton` and the exact **AnimSlot** name (e.g. `DefaultSlot` or the slot configured in the target `AnimBlueprint`) so `Mod.anim.play` or montage replacement blends on the expected layer.
+3. **Static meshes (`UStaticMesh`):** Match world scale, orientation, and material slot indices if replacing an existing prop via package path override or `ReplaceReferences`.
+
+### Packaging and runtime wiring
+
+1. Author under **UE 5.8** (`Win64`), with **Use Io Store** (`bUseIoStore = true`) and **Oodle** compression enabled, targeting the same IoStore container metadata (`ReplaceIoChunkHashWithIoHash`, `SoftPackageReferencesOffset`, mount point `../../../`).
+2. For an **in-place override**, mirror the exact `/Game/...` package path (for example `Content/Bacchus/...`). For a **new additive asset**, cook under a mod-owned path such as `Content/Mods/<YourModId>/...` (`/Game/Mods/<YourModId>/...`) and load/play it at runtime using `LoadAsset` + `Mod.anim` or `Mod.safe.patchProperty` / `ReplaceReferences`.
+3. Stage the matched `<Name>.pak`, `<Name>.utoc`, and `<Name>.ucas` triple in `Mods/<YourModId>/paks/`. The loader stages them as `PNDM_<YourModId>_<Name>_P.{pak,utoc,ucas}` and removes them cleanly when the mod is disabled or removed.
+
 ## Verification status and external tooling blockers
 
 ### Verified in isolated live probes (`--slot 1`)

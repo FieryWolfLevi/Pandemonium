@@ -335,6 +335,7 @@
 ---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets
 ---@field ui Pndm.UI
+---@field safe Pndm.Safe lifetime-validated hooks, weak references, lookups, and property patches
 ---@field debug Pndm.Debug reflection dump / inspect (developer tool)
 ---@field enum Pndm.EnumApi enum name/value tables
 ---@field text Pndm.Text game localized text tables
