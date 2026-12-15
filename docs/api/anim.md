@@ -33,3 +33,9 @@ configured blend out when the owning mod is disabled, if its AnimInstance is sti
 This slice does not provide completion callbacks, montage chaining, actor discovery,
 game-specific turn control, or validation in a running game. Unreal function names and
 parameter behavior should be confirmed in-game before a mod depends on them.
+
+## Montage Chaining and Post-Match Transitions
+
+- `Mod.anim.chain(instance, steps, opts?)`: Plays a sequence of montages (`steps` = array of montage objects/paths or `{ montage, rate, blendOut, delay, onStart, onComplete }`). Returns a chain handle with `stop(blendOut)`, `interrupt(nextMontage?, opts?)`, `isPlaying()`, `currentIndex()`, and `currentMontage()`. All timers and montages are cleaned up on mod disable/reload or `Mod.anim.stopAll()`.
+- `Mod.anim.onPostMatch(fn)`: Subscribes to post-match transitions and returns an unsubscribe function.
+- `Mod.anim.playAfterMatch(instance, montageOrSteps, opts?)`: Plays a single montage or montage chain when a post-match transition occurs (`opts.once` defaults to `true`).

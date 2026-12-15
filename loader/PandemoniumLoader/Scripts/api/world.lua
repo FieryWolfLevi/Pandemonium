@@ -19,6 +19,7 @@ local PATHS = {
     playerControllers = { "BCS_PlayerController", "PlayerController" },
     worlds = { "World" },
     cameras = { "CameraComponent" },
+    postProcessVolumes = { "PostProcessVolume" },
     widgets = { "UserWidget" },
 
     interactHooks = { -- untested: no interact-point UFunction has been observed live yet
@@ -39,11 +40,21 @@ local PATHS = {
     pointIdProps = { "InteractPointID", "InteractPointId", "PointID", "PointId",
         "SearchModeInteractPointID", "InteractPoint", "Id", "ID" },
 
-    zoneObjects = { "BCS_MainGameSubsystem", "BCS_SearchSubsystem", "BCS_PlayerController" },
+    zoneObjects = { "BCS_MainGameSubsystem", "BCS_SearchModeSubsystem", "BCS_SearchSubsystem", "BCS_PlayerController" },
     zoneProps = { "CurrentInteractPoint", "CurrentInteractPointID", "InteractPoint",
         "CurrentZone", "CurrentArea", "ZoneName" },
     zoneActorClasses = { "BP_InteractPoint_C", "BP_InteractPoint", "BCS_InteractPoint",
         "BCS_InteractPointActor", "InteractPoint" },
+
+    roomHooks = {
+        { path = "/Script/Bacchus.BCS_MainGameSubsystem:Start", room = "battle", source = "mainGame" },
+        { path = "/Script/Bacchus.BCS_SearchModeSubsystem:Start", source = "searchMode" },
+        { path = "/Script/Bacchus.BCS_SearchModeSubsystem:ResumeFromSave", source = "searchResume" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_StartSearchMode:Execute", source = "chobiSearch" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_ResumeSearchMode:Execute", source = "chobiResume" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_SetPlayerInFamRoom:Execute", room = "femmeRoom", source = "famRoom" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_ShowSubLevel:Execute", source = "subLevel" },
+    },
 
     hudPrefixes = { "WB_MainGame", "WB_HUD", "WB_Battle", "WB_Status", "WB_Game" },
 
@@ -65,13 +76,48 @@ local FX_SPEC = {
     chromaticAberration = { prop = "SceneFringeIntensity", override = "bOverride_SceneFringeIntensity", min = 0, max = 10 },
     motionBlur = { prop = "MotionBlurAmount", override = "bOverride_MotionBlurAmount", min = 0, max = 1 },
     bloom = { prop = "BloomIntensity", override = "bOverride_BloomIntensity", min = 0, max = 50 },
+    -- A grey screen tint is the closest reversible camera-only proxy for bar smoke: it never
+    -- touches scene lighting or a grading LUT, and the exact FLinearColor baseline is restored.
+    screenSmoke = { prop = "SceneColorTint", override = "bOverride_SceneColorTint", kind = "color", min = 0, max = 1 },
+}
+
+-- Public aliases. `filmGrain` is the descriptive name for the existing `grain` field and
+-- `flashRim` is a bloom pulse; both canonicalise before ownership is claimed so the two
+-- spellings cannot fight over the same property.
+local FX_ALIASES = {
+    filmGrain = "grain",
+    flashRim = "bloom",
+}
+
+local FX_NAMED = {
+    vignette = { key = "vignette", default = 1 },
+    filmGrain = { key = "grain", default = 0.3 },
+    chromaticAberration = { key = "chromaticAberration", default = 1 },
+    motionBlur = { key = "motionBlur", default = 1 },
+    screenSmoke = { key = "screenSmoke", default = 1 },
+    flashRim = { key = "bloom", default = 3 },
+}
+
+local SHAKE_CLASS_PATHS = {
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common.CameraShake_Common_C",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow.CameraShake_CommonSlow_C",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow",
+    "/Script/EngineCameras.LegacyCameraShake",
+}
+
+-- This game's shake assets are Gameplay Cameras `CameraShakeAsset` objects, which are played with
+-- StartCameraShakeAsset rather than the UCameraShakeBase StartCameraShake path.
+local SHAKE_ASSET_PATHS = {
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_Common",
+    "/Game/Bacchus/Gameplay/Camera/CameraShake/CameraShake_CommonSlow",
 }
 
 local ZONE_TOKENS = {
     femmeRoom = { "famroom", "fam_room", "femmeroom", "femme_room", "femme" },
     restroom = { "toilet", "restroom", "bathroom", "washroom" },
     battle = { "battle", "duel", "showdown" },
-    bar = { "barpainting", "doortobar", "backroomdoor", "bookpile", "stool", "bar" },
+    bar = { "barpainting", "doortobar", "backroomdoor", "bookpile", "stool", "lv_sandbox_maingame", "sandbox_maingame", "bar" },
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -101,6 +147,96 @@ function P.zoneFromStrings(list)
     return "unknown"
 end
 
+local function currentLevelName()
+    local w, gs = worldContext(), gameplayStatics()
+    if gs and w then
+        local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
+        if ok and type(level) == "string" and level ~= "" then return level end
+    end
+    if valid(w) then
+        local n = fullName(w) or ""
+        local short = n:match("([^./:]+)$")
+        if short and short ~= "" then return short end
+    end
+    return nil
+end
+
+local function emitRoomChange(source, explicitRoom)
+    if not S.bus then return end
+    local zone = zoneNow()
+    local level = currentLevelName()
+    local room = explicitRoom
+    if type(room) ~= "string" or room == "" then
+        room = (zone ~= "unknown" and zone) or level or "unknown"
+    end
+    if room == "unknown" then return end
+    if S.lastRoom == room then return end
+    local prev = S.lastRoom
+    S.lastRoom = room
+    local info = {
+        room = room,
+        zone = zone,
+        level = level,
+        previous = prev,
+        source = source or "poll",
+    }
+    S.bus.emit("enterRoom", room, info)
+end
+
+local function ensureRoomHooks()
+    local any = false
+    local register = G("RegisterHook")
+    if type(register) == "function" then
+        for _, spec in ipairs(PATHS.roomHooks) do
+            if S.hookPaths[spec.path] == nil then
+                local ok = pcall(register, spec.path, function(self)
+                    local explicit = spec.room
+                    if not explicit and spec.source == "subLevel" then
+                        local lv = read(self and self.get and self:get() or self, "Level")
+                        if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
+                    end
+                    emitRoomChange(spec.source, explicit)
+                end)
+                S.hookPaths[spec.path] = ok and true or false
+            end
+            if S.hookPaths[spec.path] then any = true end
+        end
+    end
+    local notify = G("NotifyOnNewObject")
+    if type(notify) == "function" and not S.roomWorldNotify then
+        S.roomWorldNotify = true
+        pcall(notify, "/Script/Engine.World", function()
+            emitRoomChange("world")
+        end)
+        pcall(notify, "/Game/Bacchus/Art/UI/SeachMode/WB_SearchMode.WB_SearchMode_C", function()
+            emitRoomChange("searchWidget")
+        end)
+    end
+    if not S.roomPolling and type(G("ExecuteWithDelay")) == "function" then
+        S.roomPolling = true
+        local inTick = false
+        local function tick()
+            if inTick then return end
+            if not S.bus or S.bus.count("enterRoom") == 0 then
+                S.roomPolling = false
+                return
+            end
+            inTick = true
+            pcall(emitRoomChange, "poll")
+            local sched = G("ExecuteWithDelay")
+            if type(sched) == "function" then
+                sched(500, tick)
+            else
+                S.roomPolling = false
+            end
+            inTick = false
+        end
+        G("ExecuteWithDelay")(500, tick)
+    end
+    S.roomReady = any or S.roomWorldNotify or S.roomPolling
+    return S.roomReady
+end
+
 -- "DA_InteractPoint_BackRoomDoor", "CS_Search_DoorToBar.x" -> "BackRoomDoor" / "DoorToBar".
 function P.pointIdFromText(text)
     if type(text) ~= "string" or text == "" then return nil end
@@ -110,20 +246,49 @@ function P.pointIdFromText(text)
         or text:match("CS_Search_([%w_]+)")
 end
 
--- Validates/normalises Mod.fx.postProcess options. Returns a table of field -> number|false.
+-- Copies a colour struct into a plain table so the undo can write it back through the Lua table
+-- bridge.  Writing the original struct userdata back is backend-dependent and can leave a
+-- partially updated FLinearColor behind.
+function P.snapshotColor(value)
+    if value == nil then return nil end
+    local function comp(primary, fallback)
+        local ok, v = pcall(function() return value[primary] end)
+        if ok and v ~= nil then return v end
+        ok, v = pcall(function() return value[fallback] end)
+        if ok then return v end
+        return nil
+    end
+    local r, g, b, a = comp("R", "X"), comp("G", "Y"), comp("B", "Z"), comp("A", "W")
+    if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+    if type(a) ~= "number" then a = 1 end
+    return { R = r, G = g, B = b, A = a }
+end
+
+-- Grey veil used by Mod.fx.screenSmoke. 0 is neutral white (no smoke) and 1 is a 45% grey.
+function P.smokeColor(value)
+    local k = 1 - 0.45 * value
+    return { R = k, G = k, B = k, A = 1 }
+end
+
+-- Validates/normalises Mod.fx.postProcess options. Returns a table of field -> value|false,
+-- where canonical fields hold numbers (or an FLinearColor-shaped table for screenSmoke).
 function P.normalizePostProcess(opts)
     if type(opts) ~= "table" then return nil, "postProcess expects a table" end
     local out = {}
     for key, value in pairs(opts) do
-        local spec = FX_SPEC[key]
+        local canonical = FX_ALIASES[key] or key
+        local spec = FX_SPEC[canonical]
         if not spec then return nil, "unknown postProcess field '" .. tostring(key) .. "'" end
+        if out[canonical] ~= nil then
+            return nil, "postProcess field '" .. canonical .. "' was supplied more than once"
+        end
         if value == false then
-            out[key] = false
+            out[canonical] = false
         elseif type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
             local v = value
             if v < spec.min then v = spec.min end
             if v > spec.max then v = spec.max end
-            out[key] = v
+            out[canonical] = spec.kind == "color" and P.smokeColor(v) or v
         else
             return nil, "postProcess." .. key .. " must be a number or false"
         end
@@ -510,11 +675,15 @@ local function applyEffect(st, group, key, readOriginal, setter, value, resetWit
     return ok, err
 end
 
-local function restoreFx(st, group, key)
+local function restoreFx(st, group, key, prefix)
     local undo = {}
     for i = #st.fxUndo, 1, -1 do
         local entry = st.fxUndo[i]
-        if group == nil or (entry.group == group and entry.key == key) then
+        local groupMatch = group == nil or entry.group == group
+        local keyMatch = key == nil or entry.key == key
+        local prefixMatch = prefix == nil
+            or (type(entry.key) == "string" and entry.key:sub(1, #prefix) == prefix)
+        if groupMatch and keyMatch and prefixMatch then
             table.remove(st.fxUndo, i)
             table.insert(undo, 1, entry.restore)
         end
@@ -678,6 +847,7 @@ local function hudApply(st, visible)
 end
 
 local function applyPostProcess(st, opts)
+    local targets = {}
     local cameras = allOf(PATHS.cameras)
     local active = {}
     for _, cam in ipairs(cameras) do
@@ -686,29 +856,80 @@ local function applyPostProcess(st, opts)
         if isActive == true then active[#active + 1] = cam end
     end
     if #active == 0 and #cameras > 0 then active[1] = cameras[1] end
-    if #active == 0 then return false, "no camera component found" end
+    for _, cam in ipairs(active) do
+        targets[#targets + 1] = { obj = cam, settingsProp = "PostProcessSettings", weightProp = "PostProcessBlendWeight" }
+    end
+    for _, vol in ipairs(allOf(PATHS.postProcessVolumes)) do
+        if read(vol, "bUnbound") == true and read(vol, "bEnabled") == true then
+            targets[#targets + 1] = {
+                obj = vol,
+                settingsProp = "Settings",
+                weightProp = "BlendWeight",
+                priorityProp = "Priority",
+            }
+        end
+    end
+    if #targets == 0 then return false, "no camera component found" end
 
     local actions, seenSettings = {}, false
     local keys = {}
     for key in pairs(opts) do keys[#keys + 1] = key end
     table.sort(keys)
-    for _, cam in ipairs(active) do
-        local ps = read(cam, "PostProcessSettings")
+    local anySet = false
+    for _, key in ipairs(keys) do
+        if opts[key] ~= false then anySet = true; break end
+    end
+    for _, target in ipairs(targets) do
+        local obj, settingsProp, weightProp = target.obj, target.settingsProp, target.weightProp
+        local ps = read(obj, settingsProp)
         if open(ps) then
             seenSettings = true
+            local group = address(obj) or obj
+            if anySet then
+                local bw = read(obj, weightProp)
+                if type(bw) == "number" and bw < 1 then
+                    actions[#actions + 1] = function()
+                        return applyEffect(st, group, "postProcessBlendWeight",
+                            function() return bw end,
+                            function(v) return not valid(obj) or write(obj, weightProp, v) end,
+                            1.0)
+                    end
+                end
+                if target.priorityProp then
+                    local pr = read(obj, target.priorityProp)
+                    if type(pr) == "number" and pr < 100 then
+                        actions[#actions + 1] = function()
+                            return applyEffect(st, group, "postProcessPriority",
+                                function() return pr end,
+                                function(v) return not valid(obj) or write(obj, target.priorityProp, v) end,
+                                100.0)
+                        end
+                    end
+                end
+            end
             for _, key in ipairs(keys) do
                 local spec, value = FX_SPEC[key], opts[key]
-                local group = address(cam) or cam
                 actions[#actions + 1] = function()
                     if value == false then
                         local ok, err = restoreFx(st, group, key)
                         if not ok then ownership.failed(st.mod, "effect " .. key, err) end
+                        local updates = st.effectUpdates[group]
+                        if updates and (updates.postProcessBlendWeight or updates.postProcessPriority) then
+                            local other = false
+                            for k in pairs(updates) do
+                                if k ~= "postProcessBlendWeight" and k ~= "postProcessPriority" then other = true; break end
+                            end
+                            if not other then
+                                if updates.postProcessBlendWeight then restoreFx(st, group, "postProcessBlendWeight") end
+                                if updates.postProcessPriority then restoreFx(st, group, "postProcessPriority") end
+                            end
+                        end
                         return ok, err
                     end
                     local function set(pair)
-                        if not valid(cam) then return true end
-                        local current = read(cam, "PostProcessSettings")
-                        if not open(current) then return false, "PostProcessSettings is unavailable" end
+                        if not valid(obj) then return true end
+                        local current = read(obj, settingsProp)
+                        if not open(current) then return false, settingsProp .. " is unavailable" end
                         -- Undo attempts both fields even if either setter fails.
                         return ownership.drain({
                             function() return write(current, spec.prop, pair[2]) end,
@@ -716,6 +937,7 @@ local function applyPostProcess(st, opts)
                         })
                     end
                     local original = { read(ps, spec.override), read(ps, spec.prop) }
+                    if spec.kind == "color" then original[2] = P.snapshotColor(original[2]) end
                     if original[1] == nil or original[2] == nil then return false, key .. " original value is unavailable" end
                     return applyEffect(st, group, key, function() return original end, set, { true, value })
                 end
@@ -757,7 +979,7 @@ local function applyDrunkWeights(settings, level, st, count)
                         weight = 1
                     end
                     local group = address(settings) or settings
-                    local ok = applyEffect(st, group, "drunk weight " .. i, function() return oldWeight end,
+                    local ok = applyEffect(st, group, "drunk:weight:" .. i, function() return oldWeight end,
                         function(v) return write(entry, "Weight", v) end, weight)
                     if ok then count = count + 1 end
                 end
@@ -776,7 +998,7 @@ local function applyDrunkSettings(obj, level, st, count, seen, depth)
     for _, prop in ipairs(PATHS.drunkLevelProps) do
         local old = read(obj, prop)
         if type(old) == "number" then
-            local ok = applyEffect(st, key, prop, function() return old end, function(v)
+            local ok = applyEffect(st, key, "drunk:" .. prop, function() return old end, function(v)
                 if type(read(obj, "IsValid")) == "function" and not valid(obj) then return true end
                 return write(obj, prop, v)
             end, level)
@@ -800,7 +1022,7 @@ local function applyDrunkMaterial(mat, level, st, count)
             ok, old = invoke(mat, "GetScalarParameterValue", param)
         end
         if ok and type(old) == "number" then
-            local setOk = applyEffect(st, address(mat) or mat, param, function() return old end, function(v)
+            local setOk = applyEffect(st, address(mat) or mat, "drunk:param:" .. param, function() return old end, function(v)
                 if not valid(mat) then return true end
                 local ok = callSetter(mat, "SetScalarParameterValue", param, v)
                 if ok then return true end
@@ -831,6 +1053,192 @@ local function applyDrunk(st, level)
         end
     end
     return count
+end
+
+local function playerCameraManager()
+    local pc = playerController()
+    local pcm = read(pc, "PlayerCameraManager")
+    if valid(pcm) then return pcm end
+    return firstOf({ "PlayerCameraManager" })
+end
+
+-- LoadClass resolves the game's cooked camera-shake Blueprint (or the engine legacy class as a
+-- last resort). It is only called when the mod first uses Mod.fx.cameraShake.
+local function loadShakeClass()
+    local load = G("LoadClass")
+    if type(load) ~= "function" then return nil end
+    for _, path in ipairs(SHAKE_CLASS_PATHS) do
+        local ok, cls = pcall(load, path)
+        if ok and cls ~= nil then return cls end
+    end
+    return nil
+end
+
+-- Camera shakes come in two engine shapes. This game ships Gameplay Cameras `CameraShakeAsset`
+-- objects, played through `PlayerCameraManager:StartCameraShakeAsset`, which returns a small
+-- `CameraShakeInstanceID` struct. Other titles ship `UCameraShakeBase` classes, played through
+-- `StartCameraShake`, which returns the created instance. Both are supported (asset first), and
+-- both are stopped through the matching API so gameplay shakes of other kinds keep playing.
+local ROTATION_ZERO = { Pitch = 0, Yaw = 0, Roll = 0 }
+
+local function shakeAsset()
+    local load, find = G("LoadAsset"), G("StaticFindObject")
+    for _, path in ipairs(SHAKE_ASSET_PATHS) do
+        local asset
+        if type(load) == "function" then
+            local ok, value = pcall(load, path)
+            if ok then asset = value end
+        end
+        if not valid(asset) and type(find) == "function" then
+            local ok, value = pcall(find, path)
+            if ok then asset = value end
+        end
+        if valid(asset) and className(asset) == "CameraShakeAsset" then return asset end
+    end
+    for _, asset in ipairs(allOf({ "CameraShakeAsset" })) do
+        if valid(asset) then return asset end
+    end
+    return nil
+end
+
+local function shakeIdValue(id)
+    local value = read(id, "Value")
+    if type(value) ~= "number" and value ~= nil then
+        local ok, unwrapped = pcall(function() return value:get() end)
+        if ok and type(unwrapped) == "number" then value = unwrapped end
+    end
+    return type(value) == "number" and value or nil
+end
+
+-- Returns true only when the engine itself says the asset shake is playing, so a recorded active
+-- state always means a real, visible shake rather than an accepted-but-ignored call.
+local function shakeAssetPlaying(pcm, id)
+    local ok, playing = invoke(pcm, "IsCameraShakeAssetPlaying", id)
+    return ok and playing == true
+end
+
+-- Stops exactly the shake this mod started; gameplay shakes keep playing.
+local function stopCameraShake(st, immediate)
+    st.cameraShakeGen = (st.cameraShakeGen or 0) + 1
+    local state = st.cameraShake
+    if not state then return true, "no active camera shake" end
+    st.cameraShake = nil
+    if not valid(state.pcm) then return true, "no active camera shake" end
+    if state.kind ~= "asset" and state.handle == nil and state.class == nil then
+        return true, "no active camera shake"
+    end
+    return onGameThread(function()
+        if not valid(state.pcm) then return true, "no active camera shake" end
+        if state.kind == "asset" then
+            local ok, err = invoke(state.pcm, "StopCameraShakeAsset", state.id, immediate ~= false)
+            if not ok then return false, err end
+            if shakeAssetPlaying(state.pcm, state.id) then
+                return false, "camera shake asset is still playing"
+            end
+            return true, "stopped camera shake asset"
+        end
+        if state.handle ~= nil then
+            local ok, err = invoke(state.pcm, "StopCameraShake", state.handle, immediate ~= false)
+            if not ok then return false, err end
+            return true, "stopped"
+        end
+        local ok, err = invoke(state.pcm, "StopAllInstancesOfCameraShake", state.class, immediate ~= false)
+        if not ok then return false, err end
+        return true, "stopped class instances"
+    end, function(err) ownership.failed(st.mod, "effect cameraShake", err) end)
+end
+
+-- One automatic cleanup per mod: any shake that is still owned when the mod is disabled or reloaded is
+-- stopped through the same path as fx.cameraShake(false).
+local function ensureShakeUndo(st)
+    if st.cameraShakeUndo then return end
+    st.cameraShakeUndo = true
+    ownership.defer(st.mod, "effect cameraShake", function()
+        return stopCameraShake(st, true)
+    end)
+end
+
+local function applyCameraShake(st, scale)
+    if scale == false then return stopCameraShake(st) end
+    local gen = (st.cameraShakeGen or 0) + 1
+    st.cameraShakeGen = gen
+    -- StartCameraShake/StopCameraShake are UObject calls on the game thread; calling them from a
+    -- non-game-thread Lua callback (such as a title/UI hook) crashes the process.
+    return onGameThread(function()
+        if st.cameraShakeGen ~= gen then return true, "cancelled" end
+        if st.mod.enabled == false then return false, "mod is disabled" end
+        local pcm = playerCameraManager()
+        if not valid(pcm) then return false, "no player camera manager" end
+        ensureShakeUndo(st)
+        -- Replacing a shake: drop the previous one first so two never stack.
+        if st.cameraShake then
+            local previous = st.cameraShake
+            st.cameraShake = nil
+            if valid(previous.pcm) then
+                if previous.kind == "asset" then
+                    invoke(previous.pcm, "StopCameraShakeAsset", previous.id, true)
+                elseif previous.handle ~= nil then
+                    invoke(previous.pcm, "StopCameraShake", previous.handle, true)
+                elseif previous.class ~= nil then
+                    invoke(previous.pcm, "StopAllInstancesOfCameraShake", previous.class, true)
+                end
+            end
+        end
+
+        -- 1. Gameplay Cameras asset shake (this game).
+        if not st.cameraShakeAssetTried then
+            st.cameraShakeAssetTried = true
+            st.cameraShakeAsset = shakeAsset()
+        end
+        local asset = st.cameraShakeAsset
+        if valid(asset) then
+            local ok, id = invoke(pcm, "StartCameraShakeAsset", asset, scale, 0, ROTATION_ZERO)
+            if ok then
+                local state = { kind = "asset", pcm = pcm, asset = asset, id = id,
+                    value = shakeIdValue(id), verified = false }
+                if shakeAssetPlaying(pcm, id) then
+                    state.verified = true
+                else
+                    -- The shake may not be evaluated on the frame it was queued, so give it one
+                    -- more game-thread tick before calling it a no-op.
+                    onGameThread(function()
+                        if st.cameraShakeGen ~= gen or st.cameraShake ~= state then return true end
+                        state.verified = shakeAssetPlaying(state.pcm, state.id)
+                        if not state.verified then
+                            log.modWarn(st.mod.id,
+                                "[fx] camera shake asset is not playing (id=%s)",
+                                tostring(state.value))
+                        end
+                        return true
+                    end)
+                end
+                st.cameraShake = state
+                return true
+            end
+            log.modWarn(st.mod.id, "[fx] StartCameraShakeAsset failed: %s", tostring(id))
+        end
+
+        -- 2. Legacy UCameraShakeBase class (engine games and other titles).
+        if st.cameraShakeClass == nil then st.cameraShakeClass = loadShakeClass() end
+        local cls = st.cameraShakeClass
+        if cls ~= nil then
+            local ok, handle = invoke(pcm, "StartCameraShake", cls, scale, 0, ROTATION_ZERO)
+            if ok and handle ~= nil then
+                st.cameraShake = { kind = "instance", pcm = pcm, class = cls, handle = handle }
+                return true
+            end
+            -- The call was accepted but exposed no instance: fall back to a class-based stop so
+            -- the shake can never leak.
+            if ok then
+                log.modWarn(st.mod.id,
+                    "[fx] StartCameraShake(%s) accepted but returned no instance", tostring(shortName(cls)))
+                st.cameraShake = { kind = "class", pcm = pcm, class = cls }
+                return true, "started without an instance handle"
+            end
+            return false, tostring(handle)
+        end
+        return false, "no camera shake asset or class found"
+    end, function(err) ownership.failed(st.mod, "effect cameraShake", err) end)
 end
 
 local function executeConsole(cmd)
@@ -930,6 +1338,96 @@ local function zoneNow()
     return "unknown"
 end
 
+local function currentLevelName()
+    local w, gs = worldContext(), gameplayStatics()
+    if gs and w then
+        local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
+        if ok and type(level) == "string" and level ~= "" then return level end
+    end
+    if valid(w) then
+        local n = fullName(w) or ""
+        local short = n:match("([^./:]+)$")
+        if short and short ~= "" then return short end
+    end
+    return nil
+end
+
+local function emitRoomChange(source, explicitRoom)
+    if not S.bus then return end
+    local zone = zoneNow()
+    local level = currentLevelName()
+    local room = explicitRoom
+    if type(room) ~= "string" or room == "" then
+        room = (zone ~= "unknown" and zone) or level or "unknown"
+    end
+    if room == "unknown" then return end
+    if S.lastRoom == room then return end
+    local prev = S.lastRoom
+    S.lastRoom = room
+    local info = {
+        room = room,
+        zone = zone,
+        level = level,
+        previous = prev,
+        source = source or "poll",
+    }
+    S.bus.emit("enterRoom", room, info)
+end
+
+local function ensureRoomHooks()
+    local any = false
+    local register = G("RegisterHook")
+    if type(register) == "function" then
+        for _, spec in ipairs(PATHS.roomHooks) do
+            if S.hookPaths[spec.path] == nil then
+                local ok = pcall(register, spec.path, function(self)
+                    local explicit = spec.room
+                    if not explicit and spec.source == "subLevel" then
+                        local lv = read(self and self.get and self:get() or self, "Level")
+                        if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
+                    end
+                    emitRoomChange(spec.source, explicit)
+                end)
+                S.hookPaths[spec.path] = ok and true or false
+            end
+            if S.hookPaths[spec.path] then any = true end
+        end
+    end
+    local notify = G("NotifyOnNewObject")
+    if type(notify) == "function" and not S.roomWorldNotify then
+        S.roomWorldNotify = true
+        pcall(notify, "/Script/Engine.World", function()
+            emitRoomChange("world")
+        end)
+        pcall(notify, "/Game/Bacchus/Art/UI/SeachMode/WB_SearchMode.WB_SearchMode_C", function()
+            emitRoomChange("searchWidget")
+        end)
+    end
+    if not S.roomPolling and type(G("ExecuteWithDelay")) == "function" then
+        S.roomPolling = true
+        local inTick = false
+        local function tick()
+            if inTick then return end
+            if not S.bus or S.bus.count("enterRoom") == 0 then
+                S.roomPolling = false
+                return
+            end
+            inTick = true
+            pcall(emitRoomChange, "poll")
+            local sched = G("ExecuteWithDelay")
+            if type(sched) == "function" then
+                sched(500, tick)
+            else
+                S.roomPolling = false
+            end
+            inTick = false
+        end
+        G("ExecuteWithDelay")(500, tick)
+    end
+    S.roomReady = any or S.roomWorldNotify or S.roomPolling
+    return S.roomReady
+end
+
 ---------------------------------------------------------------------------------------------------
 -- per-mod facade
 ---------------------------------------------------------------------------------------------------
@@ -941,11 +1439,23 @@ function M.forMod(m, api, Mod)
     S.bus = S.bus or makeBus()
     local bus = S.bus
 
+    local function isEarlyStage()
+        return type(api) == "table" and type(api.stage) == "function" and api.stage() == "early"
+    end
+
+    local function rejectEarly(name, isNil)
+        local msg = name .. " is unavailable during early stage (loadStage='early'); defer until ready"
+        log.modWarn(id, "[early] %s", msg)
+        if isNil then return nil, msg end
+        return false, msg
+    end
+
     local world = {}
     local fx = {}
 
     function world.light(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.light") end
         return onGameThread(function()
             if not alive() then return false, "mod is disabled" end
             return applyVisual(st, "light", component, opts)
@@ -954,6 +1464,7 @@ function M.forMod(m, api, Mod)
 
     function world.fog(component, opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.fog") end
         return onGameThread(function()
             if not alive() then return false, "mod is disabled" end
             return applyVisual(st, "fog", component, opts)
@@ -962,6 +1473,7 @@ function M.forMod(m, api, Mod)
 
     function world.setTimeScale(scale)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.setTimeScale") end
         local n = tonumber(scale)
         if type(n) ~= "number" or n ~= n or n <= 0 then return fail(id, "setTimeScale needs a positive number") end
         if n < 0.01 then n = 0.01 elseif n > 20 then n = 20 end
@@ -978,11 +1490,13 @@ function M.forMod(m, api, Mod)
 
     function world.player()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.player", true) end
         return playerPawn()
     end
 
     function world.setWalkSpeed(speed)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.setWalkSpeed") end
         local n = tonumber(speed)
         if type(n) ~= "number" or n ~= n or n < 0 then return fail(id, "setWalkSpeed needs a number >= 0") end
         local pawn = playerPawn()
@@ -1000,6 +1514,7 @@ function M.forMod(m, api, Mod)
 
     function world.teleport(x, y, z)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.teleport") end
         local px, py, pz = tonumber(x), tonumber(y), tonumber(z)
         if type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number"
             or px ~= px or py ~= py or pz ~= pz then
@@ -1019,6 +1534,7 @@ function M.forMod(m, api, Mod)
 
     function world.location()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.location", true) end
         local pawn = playerPawn()
         if not valid(pawn) then return nil end
         local ok, vec = invoke(pawn, "K2_GetActorLocation")
@@ -1028,6 +1544,7 @@ function M.forMod(m, api, Mod)
 
     function world.freeCamera(on)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.freeCamera") end
         if type(on) ~= "boolean" then return fail(id, "freeCamera needs true or false") end
         local previous = st.freeCam
         local ok, err = freeCamera(st, on)
@@ -1046,6 +1563,7 @@ function M.forMod(m, api, Mod)
 
     function world.hud(visible)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.hud") end
         if type(visible) ~= "boolean" then return fail(id, "hud needs true or false") end
         local previous = st.hud
         local ok, err = hudApply(st, visible)
@@ -1064,13 +1582,17 @@ function M.forMod(m, api, Mod)
 
     function world.zone()
         if not alive() then return nil end
+        if isEarlyStage() then return rejectEarly("Mod.world.zone", true) end
         return zoneNow()
     end
 
-    -- on("interact", fn(pointId) -> false cancels) -> unsubscribe
+    -- on("interact", fn(pointId) -> false cancels) | on("enterRoom", fn(room, info)) -> unsubscribe
     function world.on(name, fn)
+        if name == "enterRoom" then
+            return world.onEnterRoom(fn)
+        end
         if name ~= "interact" then
-            error("Mod.world.on: unknown event '" .. tostring(name) .. "' (known: interact)", 2)
+            error("Mod.world.on: unknown event '" .. tostring(name) .. "' (known: interact, enterRoom)", 2)
         end
         local off = bus.on(name, function(pointId)
             if not alive() then return nil end
@@ -1080,10 +1602,262 @@ function M.forMod(m, api, Mod)
         return ownership.subscription(m, "world interact event", off)
     end
 
+    function world.onEnterRoom(fn)
+        if type(fn) ~= "function" then
+            error("Mod.world.onEnterRoom expects a function", 2)
+        end
+        if not alive() then return function() return false end end
+        if isEarlyStage() then return rejectEarly("Mod.world.onEnterRoom", true) end
+        local off = bus.on("enterRoom", function(room, info)
+            if not alive() then return nil end
+            return fn(room, info)
+        end, id)
+        ensureRoomHooks()
+        return ownership.subscription(m, "world enterRoom event", off)
+    end
+
+    local function normalizeVec3(v, fallback)
+        if v == nil then return { x = fallback[1], y = fallback[2], z = fallback[3] } end
+        if type(v) ~= "table" then return nil, "expected a table with x, y, z" end
+        local x = v.x or v.X or v[1] or 0
+        local y = v.y or v.Y or v[2] or 0
+        local z = v.z or v.Z or v[3] or 0
+        if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number"
+            or x ~= x or y ~= y or z ~= z or math.abs(x) == math.huge or math.abs(y) == math.huge or math.abs(z) == math.huge then
+            return nil, "coordinates must be finite numbers"
+        end
+        return { x = x, y = y, z = z, X = x, Y = y, Z = z }
+    end
+
+    local function normalizeRot(v)
+        if v == nil then return { pitch = 0, yaw = 0, roll = 0, Pitch = 0, Yaw = 0, Roll = 0 } end
+        if type(v) ~= "table" then return nil, "rotation must be a table with pitch, yaw, roll" end
+        local p = v.pitch or v.Pitch or v[1] or 0
+        local y = v.yaw or v.Yaw or v[2] or 0
+        local r = v.roll or v.Roll or v[3] or 0
+        if type(p) ~= "number" or type(y) ~= "number" or type(r) ~= "number"
+            or p ~= p or y ~= y or r ~= r or math.abs(p) == math.huge or math.abs(y) == math.huge or math.abs(r) == math.huge then
+            return nil, "rotation angles must be finite numbers"
+        end
+        return { pitch = p, yaw = y, roll = r, Pitch = p, Yaw = y, Roll = r }
+    end
+
+    local function resolveClass(classOrPath)
+        if type(classOrPath) == "string" then
+            if classOrPath == "" or classOrPath:sub(1, 1) ~= "/" then
+                return nil, "class path must be a full cooked object path"
+            end
+            local find = rawget(_G, "StaticFindObject")
+            if type(find) ~= "function" then return nil, "StaticFindObject is unavailable" end
+            local ok, cls = pcall(find, classOrPath)
+            if not ok or not valid(cls) then
+                return nil, "class path is not a loaded object: " .. classOrPath
+            end
+            return cls
+        end
+        if valid(classOrPath) then return classOrPath end
+        return nil, "class must be a valid UClass or full object path"
+    end
+
+    local function destroyActorObj(actor)
+        if not valid(actor) then return true end
+        local ok = pcall(function() return actor:K2_DestroyActor() end)
+        if ok then return true end
+        ok = pcall(function() return actor:Destroy() end)
+        return ok
+    end
+
+    function world.spawnActor(classOrPath, location, rotation, opts)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.spawnActor") end
+        opts = opts or {}
+        if type(opts) ~= "table" then return fail(id, "spawnActor: opts must be a table") end
+        local cls, clsErr = resolveClass(classOrPath)
+        if not cls then return fail(id, "spawnActor: " .. tostring(clsErr)) end
+        local loc, locErr = normalizeVec3(location, { 0, 0, 0 })
+        if not loc then return fail(id, "spawnActor: " .. tostring(locErr)) end
+        local rot, rotErr = normalizeRot(rotation)
+        if not rot then return fail(id, "spawnActor: " .. tostring(rotErr)) end
+        local w = worldContext()
+        if not valid(w) then return fail(id, "spawnActor: no active UWorld") end
+
+        local ok, actor = pcall(function()
+            if type(w.SpawnActor) == "function" then
+                return w:SpawnActor(cls, loc, rot)
+            end
+            return nil
+        end)
+        if not ok or not valid(actor) then
+            return fail(id, "spawnActor: " .. (ok and "UWorld:SpawnActor returned invalid actor" or tostring(actor)))
+        end
+
+        local destroyed = false
+        local function doDestroy()
+            if destroyed then return true end
+            destroyed = true
+            return destroyActorObj(actor)
+        end
+
+        if opts.destroyOnCleanup ~= false then
+            ownership.defer(m, "spawned actor", function()
+                if not destroyed then return doDestroy() end
+            end)
+        end
+
+        local handle = {
+            actor = actor,
+            location = { x = loc.x, y = loc.y, z = loc.z },
+            rotation = { pitch = rot.pitch, yaw = rot.yaw, roll = rot.roll },
+        }
+        function handle.isValid()
+            return (not destroyed) and valid(actor)
+        end
+        function handle.destroy()
+            return doDestroy()
+        end
+        return handle
+    end
+
+    S.interactables = S.interactables or {}
+    local modInteractables = {}
+
+    function world.addInteractable(def)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.addInteractable") end
+        if type(def) ~= "table" then return fail(id, "addInteractable: definition table required") end
+        local iid = type(def.id) == "string" and def.id or nil
+        if not iid or not iid:match("^[%w_%-]+$") or #iid > 64 then
+            return fail(id, "addInteractable: id must be 1..64 alphanumeric/underscore/hyphen chars")
+        end
+        if S.interactables[iid] then
+            return fail(id, "addInteractable: interactable '" .. iid .. "' is already registered")
+        end
+        if type(def.onInteract) ~= "function" then
+            return fail(id, "addInteractable: onInteract must be a function")
+        end
+        if def.when ~= nil and type(def.when) ~= "function" then
+            return fail(id, "addInteractable: when must be a function")
+        end
+        local loc, locErr = normalizeVec3(def.location, { 0, 0, 0 })
+        if not loc then return fail(id, "addInteractable: " .. tostring(locErr)) end
+        local radius = def.radius == nil and 150 or def.radius
+        if type(radius) ~= "number" or radius <= 0 or radius ~= radius or radius == math.huge then
+            return fail(id, "addInteractable: radius must be a finite positive number")
+        end
+
+        local spawnedHandle = nil
+        if def.actorClass ~= nil then
+            local sh, serr = world.spawnActor(def.actorClass, loc, def.rotation, { destroyOnCleanup = false })
+            if not sh then return fail(id, "addInteractable: " .. tostring(serr)) end
+            spawnedHandle = sh
+        end
+
+        local entry = {
+            id = iid,
+            modId = id,
+            label = type(def.label) == "string" and def.label ~= "" and def.label or iid,
+            room = type(def.room) == "string" and def.room ~= "" and def.room or nil,
+            zone = type(def.zone) == "string" and def.zone ~= "" and def.zone or nil,
+            location = { x = loc.x, y = loc.y, z = loc.z },
+            radius = radius,
+            enabled = def.enabled ~= false,
+            onInteract = def.onInteract,
+            when = def.when,
+            actor = spawnedHandle,
+            removed = false,
+        }
+        S.interactables[iid] = entry
+        modInteractables[iid] = entry
+
+        local function removeEntry()
+            if entry.removed then return false end
+            entry.removed = true
+            if S.interactables[iid] == entry then S.interactables[iid] = nil end
+            modInteractables[iid] = nil
+            if entry.actor then pcall(entry.actor.destroy) end
+            return true
+        end
+
+        ownership.defer(m, "interactable " .. iid, function()
+            removeEntry()
+            return true
+        end)
+
+        local handle = { id = iid, actor = spawnedHandle }
+        function handle.remove()
+            return removeEntry()
+        end
+        function handle.setEnabled(v)
+            entry.enabled = v == true
+            return entry.enabled
+        end
+        function handle.isEnabled()
+            return (not entry.removed) and entry.enabled == true
+        end
+        function handle.trigger(ctx)
+            return world.triggerInteractable(iid, ctx)
+        end
+        return handle
+    end
+
+    function world.removeInteractable(iid)
+        if not alive() then return false, "mod is disabled" end
+        local entry = modInteractables[iid]
+        if not entry or entry.removed then return false, "unknown interactable" end
+        entry.removed = true
+        if S.interactables[iid] == entry then S.interactables[iid] = nil end
+        modInteractables[iid] = nil
+        if entry.actor then pcall(entry.actor.destroy) end
+        return true
+    end
+
+    function world.interactables(roomFilter)
+        local out = {}
+        for _, entry in pairs(S.interactables) do
+            if not entry.removed then
+                if roomFilter == nil or entry.room == roomFilter or entry.zone == roomFilter then
+                    out[#out + 1] = {
+                        id = entry.id,
+                        label = entry.label,
+                        room = entry.room,
+                        zone = entry.zone,
+                        location = { x = entry.location.x, y = entry.location.y, z = entry.location.z },
+                        radius = entry.radius,
+                        enabled = entry.enabled,
+                        modId = entry.modId,
+                    }
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        return out
+    end
+
+    function world.triggerInteractable(iid, ctx)
+        if not alive() then return false, "mod is disabled" end
+        local entry = S.interactables[iid]
+        if not entry or entry.removed then return false, "unknown interactable: " .. tostring(iid) end
+        if not entry.enabled then return false, "interactable is disabled" end
+        if entry.when then
+            local ok, allowed = pcall(entry.when, ctx)
+            if not ok then return false, "when predicate failed: " .. tostring(allowed) end
+            if not allowed then return false, "interactable condition not met" end
+        end
+        local ok, res = pcall(entry.onInteract, ctx or { id = iid, room = entry.room, zone = entry.zone })
+        if not ok then return false, tostring(res) end
+        return true, res
+    end
+
     function fx.drunk(level)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.drunk") end
         local n, err = P.normalizeDrunkLevel(level)
         if n == nil then return fail(id, "drunk: " .. tostring(err)) end
+        if n == 0 then
+            local ok, restoreErr = restoreFx(st, nil, nil, "drunk:")
+            if not ok then ownership.failed(m, "effect drunk", restoreErr) end
+            return ok, restoreErr
+        end
         local count = applyDrunk(st, n)
         if count == 0 then
             warnOnce(st, "drunk", "no drunk-effect actor/material readable (untested names)")
@@ -1092,8 +1866,15 @@ function M.forMod(m, api, Mod)
         return true
     end
 
+    -- `drunkDistortion` is the descriptive name from the visual-effects task list.
+    function fx.drunkDistortion(level)
+        if level == true then level = 1 end
+        return fx.drunk(level)
+    end
+
     function fx.postProcess(opts)
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.postProcess") end
         local norm, err = P.normalizePostProcess(opts)
         if not norm then return fail(id, "postProcess: " .. tostring(err)) end
         local ok, msg = applyPostProcess(st, norm)
@@ -1104,7 +1885,23 @@ function M.forMod(m, api, Mod)
         return true
     end
 
+    local function namedPost(name, onOrAmount)
+        local spec = FX_NAMED[name]
+        if onOrAmount == true then onOrAmount = spec.default end
+        if onOrAmount == false then return fx.postProcess({ [spec.key] = false }) end
+        if type(onOrAmount) ~= "number" then
+            return fail(id, name .. " expects true, false, or a number")
+        end
+        return fx.postProcess({ [spec.key] = onOrAmount })
+    end
+
     -- Named convenience API over the same camera setting and ownership/restore path.
+    function fx.vignette(onOrAmount) return namedPost("vignette", onOrAmount) end
+    function fx.filmGrain(onOrAmount) return namedPost("filmGrain", onOrAmount) end
+    function fx.chromaticAberration(onOrAmount) return namedPost("chromaticAberration", onOrAmount) end
+    function fx.screenSmoke(onOrAmount) return namedPost("screenSmoke", onOrAmount) end
+    function fx.flashRim(onOrAmount) return namedPost("flashRim", onOrAmount) end
+
     function fx.motionBlur(onOrAmount)
         if onOrAmount == true then onOrAmount = 1 end
         if onOrAmount ~= false and type(onOrAmount) ~= "number" then
@@ -1113,16 +1910,77 @@ function M.forMod(m, api, Mod)
         return fx.postProcess({ motionBlur = onOrAmount })
     end
 
+    function fx.cameraShake(onOrScale)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.cameraShake") end
+        if onOrScale == true then onOrScale = 1 end
+        if onOrScale == false then return applyCameraShake(st, false) end
+        if type(onOrScale) ~= "number" or onOrScale ~= onOrScale or onOrScale == math.huge then
+            return fail(id, "cameraShake expects true, false, or a positive number")
+        end
+        if onOrScale <= 0 then return applyCameraShake(st, false) end
+        return applyCameraShake(st, math.min(onOrScale, 10))
+    end
+
+    -- cameraShakeActive reports whether this mod currently owns a running shake. A start is only
+    -- recorded after the engine confirms the shake is playing, so true here means a real shake.
+    function fx.cameraShakeActive()
+        local state = st.cameraShake
+        if state == nil then return false end
+        -- "asset" and "instance" are backed by an engine-provided id/handle; "class" means the
+        -- engine accepted the call but exposed nothing, so the shake cannot be confirmed.
+        if state.kind == "asset" then return true, state.kind, state.verified == true end
+        return true, state.kind, state.kind ~= "class"
+    end
+
+    function fx.stop(name)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.stop") end
+        if name == nil then return fx.reset() end
+        if name == "cameraShake" then
+            local ok, err = stopCameraShake(st, true)
+            if not ok then ownership.failed(m, "effect cameraShake", err) end
+            return ok, err
+        end
+        if name == "drunk" or name == "drunkDistortion" then
+            local ok, err = restoreFx(st, nil, nil, "drunk:")
+            if not ok then ownership.failed(m, "effect drunkDistortion", err) end
+            return ok, err
+        end
+        local canonical = FX_ALIASES[name] or name
+        if not FX_SPEC[canonical] then
+            return fail(id, "stop: unknown effect '" .. tostring(name) .. "'")
+        end
+        local ok, err = restoreFx(st, nil, canonical)
+        if not ok then ownership.failed(m, "effect " .. canonical, err) end
+        return ok, err
+    end
+
     function fx.reset()
         if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.fx.reset") end
+        local errors = {}
         local ok, err = restoreFx(st)
-        if not ok then ownership.failed(m, "effect reset", err) end
-        return ok, err
+        if not ok then errors[#errors + 1] = err end
+        local shakeOk, shakeErr = stopCameraShake(st, true)
+        if not shakeOk then errors[#errors + 1] = shakeErr end
+        if #errors > 0 then
+            local joined = table.concat(errors, "; ")
+            ownership.failed(m, "effect reset", joined)
+            return false, joined
+        end
+        return true
     end
 
     local console = function(cmd)
         if not alive() then return fail(id, "mod is disabled") end
         if type(cmd) ~= "string" or cmd == "" then return fail(id, "console needs a non-empty string") end
+        if isEarlyStage() then
+            S.deferredConsole = S.deferredConsole or {}
+            S.deferredConsole[#S.deferredConsole + 1] = { id = id, cmd = cmd, alive = alive }
+            log.mod(id, "[early] console command deferred until ready: %s", cmd)
+            return true, "deferred"
+        end
         local ok, err = executeConsole(cmd)
         if not ok then return fail(id, "console: " .. tostring(err)) end
         info(id, "console command sent (shipping builds may ignore some commands)")
@@ -1131,6 +1989,35 @@ function M.forMod(m, api, Mod)
 
 
     return { world = world, fx = fx, console = console }
+end
+
+function M.flushDeferred()
+    local queue = S.deferredConsole
+    if not queue or #queue == 0 then return 0, 0 end
+    S.deferredConsole = nil
+    local ran, failed = 0, 0
+    for _, item in ipairs(queue) do
+        if item.alive() then
+            local ok, err = executeConsole(item.cmd)
+            if ok then
+                ran = ran + 1
+                log.mod(item.id, "[early] flushed deferred console command: %s", item.cmd)
+            else
+                failed = failed + 1
+                log.modWarn(item.id, "[early] deferred console command failed (%s): %s", item.cmd, tostring(err))
+            end
+        end
+    end
+    return ran, failed
+end
+
+function M._reset()
+    S.hookPaths = {}
+    S.roomReady = false
+    S.roomWorldNotify = false
+    S.roomPolling = false
+    S.lastRoom = nil
+    S.interactables = {}
 end
 
 return M

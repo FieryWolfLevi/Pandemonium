@@ -13,7 +13,8 @@ use pndm_lua::mods::Discovery;
 use pndm_lua::services::{FnLogger, Logger, MockServices, Services};
 use pndm_lua::{
     discover, dispatch_delay, dispatch_delegate, dispatch_hook, dispatch_job, dispatch_loop,
-    dispatch_notify, install, is_active, shutdown, start, Bus, DiscoverResult, LuaHost, MockAudio,
+    dispatch_notify, install, is_active, pump_net, shutdown, start, Bus, DiscoverResult, LuaHost,
+    MockAudio, MockNet, NetEvent, NetMessage,
 };
 
 const DRINK: Obj = 0x20;
@@ -1295,7 +1296,7 @@ fn static_construct_prefers_spawn_object_when_available() {
         r#"
         local d = StaticFindObject("/Game/Drinks/DA_Mojito.DA_Mojito")
         local o = StaticConstructObject(
-            d:GetClass(), d:GetOuter(), FName("PNDM_Spawn"), 0, 0, false, false, d)
+            d:GetClass(), d:GetOuter(), FName("PNDM_Spawn"))
         assert(o:GetAddress() == 0x1000)
         "#,
     );
@@ -1308,6 +1309,33 @@ fn static_construct_prefers_spawn_object_when_available() {
         &["PNDM_Spawn".to_string()]
     );
     assert!(constructed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn static_construct_uses_fallback_when_template_is_provided() {
+    let mock = demo();
+    mock.spawn_available.set(true);
+    let spawned = mock.spawned.clone();
+    let constructed = mock.constructed.clone();
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+        local d = StaticFindObject("/Game/Drinks/DA_Mojito.DA_Mojito")
+        local o = StaticConstructObject(
+            d:GetClass(), d:GetOuter(), FName("PNDM_Clone"), 0, 0, false, false, d)
+        assert(o:GetAddress() == 0x1000)
+        "#,
+    );
+    assert!(spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        constructed.lock().unwrap().as_slice(),
+        &[(
+            CLASS_DRINK,
+            Some(OUTER),
+            Some("PNDM_Clone".to_string()),
+            Some(DRINK)
+        )]
+    );
 }
 
 #[test]
@@ -2522,4 +2550,192 @@ fn failed_live_parameter_read_does_not_replay_snapshot() {
         assert(not ok and tostring(err):find("map slot disappeared"),tostring(err))
     "#,
     );
+}
+
+#[test]
+fn one_shot_jobs_and_delays_release_lua_registry_values() {
+    let fixture = fixture(demo());
+    // Install a LoopAsync driver that schedules 4 KiB-payload one-shot jobs & delays and measures Lua heap.
+    fixture.run(
+        r#"
+        _G.samples = {}
+        local step = 0
+        LoopAsync(1, function()
+            step = step + 1
+            if step <= 200 then
+                local payload = string.rep("x", 8192) .. tostring(step)
+                ExecuteInGameThread(function() return #payload end)
+                ExecuteWithDelay(1, function() return #payload end)
+            else
+                collectgarbage("collect")
+                collectgarbage("collect")
+                print("KB:" .. tostring(math.floor(collectgarbage("count"))))
+            end
+            return false
+        end)
+        "#,
+    );
+    let loop_cb = fixture.services.loops.lock().unwrap()[0].1;
+    let services = fixture.services.clone();
+    let lines = fixture.lines.clone();
+    install(fixture.host).unwrap();
+
+    // Run 200 rounds of scheduling + dispatching (400 one-shot callbacks * 8 KiB = ~3.2 MiB if leaked).
+    for _ in 0..200 {
+        assert!(dispatch_loop(loop_cb));
+        let jobs: Vec<u64> = services.jobs.lock().unwrap().drain(..).collect();
+        for j in jobs {
+            assert!(dispatch_job(j));
+        }
+        let timers: Vec<(u64, u64)> = services.timers.lock().unwrap().drain(..).collect();
+        for (_, d) in timers {
+            assert!(dispatch_delay(d));
+        }
+    }
+    assert!(dispatch_loop(loop_cb));
+    shutdown();
+
+    let log = read_log(&lines);
+    let kb: i64 = log
+        .lines()
+        .find_map(|line| line.strip_prefix("KB:"))
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| panic!("missing KB line in log: {log}"));
+    // Without remove_registry_value, 400 x 8 KiB payloads would pin > 3,200 KB in LUA_REGISTRYINDEX.
+    assert!(
+        kb < 512,
+        "one-shot callbacks leaked into Lua registry: heap={kb} KB (expected < 512 KB)"
+    );
+}
+
+#[test]
+fn pndm_list_dir_lists_sorted_dirs_and_files() {
+    let root = std::env::temp_dir().join(format!(
+        "pndm-listdir-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("alpha")).unwrap();
+    std::fs::create_dir_all(root.join("beta")).unwrap();
+    std::fs::write(root.join("z.json"), "{}").unwrap();
+    std::fs::write(root.join("a.lua"), "return 1").unwrap();
+
+    let fixture = fixture(demo());
+    let paths = pndm_common::LoaderPaths::from_win64(&root.join("PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64"));
+    fixture.host.set_paths(&paths).unwrap();
+    let root_str = root.to_string_lossy().replace('\\', "/");
+    fixture.run(&format!(
+        r#"
+        local dirs, files, err = PNDM.listDir("{root_str}")
+        assert(err == nil, tostring(err))
+        assert(#dirs == 2 and dirs[1] == "alpha" and dirs[2] == "beta")
+        assert(#files == 2 and files[1] == "a.lua" and files[2] == "z.json")
+        local d2, f2, err2 = PNDM.listDir("{root_str}/does-not-exist")
+        assert(d2 == nil and f2 == nil and type(err2) == "string")
+        "#
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pndm_net_fails_soft_without_a_native_backend() {
+    let fixture = fixture(demo());
+    fixture.run(
+        r#"
+        assert(type(PndmNet) == "table")
+        local ok, reason = PndmNet.available()
+        assert(ok == false and type(reason) == "string" and #reason > 0)
+        local st = PndmNet.status()
+        assert(st.available == false and st.dllLoaded == false)
+        assert(PndmNet.localId() == nil)
+        local ok2, err2 = PndmNet.createLobby({ type = "friends", maxMembers = 2 })
+        assert(ok2 == false and type(err2) == "string")
+        local ok3, err3 = PndmNet.send("76561198000000002", 0, "hi")
+        assert(ok3 == false and type(err3) == "string")
+        local ok4 = PndmNet.leaveLobby()
+        assert(ok4 == true)
+        local polled = PndmNet.poll()
+        assert(type(polled.events) == "table" and #polled.events == 0)
+        assert(type(polled.messages) == "table" and #polled.messages == 0)
+        "#,
+    );
+}
+
+#[test]
+fn pndm_net_forwards_lobby_and_p2p_and_pumps_on_game_thread() {
+    let net = MockNet::new();
+    let services = MockServices::with_net(net.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        local ok, err = PndmNet.available()
+        assert(ok == true and err == nil, tostring(err))
+        assert(PndmNet.localId() == "76561198000000001")
+        assert(PndmNet.personaName() == "PlayerOne")
+
+        -- Bad arguments fail soft without throwing
+        local b1, e1 = PndmNet.createLobby({ maxMembers = 999 })
+        assert(b1 == false and type(e1) == "string")
+        local b2, e2 = PndmNet.send("not-an-id", 0, "x")
+        assert(b2 == false and type(e2) == "string")
+        local b3, e3 = PndmNet.send("76561198000000002", 0, string.rep("a", PndmNet.maxWirePayloadBytes + 1))
+        assert(b3 == false and type(e3) == "string")
+
+        assert(PndmNet.createLobby({ type = "friends", maxMembers = 4 }))
+        assert(PndmNet.setLobbyData("mode", "coop"))
+        assert(PndmNet.getLobbyData("mode") == "coop")
+        assert(PndmNet.inviteOverlay())
+        local members = PndmNet.getLobbyMembers()
+        assert(#members == 1 and members[1].isOwner == true and members[1].isLocal == true)
+
+        assert(PndmNet.send("76561198000000002", 0, "hello\0world", { reliable = true }))
+
+        _G.pumped = { events = {}, messages = {} }
+        PndmNet.setAcceptSessions(true)
+        PndmNet.setPumpCallback(function(batch)
+            for _, ev in ipairs(batch.events) do
+                _G.pumped.events[#_G.pumped.events + 1] = ev.type
+            end
+            for _, msg in ipairs(batch.messages) do
+                _G.pumped.messages[#_G.pumped.messages + 1] = msg.peerId .. ":" .. msg.payload
+            end
+            print("PUMPED:" .. #_G.pumped.events .. ":" .. #_G.pumped.messages)
+        end)
+        "#,
+        "pndm_net_test",
+    )
+    .unwrap();
+
+    assert_eq!(net.sent_packets().len(), 1);
+    assert_eq!(net.sent_packets()[0].payload, b"hello\0world");
+    assert_eq!(net.invite_overlays().len(), 1);
+    assert!(net.accept_sessions_enabled());
+
+    net.push_event(NetEvent::MemberJoined {
+        lobby_id: 109775241000000001,
+        member_id: 76561198000000002,
+        name: "PlayerTwo".to_string(),
+    });
+    net.push_message(NetMessage {
+        peer_id: 76561198000000002,
+        channel: 0,
+        payload: b"pong!".to_vec(),
+        reliable: true,
+        received_usec: 42,
+    });
+
+    install(host).unwrap();
+    pump_net();
+    shutdown();
+
+    let log = read_log(&lines);
+    assert!(log.contains("PUMPED:3:1"), "unexpected pump log: {log}");
 }

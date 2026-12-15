@@ -159,9 +159,239 @@ function M.forMod(m, _api, _Mod)
         return false, "this mod has not started that instance/montage pair"
     end
 
+    local activeChains = {}
+
+    local function cancelTimer(handle)
+        if type(handle) == "function" then
+            pcall(handle)
+        elseif type(handle) == "table" and type(handle.cancel) == "function" then
+            pcall(handle.cancel)
+        end
+    end
+
+    local function scheduleAfter(seconds, fn)
+        local timer = _Mod and _Mod.timer
+        if type(timer) == "table" and type(timer.after) == "function" then
+            local ok, handle = pcall(timer.after, math.max(0, seconds), fn)
+            if ok then return handle end
+        end
+        return nil
+    end
+
+    function api.chain(instance, steps, opts)
+        if not enabled() then return nil, "mod is disabled" end
+        if not valid(instance) then return nil, "instance must be a valid AnimInstance UObject" end
+        if not isA(instance, "AnimInstance") then return nil, "instance object is not an AnimInstance" end
+        if type(steps) ~= "table" or #steps == 0 then
+            return nil, "chain: steps must be a non-empty array"
+        end
+        opts = opts or {}
+        if type(opts) ~= "table" then return nil, "chain: options must be a table" end
+        local defaultBlend, blendErr = validBlend(opts.blendOut, 0.2)
+        if defaultBlend == nil then return nil, blendErr end
+        local defaultRate = opts.rate == nil and 1 or opts.rate
+        if type(defaultRate) ~= "number" or defaultRate <= 0 or defaultRate ~= defaultRate or defaultRate == math.huge then
+            return nil, "rate must be a finite positive number"
+        end
+
+        local normalized = {}
+        for i = 1, #steps do
+            local raw = steps[i]
+            local step = (type(raw) == "table" and raw.montage ~= nil) and raw or { montage = raw }
+            local montage, merr = resolveMontage(step.montage)
+            if not montage then return nil, "chain step #" .. i .. ": " .. tostring(merr) end
+            local rate = step.rate == nil and defaultRate or step.rate
+            if type(rate) ~= "number" or rate <= 0 or rate ~= rate or rate == math.huge then
+                return nil, "chain step #" .. i .. ": rate must be a finite positive number"
+            end
+            local bOut, bErr = validBlend(step.blendOut, defaultBlend)
+            if bOut == nil then return nil, "chain step #" .. i .. ": " .. tostring(bErr) end
+            local delay = step.delay == nil and 0 or step.delay
+            if type(delay) ~= "number" or delay < 0 or delay ~= delay or delay == math.huge then
+                return nil, "chain step #" .. i .. ": delay must be a finite non-negative number"
+            end
+            normalized[i] = {
+                montage = montage,
+                rate = rate,
+                blendOut = bOut,
+                delay = delay,
+                onStart = type(step.onStart) == "function" and step.onStart or nil,
+                onComplete = type(step.onComplete) == "function" and step.onComplete or nil,
+            }
+        end
+
+        local state = {
+            index = 0,
+            finished = false,
+            interrupted = false,
+            currentHandle = nil,
+            currentMontage = nil,
+            timerHandle = nil,
+        }
+        activeChains[#activeChains + 1] = state
+
+        local function removeChain()
+            for i = #activeChains, 1, -1 do
+                if activeChains[i] == state then table.remove(activeChains, i); break end
+            end
+        end
+
+        local function finish(reason)
+            if state.finished then return end
+            state.finished = true
+            cancelTimer(state.timerHandle)
+            state.timerHandle = nil
+            state.currentHandle = nil
+            state.currentMontage = nil
+            removeChain()
+            if reason == "completed" then
+                if type(opts.onComplete) == "function" then pcall(opts.onComplete) end
+            else
+                state.interrupted = true
+                if type(opts.onInterrupt) == "function" then pcall(opts.onInterrupt, reason) end
+            end
+        end
+
+        local playStep
+        playStep = function(idx)
+            if state.finished or not enabled() then
+                finish("stopped")
+                return
+            end
+            local step = normalized[idx]
+            if not step then
+                finish("completed")
+                return
+            end
+            state.index = idx
+            local h, perr = api.play(instance, step.montage, { rate = step.rate, blendOut = step.blendOut })
+            if not h then
+                finish("error: " .. tostring(perr))
+                return
+            end
+            state.currentHandle = h
+            state.currentMontage = step.montage
+            if step.onStart then pcall(step.onStart, idx, h) end
+
+            local waitSec = (h.duration / step.rate) + step.delay
+            local th = scheduleAfter(waitSec, function()
+                if state.finished then return end
+                state.timerHandle = nil
+                if step.onComplete then pcall(step.onComplete, idx) end
+                playStep(idx + 1)
+            end)
+            state.timerHandle = th
+        end
+
+        local function stopChain(reason, blendOut)
+            if state.finished then return false end
+            local safeBlend, safeErr = validBlend(blendOut, defaultBlend)
+            if safeBlend == nil then return false, safeErr end
+            cancelTimer(state.timerHandle)
+            state.timerHandle = nil
+            if state.currentHandle then
+                pcall(function() state.currentHandle:stop(safeBlend) end)
+            end
+            finish(reason or "stopped")
+            return true
+        end
+
+        state.stopChain = stopChain
+
+        ownership.defer(m, "animation chain", function()
+            if not state.finished then stopChain("cleanup", defaultBlend) end
+            return true
+        end)
+
+        playStep(1)
+        if state.finished and state.interrupted then
+            return nil, "chain failed to start"
+        end
+
+        local handle = {}
+        function handle:stop(blendOut)
+            return stopChain("stopped", blendOut)
+        end
+        function handle:interrupt(nextMontage, interruptOpts)
+            local ok, err = stopChain("interrupted", interruptOpts and interruptOpts.blendOut or defaultBlend)
+            if nextMontage ~= nil then
+                return api.play(instance, nextMontage, interruptOpts)
+            end
+            return ok, err
+        end
+        function handle:isPlaying()
+            return not state.finished
+        end
+        function handle:currentIndex()
+            return state.finished and nil or state.index
+        end
+        function handle:currentMontage()
+            return state.finished and nil or state.currentMontage
+        end
+        return handle
+    end
+
+    function api.onPostMatch(fn)
+        if type(fn) ~= "function" then
+            error("Mod.anim.onPostMatch expects a function", 2)
+        end
+        if not enabled() then return function() return false end end
+        local unsubs = {}
+        local firedForMatch = false
+        local function dispatch(info)
+            if not enabled() or firedForMatch then return end
+            firedForMatch = true
+            pcall(fn, info)
+            -- Reset guard on next tick if timer is available so subsequent matches can fire
+            scheduleAfter(0, function() firedForMatch = false end)
+        end
+        if _Mod and type(_Mod.game) == "table" and type(_Mod.game.on) == "function" then
+            for _, ev in ipairs({ "matchEnd", "battleEnd", "roundEnd" }) do
+                local ok, off = pcall(_Mod.game.on, ev, function(info) dispatch(info or { event = ev }) end)
+                if ok and type(off) == "function" then
+                    unsubs[#unsubs + 1] = off
+                    break
+                end
+            end
+        end
+        return ownership.subscription(m, "anim postMatch transition", function()
+            local removed = false
+            for i = #unsubs, 1, -1 do
+                pcall(unsubs[i])
+                unsubs[i] = nil
+                removed = true
+            end
+            return removed
+        end)
+    end
+
+    function api.playAfterMatch(instance, montageOrSteps, opts)
+        if not enabled() then return nil, "mod is disabled" end
+        opts = opts or {}
+        if type(opts) ~= "table" then return nil, "playAfterMatch: options must be a table" end
+        local once = opts.once ~= false
+        local off
+        off = api.onPostMatch(function(info)
+            if once and off then pcall(off) end
+            if type(montageOrSteps) == "table" and #montageOrSteps > 0 then
+                api.chain(instance, montageOrSteps, opts)
+            else
+                api.play(instance, montageOrSteps, opts)
+            end
+            if type(opts.onTransition) == "function" then pcall(opts.onTransition, info) end
+        end)
+        return off
+    end
+
     function api.stopAll()
         if not enabled() then return 0, "mod is disabled" end
         local count, errors = 0, {}
+        for i = #activeChains, 1, -1 do
+            local ch = activeChains[i]
+            if ch and not ch.finished and ch.stopChain then
+                ch.stopChain("stopped", 0.2)
+            end
+        end
         for i = #active, 1, -1 do
             local record = active[i]
             if not record.stopped then

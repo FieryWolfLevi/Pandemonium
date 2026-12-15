@@ -328,3 +328,120 @@ test("cards-ext: owned level patches survive out-of-order disable and report wri
         eq(row.LP, 2)
     end)
 end)
+
+---------------------------------------------------------------------------------------------------
+-- D01: Mod.addCard, 4-rank art, localization, dynamic rank transitions & automatic cleanup
+---------------------------------------------------------------------------------------------------
+test("cards-ext: localized text resolves language maps, fallbacks and Mod.lang.t", function()
+    eq(cards.resolveLocalizedText("Plain", "ja-JP"), "Plain")
+    eq(cards.resolveLocalizedText("key.name", "ja-JP", function(k) return k == "key.name" and "Translated" or k end), "Translated")
+    eq(cards.resolveLocalizedText({ en = "Frost", ja = "フロスト" }, "ja-JP"), "フロスト")
+    eq(cards.resolveLocalizedText({ en = "Frost", ja = "フロスト" }, "fr-FR"), "Frost")
+    local arr = cards.resolveLocalizedText({
+        { en = "R1", ja = "ランク1" },
+        { en = "R2", ja = "ランク2" },
+    }, "ja")
+    eq(arr[1], "ランク1"); eq(arr[2], "ランク2")
+end)
+
+test("cards-ext: resolveCardArtPaths discovers card_1..4.png, explicit art, background and fallback", function()
+    local existing = {
+        ["Mods/A/card_1.png"] = true,
+        ["Mods/A/art/card_2.png"] = true,
+    }
+    local info = cards.resolveCardArtPaths({ background = "art/bg.png", fallback = "art/fb.png" }, "Mods/A/", function(p) return existing[p] == true end)
+    eq(info.rankArt[1], "card_1.png")
+    eq(info.rankArt[2], "art/card_2.png")
+    eq(info.rankArt[3], "art/fb.png")
+    eq(info.rankArt[4], "art/fb.png")
+    eq(info.background, "art/bg.png")
+    eq(info.fallback, "art/fb.png")
+
+    local explicit = cards.resolveCardArtPaths({
+        art = { ranks = { "r1.png", "r2.png" }, background = "bg2.png", fallback = "fb2.png" },
+    }, "Mods/B/", function() return false end)
+    eq(explicit.rankArt[1], "r1.png")
+    eq(explicit.rankArt[2], "r2.png")
+    eq(explicit.rankArt[3], "fb2.png")
+    eq(explicit.rankArt[4], "fb2.png")
+    eq(explicit.background, "bg2.png")
+end)
+
+test("cards-ext: normalizeCard handles 4 ranks, localization, art, onUse and validation", function()
+    local def, meta = assert(cards.normalizeCard({
+        id = 4201,
+        name = { en = "Aether", ja = "エーテル" },
+        background = "art/bg.png",
+        fallback = "art/fb.png",
+        ranks = {
+            [1] = { requiredAlcohol = 0, art = "art/1.png", description = { en = "D1", ja = "説明1" }, params = { Value = -5 } },
+            [2] = { requiredAlcohol = 10, art = "art/2.png", description = { en = "D2", ja = "説明2" }, params = { Value = -10 } },
+            [3] = { requiredAlcohol = 20, art = "art/3.png", description = { en = "D3", ja = "説明3" }, params = { Value = -15 } },
+            [4] = { requiredAlcohol = 30, art = "art/4.png", description = { en = "D4", ja = "説明4" }, params = { Value = -20 } },
+        },
+        onUse = function() end,
+        onRankChange = function() end,
+    }, { lang = "ja-JP", modDir = "Mods/X/", fileExists = function() return false end }))
+
+    eq(def.name, "エーテル")
+    eq(def.template, cards.DEFAULT_SCRIPT_TEMPLATE)
+    eq(def.requiredAlcohol[1], 0); eq(def.requiredAlcohol[4], 30)
+    eq(def.description[1], "説明1"); eq(def.description[4], "説明4")
+    eq(def.rankArt[1], "art/1.png"); eq(def.rankArt[4], "art/4.png")
+    eq(def.background, "art/bg.png"); eq(def.fallback, "art/fb.png")
+    eq(def.rankParams[2].Value, -10)
+    eq(type(meta.onUse), "function")
+    eq(type(meta.onRankChange), "function")
+
+    local _, badCb = cards.normalizeCard({ id = 4202, name = "Bad", onRankChange = "nope" })
+    T.contains(badCb, "onRankChange")
+    local _, badRank = cards.normalizeCard({ id = 4203, name = "Bad", ranks = { [1] = "bad" } })
+    T.contains(badRank, "ranks[1]")
+end)
+
+test("cards-ext: dynamic rank transitions fire onRankChange, update Icon, and clean up via ownership", function()
+    local drain = require("core.ownership").drain
+    local added, transitions, hooks = {}, {}, {}
+    local trickObj = fakeObj({ SkillItemID = 4301, Icon = "init", RankRequiredAlcohol = { 0, 10, 20, 30 } })
+    local playerSt = fakeStatus(0, 50)
+    local player = fakeObj({ DrinkerStatus = playerSt })
+    local g = fakeGame()
+    g.tricks.add = function(def) added[#added + 1] = def; return true end
+    g.on = function(ev, fn) hooks[ev] = hooks[ev] or {}; hooks[ev][#hooks[ev] + 1] = fn; return function() end end
+
+    local m = { id = "CardMod", dir = "Mods/CardMod/" }
+    local mod = {
+        game = g,
+        lang = { current = function() return "en" end, t = function(s) return s end },
+        assets = { texture = function(p) return fakeObj({ _path = p }) end },
+    }
+    local ext = cards.forMod(m, {}, mod)
+    T.truthy(ext.addCard({
+        id = 4301,
+        name = "Shift",
+        art = { "art/r1.png", "art/r2.png", "art/r3.png", "art/r4.png" },
+        requiredAlcohol = { 0, 10, 20, 30 },
+        onRankChange = function(ctx)
+            transitions[#transitions + 1] = { prev = ctx.previousRank, rank = ctx.rank }
+        end,
+    }))
+    eq(#added, 1)
+
+    withGlobals({
+        FindFirstOf = function(cls) if cls == cards.PATHS.playerClass then return player end end,
+        FindAllOf = function(cls) if cls == cards.PATHS.trickClass then return { trickObj } end return {} end,
+    }, function()
+        playerSt.AlcoholCurrent = 22
+        for _, fn in ipairs(hooks.turnStart or {}) do fn() end
+        eq(#transitions, 1)
+        eq(transitions[1].prev, 1)
+        eq(transitions[1].rank, 3)
+        eq(trickObj.Icon._path, "art/r3.png")
+
+        -- automatic cleanup removes card tracking so further events do not fire
+        T.truthy(drain(m.cleanups))
+        playerSt.AlcoholCurrent = 35
+        for _, fn in ipairs(hooks.turnStart or {}) do fn() end
+        eq(#transitions, 1)
+    end)
+end)

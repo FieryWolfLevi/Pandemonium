@@ -81,6 +81,16 @@ Mod.game.famRules.add({
 (`Mod.game.fam.state()`) and `game` (`Mod.game.state()`). Callbacks are pcall-isolated and attributed
 to the owning mod.
 
+`Mod.addRule(def)` is an alias for `Mod.game.famRules.add(def)`.
+
+### Extended rule options
+
+* `rerolls` (`0..99`) — grants up to `rerolls` free drink rerolls per turn/battle while the rule is active.
+* `hiddenAbvs` / `hiddenAbv` (`true` or list of drink ids) — hides ABV pips on the board drink widgets while the rule is active (powered by `Mod.game.drinks.hideAbv`).
+* `excludeFromChaosTrick` (`true` or list of trick ids) — protects matching trick cards (`true` protects all custom tricks) from being randomized by Chaos Trick while the rule is active (powered by `Mod.battle.excludeFromChaosTrick`).
+* `challengeMultiplier` / `challengeBonusMul` (`(0, 100]`) — applies to both `coinGainMultiplier` and `famCoinGainMultiplier` while the rule is active and the current run is in Challenge mode.
+* `challengeMultipliers` (`{ coinGain?, famCoinGain?, coinCost? }`) — per-key Challenge mode multipliers in `[0, 100]`.
+
 ### Triggering callbacks on a cadence
 
 ```lua

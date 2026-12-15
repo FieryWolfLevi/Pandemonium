@@ -39,6 +39,9 @@ end
 -- modDir must end with '/'.
 function paks.expected(fs, modDir, id)
     local dir = modDir .. "paks/"
+    if type(fs.dirExists) == "function" and fs.dirExists(dir) == false then
+        return {}, {}
+    end
     local files = fs.listFiles(dir) or {}
     local groups, order = {}, {}
     for _, f in ipairs(files) do

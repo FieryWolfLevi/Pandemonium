@@ -38,7 +38,8 @@ pub mod write;
 pub mod engine;
 
 pub use call::{
-    call_function, fname_string, function_layout, function_param_info, raw_name,
+    call_function, call_function_with_layout, fname_string, function_layout, function_param_info,
+    raw_name,
     read_param_from_slice, render_fname, write_param_into_slice, CallDiagnostic, CallError, CallStep, EngineOps,
     FunctionLayout, FunctionParamInfo, ParamLayout, TextBridge, Values, CPF_OUT_PARM, CPF_PARM,
     CPF_RETURN_PARM, NO_RETURN_VALUE,

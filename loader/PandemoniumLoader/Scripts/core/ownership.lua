@@ -3,13 +3,27 @@
 local log = require("core.log")
 local M = {}
 
+function M.removeCleanup(mod, entry)
+    if type(mod) ~= "table" or type(mod.cleanups) ~= "table" or entry == nil then return false end
+    local cleanups = mod.cleanups
+    for i = #cleanups, 1, -1 do
+        if cleanups[i] == entry then
+            table.remove(cleanups, i)
+            return true
+        end
+    end
+    return false
+end
+
 function M.defer(mod, label, undo)
     mod.cleanups = mod.cleanups or {}
-    mod.cleanups[#mod.cleanups + 1] = function()
+    local entry = function()
         local ok, err = M.run(undo)
         if not ok then return false, label .. ": " .. err end
         return true
     end
+    mod.cleanups[#mod.cleanups + 1] = entry
+    return entry
 end
 
 function M.run(undo)
@@ -23,11 +37,12 @@ end
 
 function M.drain(actions)
     local errors = {}
-    for i = #actions, 1, -1 do
-        local undo = actions[i]
-        actions[i] = nil
-        local ok, err = M.run(undo)
-        if not ok then errors[#errors + 1] = err end
+    while #actions > 0 do
+        local undo = table.remove(actions)
+        if undo ~= nil then
+            local ok, err = M.run(undo)
+            if not ok then errors[#errors + 1] = err end
+        end
     end
     if #errors > 0 then return false, table.concat(errors, "; ") end
     return true
@@ -38,16 +53,27 @@ function M.failed(mod, label, err)
     log.modError(mod.id, "cleanup failed: %s: %s", label, tostring(err))
 end
 
+-- Marks a mod as holding state that cannot be reversed at runtime (requires restart on reload).
+function M.markIrreversible(mod, reason)
+    if type(mod) ~= "table" then return end
+    mod.reloadBlocked = tostring(reason or "irreversible runtime state")
+end
+
 -- An unsubscribe that has already run is a completed cleanup.
 function M.subscription(mod, label, off)
     local active = true
+    local entry
     local function remove()
         if not active then return false end
         local ok, err = off()
-        if ok ~= false then active = false end
+        if ok ~= false then
+            active = false
+            M.removeCleanup(mod, entry)
+            entry = nil
+        end
         return ok, err
     end
-    M.defer(mod, label, function()
+    entry = M.defer(mod, label, function()
         if active then return remove() end
     end)
     return remove

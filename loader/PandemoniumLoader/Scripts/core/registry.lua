@@ -17,9 +17,13 @@ local gameversion = require("core.gameversion")
 local eventsMod = require("api.events")
 local keysMod = require("api.keys")
 local conflictsMod = require("core.conflicts")
+local profilesMod = require("core.profiles")
+local effectsMod = require("api.effects")
 local savebackup = require("core.savebackup")
 local loaderPaths = require("core.paths")
 local errortoast = require("core.errortoast")
+local reloadMod = require("core.reload")
+local eventLogger = require("core.event_logger")
 
 local DEFAULT_MODS_ROOT = loaderPaths.get("mods")
 local DEFAULT_PAK_DIR = loaderPaths.get("pak")
@@ -41,13 +45,19 @@ local function new(opts)
     local firedTitles = {}
     local lastTitle
     local booted = false
+    local earlyScanned = false
+    local currentStage = "ready"
+    local initialBootPaks = nil -- captured at first scan so Ctrl+R compares against boot-mounted paks
+    local reloading = false
+    local lastReloadResult = nil
     local steamManifest = gameversion.STEAM_MANIFEST
     local game = {}          -- { version, build, source } of the running game
     local saveBackupOpts = {}
     local conflicts = conflictsMod.new({
         onError = function(err) log.error("conflict listener failed: %s", tostring(err)) end,
     })
-    local shared = { events = eventsMod.newBus(), keys = keysMod.newShared(), conflicts = conflicts }
+    local shared = { events = eventsMod.newBus(), keys = keysMod.newShared(), conflicts = conflicts,
+        effects = effectsMod.newShared() }
 
     function R.configure(o)
         o = o or {}
@@ -117,7 +127,7 @@ local function new(opts)
 
     local function needsRestart(m)
         if m.manifestError then return false end
-        if m.cleanupFailed or m.cleanedLua then return true end
+        if m.cleanupFailed or m.cleanedLua or m.reloadPendingRestart then return true end
         if m.hasLua and m.luaRan and not m.enabled then return true end
         if #m.pakEntries > 0 or next(m.bootPaks) then
             return not setsEqual(m.bootPaks, desiredSet(m))
@@ -191,6 +201,7 @@ local function new(opts)
         i.dir = m.dir
         i.icon = m.icon
         i.dependencies = m.dependencies
+        i.loadAfter = m.loadAfter
         i.homepage, i.issues, i.license, i.update = m.homepage, m.issues, m.license, m.update
         i.authors = m.authors or {}
         i.touchesSave = m.touchesSave == true
@@ -201,7 +212,8 @@ local function new(opts)
         end
         i.warnings = w
         i.compat = m.compat or "ok"
-        i.api, i.gameTested = m.api, m.gameTested
+        i.api, i.apiVersion, i.gameTested = m.api, m.apiVersion, m.gameTested
+        i.loadStage = m.loadStage or "ready"
     end
 
     -- Version compatibility: sets m.apiError (mod must not load), m.compatWarnings and m.compat.
@@ -241,7 +253,8 @@ local function new(opts)
         local m = {
             id = id, name = id, version = "", author = "", description = "", dir = dir,
             enabled = false, state = "disabled", hasLua = false, hasPaks = false,
-            settings = {}, dependencies = {}, warnings = {}, compatWarnings = {}, deprecations = {}, cleanups = {}, compat = "ok", handlers = { config = {}, title = {} },
+            loadStage = "ready",
+            settings = {}, dependencies = {}, loadAfter = {}, warnings = {}, compatWarnings = {}, deprecations = {}, cleanups = {}, compat = "ok", handlers = { config = {}, title = {} },
             pakEntries = {}, bootPaks = {}, values = {}, info = {},
             authors = {}, permissions = {}, touchesSave = false,
             conflictWarnings = {}, saveBackedUp = false,
@@ -258,6 +271,7 @@ local function new(opts)
             m.error = m.manifestError
             return m
         end
+        m.manifestText = text
         local mf, err = manifestMod.parse(text, id)
         if not mf then
             m.manifestError = err
@@ -265,9 +279,11 @@ local function new(opts)
             return m
         end
         m.name, m.version, m.author, m.description = mf.name, mf.version, mf.author, mf.description
-        m.settings, m.dependencies = mf.settings, mf.dependencies
+        m.settings, m.dependencies, m.loadAfter = mf.settings, mf.dependencies, mf.loadAfter or {}
         m.luaFile = mf.lua
-        m.api, m.gameTested = mf.api, mf.game
+        m.loadStage = mf.loadStage or "ready"
+        m.saveNamespace = mf.saveNamespace
+        m.api, m.apiVersion, m.gameTested = mf.api, mf.apiVersion, mf.game
         m.homepage, m.issues, m.license, m.update = mf.homepage, mf.issues, mf.license, mf.update
         m.authors, m.permissions = mf.authors or {}, mf.permissions or {}
         m.touchesSave = mf.touchesSave == true
@@ -328,10 +344,28 @@ local function new(opts)
             end
         end
         table.sort(ids)
+        local byLower = {}
         for _, id in ipairs(ids) do
             local m = scanOne(id)
             m.saveBackedUp = state.hasSaveBackup(id)
             mods[id] = m
+            local low = id:lower()
+            local firstId = byLower[low]
+            if firstId then
+                local msg = string.format("mod id collision with '%s' (case-insensitive)", firstId)
+                m.manifestError = msg
+                m.error = msg
+                m.enabled = false
+                local first = mods[firstId]
+                if first and not first.manifestError then
+                    local msgFirst = string.format("mod id collision with '%s' (case-insensitive)", id)
+                    first.manifestError = msgFirst
+                    first.error = msgFirst
+                    first.enabled = false
+                end
+            else
+                byLower[low] = id
+            end
             if not m.manifestError then
                 if state.enabled[id] == nil then state.setEnabled(id, true) end
                 m.enabled = state.isEnabled(id)
@@ -355,6 +389,21 @@ local function new(opts)
             for _, w in ipairs(mods[id].compatWarnings) do log.modWarn(id, "compat: %s", w) end
         end
         log.info("found %d mod(s) in %s", #orderIds, modsRoot)
+        if not initialBootPaks then
+            initialBootPaks = {}
+            for _, id in ipairs(orderIds) do
+                local m = mods[id]
+                local copy = {}
+                for k, v in pairs(m.bootPaks or {}) do copy[k] = v end
+                -- Also record expected pak sizes at boot
+                for _, e in ipairs(m.pakEntries or {}) do
+                    if m.enabled and not m.manifestError and copy[e.dst] then
+                        copy[e.dst] = e.size or true
+                    end
+                end
+                initialBootPaks[id] = copy
+            end
+        end
         return #orderIds
     end
 
@@ -387,6 +436,7 @@ local function new(opts)
             log.modError(m.id, "%s", m.error)
             return false
         end
+        m.luaText = src
         local api = {
             fs = fs,
             getSetting = function(mm, key) return mm.values[key] end,
@@ -399,6 +449,7 @@ local function new(opts)
                 notify()
             end,
             gameInfo = function() return game end,
+            stage = function() return currentStage end,
         }
         local env = modenv.create(m, api)
         local chunk, cerr = load(src, "@" .. path, "t", env)
@@ -458,9 +509,15 @@ local function new(opts)
             if not d then why = "missing dependency '" .. depId .. "'"
             elseif d.manifestError then why = "dependency '" .. depId .. "' has an invalid mod.json"
             elseif not d.enabled then why = "dependency '" .. depId .. "' is disabled"
+            elseif m.loadStage == "early" and (d.loadStage or "ready") ~= "early" then
+                why = "early-stage mod cannot depend on ready-stage mod '" .. depId .. "'"
             else
                 loadMod(d)
-                if d.error then why = "dependency '" .. depId .. "' failed to load" end
+                if m.error == "circular dependency" or d.error == "circular dependency" then
+                    why = "circular dependency"
+                elseif d.error then
+                    why = "dependency '" .. depId .. "' failed to load"
+                end
             end
             if why then
                 m.loading = false
@@ -468,6 +525,27 @@ local function new(opts)
                 m.depFailed = true
                 log.modError(m.id, "not loaded: %s", why)
                 return false
+            end
+        end
+        for _, afterId in ipairs(m.loadAfter or {}) do
+            local d = mods[afterId]
+            if d and not d.manifestError and d.enabled then
+                local why
+                if m.loadStage == "early" and (d.loadStage or "ready") ~= "early" then
+                    why = "early-stage mod cannot loadAfter ready-stage mod '" .. afterId .. "'"
+                else
+                    loadMod(d)
+                    if m.error == "circular dependency" or d.error == "circular dependency" then
+                        why = "circular dependency"
+                    end
+                end
+                if why then
+                    m.loading = false
+                    m.error = why
+                    m.depFailed = true
+                    log.modError(m.id, "not loaded: %s", why)
+                    return false
+                end
             end
         end
         local ok = true
@@ -486,7 +564,57 @@ local function new(opts)
         return ok
     end
 
+    function R.stage() return currentStage end
+    function R.setStage(stage)
+        if stage == "early" or stage == "ready" then currentStage = stage end
+        return currentStage
+    end
+
+    function R.hasEarlyMods()
+        for _, id in ipairs(orderIds) do
+            local m = mods[id]
+            if m and m.enabled and not m.manifestError and m.loadStage == "early" then
+                return true
+            end
+        end
+        return false
+    end
+
+    function R.loadEarly()
+        currentStage = "early"
+        local count = 0
+        for _, id in ipairs(orderIds) do
+            local m = mods[id]
+            if m.enabled and not m.manifestError and m.loadStage == "early" then
+                count = count + 1
+                loadMod(m)
+            end
+        end
+        syncAllInfo()
+        return count
+    end
+
+    function R.bootEarly()
+        local ok, err = fs.mkdirs(modsRoot)
+        if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
+        if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+        local start = os.clock()
+        R.scan()
+        local scanned = os.clock()
+        R.syncPaks()
+        local synced = os.clock()
+        earlyScanned = true
+        local loaded = 0
+        if R.hasEarlyMods() then
+            loaded = R.loadEarly()
+            log.info("early: scan %.1f ms, pak sync %.1f ms, load %d early mod(s) %.1f ms",
+                (scanned - start) * 1000, (synced - scanned) * 1000, loaded, (os.clock() - synced) * 1000)
+        end
+        return loaded
+    end
+
     function R.loadAll()
+        currentStage = "ready"
         for _, id in ipairs(orderIds) do
             local m = mods[id]
             if m.enabled and not m.manifestError then loadMod(m) end
@@ -497,15 +625,26 @@ local function new(opts)
 
     -- Full startup sequence (used by main.lua).
     function R.boot()
-        local ok, err = fs.mkdirs(modsRoot)
-        if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
-        if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+        currentStage = "ready"
         local start = os.clock()
-        R.scan()
-        local scanned = os.clock()
-        R.syncPaks()
-        local synced = os.clock()
+        local scanned, synced
+        if earlyScanned then
+            earlyScanned = false
+            scanned, synced = start, start
+        else
+            local ok, err = fs.mkdirs(modsRoot)
+            if not ok then log.error("cannot create %s: %s", modsRoot, tostring(err)) end
+            if loaderPaths.config then fs.mkdirs(loaderPaths.config) end
+            R.scan()
+            scanned = os.clock()
+            R.syncPaks()
+            synced = os.clock()
+        end
         R.loadAll()
+        local okW, worldMod = pcall(require, "api.world")
+        if okW and type(worldMod) == "table" and type(worldMod.flushDeferred) == "function" then
+            pcall(worldMod.flushDeferred)
+        end
         log.info("startup: scan %.1f ms, pak sync %.1f ms, load mods %.1f ms",
             (scanned - start) * 1000, (synced - scanned) * 1000, (os.clock() - synced) * 1000)
     end
@@ -538,13 +677,14 @@ local function new(opts)
         state.save()
         if not value then
             if m.hasLua and m.luaRan then m.cleanedLua = true end
-            for i = #m.cleanups, 1, -1 do
-                local fn = m.cleanups[i]
-                m.cleanups[i] = nil
-                local ok, err = ownership.run(fn)
-                if not ok then
-                    m.cleanupFailed = true
-                    log.modError(m.id, "cleanup failed: %s", err)
+            while #m.cleanups > 0 do
+                local fn = table.remove(m.cleanups)
+                if fn ~= nil then
+                    local ok, err = ownership.run(fn)
+                    if not ok then
+                        m.cleanupFailed = true
+                        log.modError(m.id, "cleanup failed: %s", err)
+                    end
                 end
             end
         end
@@ -648,8 +788,213 @@ local function new(opts)
     -- Number of times the registry finished booting; mostly for diagnostics.
     function R.isBooted() return booted end
 
+    function R.isDebug() return state ~= nil and state.debug == true end
+
+    function R.lastReload() return lastReloadResult end
+
+    local function notifyToast(message, seconds)
+        local okT, toast = pcall(require, "api.ui_toast")
+        if okT and type(toast) == "table" and type(toast.toast) == "function" then
+            pcall(toast.toast, message, seconds or 4)
+        end
+    end
+
+    -- Safe Ctrl+R Lua/data hot reload:
+    --   1. Validates manifests, dependencies, Lua syntax, and JSON data before teardown.
+    --   2. Guards against irreversible changes (paks, early-stage mods, failed cleanups, marked state).
+    --   3. Runs reverse-order cleanup on ready-stage mods, re-scans, and re-activates.
+    function R.reload(_opts)
+        if reloading then
+            return { ok = false, status = "busy", restartRequired = false, reason = "reload already in progress", errors = {} }
+        end
+        reloading = true
+        local started = os.clock()
+        if fs.setLiveListing then fs.setLiveListing(true) end
+        local okCall, res = xpcall(function()
+            local latestState = stateMod.load(fs, loaderPaths.state, log)
+            local validation = reloadMod.validate({
+                fs = fs,
+                modsRoot = modsRoot,
+                pakDir = pakDir,
+                state = latestState,
+                currentMods = mods,
+                bootPaks = initialBootPaks or {},
+                apiVersion = apiVersion,
+            })
+            if not validation.ok then
+                if validation.restartRequired then
+                    for _, item in ipairs(validation.errors or {}) do
+                        if item.id and mods[item.id] then
+                            mods[item.id].reloadPendingRestart = true
+                        end
+                    end
+                    syncAllInfo()
+                    notify()
+                    log.warn("hot reload requires restart: %s", tostring(validation.reason))
+                    notifyToast("Reload requires restart: " .. tostring(validation.reason), 5)
+                    eventLogger.record("loader", "reloadBlocked", validation.reason)
+                else
+                    log.error("hot reload rejected: %s", tostring(validation.reason))
+                    errortoast.report("Pandemonium", "Reload rejected: " .. tostring(validation.reason))
+                    eventLogger.record("loader", "reloadRejected", validation.reason)
+                end
+                lastReloadResult = {
+                    ok = false,
+                    status = validation.status,
+                    restartRequired = validation.restartRequired,
+                    reason = validation.reason,
+                    errors = validation.errors,
+                    elapsedMs = (os.clock() - started) * 1000,
+                }
+                return lastReloadResult
+            end
+
+            -- Preserve unchanged early-stage mods; tear down ready-stage mods in reverse load order.
+            local preservedEarly = {}
+            local cleanupErrors = {}
+            for i = #orderIds, 1, -1 do
+                local id = orderIds[i]
+                local m = mods[id]
+                if m then
+                    if m.enabled and not m.manifestError and (m.loadStage or "ready") == "early" and m.loadDone then
+                        preservedEarly[id] = m
+                    else
+                        m.handlers.config = {}
+                        m.handlers.title = {}
+                        if m.cleanups and #m.cleanups > 0 then
+                            local okDrain, drainErr = ownership.drain(m.cleanups)
+                            if not okDrain then
+                                m.cleanupFailed = true
+                                m.reloadPendingRestart = true
+                                log.modError(m.id, "reload cleanup failed (restart required): %s", tostring(drainErr))
+                                cleanupErrors[#cleanupErrors + 1] = {
+                                    id = m.id,
+                                    kind = "cleanup_failed",
+                                    message = m.id .. ": " .. tostring(drainErr),
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+
+            if #cleanupErrors > 0 then
+                local msgs = {}
+                for _, item in ipairs(cleanupErrors) do msgs[#msgs + 1] = item.message end
+                local reason = table.concat(msgs, "; ")
+                syncAllInfo()
+                notify()
+                notifyToast("Reload cleanup failed (restart required): " .. reason, 5)
+                eventLogger.record("loader", "reloadCleanupFailed", reason)
+                lastReloadResult = {
+                    ok = false,
+                    status = "cleanup_failed",
+                    restartRequired = true,
+                    reason = reason,
+                    errors = cleanupErrors,
+                    elapsedMs = (os.clock() - started) * 1000,
+                }
+                return lastReloadResult
+            end
+
+            -- Note: api.lifecycle is a process-wide singleton; ready-stage mods already unsubscribed
+            -- their handlers via ownership.drain(m.cleanups) above, while preserved early-stage mods
+            -- keep their subscriptions and engine hooks stay registered without churn.
+
+            R.scan()
+            for id, earlyMod in pairs(preservedEarly) do
+                if mods[id] then
+                    mods[id] = earlyMod
+                end
+            end
+            for id, bp in pairs(initialBootPaks or {}) do
+                if mods[id] then
+                    local copy = {}
+                    for k, v in pairs(bp) do copy[k] = v end
+                    mods[id].bootPaks = copy
+                end
+            end
+
+            R.loadAll()
+
+            local okW, worldMod = pcall(require, "api.world")
+            if okW and type(worldMod) == "table" and type(worldMod.flushDeferred) == "function" then
+                pcall(worldMod.flushDeferred)
+            end
+
+            local reloadedIds = {}
+            for _, id in ipairs(orderIds) do
+                local m = mods[id]
+                if m and m.enabled and m.loadDone and not m.manifestError and not preservedEarly[id] then
+                    reloadedIds[#reloadedIds + 1] = id
+                    if lastTitle and #m.handlers.title > 0 and widgetValid(lastTitle) then
+                        for _, fn in ipairs(m.handlers.title) do safe(m, "onTitleScreen", fn, lastTitle) end
+                    end
+                end
+            end
+
+            syncAllInfo()
+            notify()
+
+            local elapsedMs = (os.clock() - started) * 1000
+            log.info("hot reload: reloaded %d mod(s) in %.1f ms", #reloadedIds, elapsedMs)
+            notifyToast(string.format("Reloaded %d mod(s) in %.0f ms", #reloadedIds, elapsedMs), 3)
+            eventLogger.record("loader", "reloadComplete", #reloadedIds, elapsedMs)
+
+            lastReloadResult = {
+                ok = true,
+                status = "reloaded",
+                restartRequired = false,
+                reloaded = #reloadedIds,
+                mods = reloadedIds,
+                errors = {},
+                elapsedMs = elapsedMs,
+            }
+            return lastReloadResult
+        end, debug.traceback)
+        if fs.setLiveListing then fs.setLiveListing(false) end
+        reloading = false
+        if not okCall then
+            log.error("hot reload crashed: %s", tostring(res))
+            lastReloadResult = {
+                ok = false,
+                status = "error",
+                restartRequired = true,
+                reason = tostring(res),
+                errors = { { kind = "internal", message = tostring(res) } },
+                elapsedMs = (os.clock() - started) * 1000,
+            }
+            return lastReloadResult
+        end
+        return res
+    end
+
     -- Shared data-conflict registry (also handed to mods as api.shared.conflicts).
     function R.conflicts() return conflicts end
+
+    -- Enabled, valid mods only (the claims that count as conflicts).
+    local function activePredicate()
+        local active = {}
+        for _, id in ipairs(orderIds) do
+            local mm = mods[id]
+            if mm and mm.enabled and not mm.manifestError then active[id] = true end
+        end
+        return function(id) return active[id] == true end
+    end
+
+    -- Structured conflict report for enabled mods (see core.conflicts report()).
+    function R.conflictReport() return conflicts.report(activePredicate()) end
+    function R.inspectConflict(kind, id) return conflicts.inspect(kind, id, activePredicate()) end
+
+    -- Named mod profiles stored in state.json (see core.profiles).
+    local profiles = profilesMod.new({
+        state = function() return state end,
+        list = function() return R.list() end,
+        setEnabled = function(id, value) return R.setEnabled(id, value) end,
+        now = function() return os.time() end,
+    })
+    function R.profiles() return profiles end
+    shared.registry = R
 
     -- Keep ModInfo.warnings up to date when a feature module registers data after load (e.g. at game start).
     conflicts.onChange(function()

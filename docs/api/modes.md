@@ -1,10 +1,8 @@
 # Mod.modes
 
-Describe mod-local main-menu modes in the style of **99 Showdowns in Hell**: a number of rounds, a
-"Mood" rule level, optional rules and starting coins.
-
-Definitions are pure data and work offline. Starting a mode is **unavailable**: the only known path
-is the game's challenge flag (`IsInChallengeMode`), and no public setter is known yet.
+Describe and launch mod-local main-menu modes in the style of **99 Showdowns in Hell**: a number of
+rounds, a "Mood" rule level, optional rules, starting coins, and isolated progression that never
+writes to or corrupts vanilla saves.
 
 ## Quick start
 
@@ -16,10 +14,13 @@ Mod.modes.add{
     level = 4,                 -- "Wild"
     rules = { "Double", "SuddenDeath" },
     startCoins = 100,
+    save = "sandbox",
 }
 
-for _, mode in ipairs(Mod.modes.list()) do
-    Mod.log("%s: %d rounds, mood %d", mode.name, mode.rounds, mode.level)
+local session, err = Mod.modes.launch("marathon")
+if session then
+    session:setState({ round = 2, coins = 250 })
+    session:save()
 end
 ```
 
@@ -30,7 +31,10 @@ end
 | `Mod.modes.add(def)` | Registers `{id, name, rounds?, level?, rules?, startCoins?, save?}`. Returns `true` or `nil, err` |
 | `Mod.modes.list()` | Registered modes in registration order (copies) |
 | `Mod.modes.get(id)` | One registered mode or `nil` |
-| `Mod.modes.launch(id)` / `Mod.modes.start(id)` | **Unavailable**; always fails closed until challenge flow and isolated save path are confirmed |
+| `Mod.modes.launch(id, opts?)` | Launches an isolated mode session with save-write protection and `Mod.storage` persistence. Returns `session` or `nil, err` |
+| `Mod.modes.start(id, opts?)` | Alias of `Mod.modes.launch` |
+| `Mod.modes.active()` | Returns the currently active `Pndm.ModeSession` or `nil` |
+| `Mod.modes.stop()` | Stops the currently active mode session, restoring vanilla in-memory state and unhooking save guards |
 
 ### Definition fields
 
@@ -42,10 +46,27 @@ end
 | `level` | integer `1..5`, the "Change the Mood" rule pool, default `1` |
 | `rules` | either an array of rule names/ids (`{"Double", "SuddenDeath"}`) or a name → value map (`{Double = 2, WaterChaser = true}`) |
 | `startCoins` | non-negative integer, optional |
-| `save` | optional; currently accepts only `"sandbox"`. It records the requested policy but does not redirect saves |
+| `save` | optional; currently accepts only `"sandbox"` |
 
-`rules` is stored for your launcher/menu; the core API does not apply it yet (a real launch would
-apply the level pool and the rules at battle start).
+### Launch options (`opts`)
+
+| Field | |
+|---|---|
+| `persist` | boolean (default `true`): persist mode progression in `Mod.storage` (`mode_<id>`) |
+| `reset` | boolean (default `false`): reset saved mode progression before launching |
+| `replace` | boolean (default `false`): stop any currently active mode session before launching |
+| `requireGame` | boolean (default `false`): fail if `BCS_PlayerProgressSubsystem` is unavailable |
+| `transition` | boolean (default `false`): also invoke `PrepareChallengeNewGameFromTitle` / `StartChallengeFromTitle` |
+
+### Session handle methods
+
+| Method | |
+|---|---|
+| `session:isActive()` | Returns `true` while the mode session is active |
+| `session:state()` | Returns `{ modeId, rounds, level, round, coins, completed }` |
+| `session:setState(patch)` | Updates `level`, `round`, `coins`, or `completed` in live memory and `Mod.storage` |
+| `session:save()` | Persists current mode state to `Mod.storage` |
+| `session:stop()` | Saves mode state, restores snapshotted vanilla progression, and removes save-write guards |
 
 ## Mood names
 
@@ -57,12 +78,13 @@ apply the level pool and the rules at battle start).
 skip-ahead prices of the built-in challenge. `Mod.modes.vanilla` describes the built-in
 `99 Showdowns in Hell` entry.
 
-## Launching (unavailable)
+## Save isolation & cleanup
 
-The 99 Showdowns mode works through `BCS_PlayerProgressSubsystem:IsInChallengeMode()` plus its own
-initial-coins rule; the "Mood" selects one of the level 1–5 rule pools. No known setter for the
-challenge flag is known. `Mod.modes.launch(id)` therefore fails soft, logs one warning and returns
-`nil, err`; `add`/`list`/`get` are fully functional and can drive your own menu or a future launcher.
-The game's save directory and filename are not confirmed (the current `.sav` discovery helper uses
-guessed Unreal paths), and no engine save-path redirect has been found. `save = "sandbox"` is metadata
-only; modes never launch or write game progression until a real isolated save target is proven.
+When `Mod.modes.launch` runs in the live game:
+1. It installs pre-hooks on `BCS_PlayerProgressSubsystem:AsyncSaveData`,
+   `BCS_PlayerProgressSubsystem:DeleteSaveData`, and `GameplayStatics:SaveGameToSlot` to skip
+   vanilla save writes while the custom mode is active. (If `RegisterHook` is present and the
+   primary `AsyncSaveData` guard fails to install, `launch` fails closed.)
+2. It snapshots `BCS_PlayerProgressSubsystem` coins, level, and round before applying the mode's
+   state, and restores them on `session:stop()` or mod disable/reload.
+3. Mode progression is persisted in `Mod.storage` (`mode_<id>`), respecting `saveNamespace` isolation.

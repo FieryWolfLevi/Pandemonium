@@ -45,3 +45,65 @@
 ---@field update? Pndm.Update
 ---@field touchesSave boolean
 ---@field permissions Pndm.Permission[]
+---@field loadStage "ready"|"early"
+
+---@class Pndm.ConflictInspect
+---@field kind string
+---@field id string
+---@field known boolean
+---@field owners { mod: string, active: boolean }[]
+---@field activeMods string[]
+---@field conflict boolean
+
+---@class Pndm.ConflictReport
+---@field claims integer
+---@field kinds table<string, { claims: integer, conflicts: integer }>
+---@field conflicts Pndm.Conflict[]
+---@field mods table<string, { claims: integer, conflicts: integer, with: table<string, integer> }>
+
+---@class Pndm.ProfileSummary
+---@field name string
+---@field mods integer
+---@field enabled integer
+---@field active boolean
+---@field created? integer
+
+---@class Pndm.ProfileDetail
+---@field name string
+---@field mods table<string, boolean>
+---@field created? integer
+---@field active boolean
+
+---@class Pndm.ProfilePlan
+---@field name string
+---@field enable string[]
+---@field disable string[]
+---@field unchanged integer
+---@field missing string[]
+
+---@class Pndm.ProfileApplyResult
+---@field ok boolean
+---@field plan Pndm.ProfilePlan
+---@field enabled string[]
+---@field disabled string[]
+---@field failed { id: string, error: string }[]
+---@field restartRequired boolean
+---@field dryRun boolean
+
+---@class Pndm.LoaderProfiles
+---@field list fun(): Pndm.ProfileSummary[]
+---@field get fun(name: string): Pndm.ProfileDetail|nil
+---@field active fun(): string|nil
+---@field save fun(name: string, opts?: { only?: string[] }): Pndm.ProfileDetail|nil, string|nil
+---@field diff fun(name: string, opts?: { strict?: boolean }): Pndm.ProfilePlan|nil, string|nil
+---@field apply fun(name: string, opts?: { dryRun?: boolean, strict?: boolean }): Pndm.ProfileApplyResult|nil, string|nil
+---@field delete fun(name: string): boolean, string|nil
+---@field rename fun(old: string, new: string): boolean, string|nil
+
+---@class Pndm.Loader
+---@field mods fun(): table[] installed mods in load order
+---@field get fun(id: string): table|nil info for one mod
+---@field conflicts fun(): Pndm.ConflictReport|nil, string|nil structured conflict report for enabled mods
+---@field inspectConflict fun(kind: string, id: string|integer): Pndm.ConflictInspect|nil, string|nil inspect one claimed id
+---@field conflictText fun(): string|nil, string|nil readable multi-line conflict summary
+---@field profiles Pndm.LoaderProfiles named mod enable/disable profiles stored in state.json

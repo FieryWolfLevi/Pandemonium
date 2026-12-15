@@ -387,16 +387,59 @@ function M.new(opts)
         return ok and v or {}
     end
 
+    local function isCDO(o)
+        if not M.isValid(o) then return false end
+        local ok, fn = pcall(function() return o:GetFullName() end)
+        return ok and type(fn) == "string" and fn:find("Default__", 1, true) ~= nil
+    end
+
+    function self:findLive(className, pred)
+        local list = self:findAll(className)
+        if type(list) == "table" and #list > 0 then
+            local fallback
+            for _, o in ipairs(list) do
+                if M.isValid(o) and not isCDO(o) then
+                    if not pred or pred(o) then return o end
+                    if not fallback then fallback = o end
+                end
+            end
+            if fallback then return fallback end
+        end
+        local o = self:findFirst(className)
+        if M.isValid(o) and not isCDO(o) then return o end
+        return nil
+    end
+
     function self:progress()
-        return self:findFirst("BCS_PlayerProgressSubsystem")
+        return self:findLive("BCS_PlayerProgressSubsystem")
     end
 
     function self:mainGame()
-        return self:findFirst("BCS_MainGameSubsystem")
+        return self:findLive("BCS_MainGameSubsystem", function(o)
+            local ok, active = pcall(function()
+                return M.isValid(o.MainGameRule) or M.isValid(o.Player) or M.isValid(o.Bartender)
+            end)
+            return ok and active
+        end)
     end
 
     function self:readDrinker(className)
-        local o = self:findFirst(className)
+        local mg = self:mainGame()
+        local o
+        if mg then
+            local okProp, d = pcall(function()
+                if className == "BCS_Drinker_Player" then return mg.Player end
+                if className == "BCS_Drinker_Bartender" then return mg.Bartender end
+                return nil
+            end)
+            if okProp and M.isValid(d) and not isCDO(d) then o = d end
+        end
+        if not o then
+            o = self:findLive(className, function(cand)
+                local ok, s = pcall(function() return M.isValid(cand.DrinkerStatus) end)
+                return ok and s
+            end)
+        end
         if not M.isValid(o) then return nil end
         local ok, status = pcall(function()
             local comp = o.DrinkerStatus

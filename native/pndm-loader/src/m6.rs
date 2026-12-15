@@ -23,7 +23,7 @@ use pndm_scan::layout::{read_ptr, read_u32, Memory};
 use pndm_scan::winmem::ProcessMemory;
 use pndm_ue::validate::has_live_object_flags;
 use pndm_ue::{
-    allocated_slots_with_header, append_invocation, append_slot, call_function,
+    allocated_slots_with_header, append_invocation, append_slot, call_function_with_layout,
     copy_struct_properties, function_layout, hash_name, hash_pointer, hash_u64, import_texture,
     key_hash_memory, properties::BoolMask, read_header, read_invocation, remove_invocations,
     slot_address, verify_hash_chain, write_hash_entry, write_invocation,
@@ -80,6 +80,8 @@ struct LiveState {
     spawn_object: Option<pndm_ue::StrictObjectRef>,
     /// Native script-delegate bindings created through Lua.
     delegates: RefCell<DelegateManager>,
+    /// Cached `UFunction` parameter layouts keyed by `UFunction` address.
+    function_layouts: RefCell<HashMap<usize, Arc<FunctionLayout>>>,
 }
 
 /// One Lua callback bound into an engine script delegate.
@@ -468,6 +470,7 @@ struct LiveServices {
     hooks: RefCell<HashMap<u64, pndm_ue::HookId>>,
     keys: RefCell<HashMap<u64, (String, Vec<String>)>>,
     audio: Arc<dyn pndm_lua::audio::Audio>,
+    net: Arc<dyn pndm_lua::net::Net>,
 }
 
 /// Adapts the native mixer (`pndm-audio`) to the Lua service trait.
@@ -540,6 +543,225 @@ impl pndm_lua::audio::Audio for LiveAudio {
     }
 }
 
+/// Adapts the dynamic Steamworks bridge (`pndm-net`) to the Lua service trait.
+struct LiveNet {
+    steam: pndm_net::SteamNet,
+}
+
+impl LiveNet {
+    fn new() -> Self {
+        Self {
+            steam: pndm_net::SteamNet::new(),
+        }
+    }
+}
+
+fn net_lobby_type(kind: pndm_lua::net::LobbyType) -> pndm_net::LobbyType {
+    match kind {
+        pndm_lua::net::LobbyType::Private => pndm_net::LobbyType::Private,
+        pndm_lua::net::LobbyType::FriendsOnly => pndm_net::LobbyType::FriendsOnly,
+        pndm_lua::net::LobbyType::Public => pndm_net::LobbyType::Public,
+        pndm_lua::net::LobbyType::Invisible => pndm_net::LobbyType::Invisible,
+    }
+}
+
+fn lua_net_status(status: pndm_net::NetStatus) -> pndm_lua::net::NetStatus {
+    pndm_lua::net::NetStatus {
+        available: status.available,
+        reason: status.reason,
+        dll_loaded: status.dll_loaded,
+        pipe_active: status.pipe_active,
+        logged_on: status.logged_on,
+        steam_id: status.steam_id,
+        persona_name: status.persona_name,
+        app_id: status.app_id,
+        lobby_id: status.lobby_id,
+        overlay_enabled: status.overlay_enabled,
+        relay_status: status.relay_status,
+    }
+}
+
+fn lua_net_event(event: pndm_net::NetEvent) -> pndm_lua::net::NetEvent {
+    match event {
+        pndm_net::NetEvent::LobbyCreated {
+            ok,
+            lobby_id,
+            owner_id,
+            result,
+            reason,
+        } => pndm_lua::net::NetEvent::LobbyCreated {
+            ok,
+            lobby_id,
+            owner_id,
+            result,
+            reason,
+        },
+        pndm_net::NetEvent::LobbyJoined {
+            ok,
+            lobby_id,
+            owner_id,
+            locked,
+            response,
+            reason,
+        } => pndm_lua::net::NetEvent::LobbyJoined {
+            ok,
+            lobby_id,
+            owner_id,
+            locked,
+            response,
+            reason,
+        },
+        pndm_net::NetEvent::MemberJoined {
+            lobby_id,
+            member_id,
+            name,
+        } => pndm_lua::net::NetEvent::MemberJoined {
+            lobby_id,
+            member_id,
+            name,
+        },
+        pndm_net::NetEvent::MemberLeft {
+            lobby_id,
+            member_id,
+            name,
+        } => pndm_lua::net::NetEvent::MemberLeft {
+            lobby_id,
+            member_id,
+            name,
+        },
+        pndm_net::NetEvent::LobbyDataUpdated {
+            lobby_id,
+            key,
+            value,
+        } => pndm_lua::net::NetEvent::LobbyDataUpdated {
+            lobby_id,
+            key,
+            value,
+        },
+        pndm_net::NetEvent::SessionFailed { peer_id, reason } => {
+            pndm_lua::net::NetEvent::SessionFailed { peer_id, reason }
+        }
+    }
+}
+
+impl pndm_lua::net::Net for LiveNet {
+    fn available(&self) -> Result<(), String> {
+        self.steam.available()
+    }
+
+    fn status(&self) -> pndm_lua::net::NetStatus {
+        lua_net_status(self.steam.status())
+    }
+
+    fn local_id(&self) -> Option<u64> {
+        self.steam.local_id()
+    }
+
+    fn persona_name(&self, steam_id: Option<u64>) -> Option<String> {
+        self.steam.persona_name(steam_id)
+    }
+
+    fn create_lobby(&self, options: pndm_lua::net::CreateLobbyOptions) -> Result<(), String> {
+        self.steam.create_lobby(pndm_net::CreateLobbyOptions {
+            lobby_type: net_lobby_type(options.lobby_type),
+            max_members: options.max_members,
+        })
+    }
+
+    fn join_lobby(&self, lobby_id: u64) -> Result<(), String> {
+        self.steam.join_lobby(lobby_id)
+    }
+
+    fn leave_lobby(&self) -> Result<(), String> {
+        self.steam.leave_lobby()
+    }
+
+    fn current_lobby(&self) -> Option<u64> {
+        self.steam.current_lobby()
+    }
+
+    fn invite_overlay(&self, lobby_id: Option<u64>) -> Result<(), String> {
+        self.steam.invite_overlay(lobby_id)
+    }
+
+    fn get_lobby_members(
+        &self,
+        lobby_id: Option<u64>,
+    ) -> Result<Vec<pndm_lua::net::LobbyMember>, String> {
+        self.steam.get_lobby_members(lobby_id).map(|list| {
+            list.into_iter()
+                .map(|m| pndm_lua::net::LobbyMember {
+                    id: m.id,
+                    name: m.name,
+                    is_owner: m.is_owner,
+                    is_local: m.is_local,
+                })
+                .collect()
+        })
+    }
+
+    fn get_lobby_owner(&self, lobby_id: Option<u64>) -> Option<u64> {
+        self.steam.get_lobby_owner(lobby_id)
+    }
+
+    fn set_lobby_data(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        self.steam.set_lobby_data(key, value)
+    }
+
+    fn get_lobby_data(&self, key: &str, lobby_id: Option<u64>) -> Option<String> {
+        self.steam.get_lobby_data(key, lobby_id)
+    }
+
+    fn send(
+        &self,
+        peer_id: u64,
+        channel: i32,
+        payload: &[u8],
+        options: pndm_lua::net::SendOptions,
+    ) -> Result<(), String> {
+        self.steam.send(
+            peer_id,
+            channel,
+            payload,
+            pndm_net::SendOptions {
+                reliable: options.reliable,
+                no_nagle: options.no_nagle,
+                no_delay: options.no_delay,
+            },
+        )
+    }
+
+    fn close_session(&self, peer_id: u64) -> bool {
+        self.steam.close_session(peer_id)
+    }
+
+    fn poll(&self, channels: &[i32]) -> pndm_lua::net::PollResult {
+        let res = self.steam.poll(channels);
+        pndm_lua::net::PollResult {
+            events: res.events.into_iter().map(lua_net_event).collect(),
+            messages: res
+                .messages
+                .into_iter()
+                .map(|m| pndm_lua::net::NetMessage {
+                    peer_id: m.peer_id,
+                    channel: m.channel,
+                    payload: m.payload,
+                    reliable: m.reliable,
+                    received_usec: m.received_usec,
+                })
+                .collect(),
+        }
+    }
+
+    fn has_active_work(&self) -> bool {
+        self.steam.has_active_work()
+    }
+
+    fn set_accept_sessions(&self, enabled: bool) {
+        self.steam.set_accept_sessions(enabled);
+    }
+}
+
 impl LiveServices {
     fn new(state: Rc<LiveState>) -> Self {
         Self {
@@ -547,6 +769,7 @@ impl LiveServices {
             hooks: RefCell::new(HashMap::new()),
             keys: RefCell::new(HashMap::new()),
             audio: Arc::new(LiveAudio::new()),
+            net: Arc::new(LiveNet::new()),
         }
     }
 }
@@ -836,9 +1059,9 @@ fn read_value_at(
             if struct_type == 0 {
                 return Ok(BValue::Struct(Vec::new()));
             }
-            let children = reflection.properties(ObjPtr::from_raw(struct_type));
+            let children = reflection.properties_arc(ObjPtr::from_raw(struct_type));
             let mut fields = Vec::with_capacity(children.len());
-            for child in children {
+            for child in children.iter() {
                 let child_address = address.saturating_add(child.offset as usize);
                 let child_struct = struct_type_of(reflection, &child).unwrap_or(0);
                 let value = read_value_at(
@@ -852,7 +1075,7 @@ fn read_value_at(
                     child_struct,
                     depth + 1,
                 )?;
-                fields.push((child.name, value));
+                fields.push((child.name.clone(), value));
             }
             BValue::Struct(fields)
         }
@@ -1072,7 +1295,7 @@ fn bvalue_to_ue_for_kind(
                 }
                 if struct_type != 0 && source_struct == struct_type {
                     let memory = BufferMemory::new(size);
-                    let children = reflection.properties(ObjPtr::from_raw(struct_type));
+                    let children = reflection.properties_arc(ObjPtr::from_raw(struct_type));
                     copy_struct_properties(
                         &MEMORY,
                         &memory,
@@ -1116,7 +1339,7 @@ fn bvalue_to_ue_for_kind(
                     return Err("struct type is unknown".to_string());
                 }
                 let memory = BufferMemory::new(size);
-                let children = reflection.properties(ObjPtr::from_raw(struct_type));
+                let children = reflection.properties_arc(ObjPtr::from_raw(struct_type));
                 for (name, field) in fields {
                     let Some(child) = children.iter().find(|child| &child.name == name) else {
                         continue;
@@ -1196,7 +1419,7 @@ fn write_resolved(
                 && struct_type != 0
                 && source_struct == struct_type
             {
-                let children = reflection.properties(ObjPtr::from_raw(struct_type));
+                let children = reflection.properties_arc(ObjPtr::from_raw(struct_type));
                 return copy_struct_properties(
                     &MEMORY,
                     &MEMORY,
@@ -2461,13 +2684,35 @@ impl Backend for LiveBackend {
         let function = reflection
             .find_function(class, function)
             .ok_or_else(|| format!("function {function:?} not found"))?;
-        let layout: FunctionLayout = function_layout(
-            &self.state.layouts,
-            &MEMORY,
-            self.state.engine,
-            function.address,
-        )
-        .map_err(|error| error.to_string())?;
+        let layout: Arc<FunctionLayout> = {
+            let cached = self
+                .state
+                .function_layouts
+                .borrow()
+                .get(&function.address)
+                .filter(|layout| layout.parms_size == function.parms_size as usize)
+                .cloned();
+            match cached {
+                Some(layout) => layout,
+                None => {
+                    let computed = Arc::new(
+                        function_layout(
+                            &self.state.layouts,
+                            &MEMORY,
+                            self.state.engine,
+                            function.address,
+                        )
+                        .map_err(|error| error.to_string())?,
+                    );
+                    let mut cache = self.state.function_layouts.borrow_mut();
+                    if cache.len() >= 4096 {
+                        cache.clear();
+                    }
+                    cache.insert(function.address, Arc::clone(&computed));
+                    computed
+                }
+            }
+        };
         if self.state.debug {
             let owner = reflection
                 .name(class)
@@ -2546,12 +2791,13 @@ impl Backend for LiveBackend {
         // the borrow after every layout/argument read above.
         drop(reflection);
         pndm_lua::set_wait_reason(&format!("ProcessEvent {}", function.name));
-        let values = call_function(
+        let values = call_function_with_layout(
             &self.state.layouts,
             &MEMORY,
             self.state.engine,
             object,
             function.address,
+            &layout,
             &ue_args,
         );
         pndm_lua::clear_wait_reason();
@@ -3250,6 +3496,10 @@ impl Services for LiveServices {
     fn audio(&self) -> Option<Arc<dyn pndm_lua::audio::Audio>> {
         Some(self.audio.clone())
     }
+
+    fn net(&self) -> Option<Arc<dyn pndm_lua::net::Net>> {
+        Some(self.net.clone())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3443,6 +3693,7 @@ extern "system" fn drain_deferred_lua() {
         }
     }
     pndm_lua::drain_deferred();
+    pndm_lua::pump_net();
 }
 
 /// Start the native host for `discovery` on the game thread and wait for the
@@ -3547,6 +3798,7 @@ pub fn run(runtime: m4::Runtime, paths: &LoaderPaths, win64: &Path, log: &mut Lo
         debug: paths.switch("debug").exists(),
         delegates: RefCell::new(DelegateManager::default()),
         spawn_object,
+        function_layouts: RefCell::new(HashMap::new()),
     });
     let services = Arc::new(LiveServices::new(state));
     pndm_hook::set_tick_hook(drain_deferred_lua as *const () as usize);

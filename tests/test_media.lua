@@ -810,3 +810,96 @@ test("media: every feature fails soft without engine globals", function()
     for _, name in ipairs(GLOBALS) do rawset(_G, name, saved[name]) end
     if not ok then error(err, 0) end
 end)
+
+test("media: repeated replace/restore cycles do not accumulate mod cleanups or re-open closed players", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "probe.mp4", "mp4")
+    withEnv(env, function()
+        media._reset()
+        local origPath = "/Game/Bacchus/Movie/Fam/T_FAM_SOAK.mp4"
+        local src = newSource(env, "T_FAM_SOAK", origPath)
+        local player = newPlayer(env, src)
+        player.closed = true
+        player.closes = 0
+        function player:IsClosed() return self.closed end
+        function player:Close() self.closed = true; self.playing = false; self.closes = self.closes + 1 end
+        local origOpen = player.OpenSource
+        function player:OpenSource(s) self.closed = false; return origOpen(self, s) end
+        newTexture(env, "T_FAM_SOAK", player)
+
+        local m = { id = "SoakDriver", dir = dir, cleanups = {} }
+        local mod = media.forMod(m, { fs = fs }, nil)
+
+        for _ = 1, 40 do
+            local ok, n = mod.media.replace("T_FAM_SOAK", "probe.mp4")
+            eq(ok, true); eq(n, 1)
+            eq(src.FilePath, dir .. "probe.mp4")
+            -- Closed player must NOT be re-opened by media.replace
+            eq(player.opened, 0)
+            eq(#m.cleanups, 1)
+
+            -- Simulate caller explicitly opening, playing, and closing the player
+            player:OpenSource(src)
+            player:Play()
+            player:Close()
+
+            local rok, rn = mod.media.restore("T_FAM_SOAK")
+            eq(rok, true); eq(rn, 1)
+            eq(src.FilePath, origPath)
+            -- Closed player must NOT be re-opened by media.restore
+            eq(player.closed, true)
+            eq(#m.cleanups, 0)
+            player.opened = 0
+        end
+
+        -- Active (non-closed) player IS closed before OpenSource on replace & restore
+        player:OpenSource(src)
+        player:Play()
+        player.opened = 0
+        player.closes = 0
+        local ok = mod.media.replace("T_FAM_SOAK", "probe.mp4")
+        eq(ok, true)
+        eq(player.closes, 1)
+        eq(player.opened, 1)
+        eq(player.playing, true)
+
+        -- Pre-hook on MediaPlayer:OpenSource updates FilePath without re-entrantly calling OpenSource
+        local pre = env.hooks["/Script/MediaAssets.MediaPlayer:OpenSource"]
+        src.FilePath = origPath
+        pre(nil, { get = function() return src end })
+        eq(src.FilePath, dir .. "probe.mp4")
+        eq(player.opened, 1)
+
+        local rok = mod.media.restore("T_FAM_SOAK")
+        eq(rok, true)
+        eq(player.closes, 2)
+        eq(player.opened, 2)
+        eq(#m.cleanups, 0)
+    end)
+end)
+
+test("audio: repeated replace/restore cycles do not accumulate mod cleanups", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        mockMixer(env)
+        local wave = env.makeObj("KEY", "SoundWave", "/Game/Bacchus/Audio/Voice/KEY")
+        wave.__full = "SoundWave /Game/Bacchus/Audio/Voice/KEY.KEY"
+        wave.Volume = 1
+        env.sounds["/Game/Bacchus/Audio/Voice/KEY"] = wave
+        local Mod = modWithText(env, { { key = "KEY", text = "Hello" } })
+        local m = { id = "AudioSoak", dir = dir, cleanups = {} }
+        local mod = media.forMod(m, { fs = fs }, Mod)
+        for _ = 1, 20 do
+            local h = mod.audio.replace("KEY", "voice/key.ogg")
+            T.truthy(h)
+            eq(#m.cleanups, 1)
+            eq(h:restore(), true)
+            eq(#m.cleanups, 0)
+            eq(wave.Volume, 1)
+        end
+    end)
+end)

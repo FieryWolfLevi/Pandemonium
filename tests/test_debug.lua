@@ -126,3 +126,68 @@ test("debug: classOf and functions", function()
     eq(#list, 0); T.contains(why, "not available")
     rawset(_G, "GetObjectFunctions", saved)
 end)
+
+test("debug: eventLog is opt-in, bounded, filtered, and never retains userdata", function()
+    local eventLogger = require("core.event_logger")
+    local gameEvents = require("api.game_events")
+    eventLogger.reset()
+
+    eq(eventLogger.isEnabled(), false)
+    eq(eventLogger.record("game", "ignored", 1), false)
+    eq(#eventLogger.entries(), 0)
+
+    eventLogger.enable({ maxEntries = 3, filter = { "drink", "mod:ping" } })
+    eq(eventLogger.isEnabled(), true)
+
+    local bus = gameEvents.new()
+    bus.emit("ignoredEvent", 123)
+    bus.emit("drink", "Martini", 2)
+    bus.emit("drink", "Gin", 3)
+    bus.emit("drink", "Sake", 4)
+    bus.emit("drink", "Vodka", 5)
+
+    local st = eventLogger.stats()
+    eq(st.count, 3)
+    eq(st.dropped, 1)
+    local entries = eventLogger.entries()
+    eq(#entries, 3)
+    T.contains(entries[1].summary, "Gin")
+    T.contains(entries[3].summary, "Vodka")
+
+    -- onEvent subscription cleans up via ownership
+    local m = mod()
+    m.cleanups = {}
+    local d = debugMod.forMod(m, {}, m)
+    local seen = {}
+    d.eventLog.onEvent(function(e) seen[#seen + 1] = e.event end)
+    eventLogger.record("mod", "ping", "hi")
+    eq(#seen, 1)
+    require("core.ownership").drain(m.cleanups)
+    eventLogger.record("mod", "ping", "after")
+    eq(#seen, 1)
+    eventLogger.reset()
+end)
+
+test("debug: scenario controls run isolated cleanups in reverse order", function()
+    local scenario = require("core.scenario")
+    scenario.resetState()
+    local m = mod()
+    local d = debugMod.forMod(m, {}, m)
+
+    local order = {}
+    local ok, res, summary = d.scenario.run("smoke_case", function()
+        local st = d.scenario.status()
+        eq(st.active, true)
+        eq(st.name, "smoke_case")
+        d.scenario.defer("first", function() order[#order + 1] = "first" end)
+        d.scenario.defer("second", function() order[#order + 1] = "second" end)
+        return 42
+    end)
+    eq(ok, true)
+    eq(res, 42)
+    eq(summary.cleanupOk, true)
+    eq(order[1], "second")
+    eq(order[2], "first")
+    eq(d.scenario.status().active, false)
+    scenario.resetState()
+end)

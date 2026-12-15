@@ -335,6 +335,12 @@ function M.isPlaying(player)
     return ok and v == true
 end
 
+function M.isClosed(player)
+    if not valid(player) then return true end
+    local ok, closed = pcall(function() return player:IsClosed() end)
+    return ok and closed == true
+end
+
 function M.playerUses(player, src)
     local cur = M.playerSource(player)
     if valid(cur) and sameObject(cur, src) then return true end
@@ -348,7 +354,9 @@ function M.playerUses(player, src)
 end
 
 function M.reloadPlayer(player, src)
+    if M.isClosed(player) then return true end
     local wasPlaying = M.isPlaying(player)
+    pcall(function() player:Close() end)
     local ok, err = ownership.run(function() return player:OpenSource(src) end)
     if not ok then return false, err end
     if wasPlaying then
@@ -522,7 +530,7 @@ function M.listSoundWaves(prefix)
 end
 
 ---------------------------------------------------------------------------------------------------
--- native audio files (PndmAudio, task 18)
+-- native audio files
 ---------------------------------------------------------------------------------------------------
 -- The native runtime exposes this global table. It may be absent in an older loader or in tests;
 -- every use is guarded so a missing/broken native audio module only disables the new helpers.
@@ -812,6 +820,10 @@ function M.replacementIndex(rep)
     if type(textApi) ~= "table" then return {} end
     local lang = "en"
     pcall(function()
+        if textApi and type(textApi.currentLanguage) == "function" then
+            local tl = textApi.currentLanguage()
+            if type(tl) == "string" and tl ~= "" then lang = tl; return end
+        end
         if Mod.lang and type(Mod.lang.current) == "function" then lang = Mod.lang.current() or "en" end
     end)
     local version = 0
@@ -900,6 +912,14 @@ function M.restoreAudioReplacement(rep)
     end
     local ok, err = ownership.drain(undo)
     rep.restoreError = err
+    if ok then
+        ownership.removeCleanup(rep.ownerMod, rep.cleanupEntry)
+        rep.cleanupEntry = nil
+        rep.ownerMod = nil
+        rep.index = nil
+        rep.loadedSound = nil
+        rep.Mod = nil
+    end
     return ok, err
 end
 
@@ -933,7 +953,7 @@ local function claimedByOtherReplacement(rep, src)
     return nil
 end
 
-function M.applyReplacement(rep, src, textureAlias)
+function M.applyReplacement(rep, src, textureAlias, skipReload)
     if rep == nil or not valid(src) then return false end
     local a = address(src) or src
     if rep.restoring then return false end
@@ -954,8 +974,10 @@ function M.applyReplacement(rep, src, textureAlias)
     if M.samePath(current, wanted) then return false end
     local ok, err = M.setSourcePath(src, wanted)
     if not ok then return false, err end
-    for _, player in ipairs(M.referencingPlayers(src)) do
-        M.reloadPlayer(player, src)
+    if not skipReload then
+        for _, player in ipairs(M.referencingPlayers(src)) do
+            M.reloadPlayer(player, src)
+        end
     end
     return true
 end
@@ -1002,7 +1024,7 @@ local function installHooks(modId)
                 local src = paramValue(srcParam)
                 if not valid(src) then return end
                 for _, rep in pairs(S.repl) do
-                    pcall(M.applyReplacement, rep, src)
+                    pcall(M.applyReplacement, rep, src, nil, true)
                 end
             end, nil)
             S.observers.openSource = ok or false
@@ -1202,11 +1224,11 @@ function M.forMod(m, api, Mod)
 
         local rep = {
             key = key, name = M.basename(path), target = path, abs = abs, rel = relFile,
-            modId = id, Mod = Mod, opts = type(opts) == "table" and opts or {},
+            modId = id, ownerMod = m, Mod = Mod, opts = type(opts) == "table" and opts or {},
             voice = M.isVoicePath(path), muted = {}, sequence = S.audioSequence,
         }
         S.audio[key] = rep
-        ownership.defer(m, "audio replacement " .. tostring(target), function()
+        rep.cleanupEntry = ownership.defer(m, "audio replacement " .. tostring(target), function()
             if S.audio[key] == rep or rep.restoreError then return M.restoreAudioReplacement(rep) end
         end)
         M.installSoundObserver(id)
@@ -1290,12 +1312,16 @@ function M.forMod(m, api, Mod)
                 end
             end
         end
+        if prev and prev.cleanupEntry then
+            ownership.removeCleanup(m, prev.cleanupEntry)
+            prev.cleanupEntry = nil
+        end
         S.repl[key] = {
-            key = key, name = name, abs = abs, rel = relFile, modId = id,
+            key = key, name = name, abs = abs, rel = relFile, modId = id, ownerMod = m,
             saved = prev and prev.saved or {}, savedOrder = prev and prev.savedOrder or {},
         }
         local rep = S.repl[key]
-        ownership.defer(m, "media replacement " .. name, function()
+        rep.cleanupEntry = ownership.defer(m, "media replacement " .. name, function()
             if S.repl[key] == rep then return media.restore(name) end
         end)
         installHooks(id)
@@ -1343,6 +1369,11 @@ function M.forMod(m, api, Mod)
             end
         end
         if #errors > 0 then return false, table.concat(errors, "; ") end
+        ownership.removeCleanup(rep.ownerMod, rep.cleanupEntry)
+        rep.cleanupEntry = nil
+        rep.ownerMod = nil
+        rep.saved = {}
+        rep.savedOrder = {}
         S.repl[key] = nil
         return true, n
     end

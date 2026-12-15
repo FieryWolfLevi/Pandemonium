@@ -206,6 +206,36 @@ h3.ref code { font-size: 1em; }
   box-shadow: var(--frame-small), 0 16px 40px #000a;
 }
 
+details {
+  margin: 16px 0;
+  padding: 14px 18px;
+  background: rgba(11, 8, 12, 0.55);
+  border: 1px solid var(--steel-2);
+  border-radius: 4px;
+}
+details[open] {
+  border-color: var(--rose);
+}
+summary {
+  cursor: pointer;
+  font: 600 18px var(--font-display);
+  letter-spacing: .02em;
+  color: #fff;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: "▸";
+  color: var(--rose);
+  transition: transform .15s ease;
+}
+details[open] > summary::before { transform: rotate(90deg); }
+details > :nth-child(2) { margin-top: 14px; }
+details > :last-child { margin-bottom: 0; }
+
 /* ---------- Home ---------- */
 
 .hero { padding: 10px 0 56px; text-align: center; }

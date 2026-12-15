@@ -2353,6 +2353,12 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
         return;
     }
 
+    // Earliest safe worker initialization outside DllMain: mirror enabled
+    // cooked paks before UE mounts Content/Paks/ and before fsindex is built.
+    let early_started = Instant::now();
+    let early_scan = pndm_common::early::prepare(&paths);
+    let early_elapsed = early_started.elapsed();
+
     // Do this first, before hashing/scanning/calibration and before Lua can
     // ask for a directory listing.  It also creates Mods/ and the pak folder
     // so the Lua loader never needs a console for mkdir.
@@ -2372,6 +2378,13 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
     let started = Instant::now();
     let pid = unsafe { GetCurrentProcessId() };
     log.log("M1 startup");
+    log.log(&format!(
+        "early: worker init in {} (early_mods={}, paks_copied={}, paks_removed={})",
+        millis(early_elapsed),
+        early_scan.early_mods.len(),
+        early_scan.paks_copied,
+        early_scan.paks_removed
+    ));
     log.log(&format!("time: {} (local)", local_timestamp()));
     if paths.switch("debug").exists() {
         log.log(

@@ -15,11 +15,16 @@ end
 test("integration: every 1.2.0 module is attached to Mod", function()
     local Mod = newMod("IntA")
     for _, k in ipairs({ "debug", "enum", "text", "dialogue", "audio", "media", "world", "fx", "trophies", "route",
-        "endings", "modes", "run", "assets" }) do
+        "endings", "modes", "storage", "run", "assets", "status", "safe" }) do
         T.truthy(Mod[k] ~= nil, "Mod." .. k)
     end
+    for _, k in ipairs({ "gameThread", "delay", "nextTick" }) do
+        eq(type(Mod[k]), "function", "Mod." .. k)
+    end
     eq(type(Mod.console), "function")
-    for _, k in ipairs({ "panel", "subtitle", "message", "toast" }) do eq(type(Mod.ui[k]), "function", "ui." .. k) end
+    for _, k in ipairs({ "panel", "subtitle", "message", "toast", "banner", "confirm", "spendPrompt", "choiceModal", "settingsPanel" }) do
+        eq(type(Mod.ui[k]), "function", "ui." .. k)
+    end
     eq(type(Mod.ui.title), "table")
     eq(type(Mod.ui.title.addButton), "function")
     eq(type(Mod.ui.title.addScreen), "function")
@@ -28,6 +33,10 @@ test("integration: every 1.2.0 module is attached to Mod", function()
     end
     eq(type(Mod.game.phase), "function")
     eq(type(Mod.game.drinks.lineup), "function")
+    eq(type(Mod.addDrink), "function")
+    eq(type(Mod.addCard), "function")
+    eq(type(Mod.addSoul), "function")
+    eq(type(Mod.nextDrinkModifier), "function")
     eq(type(Mod.game.tricks.addToken), "function")
 end)
 

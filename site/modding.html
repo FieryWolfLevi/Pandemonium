@@ -1,112 +1,81 @@
 <img class="api-logo" src="brand/wordmark-api.svg" alt="PandemoniumAPI">
-<h1>Write your first mod</h1>
+<h1>Make your own mods</h1>
 
 <p>
-  The fastest route is the one-click modding workspace: it installs VS Code autocomplete, the SDK, a
-  <code>create-mod</code> wizard, the modder <code>AGENTS.md</code> and private reference exporters in one folder.
-  You can also create the two files below by hand.
+  <strong>Haven’t installed PandemoniumLoader yet?</strong> <a href="index.html">Download and run the installer</a> first
+  so the game loads mods from your <code>Mods/</code> folder.
 </p>
 
-<p>Jump to <a href="#one-click-workspace">One-click workspace</a>, <a href="#custom-language-mods">Custom language mods</a> or <a href="#custom-dubs">Custom dubs</a>.</p>
+<p>
+  A mod is a folder with a <code>mod.json</code> and a Lua script. Use the one-click workspace for instant editor
+  autocomplete and a mod wizard, or create the two files by hand below.
+</p>
 
-<h2 id="one-click-workspace">One-Click Modding Workspace</h2>
+<h2 id="one-click-workspace">1. One-click modding workspace (recommended)</h2>
 <div class="actions">
   <a class="btn" href="@REPO@/releases/latest/download/PandemoniumModdersTools.zip">Download Modders Tools (.zip)</a>
 </div>
 <p class="meta" style="text-align: center;">
-  Unzip anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>setup-workspace.sh</code> (Linux / macOS)
-  · <a href="@REPO@/releases/latest">All downloads</a>
+  <a href="@REPO@/releases/latest">All downloads</a> · <a href="@REPO@/tree/main/modders-tools">Source</a>
 </p>
+
+<ol>
+  <li>Install <a href="https://www.python.org/downloads/"><strong>Python 3.9 or newer</strong></a> if you don’t have it yet
+    (on Windows, check <strong>“Add python.exe to PATH”</strong> during setup).</li>
+  <li>Unzip <code>PandemoniumModdersTools.zip</code> anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux / macOS).</li>
+  <li>Follow the prompts to create your workspace (includes VS Code Lua autocomplete, the SDK, <code>create-mod</code>, and <code>AGENTS.md</code> for AI coding agents).</li>
+  <li>Create a new mod from the workspace root:
+    <pre><code>./create-mod.sh          # Windows: create-mod.bat</code></pre>
+  </li>
+</ol>
+
+<details>
+  <summary>Optional: tools for exporting game assets, text &amp; voices</summary>
+  <p>
+    Workspace setup works with just Python 3.9+. Add any of these optional tools only if you want
+    <code>setup-workspace</code> to export private reference assets, localization tables, or voice audio from your own game install:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tool</th>
+        <th>What it unlocks</th>
+        <th>Where to put it</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>numpy</code> + <code>Pillow</code></td>
+        <td>Converts cooked textures to PNG (setup offers to install via <code>pip</code>)</td>
+        <td>Python environment</td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/trumank/retoc/releases">retoc</a></td>
+        <td>Extracts IoStore <code>.utoc/.ucas</code> containers (localization &amp; most assets)</td>
+        <td><code>modders-tools/retoc/</code></td>
+      </tr>
+      <tr>
+        <td><a href="https://dev.epicgames.com/documentation/unreal-engine/oodle-data">Oodle library</a></td>
+        <td>Decompresses Oodle <code>.pak</code> entries (supply your own licensed copy)</td>
+        <td><code>modders-tools/oodle/</code></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a></td>
+        <td>Decodes <code>.binka</code> audio to <code>.wav</code> for custom dubs</td>
+        <td><code>modders-tools/vgmstream/</code> or <code>PATH</code></td>
+      </tr>
+    </tbody>
+  </table>
+</details>
+
+<h2 id="mod-json">2. Or create a mod by hand</h2>
 <p>
-  The <strong>workspace installer</strong> turns an empty folder into a complete modding setup. It asks where to put the
-  workspace, detects the Steam game folder (with a manual path or skip option), and writes a standalone environment
-  outside the repository. Download or open the scripts from
-  <a href="@REPO@/tree/main/modders-tools">modders-tools</a>:
+  Open your <code>Mods/</code> folder via <strong>Open Mods folder</strong> in the installer or <strong>Mods → Open Mods folder</strong>
+  on the title screen (it lives in the game’s root folder next to <code>PUKEY_GODDESS_SHOT_TRICK/</code>, <em>not</em>
+  inside <code>Binaries/Win64/</code>). Create <code>Mods/MyMod/</code> with these two files (the folder name must match <code>id</code>):
 </p>
 
-<pre><code># Windows
-modders-tools\setup-workspace.bat
-
-# Linux / macOS
-bash modders-tools/setup-workspace.sh</code></pre>
-
-<h3>Requirements for reference exports</h3>
-<p>
-  Workspace creation only needs <strong>Python 3.9 or newer</strong>. If you also want to export private reference
-  assets, localization tables, and voice audio from your game install, add the external tools below. They are not
-  bundled; <code>setup-workspace</code> checks and tests them before exporting and warns if any are missing.
-</p>
-<table>
-  <thead>
-    <tr>
-      <th>Tool</th>
-      <th>What it unlocks</th>
-      <th>Where to put it</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><strong>Python 3.9+</strong> + <code>numpy</code> / <code>Pillow</code></td>
-      <td>Runs setup and converts cooked textures to PNG (setup offers to run <code>pip install numpy Pillow</code>; otherwise textures stay raw <code>.uasset</code>)</td>
-      <td><code>python</code> on <code>PATH</code></td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/trumank/retoc/releases">retoc</a></td>
-      <td>Extracts IoStore <code>.utoc/.ucas</code> containers (<code>Text</code>/localization and most game assets); without it, only loose <code>.pak</code> files export</td>
-      <td><code>modders-tools/retoc/</code> (<code>retoc.exe</code> / <code>retoc</code>)</td>
-    </tr>
-    <tr>
-      <td><a href="https://dev.epicgames.com/documentation/unreal-engine/oodle-data">Oodle library</a></td>
-      <td>Decompresses ~1,600 Oodle <code>.pak</code> entries (proprietary, ships with UE/some games; use a copy you are licensed to use)</td>
-      <td><code>modders-tools/oodle/</code> (<code>oo2core_9_win64.dll</code> / <code>liboo2core*.so*</code>)</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a></td>
-      <td>Decodes Bink audio (<code>.binka</code>) to <code>.wav</code> for <code>reference/voices/</code> custom dubs (on Windows, extract the full <code>vgmstream-win64.zip</code> with its <code>.dll</code>s)</td>
-      <td><code>modders-tools/vgmstream/</code> or on <code>PATH</code></td>
-    </tr>
-  </tbody>
-</table>
-
-<p>
-  Or run it from a checkout: <code>python3 modders-tools/cli.py setup</code>. Every prompt has a non-interactive flag for
-  scripts and tests (<code>--yes</code>, <code>--workspace</code>, <code>--game</code>, <code>--skip-game</code>,
-  <code>--skip-reference</code>, <code>--snapshot</code>, <code>--create-mod</code>); see
-  <code>setup --help</code>.
-</p>
-
-<p>The generated workspace contains:</p>
-<ul>
-  <li><strong>VS Code autocomplete and SDK:</strong> <code>.luarc.json</code>, <code>.vscode/settings.json</code>,
-    <code>.vscode/extensions.json</code> (recommends <code>sumneko.lua</code>), the bundled
-    <code>api/types/</code> annotations, and <code>.sdk/</code> for stubs generated from your own game build.</li>
-  <li><strong><code>create-mod</code> wizard:</strong> the interactive mod creator plus standalone
-    <code>create-mod.sh</code> / <code>create-mod.bat</code> wrappers and a cheat-sheet <code>README.md</code>.</li>
-  <li><strong><code>AGENTS.md</code>:</strong> a copy of the full
-    <a href="@REPO@/blob/main/modders-tools/AGENTS.md">modder guide for coding agents</a>, placed at the workspace root
-    so AI assistants opened there read it automatically.</li>
-  <li><strong>Reference exporters:</strong> optional private <code>reference/locales/</code>,
-    <code>reference/assets/</code> and <code>reference/voices/</code> exports from your installed game.</li>
-  <li><strong>Local reflection SDK:</strong> the <code>snapshot</code>, <code>index</code>, <code>usmap</code>,
-    <code>diff</code> and <code>sdk</code> workflows for annotations matching your exact game build.</li>
-</ul>
-
-<p>
-  Then create a mod from the workspace root:
-</p>
-<pre><code>./create-mod.sh          # Windows: create-mod.bat</code></pre>
-<p>
-  It prompts for Mod Name, Mod ID (the folder name, auto-filled from the name), Author, Target Game Version,
-  Description and a starter template (basic Lua mod or language mod). Non-interactive flags such as
-  <code>--name</code>, <code>--id</code>, <code>--author</code>, <code>--game-version</code>, <code>--description</code>,
-  <code>--template</code> and <code>--yes</code> are supported for automation.
-</p>
-
-<h2 id="mod-json">mod.json</h2>
-<p>
-  Create <code>Mods/MyMod/</code> in the game folder and save these two files inside it. The folder name and the
-  manifest <code>id</code> must match. <code>api/mod.schema.json</code> validates the file.
-</p>
+<p><code>Mods/MyMod/mod.json</code></p>
 <pre><code>{
   "format": 1,
   "id": "MyMod",
@@ -121,156 +90,69 @@ bash modders-tools/setup-workspace.sh</code></pre>
   ]
 }</code></pre>
 
-<h2 id="main-lua">main.lua</h2>
+<p id="main-lua"><code>Mods/MyMod/main.lua</code></p>
 <pre><code>Mod.keys.bind("hotkey", function()
     Mod.ui.toast("Cheers!")
 end)</code></pre>
 
 <p>
-  Restart the game, check that My Mod is switched on in <strong>Mods</strong> and press F6. Change the hotkey in the
-  mod’s settings if it clashes with another mod.
+  Restart the game, switch <strong>My Mod</strong> on in <strong>Mods</strong>, and press <strong>F6</strong>.
 </p>
 
-<h2>Keep building</h2>
-<ul>
-  <li>The <a href="docs/MODDING.html">modding guide</a>, the <a href="docs/api/README.html">API guides</a> and the
-    <a href="reference/index.html">API reference</a></li>
-  <li><a href="api/README.html">Editor autocomplete setup</a> and <a href="@REPO@/releases">SDK downloads</a></li>
-  <li><a href="@REPO@/tree/main/examples/SkipIntro">SkipIntro</a>: a small starting point with settings</li>
-  <li><a href="@REPO@/tree/main/examples/NewDrinks">NewDrinks</a>: custom drinks with their own bottle art, and how to
-    <a href="docs/ASSET_EXPORT.html#find-the-asset-path-for-a-loose-replacement">find an asset path</a></li>
-  <li><a href="@REPO@/tree/main/examples/Ultrawide">Ultrawide</a>: widget and camera changes</li>
-  <li><a href="@REPO@/blob/main/modders-tools/AGENTS.md">AGENTS.md</a>: a full guide for you or your coding agents to
-    create mods</li>
-</ul>
+<h2>Guides &amp; workflows</h2>
 
-<h2 id="local-sdk">Local reflection SDK</h2>
-<p>
-  For editor completion based on your own reflected game build, use the local <code>snapshot</code>,
-  <code>usmap</code>, <code>index</code>, <code>diff</code> and <code>sdk</code> workflows in the
-  <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level guide</a>.
-  The <a href="#one-click-workspace">workspace installer</a> creates <code>.sdk/</code> and adds it to
-  <code>workspace.library</code> alongside <code>api/types</code>; pass <code>--snapshot</code> to generate the stubs during
-  setup. The generator reads a local JSON snapshot, compressed snapshot, or SQLite index and writes package-grouped
-  LuaLS annotations. Keep its inputs and output outside the repository.
-</p>
+<details>
+  <summary>Example mods</summary>
+  <ul>
+    <li><a href="@REPO@/tree/main/examples/SkipIntro"><strong>SkipIntro</strong></a> — small starter mod with settings.</li>
+    <li><a href="@REPO@/tree/main/examples/NewDrinks"><strong>NewDrinks</strong></a> — custom drinks, bottle art, and <a href="docs/ASSET_EXPORT.html#find-the-asset-path-for-a-loose-replacement">asset path lookup</a>.</li>
+    <li><a href="@REPO@/tree/main/examples/Ultrawide"><strong>Ultrawide</strong></a> — widget and camera adjustments.</li>
+  </ul>
+</details>
 
-<h2 id="custom-language-mods">Custom language mods</h2>
-<p>
-  A mod can translate its own labels and messages with <a href="docs/MODDING.html#modlang"><code>Mod.lang</code></a>.
-  It does not add a language to the game’s language menu or translate the game’s vanilla text arrays, which are
-  read-only. For your own strings, use a flat <code>Mods/MyMod/lang/&lt;code&gt;.json</code> file and
-  <code>Mod.lang.t</code>. <code>Mod.lang.set("uk")</code> overrides the detected language. With that override, the
-  loader tries <code>uk</code>, then <code>en</code>, then the key. Call <code>Mod.lang.set(nil)</code> to resume using
-  the detected language.
-</p>
-
-<p><code>Mods/MyMod/lang/en.json</code></p>
-<pre><code>{
-  "greeting": "Welcome, {name}!"
-}</code></pre>
-
-<p><code>Mods/MyMod/main.lua</code></p>
-<pre><code>
-Mod.ui.toast(Mod.lang.t("greeting", { name = "Riley" }))</code></pre>
-
-<p>
-  If you are building a larger community translation, the repository’s
-  <a href="@REPO@/blob/main/modders-tools/localization/export_locales.py">locale exporter</a> creates a private grouped
-  reference pack; <a href="@REPO@/blob/main/modders-tools/localization/locale_pack.py">locale_pack.py</a> creates and
-  checks blank translations. From the repository root, use the linked
-  <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> to extract your own game files outside
-  the checkout. Both exporters accept the resulting export root directly.
-</p>
-
-<pre><code>python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore --retoc /path/to/retoc --oodle /path/to/oo2core_library --vgmstream /path/to/vgmstream-cli -o ../assets_export
+<details id="custom-language-mods">
+  <summary>Custom language &amp; translation mods</summary>
+  <p>
+    For your own mod’s strings, add <code>Mods/MyMod/lang/&lt;code&gt;.json</code> and call
+    <a href="docs/MODDING.html#modlang"><code>Mod.lang.t("key")</code></a>.
+  </p>
+  <p>
+    For community dialogue translations, export a private reference pack from your game install, initialize a template,
+    and build a language mod (keep reference exports outside your release):
+  </p>
+  <pre><code>python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore -o ../assets_export
 python3 modders-tools/cli.py locale export-locales ../assets_export -o ../translation-workspace
 python3 modders-tools/cli.py locale pack init ../translation-workspace uk --reference en
 python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en
-python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en --strict</code></pre>
+python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en</code></pre>
+  <p>See the <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> and <a href="docs/api/text.html">text &amp; localization API</a> for details.</p>
+</details>
 
-<p>Some assets are Oodle-compressed and need an Oodle library; uncompressed assets do not. Put a
-user-supplied <code>oo2core_*_win64.dll</code> (Windows) or <code>liboo2core*.so*</code> (Linux) in
-<code>modders-tools/oodle/</code>, pass <code>--oodle &lt;path&gt;</code>, or set
-<code>OODLE_LIB</code>. Without it, extraction continues and reports how many entries were skipped.
-Bink audio decoding requires <a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a>:
-put <code>vgmstream-cli.exe</code> (with its <code>.dll</code> files on Windows) or
-<code>vgmstream-cli</code> in <code>modders-tools/vgmstream/</code>, pass
-<code>--vgmstream &lt;path&gt;</code>, set <code>PANDEMONIUM_VGMSTREAM</code>/<code>VGMSTREAM</code>,
-or put it on <code>PATH</code>.</p>
+<details id="custom-dubs">
+  <summary>Custom dubs &amp; voice replacements</summary>
+  <p>
+    Build a voice catalog from your local export (requires <code>vgmstream-cli</code> to decode <code>.binka</code> to
+    <code>.wav</code>), validate your replacement folder (<code>.wav</code>, <code>.ogg</code>, <code>.mp3</code>, or
+    <code>.flac</code>), and package the mod:
+  </p>
+  <pre><code>python3 modders-tools/cli.py locale export-voices catalog ../assets_export ../translation-workspace --copy-reference
+python3 modders-tools/cli.py locale export-voices check ../translation-workspace ../my-dubs
+python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyDub --dubs ../my-dubs</code></pre>
+  <p>Or replace a single line in Lua with <code>Mod.audio.replace("VOICE_KEY", "voice/line.ogg")</code> (auto-restored when the mod is disabled).</p>
+</details>
 
-<p>
-  The private workspace contains grouped reference JSON such as <code>{"Demo":{"WELCOME":"Hello {0}"}}</code>;
-  the starter at <code>translations/uk.json</code> keeps the same group/key shape and leaves the values blank. A normal
-  check reports missing or extra group/key entries, empty values, and formatting mismatches. It labels a valid but
-  unfinished file incomplete; <code>--strict</code> returns failure until every reference entry is filled. Preserve
-  placeholders such as <code>{0}</code> when translating. This nested export format is a reference for translators;
-  it is not the flat <code>lang/&lt;code&gt;.json</code> file consumed by <code>Mod.lang</code>.
-</p>
+<details id="local-sdk">
+  <summary>Local reflection SDK (advanced)</summary>
+  <p>
+    Generate LuaLS stubs matching your exact game build using the local <code>snapshot</code>, <code>usmap</code>,
+    <code>index</code>, <code>diff</code>, and <code>sdk</code> commands. The workspace installer wires <code>.sdk/</code>
+    into <code>.luarc.json</code> automatically (pass <code>--snapshot</code> during setup). See the
+    <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level modding guide</a>.
+  </p>
+</details>
 
-<h2 id="custom-dubs">Custom dubs</h2>
-<p>
-  Voice replacements use the game’s line key and a loose audio file in your mod. First create the locale workspace
-  above so <code>references.json</code> is available, then point the
-  <a href="@REPO@/blob/main/modders-tools/localization/export_voices.py">voice catalog and checker</a> at your export
-  root. It reads WAV source files. The
-  <a href="docs/ASSET_EXPORT.html#convert-a-legacy-package-tree">legacy package conversion guide</a> and its
-  <a href="docs/ASSET_EXPORT.html#what-conversion-supports">supported formats</a> section explain audio conversion.
-  SoundWave payloads can become WAV or OGG. The catalog needs WAV sources. Bink audio needs
-  <a href="https://github.com/vgmstream/vgmstream/releases">vgmstream-cli</a>
-  (in <code>modders-tools/vgmstream/</code>, via <code>--vgmstream &lt;path&gt;</code>,
-  <code>PANDEMONIUM_VGMSTREAM</code>/<code>VGMSTREAM</code>, or on <code>PATH</code>) to decode to WAV;
-  without it the converter retains <code>.binka</code>, which the catalog cannot use as a source.
-</p>
-
-<pre><code>python3 modders-tools/cli.py locale export-voices catalog ../assets_export ../translation-workspace --copy-reference
-python3 modders-tools/cli.py locale export-voices check ../translation-workspace ../my-dubs</code></pre>
-
-<p>
-  The optional <code>--copy-reference</code> stores private listening copies under
-  <code>voices/reference_audio/</code>; keep that folder out of your release. The checker accepts a partial flat folder
-  of matching <code>.wav</code>, <code>.ogg</code>, <code>.mp3</code> or <code>.flac</code> files and reports missing,
-  unknown, duplicate or unsupported entries. It validates WAV data and flags large WAV duration differences; it cannot
-  inspect durations or decode the other formats. The catalog matches voice filename stems to text keys when possible,
-  so use a key from <code>voices/catalog.json</code> for the replacement target.
-</p>
-
-<p>
-  Build a partial dialogue translation and/or custom dub as a new mod directory with the
-  <a href="@REPO@/blob/main/modders-tools/localization/build_language_mod.py">language mod builder</a>. Create the voice
-  catalog first, edit the translation template, and use your own recordings in a separate folder. Either option may be
-  omitted.
-</p>
-<pre><code>python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en
-python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyDub --dubs ../my-dubs
-python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguageDub --translation translations/uk.json --dubs ../my-dubs --reference en</code></pre>
-<p>
-  The builder packages changed, nonempty translations only when the voice catalog uniquely links them to a dialogue
-  key; it reports other changed entries, such as menus, as unsupported. These dialogue translations apply through
-  language fallback across all game languages while the mod is enabled. It does not translate the rest of the UI.
-  The builder rejects byte-identical original voice recordings using catalog hashes; transcoded or otherwise modified
-  copies cannot be identified this way. Voice catalogs made before source hashes were added must be regenerated.
-  Original reference text and listening copies stay in the private workspace. Audible voice replacement remains
-  unverified in game.
-</p>
-
-<p><code>Mods/MyMod/main.lua</code></p>
-<pre><code>local voice, err = Mod.audio.replace(
-    "VOICE_KEY_FROM_CATALOG",
-    "voice/VOICE_KEY_FROM_CATALOG.ogg"
-)
-if not voice then
-    Mod.log.warn("Voice replacement failed: %s", tostring(err))
-    return
-end
-
--- Restore it later when needed, or let mod shutdown clean it up.
--- voice:restore()</code></pre>
-
-<p>
-  The original voice remains in place when the replacement call fails; keep the error check so the mod can continue
-  cleanly. WAV, OGG, MP3 and FLAC are supported replacement file types, and replacements restore when the handle is
-  restored or the mod is disabled. This relies on the loader’s native audio support. The replacement plumbing has been
-  checked, but audible dialogue playback has not yet been confirmed in game; the checker does not verify codecs or
-  playback.
-</p>
+<h2>Documentation &amp; reference</h2>
+<ul>
+  <li><a href="docs/MODDING.html">Modding guide</a> · <a href="docs/api/README.html">API guides</a> · <a href="reference/index.html">API reference</a></li>
+  <li><a href="api/README.html">Editor autocomplete setup</a> · <a href="@REPO@/blob/main/modders-tools/AGENTS.md">AGENTS.md (for AI coding assistants)</a></li>
+</ul>

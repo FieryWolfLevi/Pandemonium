@@ -113,7 +113,7 @@ def stub_has(path, stubs):
             if item not in expanded:
                 expanded.add(item)
                 pending.extend(parents.get(item, ()))
-        types = [t for owner in expanded for t in classes.get(owner, {}).get(name, ())]
+        types = [t for owner in expanded for t in classes.get(owner, {}).get(name, [])]
         if not types:
             return False
         final = index == len(parts) - 1

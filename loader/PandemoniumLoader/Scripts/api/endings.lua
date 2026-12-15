@@ -262,7 +262,42 @@ function M.forMod(m, api, Mod, opts)
 
     local function copyCustom(d)
         return { id = d.id, title = d.title, heading = d.heading, video = d.video,
-            voice = d.voice, reset = d.reset, save = d.save, when = d.when, custom = true }
+            voice = d.voice, reset = d.reset, save = d.save, when = d.when,
+            description = d.description, gallery = d.gallery ~= false, custom = true }
+    end
+
+    local UNLOCK_KEY = "pndm.endings.unlocked"
+    local unlockedMem = nil
+
+    local function loadUnlocked()
+        if unlockedMem ~= nil then return unlockedMem end
+        if Mod and type(Mod.data) == "table" and type(Mod.data.get) == "function" then
+            local saved = Mod.data.get(UNLOCK_KEY)
+            if type(saved) == "table" then
+                unlockedMem = saved
+                return unlockedMem
+            end
+        end
+        unlockedMem = {}
+        return unlockedMem
+    end
+
+    local function saveUnlocked(tbl)
+        unlockedMem = tbl
+        if Mod and type(Mod.data) == "table" and type(Mod.data.set) == "function" then
+            pcall(Mod.data.set, UNLOCK_KEY, tbl)
+        end
+    end
+
+    local function isVanillaUnlocked(id)
+        local num = tonumber(tostring(id):match("^END_(%d%d%d)$"))
+        if not num then return false end
+        local findFirst = rawget(_G, "FindFirstOf")
+        if type(findFirst) ~= "function" then return false end
+        local ok, sub = pcall(findFirst, "BCS_PlayerProgressSubsystem")
+        if not ok or not valid(sub) then return false end
+        local ok2, achieved = pcall(function() return sub:IsEndingAchieved(num) end)
+        return ok2 and achieved == true
     end
 
     function e.list()
@@ -276,6 +311,75 @@ function M.forMod(m, api, Mod, opts)
         if type(id) ~= "string" then return nil end
         local d = custom[id]
         return d and copyCustom(d) or nil
+    end
+
+    function e.isUnlocked(id)
+        if type(id) ~= "string" then return false end
+        if custom[id] then
+            local tbl = loadUnlocked()
+            return tbl[id] ~= nil
+        end
+        if M.get(id) then
+            return isVanillaUnlocked(id)
+        end
+        return false
+    end
+
+    function e.unlock(id)
+        if m.enabled == false then return false, "mod is disabled" end
+        if type(id) ~= "string" or not custom[id] then return false, "unknown custom ending" end
+        local tbl = loadUnlocked()
+        local ts = os.time()
+        tbl[id] = { unlocked = true, unlockedAt = ts }
+        saveUnlocked(tbl)
+        return true, ts
+    end
+
+    function e.clearUnlocked(id)
+        if m.enabled == false then return false, "mod is disabled" end
+        local tbl = loadUnlocked()
+        if id == nil then
+            saveUnlocked({})
+            return true
+        end
+        if type(id) ~= "string" then return false, "id must be a string" end
+        tbl[id] = nil
+        saveUnlocked(tbl)
+        return true
+    end
+
+    function e.gallery()
+        local out = {}
+        local tbl = loadUnlocked()
+        for _, v in ipairs(VANILLA) do
+            out[#out + 1] = {
+                id = v.id,
+                title = v.title,
+                heading = v.heading,
+                textKey = v.id,
+                custom = false,
+                unlocked = isVanillaUnlocked(v.id),
+            }
+        end
+        for _, cid in ipairs(customOrder) do
+            local d = custom[cid]
+            if d and d.gallery ~= false then
+                local rec = tbl[cid]
+                out[#out + 1] = {
+                    id = d.id,
+                    title = d.title,
+                    heading = d.heading,
+                    textKey = d.id,
+                    description = d.description,
+                    video = d.video,
+                    voice = d.voice,
+                    custom = true,
+                    unlocked = rec ~= nil,
+                    unlockedAt = type(rec) == "table" and rec.unlockedAt or nil,
+                }
+            end
+        end
+        return out
     end
 
     -- Subscribes to endings. fn(id, info) receives "END_NNN" (or nil when the state could not be
@@ -321,8 +425,11 @@ function M.forMod(m, api, Mod, opts)
         if def.reset ~= nil and type(def.reset) ~= "boolean" then return nil, "add: reset must be boolean" end
         if def.save ~= nil and def.save ~= "sandbox" then return nil, 'add: save must be "sandbox" when specified' end
         if def.when ~= nil and type(def.when) ~= "function" then return nil, "add: when must be a function" end
+        if def.description ~= nil and type(def.description) ~= "string" then return nil, "add: description must be a string" end
+        if def.gallery ~= nil and type(def.gallery) ~= "boolean" then return nil, "add: gallery must be boolean" end
         local d = { id = id, title = def.title, heading = heading, video = def.video,
-            voice = def.voice, reset = def.reset == true, save = def.save, when = def.when }
+            voice = def.voice, reset = def.reset == true, save = def.save or "sandbox", when = def.when,
+            description = def.description, gallery = def.gallery ~= false }
         custom[id] = d
         customOrder[#customOrder + 1] = id
         ownership.defer(m, "endings registration " .. id, function()
@@ -334,13 +441,52 @@ function M.forMod(m, api, Mod, opts)
         return true
     end
 
-    function e.trigger(id)
+    function e.trigger(id, triggerOpts)
+        if m.enabled == false then return nil, "mod is disabled" end
         if type(id) ~= "string" or not custom[id] then return nil, "unknown custom ending" end
-        if not warnedAdd then
-            warnedAdd = true
-            logWarn("endings.trigger is disabled until a verified flow and isolated save path exist")
+        if triggerOpts ~= nil and type(triggerOpts) ~= "table" then
+            return nil, "trigger: options must be a table"
         end
-        return nil, "not supported yet (ending flow and isolated save path are unverified)"
+        triggerOpts = triggerOpts or {}
+        local d = custom[id]
+        if d.when and triggerOpts.skipWhen ~= true then
+            local ok, allowed = pcall(d.when, triggerOpts.ctx or triggerOpts)
+            if not ok then return nil, "ending condition failed: " .. tostring(allowed) end
+            if not allowed then return nil, "ending condition not met" end
+        end
+
+        if d.video and Mod and type(Mod.media) == "table" and type(Mod.media.play) == "function" then
+            pcall(Mod.media.play, d.video)
+        end
+        if d.voice and Mod and type(Mod.audio) == "table" and type(Mod.audio.play) == "function" then
+            pcall(Mod.audio.play, d.voice)
+        end
+
+        e.unlock(id)
+
+        local didReset = false
+        if d.reset == true or triggerOpts.reset == true then
+            didReset = true
+            if Mod and type(Mod.run) == "table" and type(Mod.run.reset) == "function" then
+                pcall(Mod.run.reset)
+            end
+            if Mod and type(Mod.route) == "table" and type(Mod.route.clearRun) == "function" then
+                pcall(Mod.route.clearRun)
+            end
+        end
+
+        local eventInfo = {
+            id = id,
+            className = "PndmCustomEnding",
+            object = nil,
+            custom = true,
+            isolated = true,
+            reset = didReset,
+            title = d.title,
+            heading = d.heading,
+        }
+        emit(id, eventInfo)
+        return true, { id = id, unlocked = true, reset = didReset, isolated = true }
     end
 
     return e

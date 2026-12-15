@@ -1,0 +1,273 @@
+-- Unit tests for E01 (custom title, onEnterRoom, injectChoice), E2 (>20 levels/XP/story), E3 (cutscenes)
+local modenv = require("core.modenv")
+local ownership = require("core.ownership")
+local fs = require("core.fs")
+local dialogue = require("api.dialogue")
+local levelsExt = require("api.game_levels_ext")
+local cutsceneMod = require("api.cutscene")
+local uiWidgets = require("api.ui_widgets")
+
+local function makeMod(id)
+    local m = { id = id or "e01e03", name = "E01-E03 Test", version = "1.0.0", dir = "/tmp/e01e03/", enabled = true, handlers = { config = {}, title = {} }, cleanups = {} }
+    local api = { fs = fs, getSetting = function() return nil end, setSetting = function() return true end }
+    local _, Mod = modenv.create(m, api)
+    return m, Mod
+end
+
+local function disableMod(m)
+    m.enabled = false
+    ownership.drain(m.cleanups)
+end
+
+-- E1: Custom title screen
+T.test("E1: title.customize applies versionText, hideButtons, onShow and cleans up on disable", function()
+    uiWidgets.setTitleAdapter(nil)
+    local prevFind = _G.FindFirstOf
+    local prevFText = _G.FText
+    local verText = "1.0.1"
+    local vis = 0
+    local fakeTitle = {
+        IsValid = function() return true end,
+        GetName = function() return "WB_Title_C_0" end,
+        Version = {
+            IsValid = function() return true end,
+            GetText = function() return { ToString = function() return verText end } end,
+            SetText = function(_, t) verText = type(t) == "table" and t.v or tostring(t) end,
+        },
+        Button_Discord = {
+            IsValid = function() return true end,
+            GetVisibility = function() return vis end,
+            SetVisibility = function(_, v) vis = v end,
+        },
+    }
+    _G.FindFirstOf = function(cls) if cls == "WB_Title_C" then return fakeTitle end end
+    _G.FText = function(s) return { v = s } end
+
+    local shown, hidden = false, false
+    local m, Mod = makeMod("e1_title")
+    local ok, handle = Mod.ui.title.customize({
+        versionText = "Modded Title",
+        hideButtons = { "Button_Discord" },
+        onShow = function(w) T.eq(w, fakeTitle); shown = true end,
+        onHide = function() hidden = true end,
+    })
+    T.truthy(ok)
+    T.truthy(handle:isActive())
+    T.truthy(shown)
+    T.eq(verText, "Modded Title")
+    T.eq(vis, 2)
+    T.eq(Mod.ui.title.getWidget(), fakeTitle)
+
+    disableMod(m)
+    T.falsy(handle:isActive())
+    T.truthy(hidden)
+    T.eq(verText, "1.0.1")
+    T.eq(vis, 0)
+
+    _G.FindFirstOf = prevFind
+    _G.FText = prevFText
+end)
+
+-- E1: Mod.world.onEnterRoom
+T.test("E1: world.onEnterRoom fires on room transitions, deduplicates, and cleans up", function()
+    require("api.world")._reset()
+    local prevReg = _G.RegisterHook
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+
+    local m, Mod = makeMod("e1_room")
+    local events = {}
+    local off = Mod.world.onEnterRoom(function(room, info)
+        events[#events + 1] = { room = room, source = info.source }
+    end)
+
+    local famHook = hooks["/Script/Bacchus.BCS_ChobiCommand_SetPlayerInFamRoom:Execute"]
+    local mainHook = hooks["/Script/Bacchus.BCS_MainGameSubsystem:Start"]
+    T.truthy(famHook)
+    T.truthy(mainHook)
+
+    famHook({})
+    famHook({}) -- duplicate should not re-emit
+    mainHook({})
+    T.eq(#events, 2)
+    T.eq(events[1].room, "femmeRoom")
+    T.eq(events[2].room, "battle")
+
+    off()
+    famHook({})
+    T.eq(#events, 2)
+
+    disableMod(m)
+    _G.RegisterHook = prevReg
+end)
+
+-- E1: Mod.dialogue.injectChoice
+T.test("E1: dialogue.injectChoice appends choice, handles onPick, and cleans up", function()
+    dialogue._reset()
+    local prevReg = _G.RegisterHook
+    local prevFText = _G.FText
+    _G.FText = nil
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+
+    local m, Mod = makeMod("e1_choice")
+    local picked = 0
+    local h = Mod.dialogue.injectChoice({
+        text = "Custom Secret Option",
+        when = function(ctx) return ctx.count == 2 end,
+        onPick = function(pctx) picked = picked + 1; T.eq(pctx.index, 2) end,
+    })
+    T.truthy(h and h:isActive())
+
+    local setChoices = hooks["/Script/Bacchus.BCS_ChoiceListWidget:SetChoices"]
+    local handleSel = hooks["/Script/Bacchus.BCS_ChobiCommand_WaitChoice:HandleChoiceSelected"]
+    T.truthy(setChoices)
+    T.truthy(handleSel)
+
+    local removed = false
+    local finished = false
+    local fakeWidget = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x1001 end,
+        RemoveFromParent = function() removed = true end,
+    }
+    local choices = { "Yes", "No" }
+    setChoices(fakeWidget, choices)
+    T.eq(#choices, 3)
+    T.eq(choices[3], "Custom Secret Option")
+
+    local skipped = false
+    local fakeWait = { ActiveWidget = fakeWidget, FinishExecute = function() finished = true end }
+    handleSel(fakeWait, 2, { skip = function() skipped = true end })
+    T.eq(picked, 1)
+    T.truthy(skipped)
+    T.truthy(removed)
+    T.truthy(finished)
+
+    disableMod(m)
+    T.falsy(h:isActive())
+    dialogue._reset()
+    _G.RegisterHook = prevReg
+    _G.FText = prevFText
+end)
+
+-- E2: Character Level >20, XP cap, Story Level
+T.test("E2: levels.extend and extendStory support >20 levels, XP cap, and cleanup", function()
+    levelsExt._reset()
+    local prevFind = _G.FindFirstOf
+    local prevReg = _G.RegisterHook
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+
+    local pp = {
+        CurrentPlayerLevel = 20,
+        CurrentTotalXP = 10000,
+        CurrentGameLevel = 3,
+        CurrentMaxLP = 3,
+        CurrentAlcoholMax = 100,
+        CurrentSoulCapacity = 5,
+        IsValid = function() return true end,
+        GetPlayerLevel = function(self) return self.CurrentPlayerLevel end,
+        SetPlayerLevel = function(self, v) self.CurrentPlayerLevel = math.min(v, 20) end,
+        GetMaxPlayerLevel = function() return 20 end,
+        GetTotalXP = function(self) return self.CurrentTotalXP end,
+        GetCurrentGameLevel = function(self) return self.CurrentGameLevel end,
+        SetCurrentGameLevel = function(self, v) self.CurrentGameLevel = math.min(v, 3) end,
+        GetMaxGameLevel = function() return 3 end,
+        SetAlcoholMax = function(self, v) self.CurrentAlcoholMax = v end,
+    }
+    _G.FindFirstOf = function(cls) if cls == "BCS_PlayerProgressSubsystem" then return pp end end
+
+    local m, Mod = makeMod("e2_levels")
+    local ok1, h1 = Mod.game.levels.extend({
+        maxLevel = 30,
+        xpCap = 25000,
+        curve = function(lv)
+            return { xp = 10000 + (lv - 20) * 1000, alcoholMax = 100 + (lv - 20) * 5 }
+        end,
+    })
+    T.truthy(ok1)
+    T.truthy(h1:isActive())
+    T.eq(Mod.game.player.getMaxLevel(), 30)
+
+    local okSet = Mod.game.player.setLevel(25)
+    T.truthy(okSet)
+    T.eq(Mod.game.player.getLevel(), 25)
+    T.eq(pp.CurrentAlcoholMax, 125)
+
+    local okXP = Mod.game.player.setXP(99999)
+    T.truthy(okXP)
+    T.eq(Mod.game.player.getXP(), 25000) -- clamped to xpCap
+
+    local ok2, h2 = Mod.game.levels.extendStory({ maxStoryLevel = 5 })
+    T.truthy(ok2)
+    T.truthy(h2:isActive())
+    T.eq(Mod.game.levels.getMaxStoryLevel(), 5)
+    T.truthy(Mod.game.levels.setStoryLevel(4))
+    T.eq(Mod.game.levels.getStoryLevel(), 4)
+
+    disableMod(m)
+    T.falsy(h1:isActive())
+    T.falsy(h2:isActive())
+    T.eq(Mod.game.player.getMaxLevel(), 20)
+    T.eq(Mod.game.levels.getMaxStoryLevel(), 3)
+
+    levelsExt._reset()
+    _G.FindFirstOf = prevFind
+    _G.RegisterHook = prevReg
+end)
+
+-- E3: On-demand cutscenes with completion and safe interruption
+T.test("E3: cutscene.play completes once, interrupts safely, and cleans up on disable", function()
+    cutsceneMod._reset()
+    local m, Mod = makeMod("e3_cutscene")
+
+    -- Natural completion via steps
+    local completedCount, lastCompleted, lastReason = 0, nil, nil
+    local h1 = Mod.cutscene.play({
+        steps = { { subtitle = "Line 1" }, { fn = function() end } },
+        hideHud = false,
+        onComplete = function(ok, reason)
+            completedCount = completedCount + 1
+            lastCompleted = ok
+            lastReason = reason
+        end,
+    })
+    T.truthy(h1)
+    T.eq(completedCount, 1)
+    T.eq(lastCompleted, true)
+    T.eq(lastReason, nil)
+    T.falsy(Mod.cutscene.isPlaying())
+
+    -- Safe interruption via stop()
+    local intCount, intReason = 0, nil
+    local compCount2, compOk2, compReason2 = 0, nil, nil
+    local h2 = Mod.cutscene.play({
+        source = function() end, -- stays active until finish() or stop()
+        hideHud = false,
+        onInterrupt = function(r) intCount = intCount + 1; intReason = r end,
+        onComplete = function(ok, r) compCount2 = compCount2 + 1; compOk2 = ok; compReason2 = r end,
+    })
+    T.truthy(Mod.cutscene.isPlaying())
+    T.eq(Mod.cutscene.current(), h2)
+    T.truthy(h2:skip())
+    T.falsy(h2:skip()) -- idempotent
+    T.eq(intCount, 1)
+    T.eq(intReason, "skipped")
+    T.eq(compCount2, 1)
+    T.eq(compOk2, false)
+    T.eq(compReason2, "skipped")
+
+    -- automatic cleanup on mod disable interrupts active cutscene
+    local disReason = nil
+    local h3 = Mod.cutscene.play({
+        source = function() end,
+        hideHud = false,
+        onInterrupt = function(r) disReason = r end,
+    })
+    T.truthy(h3:isPlaying())
+    disableMod(m)
+    T.falsy(h3:isPlaying())
+    T.eq(disReason, "modDisabled")
+    cutsceneMod._reset()
+end)

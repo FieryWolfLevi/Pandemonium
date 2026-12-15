@@ -41,6 +41,7 @@ local modenv = {}
 function modenv.create(m, api)
     local Mod = {
         id = m.id, name = m.name, version = m.version, dir = m.dir,
+        loadStage = m.loadStage or "ready",
     }
 
     local function alive() return m.enabled ~= false end
@@ -86,10 +87,13 @@ function modenv.create(m, api)
         end)
     end
 
-    -- Mod.timer / Mod.keys / hooks / find / data / events / util / lang (see docs/MODDING.md)
-    local timer = timerMod.forMod(m, alive)
+    -- Mod.timer / Mod.gameThread / Mod.delay / Mod.nextTick / Mod.keys / hooks / find / data / events / util / lang
+    local timer, sched = timerMod.forMod(m, alive, Mod)
     m.cleanups[#m.cleanups + 1] = timer.cancelAll
     Mod.timer = timer
+    Mod.gameThread = sched.gameThread
+    Mod.delay = sched.delay
+    Mod.nextTick = sched.nextTick
     Mod.keys = keysMod.forMod(m, alive, api.getSetting, shared.keys, shared.conflicts)
     local hk = hooksMod.forMod(m, alive)
     Mod.hook, Mod.onObject = hk.hook, hk.onObject
@@ -97,7 +101,9 @@ function modenv.create(m, api)
         objects.find, objects.findAll, objects.findByName, objects.isValid
     local objectApi = objects.forMod(m, timer)
     Mod.findWhenReady, Mod.reflect = objectApi.findWhenReady, objectApi.reflect
+    attach(Mod, m, "api.safe", api, function(f) Mod.safe = f end)
     Mod.data = dataMod.new({ fs = api.fs, path = m.dir .. "data.json", id = m.id })
+    attach(Mod, m, "api.storage", api, function(f) Mod.storage = f end)
     do
         local ev, ex = eventsMod.forMod(m, alive, shared.events or eventsMod.newBus())
         Mod.events, Mod.export, Mod.import = ev, ex.export, ex.import
@@ -138,20 +144,34 @@ function modenv.create(m, api)
         attach(Mod, m, "api.game_drinks_ext", api, function(ext)
             for k, v in pairs(ext.drinks or {}) do Mod.game.drinks[k] = v end
             for k, v in pairs(ext.rules or {}) do Mod.game.rules[k] = v end
+            Mod.addDrink = ext.addDrink or Mod.game.drinks.add
+            Mod.nextDrinkModifier = ext.nextDrinkModifier
         end)
         attach(Mod, m, "api.game_cards_ext", api, function(ext)
             for k, v in pairs(ext.tricks or {}) do Mod.game.tricks[k] = v end
             Mod.game.levels = Mod.game.levels or {}
             for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
+            Mod.addCard = ext.addCard or Mod.game.tricks.add
         end)
         attach(Mod, m, "api.game_rules_ext", api, function(ext)
             Mod.game.famRules, Mod.game.fam = ext.famRules, ext.fam
+            Mod.addRule = ext.famRules and ext.famRules.add
         end)
         attach(Mod, m, "api.game_souls", api, function(ext)
             Mod.game.souls, Mod.game.player, Mod.game.keys = ext.souls, ext.player, ext.keys
+            Mod.addSoul = ext.addSoul or (ext.souls and ext.souls.add)
         end)
         -- Bunny / soul-purchase interaction hooks: adds Mod.game.on("bunny" | "soulAcquired") and the coin tags.
         attach(Mod, m, "api.coin_sources", api, function(_ext) end)
+        attach(Mod, m, "api.game_levels_ext", api, function(ext)
+            Mod.game.levels = Mod.game.levels or {}
+            for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
+            Mod.game.player = Mod.game.player or {}
+            for k, v in pairs(ext.player or {}) do Mod.game.player[k] = v end
+        end)
+        attach(Mod, m, "api.game_minigames", api, function(ext)
+            Mod.game.minigames = ext
+        end)
     end
 
     -- Mod.ui: toast (api.ui_toast) plus panel/subtitle/message (api.ui_widgets)
@@ -167,6 +187,8 @@ function modenv.create(m, api)
     attach(Mod, m, "api.ui_widgets", api, function(w)
         Mod.ui.panel, Mod.ui.subtitle, Mod.ui.message, Mod.ui.confirmSpend, Mod.ui.title =
             w.panel, w.subtitle, w.message, w.confirmSpend, w.title
+        Mod.ui.banner, Mod.ui.confirm, Mod.ui.spendPrompt, Mod.ui.choiceModal, Mod.ui.settingsPanel =
+            w.banner, w.confirm, w.spendPrompt, w.choiceModal, w.settingsPanel
     end)
     attach(Mod, m, "api.ui_overlay", api, function(o) Mod.ui.overlay = o.overlay end)
 
@@ -176,6 +198,13 @@ function modenv.create(m, api)
     attach(Mod, m, "api.endings", api, function(f) Mod.endings = f end)
     attach(Mod, m, "api.modes", api, function(f) Mod.modes = f end)
     attach(Mod, m, "api.run_state", api, function(f) Mod.run = f end)
+    attach(Mod, m, "api.status", api, function(f) Mod.status = f end)
+    -- F01 follow-up modules. counters need Mod.data and Mod.run; trophies bind to counters at call time.
+    attach(Mod, m, "api.random", api, function(f) Mod.random = f end)
+    attach(Mod, m, "api.counters", api, function(f) Mod.counters = f end)
+    attach(Mod, m, "api.effects", api, function(f) Mod.effects = f end)
+    attach(Mod, m, "api.loader", api, function(f) Mod.loader = f end)
+    attach(Mod, m, "api.input", api, function(f) Mod.input = f end)
     -- Mod.dialogue (needs Mod.text, Mod.game; sets Mod.ui.subtitle only when widgets did not), Mod.audio/Mod.media, world/fx/console
     attach(Mod, m, "api.dialogue", api, function(f) Mod.dialogue = f end)
     attach(Mod, m, "api.media", api, function(f) Mod.audio, Mod.media = f.audio, f.media end)
@@ -183,6 +212,10 @@ function modenv.create(m, api)
     -- ReplaceReferences / RestoreReferences globals at call time, so it attaches after them)
     attach(Mod, m, "api.assets", api, function(f) Mod.assets = f end)
     attach(Mod, m, "api.world", api, function(f) Mod.world, Mod.fx, Mod.console = f.world, f.fx, f.console end)
+    attach(Mod, m, "api.cutscene", api, function(f) Mod.cutscene = f end)
+    attach(Mod, m, "api.anim", api, function(f) Mod.anim = f end)
+    attach(Mod, m, "api.battle", api, function(f) Mod.battle = f end)
+    attach(Mod, m, "api.net", api, function(f) Mod.net = f end)
 
     ownership.trackDelegates(m)
 

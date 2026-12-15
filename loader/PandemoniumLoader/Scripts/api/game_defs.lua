@@ -105,7 +105,10 @@ function M.normalizeDrink(def)
     err = checkDrinkFields(def)
     if err then return nil, err end
     if def.onConsumed ~= nil and type(def.onConsumed) ~= "function" then return nil, "onConsumed must be a function" end
+    if def.onConsume ~= nil and type(def.onConsume) ~= "function" then return nil, "onConsume must be a function" end
+    if def.onConsumed ~= nil and def.onConsume ~= nil then return nil, "specify either onConsume or onConsumed, not both" end
     local d = copyKnown(def, DRINK_KEYS)
+    if d.alcohol == nil and def.abv ~= nil then d.alcohol = def.abv end
     if d.alcohol == nil then d.alcohol = 5 end
     if d.tp == nil then d.tp = 1 end
     if d.template == nil then d.template = (d.alcohol >= 3) and 20 or 10 end
@@ -125,8 +128,9 @@ function M.normalizeDrinkPatch(patch)
 end
 
 local TRICK_KEYS = { id = 1, name = 1, description = 1, template = 1, drawRate = 1, requiredAlcohol = 1, special = 1,
-    params = 1, rankParams = 1, icon = 1, unlock = 1 }
-local TRICK_MODIFY_KEYS = { name = 1, description = 1, drawRate = 1, requiredAlcohol = 1, params = 1, rankParams = 1, icon = 1 }
+    params = 1, rankParams = 1, icon = 1, rankArt = 1, background = 1, fallback = 1, unlock = 1 }
+local TRICK_MODIFY_KEYS = { name = 1, description = 1, drawRate = 1, requiredAlcohol = 1, params = 1, rankParams = 1,
+    icon = 1, rankArt = 1, background = 1, fallback = 1 }
 -- effect properties a definition may set (all are plain numbers on the game's BP_SkillEffect_* classes)
 M.EFFECT_PARAMS = { Value = 1, Multiply = 1, RandomPercent = 1, AlcoholMultiplier = 1, Multiplier = 1 }
 
@@ -168,6 +172,16 @@ local function checkTrickFields(t)
         end
     end
     if t.icon ~= nil and not str(t.icon, 260) then return "icon must be a relative file path" end
+    if t.background ~= nil and not str(t.background, 260) then return "background must be a relative file path" end
+    if t.fallback ~= nil and not str(t.fallback, 260) then return "fallback must be a relative file path" end
+    if t.rankArt ~= nil then
+        if type(t.rankArt) ~= "table" then return "rankArt must be a list of file paths" end
+        for r, p in pairs(t.rankArt) do
+            local n = tonumber(r)
+            if not (n and n >= 1 and n <= 4 and n == math.floor(n)) then return "rankArt keys must be 1..4" end
+            if not str(p, 260) then return "rankArt[" .. tostring(r) .. "] must be a file path" end
+        end
+    end
     for _, k in ipairs({ "special", "unlock" }) do
         if t[k] ~= nil and type(t[k]) ~= "boolean" then return k .. " must be true/false" end
     end

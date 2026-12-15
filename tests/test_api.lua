@@ -315,3 +315,107 @@ test("timer cleanup invalidates already queued next-frame callbacks", function()
     eq(calls, 0)
     ExecuteInGameThread = old
 end)
+
+test("scheduling: Mod.gameThread, Mod.delay, Mod.nextTick cancel on reload and battleEnd", function()
+    local saveD, saveE = rawget(_G, "ExecuteWithDelay"), rawget(_G, "ExecuteInGameThread")
+    local delayed, ticks = {}, {}
+    ExecuteWithDelay = function(ms, fn) delayed[#delayed + 1] = { ms = ms, fn = fn } end
+    ExecuteInGameThread = function(fn) ticks[#ticks + 1] = fn end
+    local function pumpTicks() local q = ticks; ticks = {}; for _, f in ipairs(q) do f() end end
+    local function pumpDelays() local q = delayed; delayed = {}; for _, d in ipairs(q) do d.fn() end; pumpTicks() end
+
+    local gameEvents = require("api.game_events")
+    local bus = gameEvents.new()
+    local m = { id = "Sched", enabled = true, cleanups = {} }
+    local Mod = { id = "Sched", game = { on = function(ev, fn) return bus.on(ev, fn, "Sched") end } }
+    local t, sched = timerMod.forMod(m, function() return m.enabled end, Mod)
+
+    local ran = { gt = 0, nt = 0, dl = 0, modDl = 0 }
+    local hGt = sched.gameThread(function() ran.gt = ran.gt + 1 end)
+    local hNt = sched.nextTick(function() ran.nt = ran.nt + 1 end)
+    local hDl = sched.delay(0.25, function() ran.dl = ran.dl + 1 end)
+    local hMod = sched.delay(0.5, function() ran.modDl = ran.modDl + 1 end, { scope = "mod" })
+    eq(delayed[1].ms, 250); eq(delayed[2].ms, 500)
+    T.truthy(hGt:isActive()); T.truthy(hNt:isActive()); T.truthy(hDl:isActive()); T.truthy(hMod:isActive())
+
+    -- battleEnd cancels battle-scoped nextTick & delay, but not mod-scoped delay or gameThread
+    bus.emit("battleEnd", "win")
+    T.falsy(hNt:isActive()); T.falsy(hDl:isActive()); T.truthy(hMod:isActive()); T.truthy(hGt:isActive())
+    pumpDelays()
+    eq(ran.gt, 1); eq(ran.nt, 0); eq(ran.dl, 0); eq(ran.modDl, 1)
+
+    -- reload / teardown cancels everything (including gameThread & mod-scoped delay)
+    local hGt2 = sched.gameThread(function() ran.gt = ran.gt + 1 end)
+    local hMod2 = sched.delay(1.0, function() ran.modDl = ran.modDl + 1 end, { scope = "mod" })
+    m.enabled = false
+    t.cancelAll()
+    T.falsy(hGt2:isActive()); T.falsy(hMod2:isActive())
+    pumpDelays()
+    eq(ran.gt, 1); eq(ran.modDl, 1)
+
+    ExecuteWithDelay, ExecuteInGameThread = saveD, saveE
+end)
+
+test("timer: every stops when callback returns true and LoopAsync wheel cleans up on cancelAll", function()
+    local saveD, saveE, saveL = rawget(_G, "ExecuteWithDelay"), rawget(_G, "ExecuteInGameThread"), rawget(_G, "LoopAsync")
+    local queue = {}
+    ExecuteWithDelay = function(_, fn) queue[#queue + 1] = fn end
+    ExecuteInGameThread = function(fn) fn() end
+    local function pump() local q = queue; queue = {}; for _, f in ipairs(q) do f() end end
+
+    local m = { id = "StopTrue", enabled = true, cleanups = {} }
+    local t = timerMod.forMod(m, function() return m.enabled end)
+    local ticks = 0
+    local h = t.every(10, function()
+        ticks = ticks + 1
+        return ticks >= 2
+    end)
+    pump(); eq(ticks, 1); eq(h:isActive(), true)
+    pump(); eq(ticks, 2); eq(h:isActive(), false)
+    pump(); eq(ticks, 2)
+
+    -- Test shared LoopAsync wheel path explicitly
+    local loopFn, loopStarts = nil, 0
+    _G.LoopAsync = function(_, fn) loopStarts = loopStarts + 1; loopFn = fn; return loopStarts end
+    timerMod._forceLoopWheel = true
+    timerMod._resetSharedWheel()
+    local m2 = { id = "WheelMod", enabled = true, cleanups = {} }
+    local t2 = timerMod.forMod(m2, function() return m2.enabled end)
+    local ran = 0
+    local h2 = t2.after(0, function() ran = ran + 1 end)
+    local h3 = t2.every(10, function() ran = ran + 10 end)
+    eq(loopStarts, 1)
+    T.truthy(type(loopFn) == "function")
+    eq(loopFn(), false) -- after(0) fired, every(10) still active
+    eq(ran, 1)
+    eq(h2:isActive(), false)
+    eq(h3:isActive(), true)
+    t2.cancelAll()
+    eq(h3:isActive(), false)
+    eq(loopFn(), true) -- wheel stops and frees single LoopAsync callback when empty
+
+    timerMod._forceLoopWheel = nil
+    timerMod._resetSharedWheel()
+    ExecuteWithDelay, ExecuteInGameThread, LoopAsync = saveD, saveE, saveL
+end)
+
+test("events & ownership: manual unsubscribe removes deferred cleanup entry", function()
+    local ownership = require("core.ownership")
+    local bus = eventsMod.newBus()
+    local m = { id = "SubSoak", enabled = true, cleanups = {} }
+    local ev = eventsMod.forMod(m, function() return m.enabled end, bus)
+    for _ = 1, 20 do
+        local off = ev.on("ping", function() end)
+        eq(#m.cleanups, 1)
+        off()
+        eq(#m.cleanups, 0)
+    end
+    for _ = 1, 20 do
+        local removed = false
+        local off = ownership.subscription(m, "test", function() removed = true; return true end)
+        eq(#m.cleanups, 1)
+        off()
+        eq(removed, true)
+        eq(#m.cleanups, 0)
+    end
+end)

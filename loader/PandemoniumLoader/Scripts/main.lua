@@ -31,6 +31,12 @@ end
 Registry.configure({ modsRoot = MODS_ROOT, pakDir = PAK_DIR, paths = loaderPaths.table() })
 
 local configured = os.clock()
+if type(Registry.bootEarly) == "function" then
+    local okEarly, earlyErr = pcall(Registry.bootEarly)
+    if not okEarly then
+        log.error("early boot failed: %s", tostring(earlyErr))
+    end
+end
 local okBoot, bootErr = pcall(Registry.boot)
 if not okBoot then
     log.error("boot failed: %s", tostring(bootErr))
@@ -81,6 +87,25 @@ if type(NotifyOnNewObject) == "function" then
         if type(ExecuteWithDelay) == "function" then ExecuteWithDelay(delay, fire) else fire() end
     end)
     if not okHook then log.error("could not hook title screen: %s", tostring(hookErr)) end
+end
+
+-- Developer hot reload (Ctrl+R): enabled when state.json has "debug": true and features.hot_reload is not false.
+if type(Registry.isDebug) == "function" and Registry.isDebug()
+    and (type(Registry.featureEnabled) ~= "function" or Registry.featureEnabled("hot_reload"))
+    and type(RegisterKeyBind) == "function" and type(Key) == "table" and Key.R ~= nil
+    and type(ModifierKey) == "table" and ModifierKey.CONTROL ~= nil then
+    local okBind, bindErr = pcall(RegisterKeyBind, Key.R, { ModifierKey.CONTROL }, function()
+        local run = function()
+            local okR, rErr = pcall(Registry.reload)
+            if not okR then log.error("hot reload failed: %s", tostring(rErr)) end
+        end
+        if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(run) else run() end
+    end)
+    if okBind then
+        log.info("hot reload: Ctrl+R keybind active")
+    else
+        log.warn("hot reload: could not bind Ctrl+R: %s", tostring(bindErr))
+    end
 end
 
 log.info("startup: configure %.1f ms, boot %.1f ms, UI and title hooks %.1f ms",

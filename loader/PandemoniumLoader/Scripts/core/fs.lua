@@ -516,8 +516,20 @@ local function popenLines(cmd)
     return names
 end
 
+local function nativeListDir(path)
+    local pndm = rawget(_G, "PNDM")
+    if type(pndm) ~= "table" or type(pndm.listDir) ~= "function" then return nil end
+    local ok, dirs, files = pcall(pndm.listDir, path)
+    if not ok or type(dirs) ~= "table" or type(files) ~= "table" then return nil end
+    return dirs, files
+end
+
 local function list(path, wantDirs)
     if not safePath(path) then return nil, "unsafe path" end
+    local dirs, files = nativeListDir(path)
+    if dirs ~= nil then
+        return wantDirs and dirs or files
+    end
     local p = fs.native((fs.norm(path):gsub("/+$", "")))
     local cmd
     if fs.windows then
@@ -530,9 +542,70 @@ local function list(path, wantDirs)
     return popenLines(cmd)
 end
 
+local liveListing = false
+local liveCache = nil
+
+local function cacheKey(path)
+    return (fs.norm(path):gsub("/+$", ""))
+end
+
+function fs.setLiveListing(v)
+    liveListing = v == true
+    liveCache = liveListing and { dirs = {}, files = {} } or nil
+end
+
+function fs.cacheLiveDirs(path, dirs)
+    if not liveCache or type(dirs) ~= "table" then return end
+    local copy = {}
+    for i = 1, #dirs do copy[i] = dirs[i] end
+    liveCache.dirs[cacheKey(path)] = copy
+end
+
+-- Fast native scan for reload validation when the host exposes PNDM.scanReloadFiles.
+function fs.scanReloadFiles(dir, script)
+    local pndm = rawget(_G, "PNDM")
+    if type(pndm) ~= "table" or type(pndm.scanReloadFiles) ~= "function" then return nil end
+    local ok, res = pcall(pndm.scanReloadFiles, dir, script or "")
+    if ok and type(res) == "table" then return res end
+    return nil
+end
+
+-- Fast native directory existence check (returns true, false, or nil if unknown without shelling out).
+function fs.dirExists(path)
+    local pndm = rawget(_G, "PNDM")
+    if type(pndm) ~= "table" then return nil end
+    if type(pndm.listDir) == "function" then
+        local ok, dirs = pcall(pndm.listDir, path)
+        return ok and type(dirs) == "table"
+    end
+    if type(pndm.scanReloadFiles) == "function" then
+        local ok, res = pcall(pndm.scanReloadFiles, path, "")
+        return ok and type(res) == "table"
+    end
+    return nil
+end
+
 local function listIndexed(path, wantDirs)
-    local names = indexList(path, wantDirs)
-    if names then return names end
+    if not liveListing then
+        local names = indexList(path, wantDirs)
+        if names then return names end
+    elseif liveCache then
+        local bucket = wantDirs and liveCache.dirs or liveCache.files
+        local key = cacheKey(path)
+        local cached = bucket[key]
+        if cached ~= nil then
+            local copy = {}
+            for i = 1, #cached do copy[i] = cached[i] end
+            return copy
+        end
+        local res, err = list(path, wantDirs)
+        if type(res) == "table" then
+            local copy = {}
+            for i = 1, #res do copy[i] = res[i] end
+            bucket[key] = copy
+        end
+        return res, err
+    end
     return list(path, wantDirs)
 end
 

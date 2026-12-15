@@ -44,6 +44,7 @@
 ---@field name string
 ---@field version string semver
 ---@field api? string semver range of the mod API, e.g. "^1.0"
+---@field apiVersion? string semver range or version of the mod API (alias for api)
 ---@field game? string tested game version
 ---@field author? string
 ---@field description? string
@@ -51,6 +52,9 @@
 ---@field lua? string entry script (default main.lua)
 ---@field paks? boolean false ignores paks/
 ---@field dependencies? string[] mod ids loaded first
+---@field loadAfter? string[] optional mod ids loaded first if present and enabled
+---@field loadStage? "ready"|"early" load stage ("ready" default, "early" opt-in)
+---@field saveNamespace? string persistent storage namespace for Mod.storage
 ---@field settings? Pndm.Setting[]
 ---@field update? Pndm.Update GitHub repo or an external update manifest URL
 ---@field homepage? string https:// project page
@@ -118,6 +122,10 @@
 ------------------------------------------------------------------------------------------------
 -- Mod.timer / keys / data / events / util / lang
 ------------------------------------------------------------------------------------------------
+
+---@class Pndm.ScheduleOptions
+---@field cancelOnBattleEnd? boolean cancel if a battle ends before execution
+---@field scope? "battle"|"mod" scheduling lifetime scope
 
 ---@class Pndm.Timer
 ---@field cancelAll fun() cancels all timers owned by this mod
@@ -289,6 +297,7 @@
 ---@field levels Pndm.GameLevels level table rows (experimental)
 ---@field famRules Pndm.GameFamRules Femme rule pools and custom rules (experimental)
 ---@field fam Pndm.GameFam Femme state and AI pick override (experimental)
+---@field minigames Pndm.GameMinigames Heaven or Hell coin-flip and glass-pick minigame hooks
 ---@field souls Pndm.GameSouls souls (experimental)
 ---@field player Pndm.GamePlayer player intoxication / lives
 ---@field keys Pndm.GameKeys Silver / Gold / Goddess Fragment flags
@@ -314,18 +323,26 @@
 ---@field name string
 ---@field version string
 ---@field dir string mod folder relative to the game's working directory, ends with "/"
+---@field loadStage "ready"|"early" load stage declared in mod.json ("ready" or "early")
 ---@field apiVersion string mod API semver string
 ---@field log Pndm.Log
 ---@field config Pndm.Config
 ---@field timer Pndm.Timer
 ---@field keys Pndm.Keys
 ---@field data Pndm.Data
+---@field storage Pndm.Storage versioned persistent storage isolated by saveNamespace
 ---@field events Pndm.Events
 ---@field util Pndm.Util
 ---@field lang Pndm.Lang
 ---@field game Pndm.Game
+---@field addDrink fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
+---@field addCard fun(def: Pndm.CardDef|Pndm.TrickDef): boolean|nil, string|nil
+---@field addRule fun(def: Pndm.FamRuleDef): boolean, string|nil
+---@field addSoul fun(def: Pndm.SoulDef): boolean|nil, string|nil
+---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets
 ---@field ui Pndm.UI
+---@field safe Pndm.Safe lifetime-validated hooks, weak references, lookups, and property patches
 ---@field debug Pndm.Debug reflection dump / inspect (developer tool)
 ---@field enum Pndm.EnumApi enum name/value tables
 ---@field text Pndm.Text game localized text tables
@@ -335,11 +352,21 @@
 ---@field world Pndm.World time scale, teleport, camera, HUD, zone (experimental)
 ---@field fx Pndm.FX drunk / post-process effects (experimental)
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
+---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
+---@field anim Pndm.Animation montage playback, chaining, safe interruption, and post-match transitions
+---@field battle Pndm.Battle battle phase/cadence hooks, glass manipulation, and turn/card-phase guards
+---@field net Pndm.Net Steamworks lobbies and P2P packet transport over Valve SDR relay
 ---@field run Pndm.Run per-run key/value data
+---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements
+---@field random Pndm.Random deterministic seeded random streams
+---@field counters Pndm.Counters persistent progression counters with thresholds
+---@field effects Pndm.Effects shared cross-mod effect definitions and instances
+---@field loader Pndm.Loader loader state, conflict inspection, and mod profiles
+---@field input Pndm.Input controller and Steam Deck input awareness
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
----@field modes Pndm.Modes challenge-mode definitions (launch is a stub)
+---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch
 local Mod = {}
 
 ---@param fn fun(key: string, value: any)
@@ -347,6 +374,25 @@ function Mod.onConfigChanged(fn) end
 
 ---@param fn fun(widget: userdata) called each time WB_Title_C is constructed
 function Mod.onTitleScreen(fn) end
+
+---Schedules `fn` on the game thread, guarded by mod ownership.
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.gameThread(fn, opts) end
+
+---Schedules `fn` on the game thread after `seconds`, cancelling on reload and applicable battle end.
+---@param seconds number
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.delay(seconds, fn, opts) end
+
+---Schedules `fn` on the next game-thread tick, cancelling on reload and applicable battle end.
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.nextTick(fn, opts) end
 
 ---Loads `name.lua` from the mod folder (cached; `name` may contain `/`).
 ---@param name string

@@ -65,3 +65,11 @@ double fires and out-of-order interactions.
 - `onComplete` callbacks are pcall-isolated and attributed to your mod.
 - `reset()` does not remove callbacks and does not unlock anything by itself.
 - If `Mod.data` is unavailable, a `"save"` route logs a warning and falls back to `"run"`.
+
+## Multi-Room Routes
+
+Steps passed to `Mod.route.new(id, steps, opts)` may be either step name strings or descriptor tables `{ name, room, interactable, onEnter }`:
+
+- `route.room()`: Returns the current step's target room, if defined.
+- `route.stepInfo(step?)`: Returns `{ name, room, interactable }` for the given step (or the current step).
+- `route.bindWorld(worldApi?)`: Subscribes to `Mod.world.onEnterRoom` and invokes the current step's `onEnter(room, info, route)` when entering its target room.

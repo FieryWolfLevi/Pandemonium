@@ -13,7 +13,7 @@ This matrix separates **implementation status** from **mock/unit**, **integratio
 | Subsystem | Implementation | Mock / Unit (`tests/run.lua`) | Integration (`test_integration.lua`) | Live (Linux/Proton) | Live (Windows) | Regression Checks | Blockers / Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Core (`id`, `version`, `log`, `data`, `config`, `util`, `timer`, `key`, `lang`, `events`, `export`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py`, `check_docs.py` | Live game not launched in this audit |
-| Reflection & Hooks (`hooks`, `objects`, `softObject`, `delegates`, `enum`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py` | Requires live UE4SS/game process for live proof |
+| Reflection & Hooks (`hooks`, `objects`, `softObject`, `delegates`, `enum`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py` | Requires live loader/game process for live proof |
 | Game Facade (`game`, `game.drinks`, `game.cards`, `game.rules`, `game.phases`, `game.souls`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py`, `check_schemas.py` | Mocked natives only in unit/integration |
 | Lifecycle, Route & Endings (`lifecycle`, `run`, `route`, `endings`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py` | Mocked ending/reset in integration |
 | Dialogue, Text & Audio (`dialogue`, `text`, `audio`) | Implemented | Passed | Passed | `not_run` | `not_run` | `check_api_surface.py` | `PndmAudio` mocked in unit/integration |

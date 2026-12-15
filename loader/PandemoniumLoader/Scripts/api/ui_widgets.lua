@@ -1,4 +1,6 @@
 local ownership = require("core.ownership")
+local json = require("core.json")
+local settingsMod = require("core.settings")
 -- Public PandemoniumAPI -- semver + deprecation policy apply.
 -- api.ui_widgets: simple UMG panels, subtitles and modal messages for mods (Mod.ui.panel/subtitle/message).
 --
@@ -18,6 +20,8 @@ local M = {}
 -- optional lets Mod.ui.title registration remain safe when the optional UI module is absent.
 local titleAdapter = nil
 local titleRegistrations = {}
+local titleCustomizations = {}
+local currentTitleWidget = nil
 
 local function activeTitleEntries()
     local entries = {}
@@ -44,9 +48,44 @@ local function removeTitleRecord(record)
     end
 end
 
+local function applyTitleCustomizations(widget)
+    if widget == nil then return end
+    for _, rec in ipairs(titleCustomizations) do
+        if rec.active and rec.mod.enabled ~= false and type(rec.apply) == "function" then
+            pcall(rec.apply, widget)
+        end
+    end
+end
+
 function M.setTitleAdapter(adapter)
     titleAdapter = type(adapter) == "table" and adapter or nil
+    if adapter == nil then
+        currentTitleWidget = nil
+    elseif type(adapter) == "table" and adapter.widget ~= nil then
+        currentTitleWidget = adapter.widget
+        applyTitleCustomizations(currentTitleWidget)
+    end
     refreshTitleAdapter()
+end
+
+function M.getTitleWidget()
+    if currentTitleWidget ~= nil then
+        local ok, v = pcall(function() return currentTitleWidget:IsValid() end)
+        if ok and v == true then return currentTitleWidget end
+    end
+    local f = rawget(_G, "FindFirstOf")
+    if type(f) == "function" then
+        local ok, w = pcall(f, "WB_Title_C")
+        if ok and w ~= nil then
+            local okV, v = pcall(function() return w:IsValid() end)
+            local okN, n = pcall(function() return w:GetName() end)
+            if okV and v == true and (not okN or n ~= "Default__WB_Title_C") then
+                currentTitleWidget = w
+                return w
+            end
+        end
+    end
+    return nil
 end
 
 function M.normalizeTitleEntry(kind, opts)
@@ -330,6 +369,40 @@ function M.normalizeButtons(buttons)
     return out
 end
 
+---Parses and validates a JSON settings specification (JSON string, manifest object with .settings, or array of defs).
+---Returns { title = string|nil, defs = SettingDef[], values = table }, err.
+function M.parseSettingsSpec(raw, initialValues)
+    local decoded = raw
+    if type(raw) == "string" then
+        local ok, res, derr = pcall(json.decode, raw)
+        if not ok then return nil, tostring(res) end
+        if res == nil then return nil, tostring(derr or "invalid JSON") end
+        decoded = res
+    end
+    if type(decoded) ~= "table" then
+        return nil, "settings specification must be a JSON string or table"
+    end
+    local title = type(decoded.title) == "string" and decoded.title ~= "" and decoded.title or nil
+    local list = decoded.settings ~= nil and decoded.settings or decoded
+    if type(list) ~= "table" then
+        return nil, "settings specification must contain a settings array"
+    end
+    local defs, seen = {}, {}
+    for i, item in ipairs(list) do
+        local def, err = settingsMod.validateDef(item)
+        if not def then
+            return nil, string.format("setting #%d: %s", i, tostring(err))
+        end
+        if seen[def.key] then
+            return nil, "duplicate setting key '" .. def.key .. "'"
+        end
+        seen[def.key] = true
+        defs[#defs + 1] = def
+    end
+    local values = settingsMod.resolve(defs, type(initialValues) == "table" and initialValues or {})
+    return { title = title, defs = defs, values = values }
+end
+
 ---------------------------------------------------------------------------------------------------
 -- engine helpers
 ---------------------------------------------------------------------------------------------------
@@ -563,6 +636,41 @@ local function titleVisible()
     return false
 end
 
+local function setInputModeGameAndUI(wbl, pc, host)
+    if type(wbl.SetInputMode_GameAndUIEx) == "function" then
+        return wbl:SetInputMode_GameAndUIEx(pc, host, 0, false, false)
+    end
+    return wbl:SetInputModeGameAndUI(pc, host, 0, false)
+end
+
+local function setInputModeGameOnly(wbl, pc)
+    if type(wbl.SetInputMode_GameOnly) == "function" then
+        return wbl:SetInputMode_GameOnly(pc, false)
+    end
+    return wbl:SetInputModeGameOnly(pc)
+end
+
+local function focusWidget(host, pc)
+    if not valid(host) then return end
+    if valid(pc) and type(host.SetUserFocus) == "function" then
+        pcall(function() host:SetUserFocus(pc) end)
+    end
+    if type(host.SetKeyboardFocus) == "function" then
+        pcall(function() host:SetKeyboardFocus() end)
+    end
+end
+
+local function setMouseCursor(pc, show)
+    if type(pc.SetShowMouseCursor) == "function" then
+        local ok, res, err = pcall(pc.SetShowMouseCursor, pc, show)
+        if ok and res ~= false then return true end
+        if ok and res == false then return false, err end
+    end
+    local ok, err = pcall(function() pc.bShowMouseCursor = show end)
+    if not ok then return false, tostring(err) end
+    return true
+end
+
 local function acquireInput(host)
     local pc = firstOf("PlayerController")
     if not valid(pc) then return nil end
@@ -572,7 +680,7 @@ local function acquireInput(host)
         local ok, cursor = pcall(function() return pc.bShowMouseCursor end)
         INPUT.cursor = ok and cursor
         INPUT.cursorKnown = ok and type(cursor) == "boolean"
-        INPUT.cursorChanged = ownership.run(function() return pc:SetShowMouseCursor(true) end)
+        INPUT.cursorChanged = ownership.run(function() return setMouseCursor(pc, true) end)
         INPUT.modeSet = false
     end
     local lease = { host = host }
@@ -580,10 +688,11 @@ local function acquireInput(host)
     if not titleVisible() then
         local wbl = findObject(PATHS.widgetBlueprintLibrary)
         if valid(wbl) then
-            local ok = ownership.run(function() return wbl:SetInputModeGameAndUI(pc, host, 0, false) end)
+            local ok = ownership.run(function() return setInputModeGameAndUI(wbl, pc, host) end)
             INPUT.modeSet = INPUT.modeSet or ok
         end
     end
+    focusWidget(host, pc)
     return lease
 end
 
@@ -600,7 +709,7 @@ local function releaseInput(lease)
         if not nextLease and INPUT.cursorChanged then
             undo[#undo + 1] = function()
                 if not INPUT.cursorKnown then return false, "original mouse cursor visibility is unknown" end
-                return pc:SetShowMouseCursor(INPUT.cursor)
+                return setMouseCursor(pc, INPUT.cursor)
             end
         end
         if INPUT.modeSet then
@@ -608,9 +717,11 @@ local function releaseInput(lease)
                 local wbl = findObject(PATHS.widgetBlueprintLibrary)
                 if not valid(wbl) then return false, "input mode library is unavailable" end
                 if nextLease and valid(nextLease.host) then
-                    return wbl:SetInputModeGameAndUI(pc, nextLease.host, 0, false)
+                    local ok, err = setInputModeGameAndUI(wbl, pc, nextLease.host)
+                    focusWidget(nextLease.host, pc)
+                    return ok, err
                 end
-                return wbl:SetInputModeGameOnly(pc)
+                return setInputModeGameOnly(wbl, pc)
             end
         end
     end
@@ -969,10 +1080,88 @@ local function destroySubtitle(inst)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- banner (top centre; non-blocking notification with title + text)
+---------------------------------------------------------------------------------------------------
+
+local function createBanner(inst, opts)
+    opts = type(opts) == "table" and opts or { text = tostring(opts or "") }
+    local title = opts.title ~= nil and tostring(opts.title) or nil
+    if title == "" then title = nil end
+    local text = tostring(opts.text or "")
+    local secs = M.clampSeconds(opts.seconds, 4)
+    local zOrder = finite(opts.zOrder or opts.z, 9997)
+    local banner = { _inst = inst, _closed = false }
+
+    local function close()
+        if banner._closed then return end
+        banner._closed = true
+        if banner._timer and type(banner._timer.cancel) == "function" then
+            pcall(banner._timer.cancel, banner._timer)
+        end
+        banner._timer = nil
+        if valid(banner._host) then
+            pcall(function() banner._host:RemoveFromViewport() end)
+            pcall(function() banner._host:RemoveFromParent() end)
+        end
+        banner._host, banner._tree, banner._root = nil, nil, nil
+        inst.owned[banner] = nil
+    end
+
+    function banner:close() close() end
+    function banner:hide() close() end
+    function banner:isOpen() return not banner._closed end
+    function banner:isVisible() return not banner._closed end
+
+    local ok, err = pcall(function()
+        local host, tree, root, herr = makeHost("PNDM_UIBanner")
+        if not host then error(herr) end
+        banner._host, banner._tree, banner._root = host, tree, root
+
+        local border = mk("Border", tree)
+        border:SetBrushColor(opts.backgroundColor or { R = 0.03, G = 0.008, B = 0.05, A = 0.90 })
+        border:SetPadding(margin(28, 14, 28, 14))
+        local vb = mk("VerticalBox", tree)
+        border:SetContent(vb)
+        if title then
+            addV(vb, makeText(tree, title, 28, opts.titleColor or PINK, { center = true }), text ~= "" and 4 or 0, false, HA_CENTER)
+        end
+        if text ~= "" then
+            addV(vb, makeText(tree, text, 22, opts.textColor or WHITE, { center = true, wrap = true, minWidth = 320 }), 0, false, HA_CENTER)
+        end
+
+        local slot = root:AddChildToCanvas(border)
+        slot:SetAnchors({ Minimum = { X = 0.5, Y = 0 }, Maximum = { X = 0.5, Y = 0 } })
+        slot:SetAlignment({ X = 0.5, Y = 0 })
+        slot:SetPosition({ X = 0, Y = finite(opts.y, 44) })
+        slot:SetAutoSize(true)
+        pcall(function() host:SetVisibility(VIS_HITINVIS) end)
+        if not addToViewport(host, zOrder) then error("AddToViewport failed") end
+    end)
+    if not ok then
+        inst:warn("build_banner", "Mod.ui.banner could not be built: %s", tostring(err))
+        close()
+    end
+
+    if not banner._closed then
+        local ms = math.max(50, math.floor(secs * 1000))
+        local timer = inst.Mod and inst.Mod.timer
+        if timer and type(timer.after) == "function" and type(rawget(_G, "ExecuteWithDelay")) == "function" then
+            banner._timer = timer.after(ms, close)
+        elseif type(rawget(_G, "ExecuteWithDelay")) == "function" then
+            ExecuteWithDelay(ms, close)
+        end
+    end
+
+    if not banner._closed then inst.owned[banner] = true end
+    return banner
+end
+
+---------------------------------------------------------------------------------------------------
 -- modal message
 ---------------------------------------------------------------------------------------------------
 
-local function createMessage(inst, title, text, buttons, fn)
+local function createMessage(inst, title, text, buttons, fn, opts)
+    opts = type(opts) == "table" and opts or {}
     local msg = { _inst = inst, _closed = false, _chosen = false, _buttonKeys = {} }
     local list = M.normalizeButtons(buttons)
 
@@ -1019,8 +1208,11 @@ local function createMessage(inst, title, text, buttons, fn)
         if title ~= nil and tostring(title) ~= "" then
             addV(vb, makeText(tree, tostring(title), 30, WHITE), 12)
         end
-        addV(vb, makeText(tree, tostring(text or ""), 23, LIGHT, { wrap = true, minWidth = 360 }), 18)
-        local hb = mk("HorizontalBox", tree)
+        if text ~= nil and tostring(text) ~= "" then
+            addV(vb, makeText(tree, tostring(text), 23, LIGHT, { wrap = true, minWidth = 360 }), 18)
+        end
+        local btnBox = mk(opts.vertical and "VerticalBox" or "HorizontalBox", tree)
+        local btnW = opts.vertical and 320 or 150
         for i, b in ipairs(list) do
             local function choose()
                 if msg._closed or msg._chosen then return end
@@ -1031,16 +1223,20 @@ local function createMessage(inst, title, text, buttons, fn)
                 end
                 close()
             end
-            local nb, key = makeNavButton(inst, host, b.label, 150, 48, choose)
+            local nb, key = makeNavButton(inst, host, b.label, btnW, 48, choose)
             if key then msg._buttonKeys[#msg._buttonKeys + 1] = key end
-            if nb then addH(hb, nb, 10) else addH(hb, makeText(tree, "[ " .. b.label .. " ]", 21, WHITE), 10) end
+            if opts.vertical then
+                if nb then addV(btnBox, nb, 8, false, HA_CENTER) else addV(btnBox, makeText(tree, "[ " .. b.label .. " ]", 21, WHITE), 8, false, HA_CENTER) end
+            else
+                if nb then addH(btnBox, nb, 10) else addH(btnBox, makeText(tree, "[ " .. b.label .. " ]", 21, WHITE), 10) end
+            end
         end
-        addV(vb, hb, 0, false, HA_CENTER)
+        addV(vb, btnBox, 0, false, HA_CENTER)
 
-        if not addToViewport(host, 20000) then error("AddToViewport failed") end
+        if not addToViewport(host, finite(opts.z, 20000)) then error("AddToViewport failed") end
         pcall(function() host:SetVisibility(VIS_SELFHITINVIS) end)
-        msg._inputHeld = holdInput(inst, host)
-        msg._pauseHeld = holdPause(inst)
+        if opts.input ~= false then msg._inputHeld = holdInput(inst, host) end
+        if opts.pause ~= false then msg._pauseHeld = holdPause(inst) end
     end)
     if not ok then
         inst:warn("build_message", "Mod.ui.message could not be built: %s", tostring(err))
@@ -1154,6 +1350,192 @@ function M.forMod(m, api, Mod)
     end
     function U.title.addButton(opts) return addTitleEntry("button", opts) end
     function U.title.addScreen(opts) return addTitleEntry("screen", opts) end
+    function U.title.getWidget() return enabled() and M.getTitleWidget() or nil end
+
+    function U.title.customize(opts)
+        if not enabled() then return false, "mod disabled" end
+        if type(opts) ~= "table" then return false, "customize expects an options table" end
+        if opts.overlay ~= nil and type(opts.overlay) ~= "function" then
+            return false, "overlay must be a function"
+        end
+        if opts.onShow ~= nil and type(opts.onShow) ~= "function" then
+            return false, "onShow must be a function"
+        end
+        if opts.onHide ~= nil and type(opts.onHide) ~= "function" then
+            return false, "onHide must be a function"
+        end
+        if opts.hideButtons ~= nil and type(opts.hideButtons) ~= "table" then
+            return false, "hideButtons must be an array of button property names"
+        end
+
+        local rec = { active = true, mod = m, opts = opts, undo = {} }
+        local handle = { active = true }
+
+        local function cleanupCustom()
+            local errors = {}
+            for i = #rec.undo, 1, -1 do
+                local fn = rec.undo[i]
+                rec.undo[i] = nil
+                local ok, err = ownership.run(fn)
+                if not ok then errors[#errors + 1] = err end
+            end
+            if opts.onHide then pcall(opts.onHide) end
+            if #errors > 0 then return false, table.concat(errors, "; ") end
+            return true
+        end
+
+        function rec.apply(widget)
+            if not rec.active or not enabled() or not valid(widget) then return end
+            if rec.appliedWidget == widget then return end
+            cleanupCustom()
+            rec.appliedWidget = widget
+
+            if type(opts.background) == "string" and opts.background ~= "" then
+                local bg = opts.background
+                local lower = bg:lower()
+                local isVideo = lower:match("%.mp4$") or lower:match("%.wmv$") or lower:match("%.mov$")
+                    or lower:match("%.webm$") or lower:match("%.mkv$")
+                if isVideo and inst.Mod and inst.Mod.media and type(inst.Mod.media.replace) == "function" then
+                    local ok, _, err = pcall(inst.Mod.media.replace, "Title", bg)
+                    if ok then
+                        rec.undo[#rec.undo + 1] = function()
+                            pcall(inst.Mod.media.restore, "Title")
+                        end
+                    else
+                        inst:warn("title_custom_bg", "title background video failed: %s", tostring(err))
+                    end
+                elseif inst.Mod and inst.Mod.assets and type(inst.Mod.assets.texture) == "function" then
+                    local tex, terr = inst.Mod.assets.texture(bg)
+                    if valid(tex) then
+                        local okTree, tree = pcall(function() return widget.WidgetTree end)
+                        local okRoot, root = pcall(function() return tree and tree.RootWidget end)
+                        if okTree and okRoot and valid(tree) and valid(root) then
+                            local imgClass = StaticFindObject and StaticFindObject("/Script/UMG.Image")
+                            if imgClass and type(tree.ConstructWidget) == "function" then
+                                local okImg, img = pcall(function() return tree:ConstructWidget(imgClass, "PNDM_CustomTitleBG") end)
+                                if okImg and valid(img) then
+                                    pcall(function() img:SetBrushFromTexture(tex, false) end)
+                                    local okSlot, slot = pcall(function() return root:AddChildToCanvas(img) end)
+                                    if okSlot and valid(slot) then
+                                        pcall(function()
+                                            slot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+                                            slot:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
+                                            slot:SetZOrder(0)
+                                        end)
+                                    end
+                                    rec.undo[#rec.undo + 1] = function()
+                                        if valid(img) then pcall(function() img:RemoveFromParent() end) end
+                                    end
+                                end
+                            end
+                        end
+                    else
+                        inst:warn("title_custom_bg", "title background image failed: %s", tostring(terr))
+                    end
+                end
+            end
+
+            if type(opts.music) == "string" and opts.music ~= ""
+                and inst.Mod and inst.Mod.audio and type(inst.Mod.audio.playFile) == "function" then
+                local okAud, snd = pcall(inst.Mod.audio.playFile, opts.music, { bus = "music", loop = true })
+                if okAud and snd then
+                    rec.undo[#rec.undo + 1] = function()
+                        if valid(snd) and type(snd.Stop) == "function" then pcall(function() snd:Stop() end) end
+                    end
+                end
+            end
+
+            if type(opts.versionText) == "string" then
+                local okVer, verWidget = pcall(function() return widget.Version end)
+                if okVer and valid(verWidget) then
+                    local okOld, oldText = pcall(function() return verWidget:GetText():ToString() end)
+                    local FText = rawget(_G, "FText")
+                    local txt = (type(FText) == "function") and FText(opts.versionText) or opts.versionText
+                    pcall(function() verWidget:SetText(txt) end)
+                    if okOld and type(oldText) == "string" then
+                        rec.undo[#rec.undo + 1] = function()
+                            if valid(verWidget) then
+                                local t = (type(FText) == "function") and FText(oldText) or oldText
+                                pcall(function() verWidget:SetText(t) end)
+                            end
+                        end
+                    end
+                end
+            end
+
+            if type(opts.hideButtons) == "table" then
+                for _, propName in ipairs(opts.hideButtons) do
+                    if type(propName) == "string" and propName ~= "" then
+                        local okBtn, btn = pcall(function() return widget[propName] end)
+                        if okBtn and valid(btn) then
+                            local okVis, prevVis = pcall(function() return btn:GetVisibility() end)
+                            pcall(function() btn:SetVisibility(2) end) -- ESlateVisibility::Collapsed
+                            rec.undo[#rec.undo + 1] = function()
+                                if valid(btn) then
+                                    pcall(function() btn:SetVisibility(okVis and prevVis or 0) end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            if opts.overlay then
+                local panel = U.panel({ title = opts.title or (inst.mod.name or inst.id), z = opts.z or 55 })
+                rec.undo[#rec.undo + 1] = function()
+                    if panel and not panel:isDestroyed() then panel:destroy() end
+                end
+                local okOv, ovErr = pcall(opts.overlay, panel, widget)
+                if not okOv then
+                    inst:warn("title_custom_overlay", "title overlay failed: %s", tostring(ovErr))
+                end
+            end
+
+            if opts.onShow then
+                local okSh, shErr = pcall(opts.onShow, widget)
+                if not okSh then
+                    inst:warn("title_custom_onShow", "title onShow failed: %s", tostring(shErr))
+                end
+            end
+        end
+
+        function handle:off()
+            if not self.active then return false end
+            self.active, rec.active = false, false
+            for i = #titleCustomizations, 1, -1 do
+                if titleCustomizations[i] == rec then table.remove(titleCustomizations, i) end
+            end
+            for i = #(inst.titleCustomizations or {}), 1, -1 do
+                if inst.titleCustomizations[i] == rec then table.remove(inst.titleCustomizations, i) end
+            end
+            local ok, err = cleanupCustom()
+            if not ok then ownership.failed(inst.mod, "title customization", err); return false, err end
+            return true
+        end
+
+        function handle:isActive() return self.active end
+        rec.handle = handle
+        inst.titleCustomizations = inst.titleCustomizations or {}
+        inst.titleCustomizations[#inst.titleCustomizations + 1] = rec
+        titleCustomizations[#titleCustomizations + 1] = rec
+
+        ownership.defer(m, "title customization", function()
+            if handle.active then return handle:off() end
+        end)
+
+        local w = M.getTitleWidget()
+        if w then rec.apply(w) end
+        return true, handle
+    end
+
+    function U.title.restore()
+        local count = 0
+        for i = #(inst.titleCustomizations or {}), 1, -1 do
+            local h = inst.titleCustomizations[i].handle
+            if h.active and h:off() then count = count + 1 end
+        end
+        return true, count
+    end
 
     -- Mod.ui.subtitle(text, seconds=4): bottom-centre subtitle, replaced by the next call.
     function U.subtitle(text, seconds)
@@ -1199,7 +1581,7 @@ function M.forMod(m, api, Mod)
 
     -- Mod.ui.confirmSpend{ cost, title?, text?, onConfirm(cost)?, onCancel(reason)? } (1.4.0): asks "spend N coins?",
     -- re-checks the balance when Confirm is clicked (it may have changed), then deducts the cost and calls
-    -- onConfirm.  Returns true when the prompt was shown, otherwise false, err (also reported to onCancel).
+    -- onConfirm.  Returns true, modalHandle when the prompt was shown, otherwise false, err (also reported to onCancel).
     function U.confirmSpend(opts)
         if type(opts) ~= "table" then return false, "confirmSpend expects a table" end
         local cost = opts.cost
@@ -1214,20 +1596,241 @@ function M.forMod(m, api, Mod)
         if balance < cost then cancel("not enough coins"); return false, "not enough coins" end
         local title = opts.title or "Confirm"
         local text = opts.text or string.format("Spend %d coins?", cost)
-        U.message(title, text, { "Confirm", "Cancel" }, function(_, index)
+        local confirmLabel = opts.confirmLabel or "Confirm"
+        local cancelLabel = opts.cancelLabel or "Cancel"
+        local handle = U.message(title, text, { confirmLabel, cancelLabel }, function(_, index)
             if index ~= 1 then cancel("cancelled"); return end
             local now = player.getCoins()
             if type(now) ~= "number" or now < cost then cancel("not enough coins"); return end
             local ok, err = player.addCoins(-cost)
             if not ok then cancel(tostring(err)); return end
             if type(opts.onConfirm) == "function" then pcall(opts.onConfirm, cost) end
-        end)
-        return true
+        end, { pause = opts.pause ~= false, input = opts.input ~= false, z = opts.z })
+        return true, handle
     end
 
-    -- Mod.ui.message(title, text, buttons, fn): modal message; fn(label, index, value) runs on click.
+    -- Mod.ui.spendPrompt(opts): alias/enhanced form of confirmSpend returning true, modalHandle or false, err.
+    function U.spendPrompt(opts)
+        return U.confirmSpend(opts)
+    end
+
+    -- Mod.ui.banner(opts_or_text, seconds?): top-centre non-blocking banner with auto-hide.
+    function U.banner(opts, seconds)
+        if not enabled() then
+            local closed = { _closed = true }
+            function closed:close() end
+            function closed:hide() end
+            function closed:isOpen() return false end
+            function closed:isVisible() return false end
+            return closed
+        end
+        if type(opts) ~= "table" then
+            opts = { text = tostring(opts or ""), seconds = seconds }
+        elseif seconds ~= nil and opts.seconds == nil then
+            opts = { title = opts.title, text = opts.text, seconds = seconds, zOrder = opts.zOrder, z = opts.z, y = opts.y,
+                titleColor = opts.titleColor, textColor = opts.textColor, backgroundColor = opts.backgroundColor }
+        end
+        return createBanner(inst, opts)
+    end
+
+    -- Mod.ui.confirm(opts_or_title, text?, onConfirm?, onCancel?): two-button confirmation modal.
+    function U.confirm(optsOrTitle, text, onConfirm, onCancel)
+        if not enabled() then
+            local closed = { _closed = true }
+            function closed:close() end
+            function closed:isOpen() return false end
+            return closed
+        end
+        local opts
+        if type(optsOrTitle) == "table" then
+            opts = optsOrTitle
+        else
+            opts = { title = optsOrTitle, text = text, onConfirm = onConfirm, onCancel = onCancel }
+        end
+        local title = opts.title or "Confirm"
+        local body = opts.text or ""
+        local confirmLabel = opts.confirmLabel or "Confirm"
+        local cancelLabel = opts.cancelLabel or "Cancel"
+        return createMessage(inst, title, body, { confirmLabel, cancelLabel }, function(_, index)
+            if index == 1 then
+                if type(opts.onConfirm) == "function" then pcall(opts.onConfirm) end
+            else
+                if type(opts.onCancel) == "function" then pcall(opts.onCancel, "cancelled") end
+            end
+        end, { pause = opts.pause ~= false, input = opts.input ~= false, z = opts.z })
+    end
+
+    -- Mod.ui.choiceModal(opts): modal dialog with a list of choices (vertical layout).
+    function U.choiceModal(opts)
+        if not enabled() then
+            local closed = { _closed = true }
+            function closed:close() end
+            function closed:isOpen() return false end
+            return closed
+        end
+        opts = type(opts) == "table" and opts or {}
+        local choices = type(opts.choices) == "table" and opts.choices or {}
+        local buttons = {}
+        for i, c in ipairs(choices) do buttons[i] = c end
+        local cancelIdx = nil
+        if type(opts.cancelLabel) == "string" and opts.cancelLabel ~= "" then
+            buttons[#buttons + 1] = { label = opts.cancelLabel, value = "__cancel__" }
+            cancelIdx = #buttons
+        elseif opts.cancel == true then
+            buttons[#buttons + 1] = { label = "Cancel", value = "__cancel__" }
+            cancelIdx = #buttons
+        end
+        local onSelect = opts.onSelect or opts.onChoice
+        return createMessage(inst, opts.title or "Choose", opts.text or "", buttons, function(label, index, value)
+            if cancelIdx and index == cancelIdx then
+                if type(opts.onCancel) == "function" then pcall(opts.onCancel, "cancelled") end
+                return
+            end
+            if type(onSelect) == "function" then pcall(onSelect, label, index, value) end
+        end, { pause = opts.pause ~= false, input = opts.input ~= false, vertical = true, z = opts.z })
+    end
+
+    -- Mod.ui.settingsPanel(opts_or_path): builds a panel from a JSON settings spec (mod.json or custom JSON).
+    function U.settingsPanel(opts)
+        if type(opts) == "string" then opts = { path = opts } end
+        opts = type(opts) == "table" and opts or {}
+
+        local rawSpec = opts.json or opts.settings
+        if rawSpec == nil then
+            local relPath = opts.path or "mod.json"
+            if type(relPath) ~= "string" or relPath == "" or relPath:find("%.%.") then
+                return nil, "invalid settings path"
+            end
+            local fs = inst.api and inst.api.fs
+            if not (fs and type(fs.read) == "function") then
+                return nil, "filesystem unavailable to read " .. relPath
+            end
+            local fullPath = relPath
+            if not relPath:match("^[/\\]") and not relPath:match("^%a:[/\\]") then
+                fullPath = (inst.mod.dir or "") .. relPath
+            end
+            local content, rerr = fs.read(fullPath)
+            if not content then return nil, "cannot read " .. relPath .. ": " .. tostring(rerr) end
+            rawSpec = content
+        end
+
+        local initialValues = {}
+        if type(opts.values) == "table" then
+            for k, v in pairs(opts.values) do initialValues[k] = v end
+        end
+        local cfg = inst.Mod and inst.Mod.config
+        if opts.useConfig ~= false and cfg and type(cfg.get) == "function" then
+            local parsedPreview = M.parseSettingsSpec(rawSpec)
+            if parsedPreview then
+                for _, def in ipairs(parsedPreview.defs) do
+                    if initialValues[def.key] == nil then
+                        local okG, v = pcall(cfg.get, def.key)
+                        if okG and v ~= nil then initialValues[def.key] = v end
+                    end
+                end
+            end
+        end
+
+        local spec, perr = M.parseSettingsSpec(rawSpec, initialValues)
+        if not spec then
+            inst:warn("settings_panel", "Mod.ui.settingsPanel failed: %s", tostring(perr))
+            return nil, perr
+        end
+
+        local values = spec.values
+        local panel = U.panel({
+            title = opts.title or spec.title or ((inst.mod.name or inst.id) .. " Settings"),
+            x = opts.x, y = opts.y, width = opts.width, height = opts.height,
+            hidden = opts.hidden, visible = opts.visible,
+            input = opts.input, pause = opts.pause, z = opts.z,
+        })
+
+        local function applyChange(def, newVal)
+            local okC, coerced, cerr = settingsMod.coerce(def, newVal)
+            if not okC then return false, cerr end
+            values[def.key] = coerced
+            if opts.persist ~= false and cfg and type(cfg.set) == "function" then
+                pcall(cfg.set, def.key, coerced)
+            end
+            if type(opts.onChange) == "function" then
+                local okCb, cbErr = pcall(opts.onChange, def.key, coerced, values)
+                if not okCb then inst:warn("settings_onChange", "settingsPanel onChange failed: %s", tostring(cbErr)) end
+            end
+            return true, coerced
+        end
+
+        local function rebuildRows()
+            local st = panel._state
+            if st.destroyed then return end
+            st.rows = {}
+            st.nextId = 1
+            for _, def in ipairs(spec.defs) do
+                local cur = values[def.key]
+                if def.type == "bool" then
+                    panel:checkbox(def.label, cur == true, function(v) applyChange(def, v) end)
+                elseif def.type == "number" then
+                    panel:slider(def.label, def.min or 0, def.max or 100, cur, function(v) applyChange(def, v) end, def.step)
+                elseif def.type == "choice" then
+                    panel:button(def.label .. ": " .. tostring(cur), function()
+                        local idx = 1
+                        for i, c in ipairs(def.choices) do
+                            if c == values[def.key] then idx = i; break end
+                        end
+                        local nextChoice = def.choices[(idx % #def.choices) + 1]
+                        applyChange(def, nextChoice)
+                        rebuildRows()
+                    end)
+                else
+                    panel:text(def.label .. ": " .. tostring(cur))
+                end
+            end
+            if opts.showReset ~= false and #spec.defs > 0 then
+                panel:button("Reset Defaults", function()
+                    panel:resetDefaults()
+                end)
+            end
+            if opts.showClose ~= false then
+                panel:button("Close", function()
+                    panel:destroy()
+                end)
+            end
+        end
+
+        function panel:getValues()
+            local copy = {}
+            for k, v in pairs(values) do copy[k] = v end
+            return copy
+        end
+
+        function panel:setValue(key, val)
+            for _, def in ipairs(spec.defs) do
+                if def.key == key then
+                    local ok, res = applyChange(def, val)
+                    if ok then rebuildRows() end
+                    return ok, res
+                end
+            end
+            return false, "unknown setting key: " .. tostring(key)
+        end
+
+        function panel:resetDefaults()
+            for _, def in ipairs(spec.defs) do
+                applyChange(def, def.default)
+            end
+            if type(opts.onReset) == "function" then
+                pcall(opts.onReset, values)
+            end
+            rebuildRows()
+            return true
+        end
+
+        rebuildRows()
+        return panel
+    end
+
+    -- Mod.ui.message(title, text, buttons, fn, opts?): modal message; fn(label, index, value) runs on click.
     -- message(title, text, fn) is accepted as a shortcut for a single OK button.
-    function U.message(title, text, buttons, fn)
+    function U.message(title, text, buttons, fn, opts)
         if not enabled() then
             local closed = { _closed = true }
             function closed:close() end
@@ -1235,7 +1838,7 @@ function M.forMod(m, api, Mod)
             return closed
         end
         if type(buttons) == "function" and fn == nil then buttons, fn = nil, buttons end
-        return createMessage(inst, title, text, buttons, fn)
+        return createMessage(inst, title, text, buttons, fn, opts)
     end
 
     function U.closeAll()

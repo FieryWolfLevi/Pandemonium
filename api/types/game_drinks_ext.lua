@@ -29,12 +29,16 @@
 ---@class Pndm.DrinkExt
 ---@field unlockedBySoul? integer add only, initially locked until a permanent soul with this ID is acquired
 ---@field alcohol? number|Pndm.AlcoholFn number = fixed ABV; function = dynamic ABV evaluated before each lineup
+---@field abv? number|Pndm.AlcoholFn alias for `alcohol`
 ---@field tp? integer challenge bonus 1..3
 ---@field pool? Pndm.Pool start (normal deck), special (House Special), rule, card
 ---@field cards? table<integer, integer> card id -> draw weight; the base map is 70/20/10 for ids 1/2/3
+---@field weights? table<integer, integer> alias for `cards`
 ---@field name? string|table<string, string> localized literals, e.g. `{ en = "Brew", ja = "..." }`
 ---@field description? string|table<string, string> localized literals
 ---@field reaction? string|string[] dialogue text keys stored for reaction scripts
+---@field onConsume? fun(ctx: table) callback invoked when this drink is consumed
+---@field onConsumed? fun(ctx: table) alias for `onConsume`
 
 ---@class Pndm.DrinkEntryExt : Pndm.DrinkEntry
 ---@field unlockedBySoul? integer soul ID declared by the drink
@@ -52,6 +56,28 @@
 
 ---@alias Pndm.LineupHandler fun(ids: integer[], ctx: Pndm.DrinkContext)
 
+---@alias Pndm.DrinkModifierTarget "player"|"fam"|"bartender"|"both"
+---@alias Pndm.DrinkModifierExpires "drink"|"turn"|"battle"
+
+---@class Pndm.DrinkModifierOpts
+---@field target Pndm.DrinkModifierTarget drinker to affect
+---@field addAbv? number additive ABV delta (applied first)
+---@field multAbv? number multiplicative ABV factor (applied after addAbv)
+---@field capAbv? number maximum ABV cap (applied after multAbv)
+---@field preventPuke? boolean clamp alcohol to at most AlcoholMax and suppress bust
+---@field expires? Pndm.DrinkModifierExpires expiry scope (default `"drink"`)
+---@field uses? integer positive integer uses per target when `expires == "drink"` (default 1)
+
+---@class Pndm.DrinkModifierHandle
+---@field id integer
+---@field cancel fun(): boolean
+---@field isActive fun(): boolean
+
+---@class Pndm.HideAbvToken
+---@field set fun(self: Pndm.HideAbvToken, target: boolean|integer|integer[]): boolean, string|nil
+---@field clear fun(self: Pndm.HideAbvToken): boolean
+---@field active fun(self: Pndm.HideAbvToken): boolean
+
 ---@class Pndm.GameDrinksExt
 ---@field add fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
 ---@field addFromFile fun(rel?: string): integer|nil, string|nil
@@ -62,6 +88,8 @@
 ---@field lineup fun(): integer[] three ids seen at the last `SetupDrinkDeck` (empty before the first battle)
 ---@field refresh fun(id?: integer): boolean re-evaluates dynamic ABV / re-applies card weights now
 ---@field probe fun(id?: integer): table|nil, string|nil diagnostic: candidate engine properties and found fields
+---@field nextModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
+---@field hideAbv fun(target: boolean|integer|integer[], opts?: { ruleId?: integer }): Pndm.HideAbvToken|nil, string|nil
 
 -----------------------------------------------------------------------------------------------
 -- Extended rules facade

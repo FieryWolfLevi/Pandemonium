@@ -21,7 +21,13 @@ ja  en  zh-hans  zh-hant  ko  fr  de  pl  ru  pt-br  es  es-419  it  tr  th
 
 | Call | |
 |---|---|
-| `Mod.text.get(key, lang?)` | Text for `key` in `lang` (e.g. `"ja"`, `"pt-BR"`). Default: the current game language. Falls back to English, then `nil` when the key does not exist |
+| `Mod.text.get(key, lang?, args?)` | Text for `key` in `lang` (e.g. `"ja"`, `"uk"`, `"ar"`). Default: the current active language. Falls back to English, then `nil` when the key does not exist |
+| `Mod.text.format(keyOrText, args?, lang?)` | Resolves `keyOrText` (or uses literal template) and interpolates `{0}`, `{name}`, `{{name}}` tokens |
+| `Mod.text.shape(str, lang?, opts?)` | Shapes Arabic (contextual forms + RTL visual order) or normalizes Ukrainian text |
+| `Mod.text.registerBundle(spec)` | Registers selectable custom languages, mod-owned `modText` (`<MODID>_...`), and vanilla `overrides` / `files`. Returns a `handle` with `:restore()` |
+| `Mod.text.setLanguage(code)` | Switches the runtime active language (`nil` reverts to the game's language) |
+| `Mod.text.languages()` | Lists the 15 base languages plus any registered custom languages |
+| `Mod.text.onLanguageChanged(fn)` | Subscribes to runtime language switches; returns an unsubscribe function |
 | `Mod.text.groups()` | Array of the 17 group names |
 | `Mod.text.find(pattern)` | Case-insensitive substring search over text keys and English text. Returns `{ {group=, key=, text=}, ... }` |
 | `Mod.text.entries(lang?)` | Every loaded row in `lang` (default: the current game language), with the English fallback applied. Same `{group=, key=, text=}` shape as `find` |

@@ -163,6 +163,9 @@ function M.new(opts)
         installed = false,
         installedTitle = false,
         hooked = {},
+        hookIds = {},
+        notifyIds = {},
+        delegateCleanups = {},
         titleHooked = {},
         seenEndings = {},
         recentEndingIds = {},
@@ -232,17 +235,26 @@ function M.new(opts)
             self.hooked[key] = false
             return false
         end
-        local ok, err = pcall(register, path, pre or function() end, post)
+        local ok, a, b = pcall(register, path, pre or function() end, post)
         self.hooked[key] = ok and true or false
-        if not ok then warnOnce("hook:" .. key, "cannot hook %s: %s", path, tostring(err)) end
+        if ok then
+            if type(a) == "number" and a ~= 0 then self.hookIds[#self.hookIds + 1] = a end
+            if type(b) == "number" and b ~= 0 and b ~= a then self.hookIds[#self.hookIds + 1] = b end
+        else
+            warnOnce("hook:" .. key, "cannot hook %s: %s", path, tostring(a))
+        end
         return ok
     end
 
     function self:notify(path, fn)
         local notify = opts.notifyOnNewObject or engine("NotifyOnNewObject")
         if not notify then return false end
-        local ok, err = pcall(notify, path, fn)
-        if not ok then warnOnce("notify:" .. path, "cannot observe %s: %s", path, tostring(err)) end
+        local ok, id = pcall(notify, path, fn)
+        if ok then
+            if type(id) == "number" and id ~= 0 then self.notifyIds[#self.notifyIds + 1] = id end
+        else
+            warnOnce("notify:" .. path, "cannot observe %s: %s", path, tostring(id))
+        end
         return ok
     end
 
@@ -356,14 +368,21 @@ function M.new(opts)
         if not isValid(widget) then return false end
         local path = classPath(widget) or PATHS.titleClass
         local any = false
-        -- Preferred: bind the button's OnClicked delegate directly (native BindDelegate, task 02).
+        -- Preferred: bind the button's OnClicked delegate directly (native BindDelegate).
         local bind = engine("BindDelegate")
         if bind and not self.titleDelegateBound then
             local okBtn, button = pcall(function() return widget.Button_NewGame end)
             if okBtn and button ~= nil then
-                local okBind = pcall(bind, button, "OnClicked", function() self:titleNewGame("title") end)
+                local okBind, handle = pcall(bind, button, "OnClicked", function() self:titleNewGame("title") end)
                 if okBind then
                     self.titleDelegateBound = true
+                    if type(handle) == "number" and handle ~= 0 then
+                        self.delegateCleanups[#self.delegateCleanups + 1] = function()
+                            if isValid(button) then
+                                pcall(function() button.OnClicked:Remove(handle) end)
+                            end
+                        end
+                    end
                     any = true
                 end
             end
@@ -509,11 +528,32 @@ function M.new(opts)
     end
 
     function self:stop()
+        local unhook = opts.unregisterHook or engine("UnregisterHook")
+        if type(unhook) == "function" then
+            for i = #self.hookIds, 1, -1 do
+                pcall(unhook, self.hookIds[i])
+            end
+        end
+        local unnotify = opts.unregisterNotify or engine("UnregisterNotify")
+        if type(unnotify) == "function" then
+            for i = #self.notifyIds, 1, -1 do
+                pcall(unnotify, self.notifyIds[i])
+            end
+        end
+        for i = #self.delegateCleanups, 1, -1 do
+            pcall(self.delegateCleanups[i])
+        end
+        self.hookIds = {}
+        self.notifyIds = {}
+        self.delegateCleanups = {}
+        self.titleDelegateBound = false
         self.handlers = {}
         self.installed = false
         self.installedTitle = false
         self.hooked = {}
         self.titleHooked = {}
+        self.seenEndings = {}
+        self.recentEndingIds = {}
     end
 
     return self
@@ -561,9 +601,11 @@ function M.trigger(event, arg, info)
     error("api.lifecycle.trigger: unknown event '" .. tostring(event) .. "'", 2)
 end
 
--- Tests / hot reload: forget the shared detector (the native hooks from the old one stay until the
--- process exits; the runtime has no per-module unhook for them).
+-- Tests / scenario reset: tear down and forget the shared detector, unregistering its hooks/notifiers.
 function M.reset()
+    if shared ~= nil and type(shared.stop) == "function" then
+        pcall(shared.stop, shared)
+    end
     shared = nil
 end
 

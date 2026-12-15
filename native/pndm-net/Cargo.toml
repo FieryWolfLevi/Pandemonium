@@ -1,0 +1,18 @@
+[package]
+name = "pndm-net"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+authors = ["FieryWolfLevi"]
+description = "Dynamic Steamworks Lobbies and P2P networking bridge for PandemoniumLoader"
+
+[lib]
+name = "pndm_net"
+path = "src/lib.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+] }
