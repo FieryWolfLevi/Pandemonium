@@ -2,6 +2,11 @@
 <h1>Make your own mods</h1>
 
 <p>
+  <strong>Haven’t installed PandemoniumLoader yet?</strong> <a href="index.html">Download and run the installer</a> first
+  so the game loads mods from your <code>Mods/</code> folder.
+</p>
+
+<p>
   A mod is a folder with a <code>mod.json</code> and a Lua script. Use the one-click workspace for instant editor
   autocomplete and a mod wizard, or create the two files by hand below.
 </p>
@@ -11,11 +16,13 @@
   <a class="btn" href="@REPO@/releases/latest/download/PandemoniumModdersTools.zip">Download Modders Tools (.zip)</a>
 </div>
 <p class="meta" style="text-align: center;">
-  Requires Python 3.9+ · <a href="@REPO@/releases/latest">All downloads</a> · <a href="@REPO@/tree/main/modders-tools">Source</a>
+  <a href="@REPO@/releases/latest">All downloads</a> · <a href="@REPO@/tree/main/modders-tools">Source</a>
 </p>
 
 <ol>
-  <li>Unzip anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux / macOS).</li>
+  <li>Install <a href="https://www.python.org/downloads/"><strong>Python 3.9 or newer</strong></a> if you don’t have it yet
+    (on Windows, check <strong>“Add python.exe to PATH”</strong> during setup).</li>
+  <li>Unzip <code>PandemoniumModdersTools.zip</code> anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux / macOS).</li>
   <li>Follow the prompts to create your workspace (includes VS Code Lua autocomplete, the SDK, <code>create-mod</code>, and <code>AGENTS.md</code> for AI coding agents).</li>
   <li>Create a new mod from the workspace root:
     <pre><code>./create-mod.sh          # Windows: create-mod.bat</code></pre>
@@ -63,7 +70,9 @@
 
 <h2 id="mod-json">2. Or create a mod by hand</h2>
 <p>
-  Create <code>Mods/MyMod/</code> in your game folder with these two files (the folder name must match <code>id</code>):
+  Open your <code>Mods/</code> folder via <strong>Open Mods folder</strong> in the installer or <strong>Mods → Open Mods folder</strong>
+  on the title screen (it lives in the game’s root folder next to <code>PUKEY_GODDESS_SHOT_TRICK/</code>, <em>not</em>
+  inside <code>Binaries/Win64/</code>). Create <code>Mods/MyMod/</code> with these two files (the folder name must match <code>id</code>):
 </p>
 
 <p><code>Mods/MyMod/mod.json</code></p>

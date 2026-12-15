@@ -36,6 +36,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [loader](loader.md) | Loader metadata, conflicts, profiles and save backups (`Mod.loader`) |
 | [media](media.md) | Audio and video |
 | [modes](modes.md) | Mod.modes |
+| [net](net.md) | Steamworks lobbies and P2P networking (`Mod.net`, experimental) |
 | [objects](objects.md) | Object lookup and reflection |
 | [random](random.md) | Deterministic seeds and named RNG streams (`Mod.random`) |
 | [references](references.md) | Native references (`FindReferencers`, `ReplaceReferences`, `ImportTexture`) |
