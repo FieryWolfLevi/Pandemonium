@@ -330,6 +330,7 @@
 ---@field lang Pndm.Lang
 ---@field game Pndm.Game
 ---@field addDrink fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
+---@field addSoul fun(def: Pndm.SoulDef): boolean|nil, string|nil
 ---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets
 ---@field ui Pndm.UI

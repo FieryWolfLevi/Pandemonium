@@ -15,11 +15,13 @@
 
 ---@class Pndm.SoulEntry
 ---@field id integer numeric soul id (custom souls keep the id passed to add)
+---@field soulId? string FName soul identifier (e.g. `"PNDM_Soul_2001"` or `"SOULS_COMMON_BLESSED01"`)
 ---@field name string display name
 ---@field description string
 ---@field price integer|nil coin price
 ---@field spawn string|number|nil spawn point name (`"WallMirror"`, `"ToiletMirror"`, ...) or enum value
 ---@field spawnValue integer|nil numeric EBCS_SearchModeInteractPointID value
+---@field slots? (string|integer)[] list of search-mode slots (`FixedSpotCandidates`)
 ---@field duration "permanent"|"nextRound"|"unknown"
 ---@field custom boolean registered by a mod
 ---@field loaded boolean asset realized in the running game
@@ -41,15 +43,41 @@
 ---@field source "hook"|"poll"|"unknown"
 ---@field object? userdata
 
+---@class Pndm.SoulPassiveEffect
+---@field alcoholMaxBonus? integer
+---@field freeChangeCountBonus? integer
+---@field handLimitBonus? integer
+
+---@class Pndm.SoulNextRoundEffect
+---@field alcoholMaxBonus? integer
+---@field coinGainedMultiplier? number
+---@field freeChangeCountBonus? integer
+---@field requiredAlcoholOffset? integer
+
+---@class Pndm.SoulAcquireOpts
+---@field duration? "permanent"|"nextRound" override the soul's default duration
+---@field force? boolean fallback to direct count/pending update if AcquireSoul returns false (default true)
+
+---@class Pndm.SoulGrantEntry
+---@field id integer
+---@field soulId string
+---@field duration "permanent"|"nextRound"
+---@field count integer
+---@field soul Pndm.SoulEntry|nil
+
 ---@class Pndm.SoulDef
 ---@field id integer `>= 1000` and `<= 99999`
+---@field soulId? string optional FName soul identifier (defaults to `"PNDM_Soul_<id>"`)
 ---@field name string
 ---@field description? string
 ---@field price? integer 0..99999 (default 50)
----@field spawn? string|integer `"bar"` (=WallMirror), `"restroom"` (=ToiletMirror) or an enum name/value
+---@field spawn? string|integer|(string|integer)[] `"bar"` (=WallMirror), `"restroom"` (=ToiletMirror) or an enum name/value (or array)
+---@field slots? string|integer|(string|integer)[] alias of `spawn` for one or more existing search-mode slots
 ---@field duration? "permanent"|"nextRound" (default `"permanent"`)
 ---@field template? string|integer existing soul id, asset name or full path
 ---@field unlocksDrink? integer drink ID to unlock after acquisition of a permanent soul
+---@field passiveEffect? Pndm.SoulPassiveEffect permanent passive modifiers written to `PassiveEffect`
+---@field nextRoundEffect? Pndm.SoulNextRoundEffect next-round modifiers written to `NextRoundEffect`
 ---@field onSwallow? fun(ctx: Pndm.SoulSwallowContext)
 ---@field enabled? boolean
 
@@ -57,7 +85,8 @@
 ---@field name? string
 ---@field description? string
 ---@field price? integer
----@field spawn? string|integer
+---@field spawn? string|integer|(string|integer)[]
+---@field slots? string|integer|(string|integer)[]
 ---@field duration? "permanent"|"nextRound"
 ---@field enabled? boolean
 
@@ -66,6 +95,13 @@
 ---@field get fun(nameOrPath: string|integer): Pndm.SoulEntry|nil, string|nil
 ---@field modify fun(nameOrPath: string|integer, patch: Pndm.SoulPatch): boolean, string|nil
 ---@field add fun(def: Pndm.SoulDef): boolean, string|nil clone + register a custom soul
+---@field acquire fun(nameOrPath: string|integer, opts?: Pndm.SoulAcquireOpts): boolean, string|nil acquire/grant a soul
+---@field grant fun(nameOrPath: string|integer, duration?: "permanent"|"nextRound"): boolean, string|nil grant a soul with explicit duration
+---@field isOwned fun(nameOrPath: string|integer): boolean true if currently owned or active for next round
+---@field isActive fun(nameOrPath: string|integer): boolean alias of isOwned
+---@field getAcquired fun(): Pndm.SoulGrantEntry[] currently owned/active souls
+---@field assignSlot fun(spot: string|integer, nameOrPath: string|integer): boolean, string|nil assign a soul to an existing search slot
+---@field getAssigned fun(spot: string|integer): Pndm.SoulEntry|nil, string|nil get the soul currently assigned to a slot
 ---@field on fun(event: "swallow", fn: fun(ctx: Pndm.SoulSwallowContext)): fun() returns an unsubscribe function
 
 -----------------------------------------------------------------------------------------------

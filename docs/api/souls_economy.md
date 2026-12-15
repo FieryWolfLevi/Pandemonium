@@ -2,7 +2,7 @@
 
 These APIs are added by `api/game_souls.lua` and `api/run_state.lua`:
 
-* `Mod.game.souls` - read, patch and register souls.
+* `Mod.addSoul` / `Mod.game.souls` - read, patch, register, slot-assign, and grant souls.
 * `Mod.game.player` - read and change the player's intoxication and lives.
 * `Mod.game.keys` - read the Silver/Gold/Goddess Fragment key flags.
 * `Mod.game.on("coinsChanging", fn)` - change a coin gain before it is applied.
@@ -16,9 +16,16 @@ A custom soul is a clone of one of them; its `onSwallow` callback runs when the 
 | Call | |
 |---|---|
 | `Mod.game.souls.list()` | all game and custom souls, sorted by id |
-| `Mod.game.souls.get(nameOrPath)` | one soul by numeric id, display name, asset name or full path |
-| `Mod.game.souls.modify(nameOrPath, patch)` | change `name`, `description`, `price`, `spawn`, `duration` or `enabled` |
-| `Mod.game.souls.add(def)` | clone a template, set the fields and register the soul |
+| `Mod.game.souls.get(nameOrPath)` | one soul by numeric id, `soulId`, display name, asset name or full path |
+| `Mod.game.souls.modify(nameOrPath, patch)` | change `name`, `description`, `price`, `spawn`/`slots`, `duration` or `enabled` |
+| `Mod.addSoul(def)` / `Mod.game.souls.add(def)` | clone a template, set the fields and register the soul |
+| `Mod.game.souls.assignSlot(spot, soulRef)` | assign a soul to an existing search-mode slot (`SearchAssignments`) |
+| `Mod.game.souls.getAssigned(spot)` | read the soul currently assigned to `spot` |
+| `Mod.game.souls.acquire(soulRef, opts?)` | acquire or grant a soul (`permanent` or `nextRound`) |
+| `Mod.game.souls.grant(soulRef, duration?)` | grant a soul with explicit `"permanent"` or `"nextRound"` duration |
+| `Mod.game.souls.isOwned(soulRef)` | check whether a soul is currently owned or active for next round |
+| `Mod.game.souls.isActive(soulRef)` | alias of `Mod.game.souls.isOwned` |
+| `Mod.game.souls.getAcquired()` | list all currently owned/active souls |
 | `Mod.game.souls.on("swallow", fn)` | observe every soul swallow; returns an unsubscribe function |
 
 A soul entry looks like this:
@@ -48,17 +55,18 @@ Mod.game.souls.modify("DA_Soul_Common_LostSoul_01", { price = 25, spawn = "bar" 
 Modifications are re-applied when a battle starts. Only fields the asset really exposes are written; a
 patch that cannot be applied returns `false, reason`.
 
-### Adding a soul
+### Adding a soul (`Mod.addSoul`)
 
 ```lua
-Mod.game.souls.add({
+Mod.addSoul({
   id = 2001,
   name = "Moonshine Soul",
   description = "The next drink is 3 points weaker.",
   price = 25,
-  spawn = "restroom",            -- or "bar" or the numeric enum value
-  duration = "nextRound",        -- default "permanent"
-  template = "Greed",            -- existing soul to clone (optional)
+  slots = { "restroom", "bar" },   -- or spawn = "restroom" / enum name / value
+  duration = "nextRound",          -- default "permanent"
+  template = "Greed",              -- existing soul to clone (optional)
+  nextRoundEffect = { alcoholMaxBonus = 2 },
   onSwallow = function(ctx)
     Mod.log("swallowed %s (%s)", ctx.name, ctx.source)
     -- ctx = {soul, id, name, path, price, spawn, duration, source, object}
@@ -66,14 +74,17 @@ Mod.game.souls.add({
 })
 ```
 
-Custom ids must be in `1000..99999` (ids below 1000 belong to the game). `add` returns `true` or
-`false, reason`; the asset is created on the game thread as soon as the game is ready and registration is
-retried at the next battle start. The same mod may replace an id; another mod may not take it.
+Custom ids must be in `1000..99999` (ids below 1000 belong to the game). `Mod.addSoul` (alias of `Mod.game.souls.add`) returns `true` or
+`false, reason`; the asset is created on the game thread as soon as `BCS_SoulSubsystem` is ready, registered in `SoulCache` under `soulId` (default `"PNDM_Soul_<id>"`), and retried at the next battle start. The same mod may replace an id; another mod may not take it.
 
-`onSwallow` runs through an acquisition hook when the game exposes one. If no acquisition function can be
-hooked, the loader compares the owned-soul list at battle start / round change / turn start instead. Both
-paths call the same callback; `ctx.source` is `"hook"` or `"poll"`. The polling fallback only watches custom
-souls (the per-soul `onSwallow` callback); `souls.on("swallow")` sees every soul when the hook is available.
+`onSwallow` runs through `BCS_SoulSubsystem:AcquireSoul` when hooked, or via polling on `BCS_PlayerProgressSubsystem:SetCurrentRoundIndex` / `BCS_MainGameSubsystem:SetupDrinkDeck`. Both
+paths call the same callback; `ctx.source` is `"hook"`, `"poll"`, or `"api"`.
+
+### Slots, Grants, Persistence, and Expiration
+
+- **Existing slots**: Pass `spawn` or `slots` (e.g. `slots = { "WallMirror", "ToiletMirror" }`) to populate `FixedSpotCandidates` on the asset, or call `Mod.game.souls.assignSlot(spot, soulRef)` to place a soul into `BCS_SoulSubsystem.SearchAssignments` (restored automatically on mod disable/unload).
+- **Permanent vs. `nextRound` grants**: `Mod.game.souls.acquire(soulRef, opts)` / `Mod.game.souls.grant(soulRef, duration)` grants a soul immediately. `"permanent"` grants update `AcquiredSoulCounts` and persist across saves (`WriteToSaveData` / `ReadFromSaveData`) and restarts until `runReset`. `"nextRound"` grants queue into `PendingNextRoundSoulIDs` and expire automatically when the round advances or the run resets.
+- **Persistence & A5 cleanup**: Custom souls are re-realized before `ReadFromSaveData` so saved `AcquiredSoulCounts` and `PendingNextRoundSoulIDs` survive save/reload, backed by `Mod.data` grant tracking. Disabling or unloading a mod removes its `SoulCache` entry, disables the asset, restores `assignSlot` patches, and clears its pending drink links.
 
 ### Unlocking a drink on swallow
 
