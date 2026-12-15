@@ -1390,6 +1390,23 @@ impl LuaHost {
         install_audio_globals(lua, &globals, native_audio)?;
         install_net_globals(lua, &globals, core.clone())?;
 
+        let pndm: Table = match globals.get::<Table>("PNDM") {
+            Ok(existing) => existing,
+            Err(_) => lua.create_table()?,
+        };
+        let updater = core.clone();
+        pndm.set(
+            "installUpdate",
+            lua.create_function(move |lua, (): ()| match updater.services.install_update() {
+                Ok(()) => Ok(MultiValue::from_vec(vec![Value::Boolean(true)])),
+                Err(reason) => Ok(MultiValue::from_vec(vec![
+                    Value::Boolean(false),
+                    Value::String(lua.create_string(&reason)?),
+                ])),
+            })?,
+        )?;
+        globals.set("PNDM", pndm)?;
+
         Ok(())
     }
 

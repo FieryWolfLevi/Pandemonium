@@ -2739,3 +2739,53 @@ fn pndm_net_forwards_lobby_and_p2p_and_pumps_on_game_thread() {
     let log = read_log(&lines);
     assert!(log.contains("PUMPED:3:1"), "unexpected pump log: {log}");
 }
+
+#[test]
+fn pndm_install_update_invokes_service_and_reports_unavailable_cleanly() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let services = MockServices::new();
+    let host = LuaHost::new(
+        Box::new(demo()),
+        services.clone(),
+        Arc::new(pndm_lua::NullLogger),
+    )
+    .unwrap();
+
+    // Unavailable by default: returns (false, reason) and still records the service call.
+    host.run_script(
+        r#"
+        assert(type(PNDM) == "table" and type(PNDM.installUpdate) == "function")
+        local ok, reason = PNDM.installUpdate()
+        assert(ok == false and type(reason) == "string" and #reason > 0, tostring(reason))
+        "#,
+        "install_update_unavailable",
+    )
+    .unwrap();
+    assert_eq!(services.install_update_calls.load(Ordering::Relaxed), 1);
+
+    // Wired handler: returns (true) on start and (false, reason) when busy.
+    let handler_calls = Arc::new(AtomicUsize::new(0));
+    let handler_calls_clone = handler_calls.clone();
+    services.set_install_update(move || {
+        let call = handler_calls_clone.fetch_add(1, Ordering::Relaxed);
+        if call == 0 {
+            Ok(())
+        } else {
+            Err("update installation is already in progress".into())
+        }
+    });
+
+    host.run_script(
+        r##"
+        local n1 = select("#", PNDM.installUpdate())
+        assert(n1 == 1, "expected single true return, got " .. n1)
+        local ok2, reason2 = PNDM.installUpdate()
+        assert(ok2 == false and reason2 == "update installation is already in progress", tostring(reason2))
+        "##,
+        "install_update_wired",
+    )
+    .unwrap();
+    assert_eq!(handler_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(services.install_update_calls.load(Ordering::Relaxed), 3);
+}

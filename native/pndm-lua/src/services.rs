@@ -67,6 +67,14 @@ pub trait Services: 'static {
     fn net(&self) -> Option<Arc<dyn crate::net::Net>> {
         None
     }
+
+    /// Trigger an in-game background update stage (`PNDM.installUpdate()`).
+    ///
+    /// Hosts without self-update support keep the default (`Err(...)`);
+    /// Lua receives `(false, reason)`.
+    fn install_update(&self) -> Result<(), String> {
+        Err("in-game update installer is unavailable".into())
+    }
 }
 
 type MockHook = (String, Option<u64>, Option<u64>);
@@ -84,6 +92,10 @@ pub struct MockServices {
     pub jobs: std::sync::Mutex<Vec<u64>>,
     audio: std::sync::Mutex<Option<Arc<dyn crate::audio::Audio>>>,
     net: std::sync::Mutex<Option<Arc<dyn crate::net::Net>>>,
+    #[allow(clippy::type_complexity)]
+    install_update_handler:
+        std::sync::Mutex<Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>>,
+    pub install_update_calls: std::sync::atomic::AtomicUsize,
     next: std::sync::atomic::AtomicU64,
 }
 
@@ -114,6 +126,14 @@ impl MockServices {
         let services = Self::new();
         services.set_net(net);
         services
+    }
+
+    /// Install the handler invoked by `PNDM.installUpdate()`.
+    pub fn set_install_update<F>(&self, handler: F)
+    where
+        F: Fn() -> Result<(), String> + Send + Sync + 'static,
+    {
+        *self.install_update_handler.lock().unwrap() = Some(Box::new(handler));
     }
 
     fn next_id(&self) -> u64 {
@@ -196,5 +216,15 @@ impl Services for MockServices {
 
     fn net(&self) -> Option<Arc<dyn crate::net::Net>> {
         self.net.lock().unwrap().clone()
+    }
+
+    fn install_update(&self) -> Result<(), String> {
+        self.install_update_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let guard = self.install_update_handler.lock().unwrap();
+        match guard.as_deref() {
+            Some(handler) => handler(),
+            None => Err("in-game update installer is unavailable".into()),
+        }
     }
 }

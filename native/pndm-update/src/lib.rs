@@ -51,8 +51,10 @@ mod settings;
 mod signature;
 mod stage;
 
+use std::borrow::Cow;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::thread::{self, JoinHandle};
 
@@ -98,6 +100,8 @@ pub enum State {
     UpToDate,
     /// A newer, compatible release is available (or already staged).
     Available,
+    /// Downloading and verifying an update into `pending/`.
+    Installing,
     /// Verified files are waiting in `pending/`.
     Staged,
     /// A newer release exists but does not support this game build.
@@ -215,6 +219,142 @@ pub fn start(
     }
 }
 
+static STAGING_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct InFlightGuard<'a>(&'a AtomicBool);
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Download, verify, and stage the newest compatible release on a background
+/// thread (`"pndm-update-stage"`).
+///
+/// Writes [`State::Installing`] to `update/update-status.json` immediately and
+/// transitions to [`State::Staged`] or [`State::Error`] when finished.
+/// Concurrent calls and unverified builds (missing embedded minisign key or
+/// invalid signature) are refused cleanly without panicking.
+pub fn stage_now(
+    paths: &Paths,
+    current_version: &str,
+    game_build: Option<u64>,
+) -> std::result::Result<(), String> {
+    stage_now_with(
+        paths,
+        current_version,
+        game_build,
+        signature::embedded_key().map(Cow::Borrowed),
+        HttpClient::new,
+        &STAGING_IN_FLIGHT,
+    )
+    .map(|_| ())
+}
+
+pub(crate) fn stage_now_with<H, F>(
+    paths: &Paths,
+    current_version: &str,
+    game_build: Option<u64>,
+    pubkey: Option<Cow<'static, str>>,
+    client_factory: F,
+    in_flight: &'static AtomicBool,
+) -> std::result::Result<JoinHandle<UpdateStatus>, String>
+where
+    H: Http + 'static,
+    F: FnOnce() -> H + Send + 'static,
+{
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("update installation is already in progress".into());
+    }
+    let guard = InFlightGuard(in_flight);
+
+    let paths = paths.clone();
+    let now = now_unix();
+    let (settings, settings_error) = Settings::try_load(&paths.settings());
+    if let Some(error) = settings_error {
+        log(&paths, "warn", &format!("settings: {error}"));
+    }
+    let cache = Cache::load(&paths.cache());
+    let cached_version = cache.release.as_ref().map(|release| release.version.clone());
+
+    let Some(pubkey) = pubkey else {
+        let message = "cannot install update: no release public key in this build";
+        let mut status =
+            UpdateStatus::base(current_version, settings.channel, settings.mode, now, true);
+        status.state = State::Error;
+        status.latest_version = cached_version;
+        status.error = Some(message.into());
+        log(&paths, "error", message);
+        write_status(&paths, &status);
+        return Err(message.into());
+    };
+
+    if !settings.network {
+        let message = "cannot install update: network checks are turned off";
+        let mut status =
+            UpdateStatus::base(current_version, settings.channel, settings.mode, now, true);
+        status.state = State::Error;
+        status.latest_version = cached_version;
+        status.error = Some(message.into());
+        log(&paths, "error", message);
+        write_status(&paths, &status);
+        return Err(message.into());
+    }
+
+    let mut installing =
+        UpdateStatus::base(current_version, settings.channel, settings.mode, now, false);
+    installing.state = State::Installing;
+    installing.latest_version = cached_version.clone();
+    installing.verified = cache.signature_ok;
+    installing.can_apply = signature::can_auto_apply(true, cache.signature_ok);
+    installing.notes = cache
+        .release
+        .as_ref()
+        .and_then(|release| (!release.notes.is_empty()).then(|| release.notes.clone()));
+    installing.api = cache
+        .release
+        .as_ref()
+        .and_then(|release| (!release.api.is_empty()).then(|| release.api.clone()));
+    write_status(&paths, &installing);
+
+    let worker_paths = paths.clone();
+    let worker_cached = cached_version.clone();
+    let current = current_version.to_string();
+    let channel = settings.channel;
+    let mode = settings.mode;
+    match thread::Builder::new()
+        .name("pndm-update-stage".into())
+        .spawn(move || {
+            let _guard = guard;
+            stage_impl(
+                worker_paths,
+                channel,
+                mode,
+                &current,
+                game_build,
+                &pubkey,
+                worker_cached,
+                client_factory,
+            )
+        }) {
+        Ok(handle) => Ok(handle),
+        Err(error) => {
+            let message = format!("cannot start update thread: {error}");
+            let mut status = UpdateStatus::base(current_version, channel, mode, now, false);
+            status.state = State::Error;
+            status.latest_version = cached_version;
+            status.error = Some(message.clone());
+            log(&paths, "error", &message);
+            write_status(&paths, &status);
+            Err(message)
+        }
+    }
+}
+
 /// Write `update/boot-ok` after the title screen is reached.
 ///
 /// The shim deletes this marker when it applies an update and restores the
@@ -243,13 +383,14 @@ pub fn mark_boot_ok(paths: &LoaderPaths) -> std::io::Result<()> {
 
 /// Append one line to `update/update.log`. Errors are ignored.
 pub fn log(paths: &Paths, level: &str, message: &str) {
-    let _ = fs::create_dir_all(paths.loader_dir());
+    let path = paths.log();
+    let _ = fs::create_dir_all(path.parent().unwrap_or(paths.loader_dir()));
     let line = format!("[{}] {level}: {message}\n", now_unix());
     use std::io::Write;
     if let Ok(mut file) = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(paths.log())
+        .open(&path)
     {
         let _ = file.write_all(line.as_bytes());
     }
@@ -351,7 +492,7 @@ fn check_inner(
     }
 
     let client = HttpClient::new();
-    match fetch_release(&client, channel, &cache, key_present) {
+    match fetch_release(&client, channel, &cache, signature::embedded_key()) {
         Ok(fetched) => {
             let updated_cache = Cache {
                 checked_at: now,
@@ -436,6 +577,166 @@ fn check_inner(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn stage_impl<H, F>(
+    paths: Paths,
+    channel: Channel,
+    mode: Mode,
+    current_version: &str,
+    game_build: Option<u64>,
+    pubkey: &str,
+    cached_version: Option<String>,
+    client_factory: F,
+) -> UpdateStatus
+where
+    H: Http,
+    F: FnOnce() -> H,
+{
+    let now = now_unix();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        stage_inner(
+            &paths,
+            channel,
+            mode,
+            current_version,
+            game_build,
+            pubkey,
+            cached_version.as_deref(),
+            client_factory,
+            now,
+        )
+    }));
+    let status = match outcome {
+        Ok(status) => status,
+        Err(_) => {
+            log(
+                &paths,
+                "error",
+                "update staging panicked; continuing without updates",
+            );
+            let mut status = UpdateStatus::base(current_version, channel, mode, now, false);
+            status.state = State::Error;
+            status.latest_version = cached_version;
+            status.error = Some("internal error in update staging".into());
+            status
+        }
+    };
+    write_status(&paths, &status);
+    status
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_inner<H, F>(
+    paths: &Paths,
+    channel: Channel,
+    mode: Mode,
+    current_version: &str,
+    game_build: Option<u64>,
+    pubkey: &str,
+    cached_version: Option<&str>,
+    client_factory: F,
+    now: u64,
+) -> UpdateStatus
+where
+    H: Http,
+    F: FnOnce() -> H,
+{
+    let client = client_factory();
+    let fetched = match fetch_release(&client, channel, &Cache::default(), Some(pubkey)) {
+        Ok(fetched) => fetched,
+        Err(error) => {
+            log(paths, "error", &format!("staging failed: {error}"));
+            let mut status = UpdateStatus::base(current_version, channel, mode, now, false);
+            status.state = State::Error;
+            status.latest_version = cached_version.map(str::to_string);
+            status.error = Some(error.to_string());
+            return status;
+        }
+    };
+
+    let updated_cache = Cache {
+        checked_at: now,
+        channel: Some(channel),
+        etag: fetched.etag.clone(),
+        api_etag: fetched.api_etag.clone(),
+        release_url: fetched.release_url.clone(),
+        signature_url: fetched.signature_url.clone(),
+        signature_ok: fetched.signature_ok,
+        release: Some(fetched.release.clone()),
+    };
+    if let Err(error) = updated_cache.save(&paths.cache()) {
+        log(
+            paths,
+            "warn",
+            &format!("cannot save update-cache.json: {error}"),
+        );
+    }
+
+    let mut status = UpdateStatus::base(current_version, channel, mode, now, false);
+    status.verified = fetched.signature_ok;
+    status.can_apply = signature::can_auto_apply(true, fetched.signature_ok);
+    status.latest_version = Some(fetched.release.version.clone());
+    status.notes = (!fetched.release.notes.is_empty()).then(|| fetched.release.notes.clone());
+    status.api = (!fetched.release.api.is_empty()).then(|| fetched.release.api.clone());
+
+    if !status.can_apply {
+        let message = "cannot install update: release.json is not signed by the embedded key";
+        log(paths, "error", message);
+        status.state = State::Error;
+        status.error = Some(message.into());
+        return status;
+    }
+
+    if rolled_back_versions(paths)
+        .iter()
+        .any(|version| version == &fetched.release.version)
+    {
+        let message = format!(
+            "cannot install update: version {} was rolled back after a failed boot",
+            fetched.release.version
+        );
+        log(paths, "warn", &message);
+        status.state = State::Error;
+        status.error = Some(message);
+        return status;
+    }
+
+    if !eligible_for_channel(&fetched.release, channel)
+        || !is_newer(current_version, &fetched.release.version)
+    {
+        status.state = State::UpToDate;
+        return status;
+    }
+
+    if let Some(reason) = fetched.release.incompatibility(game_build) {
+        status.state = State::Incompatible;
+        status.error = Some(reason);
+        return status;
+    }
+
+    if pending_version(paths).as_deref() == Some(fetched.release.version.as_str()) {
+        status.state = State::Staged;
+        return status;
+    }
+
+    match stage::stage(paths, &fetched.release, |file| client.get_bytes(&file.url)) {
+        Ok(manifest) => {
+            log(
+                paths,
+                "info",
+                &format!("staged {} for the next launch", manifest.version),
+            );
+            status.state = State::Staged;
+        }
+        Err(error) => {
+            log(paths, "error", &format!("staging failed: {error}"));
+            status.state = State::Error;
+            status.error = Some(format!("staging failed: {error}"));
+        }
+    }
+    status
+}
+
 struct FetchedRelease {
     release: Release,
     release_url: String,
@@ -447,11 +748,11 @@ struct FetchedRelease {
     from_network: bool,
 }
 
-fn fetch_release(
-    client: &HttpClient,
+fn fetch_release<H: Http + ?Sized>(
+    client: &H,
     channel: Channel,
     cache: &Cache,
-    key_present: bool,
+    pubkey: Option<&str>,
 ) -> Result<FetchedRelease> {
     let mut api_etag = cache.api_etag.clone();
     let mut manifest_url = STABLE_RELEASE_JSON.to_string();
@@ -515,7 +816,7 @@ fn fetch_release(
                     return Err(Error::new(format!("unexpected 304 for {manifest_url}")));
                 };
                 let signature_ok =
-                    verify_manifest_signature(client, &manifest_sig, &body, key_present)?;
+                    verify_manifest_signature(client, &manifest_sig, &body, pubkey)?;
                 return Ok(FetchedRelease {
                     release: Release::parse(&body)?,
                     release_url: manifest_url,
@@ -538,7 +839,7 @@ fn fetch_release(
         }
         Fetched::Ok { body, etag } => {
             let signature_ok =
-                verify_manifest_signature(client, &manifest_sig, &body, key_present)?;
+                verify_manifest_signature(client, &manifest_sig, &body, pubkey)?;
             Ok(FetchedRelease {
                 release: Release::parse(&body)?,
                 release_url: manifest_url,
@@ -552,19 +853,19 @@ fn fetch_release(
     }
 }
 
-fn verify_manifest_signature(
-    client: &HttpClient,
+fn verify_manifest_signature<H: Http + ?Sized>(
+    client: &H,
     signature_url: &str,
     body: &[u8],
-    key_present: bool,
+    pubkey: Option<&str>,
 ) -> Result<bool> {
-    if !key_present {
+    let Some(key) = pubkey else {
         return Ok(false);
-    }
+    };
     let signature_bytes = client.get_bytes(signature_url)?;
     let signature_text = String::from_utf8(signature_bytes)
         .map_err(|error| Error::new(format!("release.json.minisig is not UTF-8: {error}")))?;
-    signature::verify_embedded(&signature_text, body)?;
+    signature::verify_with_key(key, &signature_text, body)?;
     Ok(true)
 }
 
@@ -687,13 +988,13 @@ fn rolled_back_versions(paths: &Paths) -> Vec<String> {
 }
 
 fn write_status(paths: &Paths, status: &UpdateStatus) {
-    if fs::create_dir_all(paths.loader_dir()).is_err() {
+    let path = paths.status();
+    if fs::create_dir_all(path.parent().unwrap_or(paths.loader_dir())).is_err() {
         return;
     }
     let Ok(bytes) = serde_json::to_vec_pretty(status) else {
         return;
     };
-    let path = paths.status();
     let tmp = path.with_extension("json.tmp");
     if fs::write(&tmp, bytes).is_err() {
         return;
@@ -884,6 +1185,261 @@ mod tests {
         assert!(!boot_marker_exists(paths.loader_paths()));
         mark_boot_ok(paths.loader_paths()).unwrap();
         assert!(boot_marker_exists(paths.loader_paths()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    struct MockHttp {
+        routes: std::collections::HashMap<String, Vec<u8>>,
+        block_url: Option<String>,
+        entered: Option<std::sync::mpsc::Sender<()>>,
+        release_rx: Option<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl Http for MockHttp {
+        fn get(&self, url: &str, _etag: Option<&str>) -> Result<Fetched> {
+            if self.block_url.as_deref() == Some(url) {
+                if let Some(tx) = &self.entered {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = &self.release_rx {
+                    let _ = rx.lock().unwrap().recv();
+                }
+            }
+            match self.routes.get(url) {
+                Some(body) => Ok(Fetched::Ok {
+                    body: body.clone(),
+                    etag: None,
+                }),
+                None => Err(Error::new(format!("GET {url}: HTTP 404"))),
+            }
+        }
+    }
+
+    fn signed_release_fixture(
+        seed: u8,
+        version: &str,
+        dll_bytes: &[u8],
+    ) -> (String, Release, Vec<u8>, Vec<u8>) {
+        let mut rel = release(version);
+        rel.files[0].sha256 = sha256_hex(dll_bytes);
+        rel.files[0].size = dll_bytes.len() as u64;
+        let manifest_bytes = serde_json::to_vec_pretty(&rel).unwrap();
+        let (pubkey, sig_text, _) =
+            signature::tests::signed_blob(seed, [1, 2, 3, 4, 5, 6, 7, 8], &manifest_bytes);
+        (pubkey, rel, manifest_bytes, sig_text.into_bytes())
+    }
+
+    #[test]
+    fn stage_now_transitions_installing_to_staged_and_stages_verified_files() {
+        static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        let root = temp_root("stage-ok");
+        let paths = test_paths(&root);
+        let dll = b"MZ verified loader payload";
+        let (pubkey, rel, manifest_bytes, sig_bytes) = signed_release_fixture(11, "9.0.0", dll);
+
+        Cache {
+            checked_at: now_unix(),
+            channel: Some(Channel::Stable),
+            release: Some(rel.clone()),
+            signature_ok: true,
+            ..Cache::default()
+        }
+        .save(&paths.cache())
+        .unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (unblock_tx, unblock_rx) = std::sync::mpsc::channel();
+        let asset_url = rel.files[0].url.clone();
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(STABLE_RELEASE_JSON.to_string(), manifest_bytes);
+        routes.insert(format!("{STABLE_RELEASE_JSON}.minisig"), sig_bytes);
+        routes.insert(asset_url.clone(), dll.to_vec());
+
+        let client = MockHttp {
+            routes,
+            block_url: Some(asset_url),
+            entered: Some(entered_tx),
+            release_rx: Some(std::sync::Mutex::new(unblock_rx)),
+        };
+
+        let handle = stage_now_with(
+            &paths,
+            "0.1.0",
+            None,
+            Some(Cow::Owned(pubkey)),
+            move || client,
+            &IN_FLIGHT,
+        )
+        .expect("stage_now should start");
+
+        // Wait until the worker enters the blocked download, then check status on disk.
+        entered_rx.recv().unwrap();
+        let mid: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.status()).unwrap()).unwrap();
+        assert_eq!(mid["state"], "installing");
+        assert_eq!(mid["latest_version"], "9.0.0");
+
+        unblock_tx.send(()).unwrap();
+        let final_status = handle.join().unwrap();
+        assert_eq!(final_status.state, State::Staged);
+        assert!(final_status.verified);
+        assert!(final_status.can_apply);
+
+        let disk: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.status()).unwrap()).unwrap();
+        assert_eq!(disk["state"], "staged");
+        assert_eq!(disk["latest_version"], "9.0.0");
+
+        let pending: PendingManifest =
+            serde_json::from_slice(&fs::read(paths.pending_manifest()).unwrap()).unwrap();
+        assert_eq!(pending.version, "9.0.0");
+        assert_eq!(
+            fs::read(paths.pending_files().join(&pending.files[0].staged)).unwrap(),
+            dll
+        );
+        assert!(!IN_FLIGHT.load(Ordering::Acquire));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage_now_rejects_concurrent_runs() {
+        static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        let root = temp_root("stage-concurrent");
+        let paths = test_paths(&root);
+        let dll = b"MZ payload";
+        let (pubkey, rel, manifest_bytes, sig_bytes) = signed_release_fixture(12, "9.1.0", dll);
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (unblock_tx, unblock_rx) = std::sync::mpsc::channel();
+        let asset_url = rel.files[0].url.clone();
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(STABLE_RELEASE_JSON.to_string(), manifest_bytes);
+        routes.insert(format!("{STABLE_RELEASE_JSON}.minisig"), sig_bytes);
+        routes.insert(asset_url.clone(), dll.to_vec());
+
+        let client = MockHttp {
+            routes,
+            block_url: Some(asset_url),
+            entered: Some(entered_tx),
+            release_rx: Some(std::sync::Mutex::new(unblock_rx)),
+        };
+
+        let handle = stage_now_with(
+            &paths,
+            "0.1.0",
+            None,
+            Some(Cow::Owned(pubkey.clone())),
+            move || client,
+            &IN_FLIGHT,
+        )
+        .expect("first run starts");
+        entered_rx.recv().unwrap();
+
+        let err = stage_now_with(
+            &paths,
+            "0.1.0",
+            None,
+            Some(Cow::Owned(pubkey)),
+            || MockHttp {
+                routes: std::collections::HashMap::new(),
+                block_url: None,
+                entered: None,
+                release_rx: None,
+            },
+            &IN_FLIGHT,
+        )
+        .unwrap_err();
+        assert!(err.contains("already"));
+
+        unblock_tx.send(()).unwrap();
+        let status = handle.join().unwrap();
+        assert_eq!(status.state, State::Staged);
+        assert!(!IN_FLIGHT.load(Ordering::Acquire));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage_now_refuses_missing_key_and_invalid_signature() {
+        static IN_FLIGHT_KEY: AtomicBool = AtomicBool::new(false);
+        static IN_FLIGHT_SIG: AtomicBool = AtomicBool::new(false);
+
+        // Missing embedded public key refuses synchronously and records State::Error.
+        let root_key = temp_root("stage-nokey");
+        let paths_key = test_paths(&root_key);
+        let err = stage_now_with(
+            &paths_key,
+            "0.1.0",
+            None,
+            None,
+            || -> MockHttp { panic!("must not contact network without key") },
+            &IN_FLIGHT_KEY,
+        )
+        .unwrap_err();
+        assert!(err.contains("public key"));
+        let disk_key: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths_key.status()).unwrap()).unwrap();
+        assert_eq!(disk_key["state"], "error");
+        assert_eq!(disk_key["can_apply"], false);
+        assert!(disk_key["error"].as_str().unwrap().contains("public key"));
+        assert!(!paths_key.pending_dir().exists());
+        assert!(!IN_FLIGHT_KEY.load(Ordering::Acquire));
+        fs::remove_dir_all(root_key).unwrap();
+
+        // Wrong minisign signature fails verification and writes State::Error.
+        let root_sig = temp_root("stage-badsig");
+        let paths_sig = test_paths(&root_sig);
+        let dll = b"MZ payload";
+        let (pubkey_expected, rel, manifest_bytes, _) = signed_release_fixture(21, "9.2.0", dll);
+        let (_, _, _, wrong_sig_bytes) = signed_release_fixture(99, "9.2.0", dll);
+
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(STABLE_RELEASE_JSON.to_string(), manifest_bytes);
+        routes.insert(format!("{STABLE_RELEASE_JSON}.minisig"), wrong_sig_bytes);
+        routes.insert(rel.files[0].url.clone(), dll.to_vec());
+
+        let handle = stage_now_with(
+            &paths_sig,
+            "0.1.0",
+            None,
+            Some(Cow::Owned(pubkey_expected)),
+            move || MockHttp {
+                routes,
+                block_url: None,
+                entered: None,
+                release_rx: None,
+            },
+            &IN_FLIGHT_SIG,
+        )
+        .expect("worker starts and verifies signature");
+        let status = handle.join().unwrap();
+        assert_eq!(status.state, State::Error);
+        assert!(!status.verified);
+        assert!(!status.can_apply);
+        assert!(status.error.as_deref().unwrap().contains("signature"));
+        let disk_sig: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths_sig.status()).unwrap()).unwrap();
+        assert_eq!(disk_sig["state"], "error");
+        assert_eq!(disk_sig["can_apply"], false);
+        assert!(!paths_sig.pending_dir().exists());
+        assert!(!IN_FLIGHT_SIG.load(Ordering::Acquire));
+        fs::remove_dir_all(root_sig).unwrap();
+    }
+
+    #[test]
+    fn stage_now_public_entry_refuses_when_network_disabled() {
+        let root = temp_root("stage-offline");
+        let paths = test_paths(&root);
+        Settings {
+            network: false,
+            ..Settings::default()
+        }
+        .save(&paths.settings())
+        .unwrap();
+        let err = stage_now(&paths, "0.1.0", None).unwrap_err();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.status()).unwrap()).unwrap();
+        assert_eq!(disk["state"], "error");
+        assert!(!err.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }

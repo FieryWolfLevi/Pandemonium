@@ -471,6 +471,7 @@ struct LiveServices {
     keys: RefCell<HashMap<u64, (String, Vec<String>)>>,
     audio: Arc<dyn pndm_lua::audio::Audio>,
     net: Arc<dyn pndm_lua::net::Net>,
+    update_paths: pndm_update::Paths,
 }
 
 /// Adapts the native mixer (`pndm-audio`) to the Lua service trait.
@@ -763,13 +764,14 @@ impl pndm_lua::net::Net for LiveNet {
 }
 
 impl LiveServices {
-    fn new(state: Rc<LiveState>) -> Self {
+    fn new(state: Rc<LiveState>, paths: &LoaderPaths) -> Self {
         Self {
             state,
             hooks: RefCell::new(HashMap::new()),
             keys: RefCell::new(HashMap::new()),
             audio: Arc::new(LiveAudio::new()),
             net: Arc::new(LiveNet::new()),
+            update_paths: pndm_update::Paths::from_loader_dir(paths.loader_dir()),
         }
     }
 }
@@ -3500,6 +3502,10 @@ impl Services for LiveServices {
     fn net(&self) -> Option<Arc<dyn pndm_lua::net::Net>> {
         Some(self.net.clone())
     }
+
+    fn install_update(&self) -> Result<(), String> {
+        pndm_update::stage_now(&self.update_paths, pndm_common::loader_version(), None)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3849,7 +3855,7 @@ pub fn run(
         spawn_object,
         function_layouts: RefCell::new(HashMap::new()),
     });
-    let services = Arc::new(LiveServices::new(state));
+    let services = Arc::new(LiveServices::new(state, paths));
     pndm_hook::set_tick_hook(drain_deferred_lua as *const () as usize);
     if let Err(error) = start(services, paths, &discovery, preloaded_sources, log) {
         log.log(&format!("M6: {error}"));

@@ -29,6 +29,13 @@ pub(crate) enum Fetched {
 pub(crate) trait Http {
     /// GET `url`, optionally with an `If-None-Match` header.
     fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched>;
+
+    fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        match self.get(url, None)? {
+            Fetched::Ok { body, .. } => Ok(body),
+            Fetched::NotModified => Err(Error::new(format!("unexpected 304 for {url}"))),
+        }
+    }
 }
 
 pub(crate) struct HttpClient {
@@ -46,13 +53,6 @@ impl HttpClient {
             .user_agent(&format!("PandemoniumLoader/{}", pndm_common::loader_version()))
             .build();
         Self { agent }
-    }
-
-    pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        match self.get(url, None)? {
-            Fetched::Ok { body, .. } => Ok(body),
-            Fetched::NotModified => Err(Error::new(format!("unexpected 304 for {url}"))),
-        }
     }
 }
 
