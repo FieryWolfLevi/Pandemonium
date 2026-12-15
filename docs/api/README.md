@@ -15,10 +15,12 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [anim](anim.md) | Animation montages |
 | [assets](assets.md) | Assets (`Mod.assets`) |
 | [audio_native](audio_native.md) | Native audio |
+| [counters](counters.md) | Progression counters (`Mod.counters`) |
 | [cutscene](cutscene.md) | On-demand cutscenes (`Mod.cutscene`) |
-| [debug](debug.md) | Reflection dump and inspector (`Mod.debug`) |
+| [debug](debug.md) | Reflection dump, live inspector and profiler (`Mod.debug`) |
 | [delegates](delegates.md) | Engine delegates (experimental) |
 | [dialogue](dialogue.md) | Dialogue, voice and reactions |
+| [effects](effects.md) | Shared cross-mod effects (`Mod.effects`) |
 | [endings](endings.md) | Mod.endings |
 | [enums](enums.md) | Enums |
 | [fam_rules](fam_rules.md) | Femme's rules and AI (`Mod.game.famRules`, `Mod.game.fam`) |
@@ -27,11 +29,13 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [game_phases](game_phases.md) | Battle phases and status events |
 | [helpers](helpers.md) | Data, timers, utilities, game lookups and run lifecycle internals |
 | [hooks](hooks.md) | Hooks, object listeners and key binds |
+| [input](input.md) | Controller & Steam Deck input (`Mod.input`) |
 | [lifecycle](lifecycle.md) | Run lifecycle |
-| [loader](loader.md) | Loader metadata, conflicts and save backups |
+| [loader](loader.md) | Loader metadata, conflicts, profiles and save backups (`Mod.loader`) |
 | [media](media.md) | Audio and video |
 | [modes](modes.md) | Mod.modes |
 | [objects](objects.md) | Object lookup and reflection |
+| [random](random.md) | Deterministic seeds and named RNG streams (`Mod.random`) |
 | [references](references.md) | Native references (`FindReferencers`, `ReplaceReferences`, `ImportTexture`) |
 | [route](route.md) | Mod.route |
 | [safe](safe.md) | Safe reflection, weak references, hooks and property patches (`Mod.safe`) |

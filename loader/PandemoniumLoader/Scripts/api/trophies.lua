@@ -31,6 +31,8 @@ local function copyDef(d)
         description = d.description,
         icon = d.icon,
         hidden = d.hidden,
+        counter = d.counter,
+        goal = d.goal,
     }
 end
 
@@ -84,7 +86,12 @@ function M.forMod(m, api, Mod, opts)
         return math.floor(v)
     end
 
+    local unlockHandlers = {}
     local function toastUnlocked(def)
+        for _, fn in ipairs({ table.unpack(unlockHandlers) }) do
+            local okH, errH = pcall(fn, copyDef(def))
+            if not okH then logError("unlock handler failed: %s", tostring(errH)) end
+        end
         if not (Mod.ui and type(Mod.ui.toast) == "function") then return end
         local ok, err = pcall(Mod.ui.toast, "Trophy unlocked: " .. def.name)
         if not ok then logError("toast failed: %s", tostring(err)) end
@@ -118,8 +125,29 @@ function M.forMod(m, api, Mod, opts)
         if def.hidden ~= nil and type(def.hidden) ~= "boolean" then
             return nil, "add: hidden must be a boolean"
         end
+        if def.counter ~= nil and (type(def.counter) ~= "string" or def.counter == "") then
+            return nil, "add: counter must be the name of a Mod.counters counter"
+        end
+        if def.goal ~= nil and (type(def.goal) ~= "number" or def.goal <= 0) then
+            return nil, "add: goal must be a number greater than 0"
+        end
+        if def.counter ~= nil and def.goal == nil then
+            return nil, "add: goal is required when counter is set"
+        end
+        if def.counter == nil and def.goal ~= nil then
+            return nil, "add: goal needs a counter"
+        end
         if defs[id] then
             return nil, "add: trophy '" .. id .. "' is already registered"
+        end
+        if def.counter ~= nil then
+            local counters = Mod.counters
+            if type(counters) ~= "table" or type(counters.has) ~= "function" then
+                return nil, "add: Mod.counters is unavailable"
+            end
+            if not counters.has(def.counter) then
+                return nil, "add: counter '" .. def.counter .. "' is not defined (call Mod.counters.define first)"
+            end
         end
         local d = {
             id = id,
@@ -127,6 +155,8 @@ function M.forMod(m, api, Mod, opts)
             description = def.description or "",
             icon = def.icon,
             hidden = def.hidden == true,
+            counter = def.counter,
+            goal = def.goal,
         }
         defs[id] = d
         order[#order + 1] = id
@@ -136,6 +166,15 @@ function M.forMod(m, api, Mod, opts)
                 if order[i] == id then table.remove(order, i); break end
             end
         end)
+        if d.counter then
+            -- Progress follows the counter: every change stores cur/goal and unlocks at the goal.
+            local function sync(value) t.progress(id, value, d.goal) end
+            local off = Mod.counters.onChange(function(name, value)
+                if name == d.counter and defs[id] == d then sync(value) end
+            end)
+            ownership.defer(m, "trophies counter binding " .. id, function() off() end)
+            sync(Mod.counters.get(d.counter))
+        end
         return true
     end
 
@@ -230,6 +269,40 @@ function M.forMod(m, api, Mod, opts)
             out[#out + 1] = e
         end
         return out
+    end
+
+    -- onUnlock(fn(trophy)) -> unsubscribe. Runs after a trophy unlocks (not for already unlocked ones).
+    function t.onUnlock(fn)
+        if type(fn) ~= "function" then error("Mod.trophies.onUnlock: callback must be a function", 2) end
+        unlockHandlers[#unlockHandlers + 1] = fn
+        local function off()
+            for i, f in ipairs(unlockHandlers) do if f == fn then table.remove(unlockHandlers, i); return true end end
+            return false
+        end
+        ownership.defer(m, "trophies unlock handler", function() off() end)
+        return off
+    end
+
+    -- Forgets the unlock state and progress of a trophy (seasonal resets, debugging). Returns true.
+    function t.reset(id)
+        local sid = normId(id)
+        if not sid then return nil, "reset: id must be a non-empty string or an integer" end
+        if not defs[sid] then return nil, "reset: unknown trophy '" .. sid .. "'" end
+        load()
+        state[sid] = nil
+        local ok, err = save()
+        if not ok then return nil, err end
+        return true
+    end
+
+    -- { total, unlocked, percent } over the registered trophies.
+    function t.stats()
+        local total, unlocked = 0, 0
+        for _, e in ipairs(t.list()) do
+            total = total + 1
+            if e.unlocked then unlocked = unlocked + 1 end
+        end
+        return { total = total, unlocked = unlocked, percent = total > 0 and (unlocked * 100 / total) or 0 }
     end
 
     function t.get(id)

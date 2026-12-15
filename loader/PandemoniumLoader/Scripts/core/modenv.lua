@@ -194,6 +194,12 @@ function modenv.create(m, api)
     attach(Mod, m, "api.modes", api, function(f) Mod.modes = f end)
     attach(Mod, m, "api.run_state", api, function(f) Mod.run = f end)
     attach(Mod, m, "api.status", api, function(f) Mod.status = f end)
+    -- F01 follow-up modules. counters need Mod.data and Mod.run; trophies bind to counters at call time.
+    attach(Mod, m, "api.random", api, function(f) Mod.random = f end)
+    attach(Mod, m, "api.counters", api, function(f) Mod.counters = f end)
+    attach(Mod, m, "api.effects", api, function(f) Mod.effects = f end)
+    attach(Mod, m, "api.loader", api, function(f) Mod.loader = f end)
+    attach(Mod, m, "api.input", api, function(f) Mod.input = f end)
     -- Mod.dialogue (needs Mod.text, Mod.game; sets Mod.ui.subtitle only when widgets did not), Mod.audio/Mod.media, world/fx/console
     attach(Mod, m, "api.dialogue", api, function(f) Mod.dialogue = f end)
     attach(Mod, m, "api.media", api, function(f) Mod.audio, Mod.media = f.audio, f.media end)

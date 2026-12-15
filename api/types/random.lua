@@ -1,0 +1,37 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for `Mod.random`.
+-- Guide: docs/api/random.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---@class Pndm.RandomStream
+---@field name string
+---@field next fun(): number uniform float in [0, 1)
+---@field float fun(): number alias for next()
+---@field int fun(lo: integer, hi?: integer): integer inclusive integer in [lo, hi] (or [1, lo])
+---@field range fun(lo: number, hi: number): number uniform float in [lo, hi)
+---@field chance fun(p: number): boolean true with probability p
+---@field pick fun(list: any[]): any|nil uniformly selected element or nil if empty
+---@field shuffle fun(list: any[]): any[] in-place Fisher-Yates shuffle
+---@field weighted fun(entries: table): any|nil weighted selection from list or map
+---@field state fun(): string opaque 16-hex-digit stream state
+---@field setState fun(text: string): boolean, string|nil restore stream state
+---@field reset fun() rewind stream to its initial seed
+---@field draws fun(): integer number of draws since creation or reset
+
+---@class Pndm.Random
+---@field seed fun(value?: integer|number|string): integer|nil, string|nil set root seed (or draw a fresh one) and reset streams
+---@field getSeed fun(): integer current 64-bit integer root seed
+---@field seedInput fun(): number|string|nil original user input passed to seed()
+---@field seedFromRun fun(salt?: string): integer|nil, string|nil seed from Mod.run.id()
+---@field stream fun(name: string): Pndm.RandomStream independent named stream derived from the root seed
+---@field next fun(): number
+---@field float fun(): number
+---@field int fun(lo: integer, hi?: integer): integer
+---@field range fun(lo: number, hi: number): number
+---@field chance fun(p: number): boolean
+---@field pick fun(list: any[]): any|nil
+---@field shuffle fun(list: any[]): any[]
+---@field weighted fun(entries: table): any|nil
+---@field save fun(key?: string): boolean, string|nil persist seed and stream states to Mod.data
+---@field restore fun(key?: string): boolean, string|nil restore seed and stream states from Mod.data
+---@field info fun(): { seed: integer|nil, seeded: boolean, input: number|string|nil, streams: { name: string, draws: integer }[] }

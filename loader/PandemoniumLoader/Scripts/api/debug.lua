@@ -133,6 +133,75 @@ function D.forMod(m, _api, Mod)
         run = scenario.run,
     }
 
+    -- Profiling dashboard: per-mod timing of hooks, timers, key handlers and object listeners (core.profiler).
+    -- Timing is off by default; enable it while investigating, then read `dashboard()` or `snapshot()`.
+    local profiler = require("core.profiler").shared
+    local panel
+    debug.profiler = {
+        enable = profiler.enable,
+        disable = profiler.disable,
+        isEnabled = profiler.isEnabled,
+        reset = profiler.reset,
+        snapshot = profiler.snapshot,
+        dashboard = profiler.dashboard,
+        -- Records a custom measurement for this mod: measure("label", fn, ...) returns fn's results.
+        measure = function(label, fn, ...)
+            if type(fn) ~= "function" then error("Mod.debug.profiler.measure: expected a function", 2) end
+            return profiler.measure(id, "other", tostring(label), fn, ...)
+        end,
+        -- Writes profile.txt (dashboard) and profile.json (snapshot) to the loader dump folder. Returns the paths.
+        write = function(name)
+            local dir = D.dumpDir(m)
+            if dir == "" then return nil, "dump folder is not available" end
+            local fsMod = require("core.fs")
+            local json = require("core.json")
+            local cleanDir = dir:gsub("[/\\]+$", "")
+            if type(fsMod.mkdirs) == "function" then pcall(fsMod.mkdirs, cleanDir) end
+            local base = cleanDir .. "/" .. tostring(name or "profile")
+            local okT, errT = fsMod.write(base .. ".txt", profiler.dashboard({ top = 20 }) .. "\n")
+            if not okT then return nil, tostring(errT) end
+            local text, errJ = json.encode(profiler.snapshot())
+            if not text then return nil, tostring(errJ) end
+            local okJ, errW = fsMod.write(base .. ".json", text .. "\n")
+            if not okJ then return nil, tostring(errW) end
+            return { text = base .. ".txt", json = base .. ".json" }
+        end,
+        -- On-screen dashboard (a Mod.ui.panel). Returns the panel or nil, err. hide() removes it.
+        show = function(opts)
+            if not (Mod and Mod.ui and type(Mod.ui.panel) == "function") then return nil, "Mod.ui.panel is unavailable" end
+            if panel then pcall(function() panel:destroy() end); panel = nil end
+            opts = opts or {}
+            local okP, p = pcall(Mod.ui.panel, { title = "Pandemonium profiler", x = opts.x or 40, y = opts.y or 40,
+                width = opts.width or 640, height = opts.height or 420 })
+            if not okP or not p then return nil, tostring(p) end
+            panel = p
+            profiler.enable()
+            for line in (profiler.dashboard({ top = opts.top or 3 }) .. "\n"):gmatch("([^\n]*)\n") do
+                pcall(function() p:text(line) end)
+            end
+            pcall(function() p:button("Refresh", function() debug.profiler.show(opts) end) end)
+            pcall(function() p:button("Close", function() debug.profiler.hide() end) end)
+            return p
+        end,
+        hide = function()
+            if not panel then return false end
+            pcall(function() panel:destroy() end)
+            panel = nil
+            return true
+        end,
+    }
+    ownership.defer(m, "profiler panel", function() if panel then pcall(function() panel:destroy() end); panel = nil end end)
+
+    -- Conflict inspection shortcuts (see Mod.loader.conflicts for the structured report).
+    function debug.conflicts()
+        if not (Mod and Mod.loader) then return nil, "Mod.loader is unavailable" end
+        return Mod.loader.conflictText()
+    end
+
+    -- Live object inspector: find, snapshot, diff, watch, show/hide panel (core.inspector).
+    local inspectorMod = require("core.inspector")
+    debug.inspector = inspectorMod.forMod(m, _api, Mod, debug)
+
     debug.modId = id
     return debug
 end
