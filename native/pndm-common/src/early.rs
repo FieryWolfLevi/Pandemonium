@@ -185,10 +185,11 @@ fn sync_paks(pak_dir: &Path, desired: &[PakEntry]) -> (usize, usize) {
                 continue;
             };
             let is_managed = name.starts_with(PAK_PREFIX) || name.starts_with(LEGACY_PREFIX);
-            if is_managed && !want_files.contains(&name) {
-                if fs::remove_file(entry.path()).is_ok() {
-                    removed += 1;
-                }
+            if is_managed
+                && !want_files.contains(&name)
+                && fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
             }
         }
     }
