@@ -22,6 +22,7 @@
 ---@field name? string card name from the `trickUsed` event
 ---@field info table raw `trickUsed` event payload
 ---@field rank integer 1..4, computed from the card's required-alcohol thresholds
+---@field previousRank? integer previous rank when called from `onRankChange`
 ---@field player? Pndm.DrinkerState snapshot before the callback
 ---@field fam? Pndm.DrinkerState snapshot before the callback
 ---@field revealGlass fun(i: integer): boolean, string|nil reveal the i-th glass (1-based)
@@ -29,10 +30,52 @@
 ---@field addAlcohol fun(who: "player"|"fam", amount: number): boolean, string|nil add/remove intoxication
 ---@field giveCard fun(id: integer): boolean, string|nil put a card into the player's hand
 
+---Per-rank configuration entry for `Mod.addCard`.
+---@class Pndm.CardRankDef
+---@field requiredAlcohol? integer minimum intoxication for this rank
+---@field description? string|table<string, string> localized or plain description for this rank
+---@field art? string relative/absolute image path for this rank
+---@field icon? string alias of `art`
+---@field params? table effect parameters for this rank
+
+---Structured art configuration for `Mod.addCard`.
+---@class Pndm.CardArtConfig
+---@field ranks? string[]|table<string, string> 1..4 image paths
+---@field background? string background image path
+---@field fallback? string fallback image path when a rank art file is missing
+
+---Extended fields of `Mod.addCard(def)` and `Mod.game.tricks.add(def)`.
+---@class Pndm.CardDef : Pndm.TrickDef
+---@field id integer >= 1000
+---@field name string|table<string, string> card name or localized map `{ en = ..., ja = ... }`
+---@field description? string|string[]|table<string, string|string[]> description or per-rank / localized text
+---@field template? integer base trick id to clone (default 3, or 1 when `onUse` is set)
+---@field drawRate? integer 0..1000
+---@field requiredAlcohol? integer|integer[] threshold or 1..4 thresholds
+---@field special? boolean
+---@field unlock? boolean default true
+---@field icon? string single art path
+---@field art? string|string[]|Pndm.CardArtConfig single path, 1..4 paths, or art config (auto-discovers `card_1.png`..`card_4.png` when omitted)
+---@field icons? string[]|table<string, string> 1..4 rank art paths
+---@field background? string background image path
+---@field fallback? string fallback image path
+---@field ranks? table<integer|string, Pndm.CardRankDef> structured 4-rank definitions (keys 1..4)
+---@field params? table effect numbers
+---@field rankParams? table<integer|string, table> per-rank effect numbers
+---@field onUse? fun(ctx: Pndm.CardUseContext) scripted effect callback
+---@field neutralize? boolean default true for script cards
+---@field onRankChange? fun(ctx: Pndm.CardUseContext) called when player intoxication crosses a rank threshold
+
 ---Extended fields of `Mod.game.tricks.add(def)` (merged into Pndm.TrickDef).
 ---@class Pndm.TrickDef
+---@field art? string|string[]|Pndm.CardArtConfig
+---@field icons? string[]|table<string, string>
+---@field background? string
+---@field fallback? string
+---@field ranks? table<integer|string, Pndm.CardRankDef>
 ---@field onUse? fun(ctx: Pndm.CardUseContext) makes this a script-effect card; the card is cloned from `template`
 ---@field neutralize? boolean default true; zero the known effect numbers so the template does nothing visible
+---@field onRankChange? fun(ctx: Pndm.CardUseContext) called when player intoxication crosses a rank threshold
 
 ---------------------------------------------------------------------------------------------------
 -- Transient tokens
