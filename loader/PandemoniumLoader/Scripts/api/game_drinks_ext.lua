@@ -1431,7 +1431,7 @@ function M._installModifierHooks(Mod)
         timerHandle = Mod.timer.every(50, function()
             if #S.modifiers == 0 then
                 S.modifierPollActive = false
-                if timerHandle and type(timerHandle.cancel) == "function" then pcall(timerHandle.cancel) end
+                if timerHandle and type(timerHandle.cancel) == "function" then pcall(timerHandle.cancel, timerHandle) end
                 return
             end
             local ok, phase = pcall(Mod.game.phase)

@@ -677,13 +677,14 @@ local function new(opts)
         state.save()
         if not value then
             if m.hasLua and m.luaRan then m.cleanedLua = true end
-            for i = #m.cleanups, 1, -1 do
-                local fn = m.cleanups[i]
-                m.cleanups[i] = nil
-                local ok, err = ownership.run(fn)
-                if not ok then
-                    m.cleanupFailed = true
-                    log.modError(m.id, "cleanup failed: %s", err)
+            while #m.cleanups > 0 do
+                local fn = table.remove(m.cleanups)
+                if fn ~= nil then
+                    local ok, err = ownership.run(fn)
+                    if not ok then
+                        m.cleanupFailed = true
+                        log.modError(m.id, "cleanup failed: %s", err)
+                    end
                 end
             end
         end
@@ -896,10 +897,9 @@ local function new(opts)
                 return lastReloadResult
             end
 
-            local okL, lifecycle = pcall(require, "api.lifecycle")
-            if okL and type(lifecycle) == "table" and type(lifecycle.reset) == "function" then
-                pcall(lifecycle.reset)
-            end
+            -- Note: api.lifecycle is a process-wide singleton; ready-stage mods already unsubscribed
+            -- their handlers via ownership.drain(m.cleanups) above, while preserved early-stage mods
+            -- keep their subscriptions and engine hooks stay registered without churn.
 
             R.scan()
             for id, earlyMod in pairs(preservedEarly) do

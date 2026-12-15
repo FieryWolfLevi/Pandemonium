@@ -2,6 +2,7 @@
 -- api.events: inter-mod pub/sub (Mod.events) and exported APIs (Mod.export / Mod.import). One bus per registry.
 local log = require("core.log")
 local eventLogger = require("core.event_logger")
+local ownership = require("core.ownership")
 
 local E = {}
 
@@ -33,6 +34,7 @@ function E.forMod(m, alive, bus)
         local function off()
             for i, e in ipairs(list) do if e == entry then table.remove(list, i) break end end
             if #list == 0 and bus.handlers[full] == list then bus.handlers[full] = nil end
+            ownership.removeCleanup(m, off)
         end
         m.cleanups = m.cleanups or {}
         m.cleanups[#m.cleanups + 1] = off

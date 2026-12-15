@@ -1264,6 +1264,20 @@ local pollToken = 0
 local function startPolling()
     pollToken = pollToken + 1
     local token = pollToken
+    local loop = rawget(_G, "LoopAsync")
+    if type(loop) == "function" then
+        loop(80, function()
+            if token ~= pollToken or not S or not S.open then return true end
+            focusClickedEdit()
+            return false
+        end)
+        loop(700, function()
+            if token ~= pollToken or not S or not S.open then return true end
+            commitEdits()
+            return false
+        end)
+        return
+    end
     local function fast()
         if token ~= pollToken then return end
         ExecuteInGameThread(function()
@@ -1357,33 +1371,40 @@ local function startMirror(ref, mine)
     mirrorToken = mirrorToken + 1
     local token = mirrorToken
     local lastO, lastV
+    local function step()
+        if token ~= mirrorToken or not S then return true end
+        if not valid(S.title) or not valid(ref) or not valid(mine) then return true end
+        -- the title animates the social buttons themselves (children of the column), not the column
+        local okO, o = pcall(function()
+            local v = ref.RenderOpacity
+            local c = ref:GetChildAt(0)
+            if valid(c) then v = math.min(v, c.RenderOpacity) end
+            return v
+        end)
+        local okV, v = pcall(function() return ref:GetVisibility() end)
+        if okO and type(o) == "number" and o ~= lastO then
+            lastO = o
+            pcall(function() mine:SetRenderOpacity(o) end)
+        end
+        if okV and v ~= lastV then
+            lastV = v
+            pcall(function() mine:SetVisibility(v) end)
+        end
+        -- keep clicks off while mostly transparent
+        if okO and type(o) == "number" and o < 0.3 and lastV == VIS_SELFHITINVIS then
+            pcall(function() mine:SetVisibility(VIS_HITINVIS) end)
+            lastV = nil
+        end
+        return false
+    end
+    local loop = rawget(_G, "LoopAsync")
+    if type(loop) == "function" then
+        loop(60, step)
+        return
+    end
     local function tick()
         if token ~= mirrorToken then return end
-        ExecuteInGameThread(function()
-            if token ~= mirrorToken or not S then return end
-            if not valid(S.title) or not valid(ref) or not valid(mine) then return end
-            -- the title animates the social buttons themselves (children of the column), not the column
-            local okO, o = pcall(function()
-                local v = ref.RenderOpacity
-                local c = ref:GetChildAt(0)
-                if valid(c) then v = math.min(v, c.RenderOpacity) end
-                return v
-            end)
-            local okV, v = pcall(function() return ref:GetVisibility() end)
-            if okO and type(o) == "number" and o ~= lastO then
-                lastO = o
-                pcall(function() mine:SetRenderOpacity(o) end)
-            end
-            if okV and v ~= lastV then
-                lastV = v
-                pcall(function() mine:SetVisibility(v) end)
-            end
-            -- keep clicks off while mostly transparent
-            if okO and type(o) == "number" and o < 0.3 and lastV == VIS_SELFHITINVIS then
-                pcall(function() mine:SetVisibility(VIS_HITINVIS) end)
-                lastV = nil
-            end
-        end)
+        ExecuteInGameThread(step)
         ExecuteWithDelay(60, tick)
     end
     ExecuteWithDelay(60, tick)
@@ -1687,9 +1708,19 @@ function M.init(registry)
     local ok, e = pcall(function()
         installHooks()
         if Registry.onChange then
+            local function refreshBuilt()
+                if S and S.built then refresh() end
+            end
             Registry.onChange(function()
                 -- cheap when nothing visible changed; keeps the prebuilt (hidden) panel current too
-                ExecuteInGameThread(function() if S and S.built then refresh() end end)
+                if S and S.built then
+                    local pndm = rawget(_G, "PNDM")
+                    if type(pndm) == "table" and type(pndm.setContext) == "function" then
+                        refreshBuilt()
+                    else
+                        ExecuteInGameThread(refreshBuilt)
+                    end
+                end
             end)
         end
         if DEV then
