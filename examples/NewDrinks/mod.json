@@ -3,10 +3,19 @@
   "format": 1,
   "id": "NewDrinks",
   "name": "New Drinks",
-  "version": "1.0.0",
-  "api": "^1.0",
+  "version": "1.1.0",
+  "api": "^1.4",
   "game": "1.0.1",
   "author": "FieryWolfLevi",
-  "description": "Adds Sinoff Ice, a custom drink with a freezing screen effect and sound and varying alcohol levels, as well as Sinoff Classic, a classic shot.",
-  "lua": "main.lua"
+  "description": "Adds Sinoff Ice, a custom drink with a freezing screen and camera effect, sound, a chill status and varying alcohol levels, as well as Sinoff Classic, a classic shot.",
+  "lua": "main.lua",
+  "settings": [
+    {
+      "key": "cameraEffects",
+      "label": "Camera effects",
+      "type": "bool",
+      "default": true,
+      "description": "Vignette, colour fringing and a light shake when you drink Sinoff Ice. Off keeps only the freeze overlay."
+    }
+  ]
 }
