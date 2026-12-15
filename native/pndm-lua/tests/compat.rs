@@ -13,7 +13,8 @@ use pndm_lua::mods::Discovery;
 use pndm_lua::services::{FnLogger, Logger, MockServices, Services};
 use pndm_lua::{
     discover, dispatch_delay, dispatch_delegate, dispatch_hook, dispatch_job, dispatch_loop,
-    dispatch_notify, install, is_active, shutdown, start, Bus, DiscoverResult, LuaHost, MockAudio,
+    dispatch_notify, install, is_active, pump_net, shutdown, start, Bus, DiscoverResult, LuaHost,
+    MockAudio, MockNet, NetEvent, NetMessage,
 };
 
 const DRINK: Obj = 0x20;
@@ -2610,4 +2611,104 @@ fn pndm_list_dir_lists_sorted_dirs_and_files() {
         "#
     ));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pndm_net_fails_soft_without_a_native_backend() {
+    let fixture = fixture(demo());
+    fixture.run(
+        r#"
+        assert(type(PndmNet) == "table")
+        local ok, reason = PndmNet.available()
+        assert(ok == false and type(reason) == "string" and #reason > 0)
+        local st = PndmNet.status()
+        assert(st.available == false and st.dllLoaded == false)
+        assert(PndmNet.localId() == nil)
+        local ok2, err2 = PndmNet.createLobby({ type = "friends", maxMembers = 2 })
+        assert(ok2 == false and type(err2) == "string")
+        local ok3, err3 = PndmNet.send("76561198000000002", 0, "hi")
+        assert(ok3 == false and type(err3) == "string")
+        local ok4 = PndmNet.leaveLobby()
+        assert(ok4 == true)
+        local polled = PndmNet.poll()
+        assert(type(polled.events) == "table" and #polled.events == 0)
+        assert(type(polled.messages) == "table" and #polled.messages == 0)
+        "#,
+    );
+}
+
+#[test]
+fn pndm_net_forwards_lobby_and_p2p_and_pumps_on_game_thread() {
+    let net = MockNet::new();
+    let services = MockServices::with_net(net.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        local ok, err = PndmNet.available()
+        assert(ok == true and err == nil, tostring(err))
+        assert(PndmNet.localId() == "76561198000000001")
+        assert(PndmNet.personaName() == "PlayerOne")
+
+        -- Bad arguments fail soft without throwing
+        local b1, e1 = PndmNet.createLobby({ maxMembers = 999 })
+        assert(b1 == false and type(e1) == "string")
+        local b2, e2 = PndmNet.send("not-an-id", 0, "x")
+        assert(b2 == false and type(e2) == "string")
+        local b3, e3 = PndmNet.send("76561198000000002", 0, string.rep("a", PndmNet.maxWirePayloadBytes + 1))
+        assert(b3 == false and type(e3) == "string")
+
+        assert(PndmNet.createLobby({ type = "friends", maxMembers = 4 }))
+        assert(PndmNet.setLobbyData("mode", "coop"))
+        assert(PndmNet.getLobbyData("mode") == "coop")
+        assert(PndmNet.inviteOverlay())
+        local members = PndmNet.getLobbyMembers()
+        assert(#members == 1 and members[1].isOwner == true and members[1].isLocal == true)
+
+        assert(PndmNet.send("76561198000000002", 0, "hello\0world", { reliable = true }))
+
+        _G.pumped = { events = {}, messages = {} }
+        PndmNet.setAcceptSessions(true)
+        PndmNet.setPumpCallback(function(batch)
+            for _, ev in ipairs(batch.events) do
+                _G.pumped.events[#_G.pumped.events + 1] = ev.type
+            end
+            for _, msg in ipairs(batch.messages) do
+                _G.pumped.messages[#_G.pumped.messages + 1] = msg.peerId .. ":" .. msg.payload
+            end
+            print("PUMPED:" .. #_G.pumped.events .. ":" .. #_G.pumped.messages)
+        end)
+        "#,
+        "pndm_net_test",
+    )
+    .unwrap();
+
+    assert_eq!(net.sent_packets().len(), 1);
+    assert_eq!(net.sent_packets()[0].payload, b"hello\0world");
+    assert_eq!(net.invite_overlays().len(), 1);
+    assert!(net.accept_sessions_enabled());
+
+    net.push_event(NetEvent::MemberJoined {
+        lobby_id: 109775241000000001,
+        member_id: 76561198000000002,
+        name: "PlayerTwo".to_string(),
+    });
+    net.push_message(NetMessage {
+        peer_id: 76561198000000002,
+        channel: 0,
+        payload: b"pong!".to_vec(),
+        reliable: true,
+        received_usec: 42,
+    });
+
+    install(host).unwrap();
+    pump_net();
+    shutdown();
+
+    let log = read_log(&lines);
+    assert!(log.contains("PUMPED:3:1"), "unexpected pump log: {log}");
 }
