@@ -15,6 +15,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [anim](anim.md) | Animation montages |
 | [assets](assets.md) | Assets (`Mod.assets`) |
 | [audio_native](audio_native.md) | Native audio |
+| [cutscene](cutscene.md) | On-demand cutscenes (`Mod.cutscene`) |
 | [debug](debug.md) | Reflection dump and inspector (`Mod.debug`) |
 | [delegates](delegates.md) | Engine delegates (experimental) |
 | [dialogue](dialogue.md) | Dialogue, voice and reactions |

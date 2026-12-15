@@ -13,6 +13,8 @@ local ownership = require("core.ownership")
 -- into the game, and unverified field names are probed at runtime. Pure helpers are unit tested.
 local log = require("core.log")
 local defs = require("api.game_defs")
+local lang = require("api.lang")
+local fs = require("core.fs")
 
 local M = {}
 
@@ -167,6 +169,211 @@ function M.rankFromThresholds(thresholds, alcohol)
     return rank
 end
 
+local function isArrayLike(t)
+    if type(t) ~= "table" then return false end
+    local hasNum, hasStr = false, false
+    for k in pairs(t) do
+        if type(k) == "number" then hasNum = true else hasStr = true end
+    end
+    return hasNum and not hasStr
+end
+
+local function pickLocalizedFromMap(tbl, langCode)
+    local lowerMap = {}
+    for k, v in pairs(tbl) do
+        if type(k) == "string" then lowerMap[k:gsub("_", "-"):lower()] = v end
+    end
+    for _, c in ipairs(lang.candidates(langCode)) do
+        if lowerMap[c] ~= nil then return lowerMap[c] end
+    end
+    if lowerMap["en"] ~= nil then return lowerMap["en"] end
+    for _, v in pairs(tbl) do return v end
+    return nil
+end
+
+-- Resolves a string, localized map ({ en = ..., ja = ... }), or 1..4 rank array of strings/maps.
+function M.resolveLocalizedText(value, langCode, translateFn)
+    if value == nil then return nil end
+    if type(value) == "string" then
+        if type(translateFn) == "function" then
+            local ok, res = pcall(translateFn, value)
+            if ok and type(res) == "string" then return res end
+        end
+        return value
+    end
+    if type(value) ~= "table" then return nil, "text must be a string or table" end
+    if next(value) == nil then return value end
+    if isArrayLike(value) then
+        local out = {}
+        for i = 1, #value do
+            local r, err = M.resolveLocalizedText(value[i], langCode, translateFn)
+            if r == nil then return nil, err end
+            out[i] = r
+        end
+        return out
+    end
+    local picked = pickLocalizedFromMap(value, langCode)
+    if picked == nil then return nil, "localized text table has no valid entries" end
+    return M.resolveLocalizedText(picked, langCode, translateFn)
+end
+
+-- Resolves rank art paths (1..4), background, and fallback.
+-- Auto-discovers card_1.png .. card_4.png in modDir or modDir/art/ when fileExistsFn is given.
+function M.resolveCardArtPaths(def, modDir, fileExistsFn)
+    local out = { rankArt = {}, background = nil, fallback = nil }
+    if type(def) ~= "table" then return out end
+    local art = def.art
+    if type(art) == "table" and not isArrayLike(art) and (art.ranks or art.background or art.fallback) then
+        out.background = art.background
+        out.fallback = art.fallback
+        art = art.ranks
+    end
+    if type(def.background) == "string" and def.background ~= "" then out.background = def.background end
+    if type(def.fallback) == "string" and def.fallback ~= "" then out.fallback = def.fallback end
+
+    local singleArt = type(art) == "string" and art or nil
+    local singleIcon = type(def.icon) == "string" and def.icon or nil
+
+    for r = 1, 4 do
+        local p
+        if type(def.ranks) == "table" then
+            local re = def.ranks[r] or def.ranks[tostring(r)]
+            if type(re) == "table" then p = re.art or re.icon end
+        end
+        if not p and type(art) == "table" then p = art[r] or art[tostring(r)] end
+        if not p and type(def.icons) == "table" then p = def.icons[r] or def.icons[tostring(r)] end
+        if not p and modDir and type(fileExistsFn) == "function" then
+            local fname = "card_" .. r .. ".png"
+            if fileExistsFn(modDir .. fname) then
+                p = fname
+            elseif fileExistsFn(modDir .. "art/" .. fname) then
+                p = "art/" .. fname
+            end
+        end
+        if not p then p = singleArt or singleIcon or out.fallback end
+        out.rankArt[r] = p
+    end
+
+    local firstFound = out.rankArt[1] or out.rankArt[2] or out.rankArt[3] or out.rankArt[4] or out.fallback
+    if firstFound then
+        for r = 1, 4 do
+            if not out.rankArt[r] then out.rankArt[r] = firstFound end
+        end
+    end
+    return out
+end
+
+-- Normalises a Mod.addCard / Mod.game.tricks.add definition with 4-rank, art, localization, and script support.
+function M.normalizeCard(def, opts)
+    if type(def) ~= "table" then return nil, "card definition must be an object" end
+    opts = opts or {}
+    if def.onUse ~= nil and type(def.onUse) ~= "function" then return nil, "onUse must be a function" end
+    if def.onRankChange ~= nil and type(def.onRankChange) ~= "function" then return nil, "onRankChange must be a function" end
+    if def.params ~= nil and type(def.params) ~= "table" then return nil, "params must be an object" end
+
+    local core = copy(def)
+    core.onUse = nil
+    core.neutralize = nil
+    core.onRankChange = nil
+    core.ranks = nil
+    core.art = nil
+    core.icons = nil
+
+    if def.name ~= nil then
+        local resolvedName, nerr = M.resolveLocalizedText(def.name, opts.lang, opts.translate)
+        if not resolvedName then return nil, nerr or "invalid name" end
+        core.name = resolvedName
+    end
+
+    if def.description ~= nil then
+        if type(def.description) == "table" and next(def.description) == nil then
+            core.description = def.description
+        else
+            local resolvedDesc, derr = M.resolveLocalizedText(def.description, opts.lang, opts.translate)
+            if resolvedDesc == nil then return nil, derr or "invalid description" end
+            core.description = resolvedDesc
+        end
+    end
+
+    if def.ranks ~= nil then
+        if type(def.ranks) ~= "table" then return nil, "ranks must be a table (keys 1..4)" end
+        local reqArr, descArr, rankParams = {}, {}, copy(def.rankParams)
+        local hasReq, hasDesc = false, false
+        for r = 1, 4 do
+            local re = def.ranks[r] or def.ranks[tostring(r)]
+            if re ~= nil then
+                if type(re) ~= "table" then return nil, "ranks[" .. r .. "] must be an object" end
+                if re.requiredAlcohol ~= nil then
+                    reqArr[r] = re.requiredAlcohol
+                    hasReq = true
+                end
+                if re.description ~= nil then
+                    local rd, rerr = M.resolveLocalizedText(re.description, opts.lang, opts.translate)
+                    if rd == nil then return nil, rerr or "invalid rank description" end
+                    descArr[r] = rd
+                    hasDesc = true
+                end
+                if re.params ~= nil then rankParams[r] = re.params end
+            end
+        end
+        if hasReq then
+            for r = 1, 4 do
+                if reqArr[r] == nil then
+                    reqArr[r] = defs.requiredAlcoholForRank(def.requiredAlcohol, r) or reqArr[r - 1] or 0
+                end
+            end
+            core.requiredAlcohol = reqArr
+        end
+        if hasDesc then
+            for r = 1, 4 do
+                if descArr[r] == nil then
+                    descArr[r] = defs.descriptionForRank(core.description, r) or descArr[r - 1] or ""
+                end
+            end
+            core.description = descArr
+        end
+        if next(rankParams) ~= nil then core.rankParams = rankParams end
+    end
+
+    if def.onUse ~= nil then
+        if core.template == nil then core.template = M.DEFAULT_SCRIPT_TEMPLATE end
+        if def.neutralize ~= false then core.params = mergeSafe(M.NEUTRAL_PARAMS, def.params) end
+        if core.description == nil then core.description = "" end
+    end
+
+    local artInfo = M.resolveCardArtPaths(def, opts.modDir, opts.fileExists)
+    if next(artInfo.rankArt) ~= nil then
+        core.rankArt = artInfo.rankArt
+        if not core.icon then core.icon = artInfo.rankArt[1] end
+    end
+    if artInfo.background then core.background = artInfo.background end
+    if artInfo.fallback then core.fallback = artInfo.fallback end
+
+    local t, err = defs.normalizeTrick(core)
+    if not t then return nil, err end
+    return t, {
+        onUse = def.onUse,
+        onRankChange = def.onRankChange,
+        rankArt = artInfo.rankArt,
+        background = artInfo.background,
+        fallback = artInfo.fallback,
+    }
+end
+
+function M.checkRankTransition(entry, alcohol, deps)
+    if type(entry) ~= "table" then return false, 1, 1 end
+    local prev = entry.lastRank or 1
+    local nextRank = M.rankFromThresholds(entry.requiredAlcohol, alcohol or 0)
+    if nextRank ~= prev then
+        entry.lastRank = nextRank
+        if deps and type(deps.onRankChange) == "function" then
+            deps.onRankChange(entry, nextRank, prev)
+        end
+        return true, nextRank, prev
+    end
+    return false, nextRank, prev
+end
+
 ---------------------------------------------------------------------------------------------------
 -- pure: level table field discovery
 ---------------------------------------------------------------------------------------------------
@@ -306,6 +513,17 @@ end
 -- engine: drinkers and cards
 ---------------------------------------------------------------------------------------------------
 local function findObject(class)
+    if type(FindAllOf) == "function" then
+        local ok, list = pcall(FindAllOf, class)
+        if ok and type(list) == "table" then
+            for _, o in ipairs(list) do
+                if valid(o) then
+                    local okN, n = pcall(function() return o:GetName() end)
+                    if not (okN and type(n) == "string" and n:match("^Default__")) then return o end
+                end
+            end
+        end
+    end
     if type(FindFirstOf) ~= "function" then return nil end
     local ok, o = pcall(FindFirstOf, class)
     if ok and valid(o) then return o end
@@ -462,7 +680,7 @@ end
 ---------------------------------------------------------------------------------------------------
 -- engine: level DataTable
 ---------------------------------------------------------------------------------------------------
-local S = { script = {}, tokens = {}, levelCache = nil, levelMapping = nil }
+local S = { script = {}, tokens = {}, cards = {}, rankHooked = false, levelCache = nil, levelMapping = nil }
 
 local function objIdentity(o)
     local a = addr(o)
@@ -707,25 +925,119 @@ function M.forMod(m, api, Mod)
     end
 
     local ext = { tricks = {}, levels = {} }
+    local rankSyncSubscribed = false
 
-    function ext.tricks.add(def)
-        if type(def) ~= "table" or def.onUse == nil then
-            if type(baseAdd) ~= "function" then return fail("tricks.add: base implementation unavailable") end
-            return baseAdd(def)
+    local function resolveCardTexture(path, fallback)
+        if type(Mod.assets) ~= "table" or type(Mod.assets.texture) ~= "function" then return nil end
+        local function loadOne(p)
+            if type(p) ~= "string" or p == "" then return nil end
+            local tex = Mod.assets.texture(p)
+            return valid(tex) and tex or nil
         end
-        local card, onUse = M.normalizeScriptCard(def)
-        if not card then return fail("tricks.add: %s", tostring(onUse)) end
-        if type(baseAdd) ~= "function" then return fail("tricks.add: base implementation unavailable") end
+        return loadOne(path) or loadOne(fallback)
+    end
+
+    local function syncCardRanks()
+        local p = drinkerState("player")
+        local alcohol = p and p.alcohol or 0
+        for _, entry in pairs(S.cards) do
+            if entry.owner == owner then
+                M.checkRankTransition(entry, alcohol, {
+                    onRankChange = function(e, newRank, prevRank)
+                        local obj = findTrickObject(e.id)
+                        if valid(obj) and type(e.rankArt) == "table" then
+                            local tex = resolveCardTexture(e.rankArt[newRank], e.fallback)
+                            if valid(tex) then pcall(function() obj.Icon = tex end) end
+                        end
+                        if type(e.onRankChange) == "function" then
+                            local ctx = M.buildContext(e, { id = e.id, name = e.name }, {
+                                give = baseGive,
+                                findTrick = findTrickObject,
+                                rank = function() return newRank end,
+                                previousRank = prevRank,
+                            })
+                            local okCall, errCall = pcall(e.onRankChange, ctx)
+                            if not okCall then
+                                log.modError(owner, "[cards-ext] card %s onRankChange failed: %s", tostring(e.id), tostring(errCall))
+                            end
+                        end
+                    end,
+                })
+            end
+        end
+    end
+
+    local function ensureRankHooks()
+        if not rankSyncSubscribed then
+            rankSyncSubscribed = true
+            if type(g.on) == "function" then
+                for _, ev in ipairs({ "gameStart", "roundStart", "turnStart", "drinkConsumed", "trickUsed" }) do
+                    pcall(g.on, ev, function() pcall(syncCardRanks) end)
+                end
+            end
+        end
+        if not S.rankHooked and type(RegisterHook) == "function" then
+            S.rankHooked = true
+            for _, fn in ipairs({ "SetCurrentAlcohol", "AddCurrentAlcohol", "AddAlcohol", "Drink" }) do
+                pcall(RegisterHook, "/Script/Bacchus.BCS_DrinkerStatusComponent:" .. fn, function() end, function()
+                    for _, e in pairs(S.cards) do
+                        if type(e._syncFn) == "function" then pcall(e._syncFn) end
+                    end
+                end)
+            end
+        end
+    end
+
+    function ext.addCard(def)
+        if m and m.enabled == false then return false, "mod is disabled" end
+        if type(def) ~= "table" then return fail("addCard: card definition must be an object") end
+        local card, meta = M.normalizeCard(def, {
+            modDir = dir,
+            lang = type(Mod.lang) == "table" and type(Mod.lang.current) == "function" and Mod.lang.current() or nil,
+            translate = type(Mod.lang) == "table" and type(Mod.lang.t) == "function" and Mod.lang.t or nil,
+            fileExists = function(p) return fs.exists(p) end,
+        })
+        if not card then return fail("addCard: %s", tostring(meta)) end
+        if type(baseAdd) ~= "function" then return fail("addCard: base implementation unavailable") end
         local ok, err = baseAdd(card)
         if not ok then return false, err end
-        local entry = { id = card.id, onUse = onUse, owner = owner, dir = dir }
-        S.script[card.id] = entry
-        ownership.defer(m, "script card " .. card.id, function()
-            if S.script[card.id] == entry then S.script[card.id] = nil end
+
+        if meta.onUse then
+            local sentry = { id = card.id, onUse = meta.onUse, owner = owner, dir = dir }
+            S.script[card.id] = sentry
+            ownership.defer(m, "script card " .. card.id, function()
+                if S.script[card.id] == sentry then S.script[card.id] = nil end
+            end)
+            ensureHook()
+        end
+
+        local reqThresholds = type(card.requiredAlcohol) == "table" and card.requiredAlcohol or { card.requiredAlcohol or 0 }
+        local p = drinkerState("player")
+        local initialRank = M.rankFromThresholds(reqThresholds, p and p.alcohol or 0)
+        local centry = {
+            id = card.id,
+            name = card.name,
+            owner = owner,
+            dir = dir,
+            requiredAlcohol = reqThresholds,
+            rankArt = meta.rankArt,
+            background = meta.background,
+            fallback = meta.fallback,
+            onRankChange = meta.onRankChange,
+            lastRank = initialRank,
+            _syncFn = syncCardRanks,
+        }
+        S.cards[card.id] = centry
+        ownership.defer(m, "card " .. card.id, function()
+            if S.cards[card.id] == centry then S.cards[card.id] = nil end
         end)
-        ensureHook()
+        if meta.onRankChange or (meta.rankArt and next(meta.rankArt) ~= nil) then
+            ensureRankHooks()
+        end
         return true
     end
+
+    ext.tricks.add = ext.addCard
 
     -- Clones Demon's Liver (101) / Bad Buzz (201). `perGlass` is written to the effect's Value;
     -- `turns` is applied best effort (the template already expires after two turns).
@@ -926,6 +1238,7 @@ function M.buildContext(entry, info, deps)
     else
         ctx.rank = 1
     end
+    if deps.previousRank ~= nil then ctx.previousRank = deps.previousRank end
     function ctx.revealGlass(i) return revealGlass(i) end
     function ctx.setGlassAlcohol(i, v) return setGlassAlcohol(i, v) end
     function ctx.addAlcohol(who, n) return addAlcoholTo(who, n) end

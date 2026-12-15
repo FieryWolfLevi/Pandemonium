@@ -8,6 +8,7 @@ local ownership = require("core.ownership")
 -- in the order specified by the asset’s Languages array.
 -- Also support map-backed tables and alternate row layouts.
 local log = require("core.log")
+local shaping = require("api.text_shaping")
 
 local M = {}
 
@@ -22,6 +23,24 @@ M.GROUPS = {
 M.LANGUAGES = {
     "ja", "en", "zh-hans", "zh-hant", "ko", "fr", "de", "pl", "ru", "pt-br", "es", "es-419",
     "it", "tr", "th",
+}
+
+M.LANGUAGE_NAMES = {
+    ja = "日本語",
+    en = "English",
+    ["zh-hans"] = "简体中文",
+    ["zh-hant"] = "繁體中文",
+    ko = "한국어",
+    fr = "Français",
+    de = "Deutsch",
+    pl = "Polski",
+    ru = "Русский",
+    ["pt-br"] = "Português (Brasil)",
+    es = "Español",
+    ["es-419"] = "Español (Latinoamérica)",
+    it = "Italiano",
+    tr = "Türkçe",
+    th = "ไทย",
 }
 
 M.ASSET_FMT = "/Game/Bacchus/Text/DA_LocalizeTextData_%s"
@@ -56,7 +75,21 @@ local LANGUAGE_FIELDS = {
 PATHS.languageFields = LANGUAGE_FIELDS
 
 -- module-wide discovery cache (all text assets share one class/layout)
-local S = { assets = {}, rowShape = nil, keyKind = nil, version = 0 }
+local S = {
+    assets = {},
+    rowShape = nil,
+    keyKind = nil,
+    version = 0,
+    customLanguages = {},    -- code -> { code, name, nativeName, rtl, fallback, font, owners = {} }
+    customLanguageOrder = {},
+    activeLanguage = nil,    -- runtime locale override (string or nil)
+    overrides = {},          -- key -> { { langs = {}, group = string|nil, modId = id }, ... }
+    modEntries = {},         -- key -> { langs = {}, group = string, modId = id }
+    languageListeners = {},  -- array of { fn, alive, modId }
+    localizedTextHooked = nil,
+    languageWidgetHooked = nil,
+    injectedButtons = {},    -- array of { widget, button, code }
+}
 
 ---------------------------------------------------------------------------------------------------
 -- pure helpers
@@ -86,6 +119,63 @@ function M.normalizeLanguage(code)
         if base == lang then return lang end
     end
     return nil
+end
+
+-- Normalizes any BCP-47/locale code (vanilla or custom, e.g. "uk", "uk_UA", "ar-SA").
+function M.normalizeAnyLanguage(code)
+    local builtin = M.normalizeLanguage(code)
+    if builtin then return builtin end
+    if type(code) ~= "string" then return nil end
+    local c = code:gsub("_", "-"):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if c == "" then return nil end
+    if c:match("^[a-z0-9]") and c:match("[a-z0-9]$") and not c:find("[^a-z0-9%-]") and not c:find("%-%-") then
+        return c
+    end
+    return nil
+end
+
+function M.isRtlLanguage(code)
+    local custom = S.customLanguages[M.normalizeAnyLanguage(code) or ""]
+    if custom and custom.rtl ~= nil then return custom.rtl == true end
+    return shaping.isRtlLanguage(code)
+end
+
+-- Replaces {{name}}, {name}, {0}/{1}, and positional %s/%d/%f tokens when args is provided.
+function M.interpolate(str, args)
+    if type(str) ~= "string" or type(args) ~= "table" then return str end
+    local function lookupToken(rawKey)
+        local key = trim(rawKey)
+        local num = tonumber(key)
+        if num ~= nil and args[num] ~= nil then return tostring(args[num]) end
+        if args[key] ~= nil then return tostring(args[key]) end
+        return nil
+    end
+    local out = str:gsub("{{%s*([%w_]+)%s*}}", function(k) return lookupToken(k) end)
+    out = out:gsub("{([%w_]+)}", function(k) return lookupToken(k) end)
+    if #args > 0 and out:find("%%") then
+        local idx = 0
+        out = out:gsub("%%([%d%$%-%+#0%.]*[diouxXeEfFgGcs])", function(body)
+            local pos, rest = body:match("^(%d+)%$(.*)$")
+            local argIdx
+            if pos then
+                argIdx = tonumber(pos)
+            else
+                idx = idx + 1
+                argIdx = idx
+                rest = body
+            end
+            local val = argIdx and args[argIdx]
+            if val == nil then return nil end
+            local ok, formatted = pcall(string.format, "%" .. rest, val)
+            if ok then return formatted end
+            return tostring(val)
+        end)
+    end
+    return out
+end
+
+function M.shape(str, lang, opts)
+    return shaping.shape(str, lang, opts)
 end
 
 -- Canonical group spelling, case-insensitive; nil when it is not one of the 17 groups.
@@ -772,13 +862,100 @@ function M.forMod(m, api, Mod)
     end
 
     function t.currentLanguage()
+        if S.activeLanguage then return S.activeLanguage end
         local code
         if Mod and Mod.lang and type(Mod.lang.current) == "function" then
             local ok, value = pcall(Mod.lang.current)
             if ok then code = value end
         end
         if type(code) ~= "string" or code == "" then code = M.detectGameLanguage() end
-        return M.normalizeLanguage(code) or "en"
+        return M.normalizeAnyLanguage(code) or "en"
+    end
+
+    function t.languages()
+        local out = {}
+        for _, code in ipairs(M.LANGUAGES) do
+            out[#out + 1] = {
+                code = code,
+                name = M.LANGUAGE_NAMES[code] or code,
+                nativeName = M.LANGUAGE_NAMES[code] or code,
+                rtl = shaping.isRtlLanguage(code),
+                fallback = "en",
+                builtin = true,
+            }
+        end
+        for _, code in ipairs(S.customLanguageOrder) do
+            local lang = S.customLanguages[code]
+            if lang then
+                out[#out + 1] = {
+                    code = lang.code,
+                    name = lang.name,
+                    nativeName = lang.nativeName or lang.name,
+                    rtl = lang.rtl == true,
+                    fallback = lang.fallback or "en",
+                    builtin = false,
+                }
+            end
+        end
+        return out
+    end
+
+    local function notifyLanguageChanged(newLang, prevLang)
+        local copy = {}
+        for i, item in ipairs(S.languageListeners) do copy[i] = item end
+        for _, item in ipairs(copy) do
+            if item.alive() then
+                local ok, err = pcall(item.fn, newLang, prevLang)
+                if not ok then
+                    log.modWarn(item.modId, "[text] onLanguageChanged listener failed: %s", tostring(err))
+                end
+            end
+        end
+    end
+
+    function t.onLanguageChanged(fn)
+        if m.enabled == false then return nil, "mod is disabled" end
+        if type(fn) ~= "function" then return nil, "listener must be a function" end
+        local entry = { fn = fn, modId = id, alive = function() return m.enabled ~= false end }
+        S.languageListeners[#S.languageListeners + 1] = entry
+        local active = true
+        local function off()
+            if not active then return true end
+            active = false
+            for i = #S.languageListeners, 1, -1 do
+                if S.languageListeners[i] == entry then
+                    table.remove(S.languageListeners, i)
+                    break
+                end
+            end
+            return true
+        end
+        ownership.defer(m, "text language listener", off)
+        return off
+    end
+
+    function t.setLanguage(code)
+        if m.enabled == false then return false, "mod is disabled" end
+        local prev = t.currentLanguage()
+        if code == nil then
+            S.activeLanguage = nil
+            S.version = S.version + 1
+            local now = t.currentLanguage()
+            if now ~= prev then notifyLanguageChanged(now, prev) end
+            return true, now
+        end
+        local norm = M.normalizeAnyLanguage(code)
+        if not norm then
+            return false, "invalid language code '" .. tostring(code) .. "'"
+        end
+        local known = M.normalizeLanguage(norm) ~= nil or S.customLanguages[norm] ~= nil
+        if not known then
+            return false, "unknown language '" .. tostring(code) .. "' (register it first with registerBundle)"
+        end
+        S.activeLanguage = norm
+        S.version = S.version + 1
+        if norm ~= prev then notifyLanguageChanged(norm, prev) end
+        return true, norm
     end
 
     function t.groups()
@@ -787,12 +964,14 @@ function M.forMod(m, api, Mod)
         return out
     end
 
-    local function lookup(group, key, lang)
+    local function lookupRaw(group, key, lang)
         local meta = ensureGroup(group, debugApi, warnOnce)
         if not meta then return nil end
         local found = mapFind(meta, key)
         if found == nil then return nil end
-        return rowText(unwrap(found), lang, meta)
+        local v = rowValue(unwrap(found), lang, meta)
+        if v == nil or v == "" then return nil end
+        return v
     end
 
     local function ownGroup(key)
@@ -802,40 +981,71 @@ function M.forMod(m, api, Mod)
         return nil
     end
 
-    function t.get(key, lang)
-        if type(key) ~= "string" or key == "" then return nil end
-        local wanted = M.normalizeLanguage(lang) or t.currentLanguage()
-        local seen = {}
+    local function fallbackChain(wanted)
+        local chain, seen = {}, {}
+        local function push(c)
+            if type(c) == "string" and c ~= "" and not seen[c] then
+                seen[c] = true
+                chain[#chain + 1] = c
+            end
+        end
+        push(wanted)
+        local base = wanted and wanted:match("^(%a+)%-")
+        if base then push(base) end
+        local custom = S.customLanguages[wanted] or (base and S.customLanguages[base])
+        if custom and custom.fallback then push(custom.fallback) end
+        push("en")
+        return chain
+    end
 
+    local function lookupOverride(key, lang)
+        local stack = S.overrides[key]
+        if not stack then return nil end
+        for i = #stack, 1, -1 do
+            local v = stack[i].langs[lang]
+            if type(v) == "string" and v ~= "" then return v end
+        end
+        return nil
+    end
+
+    local function lookupModEntry(key, lang)
+        local entry = S.modEntries[key]
+        if not entry then return nil end
+        local v = entry.langs[lang]
+        if type(v) == "string" and v ~= "" then return v end
+        return nil
+    end
+
+    local function lookupGameRaw(key, lang)
+        if not M.normalizeLanguage(lang) then return nil end
+        local seen = {}
         local mine = ownGroup(key)
         if mine then
             seen[mine] = true
-            local value = lookup(mine, key, wanted)
+            local value = lookupRaw(mine, key, lang)
             if value ~= nil then return value end
-            -- The table may have been reloaded/reset without a new object.
             local meta = ensureGroup(mine, debugApi, warnOnce)
             if meta then
                 local ok = applyRow(meta, key, added[mine][key])
                 if ok then
                     indexCache = nil
                     S.version = S.version + 1
-                    value = lookup(mine, key, wanted)
+                    value = lookupRaw(mine, key, lang)
                     if value ~= nil then return value end
                 end
             end
         end
-
         local cached = keyGroup[key]
         if cached and not seen[cached] then
             seen[cached] = true
-            local value = lookup(cached, key, wanted)
+            local value = lookupRaw(cached, key, lang)
             if value ~= nil then return value end
             keyGroup[key] = nil
         end
         for _, group in ipairs(M.GROUPS) do
             if not seen[group] then
                 seen[group] = true
-                local value = lookup(group, key, wanted)
+                local value = lookupRaw(group, key, lang)
                 if value ~= nil then
                     keyGroup[key] = group
                     return value
@@ -843,6 +1053,48 @@ function M.forMod(m, api, Mod)
             end
         end
         return nil
+    end
+
+    local function resolveKey(key, wanted)
+        for _, lang in ipairs(fallbackChain(wanted)) do
+            local ov = lookupOverride(key, lang)
+            if ov ~= nil then return ov end
+            local me = lookupModEntry(key, lang)
+            if me ~= nil then return me end
+            local gv = lookupGameRaw(key, lang)
+            if gv ~= nil then return gv end
+        end
+        return nil
+    end
+
+    function t.get(key, lang, args)
+        if type(key) ~= "string" or key == "" then return nil end
+        if type(lang) == "table" and args == nil then
+            args, lang = lang, nil
+        end
+        local wanted = M.normalizeAnyLanguage(lang) or t.currentLanguage()
+        local value = resolveKey(key, wanted)
+        if value ~= nil and type(args) == "table" then
+            return M.interpolate(value, args)
+        end
+        return value
+    end
+
+    function t.format(keyOrText, args, lang)
+        if type(keyOrText) ~= "string" or keyOrText == "" then return nil end
+        local wanted = M.normalizeAnyLanguage(lang) or t.currentLanguage()
+        local resolved = resolveKey(keyOrText, wanted)
+        if resolved ~= nil then
+            return M.interpolate(resolved, args)
+        end
+        if keyOrText:find("{") or keyOrText:find("%%") or keyOrText:find("%s") then
+            return M.interpolate(keyOrText, args)
+        end
+        return nil
+    end
+
+    function t.shape(str, lang, opts)
+        return M.shape(str, lang or t.currentLanguage(), opts)
     end
 
     local function buildIndex()
@@ -892,10 +1144,20 @@ function M.forMod(m, api, Mod)
     -- `text` is the row in `lang` (default: current game language) with the English fallback applied.
     -- Added rows are included once they are in the game table. Cached per language until the tables change.
     function t.entries(lang)
-        local wanted = M.normalizeLanguage(lang) or t.currentLanguage()
+        local wanted = M.normalizeAnyLanguage(lang) or t.currentLanguage()
         local cached = entryCache[wanted]
         if cached and cached.version == S.version then return cached.list end
-        local out = {}
+        local out, seenKeys = {}, {}
+        local chain = fallbackChain(wanted)
+        local function overrideOrMod(key)
+            for _, c in ipairs(chain) do
+                local ov = lookupOverride(key, c)
+                if ov ~= nil then return ov end
+                local me = lookupModEntry(key, c)
+                if me ~= nil then return me end
+            end
+            return nil
+        end
         for _, group in ipairs(M.GROUPS) do
             local meta = ensureGroup(group, debugApi, warnOnce)
             if meta then
@@ -903,7 +1165,11 @@ function M.forMod(m, api, Mod)
                     eachRow(meta, function(k, v)
                         local key = textOf(unwrap(k))
                         if key then
-                            local value = rowText(unwrap(v), wanted, meta)
+                            seenKeys[key] = true
+                            local value = overrideOrMod(key)
+                            if value == nil then
+                                value = rowText(unwrap(v), M.normalizeLanguage(wanted) and wanted or "en", meta)
+                            end
                             out[#out + 1] = { group = group, key = key, text = value or "" }
                         end
                     end)
@@ -911,6 +1177,19 @@ function M.forMod(m, api, Mod)
                 if not ok then
                     warnOnce("entries:" .. group, "could not read text table %s", group)
                 end
+            end
+        end
+        for key, entry in pairs(S.modEntries) do
+            if not seenKeys[key] then
+                seenKeys[key] = true
+                out[#out + 1] = { group = entry.group or "System", key = key, text = resolveKey(key, wanted) or "" }
+            end
+        end
+        for key, stack in pairs(S.overrides) do
+            if not seenKeys[key] and #stack > 0 then
+                seenKeys[key] = true
+                local top = stack[#stack]
+                out[#out + 1] = { group = top.group or "System", key = key, text = resolveKey(key, wanted) or "" }
             end
         end
         table.sort(out, function(a, b)
@@ -1001,6 +1280,362 @@ function M.forMod(m, api, Mod)
             end
         end
         return n
+    end
+
+    local function ensureLocalizedTextHook()
+        if S.localizedTextHooked ~= nil then return S.localizedTextHooked end
+        local reg = rawget(_G, "RegisterHook")
+        if type(reg) ~= "function" then
+            S.localizedTextHooked = false
+            return false
+        end
+        local ok = pcall(reg, "/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText", function(_, keyParam, third)
+            local key = textOf(unwrap(keyParam))
+            if not key or key == "" then return end
+            local hasOverride = S.overrides[key] ~= nil or S.modEntries[key] ~= nil
+            if not S.activeLanguage and not hasOverride then return end
+            local lang = S.activeLanguage or M.normalizeAnyLanguage(M.detectGameLanguage()) or "en"
+            local val = resolveKey(key, lang)
+            if val == nil then return end
+            local shaped = M.shape(val, lang)
+            local ft = rawget(_G, "FText")
+            local out = type(ft) == "function" and ft(shaped) or shaped
+            if third and type(third.setReturn) == "function" then
+                pcall(function() third:setReturn(out) end)
+            elseif third and type(third.set) == "function" then
+                pcall(function() third:set(out) end)
+            end
+        end)
+        S.localizedTextHooked = ok == true
+        return S.localizedTextHooked
+    end
+
+    local function syncLanguageWidgets()
+        -- Best-effort: record custom language availability on live language-selection widgets.
+        local fao = rawget(_G, "FindAllOf")
+        if type(fao) ~= "function" then return end
+        for _, cls in ipairs({ "BCS_LanguageSelectWidget", "BCS_SettingMenuWidget" }) do
+            pcall(function()
+                local list = fao(cls)
+                if type(list) == "table" then
+                    for _, w in ipairs(list) do
+                        if isObject(w) then
+                            w._pndmCustomLanguages = S.customLanguageOrder
+                        end
+                    end
+                end
+            end)
+        end
+    end
+
+    local function ensureLanguageWidgetHook()
+        if S.languageWidgetHooked ~= nil then return S.languageWidgetHooked end
+        local reg = rawget(_G, "RegisterHook")
+        if type(reg) ~= "function" then
+            S.languageWidgetHooked = false
+            return false
+        end
+        local ok = pcall(reg, "/Script/Bacchus.BCS_LanguageSelectWidget:Construct", function()
+            syncLanguageWidgets()
+        end)
+        pcall(reg, "/Script/Bacchus.BCS_SettingMenuWidget:Construct", function()
+            syncLanguageWidgets()
+        end)
+        S.languageWidgetHooked = ok == true
+        return S.languageWidgetHooked
+    end
+
+    local function normalizeBundleLangMap(raw, requireEn)
+        if type(raw) ~= "table" then return nil, "translation map must be a table" end
+        local out = {}
+        for k, v in pairs(raw) do
+            local code = M.normalizeAnyLanguage(k)
+            if not code then return nil, "invalid language code '" .. tostring(k) .. "'" end
+            if type(v) ~= "string" then return nil, "text for '" .. code .. "' must be a string" end
+            out[code] = v
+        end
+        if requireEn and (type(out.en) ~= "string" or out.en == "") then
+            return nil, "modText entry requires a non-empty 'en' string"
+        end
+        return out
+    end
+
+    local function parseLanguageSpec(raw, defaultFallback)
+        if type(raw) ~= "table" then return nil, "language spec must be a table" end
+        local code = M.normalizeAnyLanguage(raw.code or raw.id)
+        if not code then return nil, "language.code must be a valid locale code" end
+        local name = raw.name or raw.displayName or raw.label
+        if type(name) ~= "string" or trim(name) == "" then
+            return nil, "language '" .. code .. "' requires a non-empty name"
+        end
+        local fb = M.normalizeAnyLanguage(raw.fallback or defaultFallback or "en") or "en"
+        return {
+            code = code,
+            name = trim(name),
+            nativeName = type(raw.nativeName) == "string" and trim(raw.nativeName) ~= "" and trim(raw.nativeName) or trim(name),
+            rtl = raw.rtl ~= nil and (raw.rtl == true) or shaping.isRtlLanguage(code),
+            fallback = fb,
+            font = raw.font,
+        }
+    end
+
+    function t.registerBundle(spec)
+        if m.enabled == false then return nil, "mod is disabled" end
+        if type(spec) ~= "table" then return nil, "registerBundle expects a table" end
+
+        local prefix = M.prefixFor(id)
+        local defaultGroup = spec.group and M.canonicalGroup(spec.group) or "System"
+        if spec.group ~= nil and not defaultGroup then
+            return nil, "unknown text group '" .. tostring(spec.group) .. "'"
+        end
+
+        local defaultFallback = spec.fallback or "en"
+        local langsToAdd = {}
+        if spec.language ~= nil then
+            local parsed, lerr = parseLanguageSpec(spec.language, defaultFallback)
+            if not parsed then return nil, lerr end
+            langsToAdd[#langsToAdd + 1] = parsed
+        end
+        if spec.languages ~= nil then
+            if type(spec.languages) ~= "table" then return nil, "languages must be an array" end
+            for _, rawLang in ipairs(spec.languages) do
+                local parsed, lerr = parseLanguageSpec(rawLang, defaultFallback)
+                if not parsed then return nil, lerr end
+                langsToAdd[#langsToAdd + 1] = parsed
+            end
+        end
+
+        local modRows = {} -- key -> { group = ..., langs = { ... } }
+        local rawMod = spec.modText or spec.text
+        if rawMod ~= nil then
+            if type(rawMod) ~= "table" then return nil, "modText must be a table" end
+            for k, v in pairs(rawMod) do
+                if type(k) ~= "string" or k == "" then return nil, "modText key must be a non-empty string" end
+                local group = M.canonicalGroup(k)
+                if group and type(v) == "table" and v.en == nil and v.langs == nil then
+                    for subKey, subVal in pairs(v) do
+                        if type(subKey) ~= "string" or subKey:sub(1, #prefix) ~= prefix then
+                            return nil, "modText key '" .. tostring(subKey) .. "' must start with '" .. prefix .. "'"
+                        end
+                        local map, merr = normalizeBundleLangMap(subVal, true)
+                        if not map then return nil, "modText '" .. subKey .. "': " .. tostring(merr) end
+                        modRows[subKey] = { group = group, langs = map }
+                    end
+                else
+                    if k:sub(1, #prefix) ~= prefix then
+                        return nil, "modText key '" .. k .. "' must start with '" .. prefix .. "' (use overrides for vanilla keys)"
+                    end
+                    local rowGroup = defaultGroup
+                    local rawLangs = v
+                    if type(v) == "table" and type(v.langs) == "table" then
+                        rowGroup = v.group and M.canonicalGroup(v.group) or defaultGroup
+                        rawLangs = v.langs
+                    elseif type(v) == "table" and v.group ~= nil then
+                        rowGroup = M.canonicalGroup(v.group)
+                        if not rowGroup then return nil, "unknown group '" .. tostring(v.group) .. "'" end
+                        rawLangs = {}
+                        for lk, lv in pairs(v) do
+                            if lk ~= "group" then rawLangs[lk] = lv end
+                        end
+                    end
+                    local map, merr = normalizeBundleLangMap(rawLangs, true)
+                    if not map then return nil, "modText '" .. k .. "': " .. tostring(merr) end
+                    modRows[k] = { group = rowGroup, langs = map }
+                end
+            end
+        end
+
+        local overrideRows = {} -- key -> { group = ..., langs = { ... } }
+        local function addOverride(key, langCode, textVal, group)
+            if type(key) ~= "string" or key == "" then return false, "override key must be non-empty" end
+            if type(textVal) ~= "string" then return false, "override '" .. key .. "' must be a string" end
+            local norm = M.normalizeAnyLanguage(langCode)
+            if not norm then return false, "invalid language code '" .. tostring(langCode) .. "'" end
+            overrideRows[key] = overrideRows[key] or { group = group, langs = {} }
+            if group and not overrideRows[key].group then overrideRows[key].group = group end
+            overrideRows[key].langs[norm] = textVal
+            return true
+        end
+
+        if spec.overrides ~= nil then
+            if type(spec.overrides) ~= "table" then return nil, "overrides must be a table" end
+            local bundleLangs = {}
+            for _, ls in ipairs(langsToAdd) do bundleLangs[ls.code] = true end
+            local function isKnownLang(code)
+                return M.normalizeLanguage(code) ~= nil
+                    or S.customLanguages[code] ~= nil
+                    or bundleLangs[code] == true
+            end
+            for k, v in pairs(spec.overrides) do
+                if type(v) ~= "table" then return nil, "overrides['" .. tostring(k) .. "'] must be a table" end
+                local langCode = M.normalizeAnyLanguage(k)
+                local firstKey, firstVal = next(v)
+                local looksLikeLangFirst = langCode ~= nil and isKnownLang(langCode)
+                    and (firstKey == nil or type(firstVal) == "string" or (type(firstVal) == "table" and M.canonicalGroup(firstKey) ~= nil))
+                if looksLikeLangFirst then
+                    for innerKey, innerVal in pairs(v) do
+                        local grp = M.canonicalGroup(innerKey)
+                        if grp and type(innerVal) == "table" then
+                            for rowKey, rowStr in pairs(innerVal) do
+                                local ok, oerr = addOverride(rowKey, langCode, rowStr, grp)
+                                if not ok then return nil, oerr end
+                            end
+                        else
+                            local ok, oerr = addOverride(innerKey, langCode, innerVal, nil)
+                            if not ok then return nil, oerr end
+                        end
+                    end
+                else
+                    local map, merr = normalizeBundleLangMap(v, false)
+                    if not map then return nil, "overrides '" .. tostring(k) .. "': " .. tostring(merr) end
+                    for lc, txt in pairs(map) do
+                        local ok, oerr = addOverride(k, lc, txt, nil)
+                        if not ok then return nil, oerr end
+                    end
+                end
+            end
+        end
+
+        if spec.files ~= nil then
+            if type(spec.files) ~= "table" then return nil, "files must be a table of { lang = relPath }" end
+            if not (api and api.fs and type(api.fs.read) == "function") then
+                return nil, "file system unavailable"
+            end
+            local json = require("core.json")
+            for rawLang, rel in pairs(spec.files) do
+                local norm = M.normalizeAnyLanguage(rawLang)
+                if not norm then return nil, "invalid language code '" .. tostring(rawLang) .. "'" end
+                if type(rel) ~= "string" or rel == "" then return nil, "invalid file path for '" .. norm .. "'" end
+                local src, rerr = api.fs.read(dir .. rel)
+                if not src then return nil, "cannot read " .. dir .. rel .. " (" .. tostring(rerr) .. ")" end
+                local data, jerr = json.decode(src)
+                if type(data) ~= "table" then return nil, rel .. ": " .. tostring(jerr or "must be JSON object") end
+                for grpName, rows in pairs(data) do
+                    local grp = M.canonicalGroup(grpName)
+                    if grp and type(rows) == "table" then
+                        for key, str in pairs(rows) do
+                            if type(str) == "string" and str ~= "" then
+                                if key:sub(1, #prefix) == prefix then
+                                    modRows[key] = modRows[key] or { group = grp, langs = {} }
+                                    modRows[key].langs[norm] = str
+                                else
+                                    local ok, oerr = addOverride(key, norm, str, grp)
+                                    if not ok then return nil, oerr end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Commit bundle state
+        local bundleUndo = {}
+        local langCount, modCount, overrideCount = 0, 0, 0
+        local addedLangCodes = {}
+
+        for _, langSpec in ipairs(langsToAdd) do
+            langCount = langCount + 1
+            local code = langSpec.code
+            addedLangCodes[code] = true
+            local existing = S.customLanguages[code]
+            if not existing then
+                existing = {
+                    code = code,
+                    name = langSpec.name,
+                    nativeName = langSpec.nativeName,
+                    rtl = langSpec.rtl,
+                    fallback = langSpec.fallback,
+                    font = langSpec.font,
+                    owners = {},
+                }
+                S.customLanguages[code] = existing
+                S.customLanguageOrder[#S.customLanguageOrder + 1] = code
+            end
+            local token = {}
+            existing.owners[token] = langSpec
+            bundleUndo[#bundleUndo + 1] = function()
+                existing.owners[token] = nil
+                if next(existing.owners) == nil then
+                    S.customLanguages[code] = nil
+                    for i = #S.customLanguageOrder, 1, -1 do
+                        if S.customLanguageOrder[i] == code then
+                            table.remove(S.customLanguageOrder, i)
+                        end
+                    end
+                    if S.activeLanguage == code then
+                        local prev = code
+                        S.activeLanguage = nil
+                        notifyLanguageChanged(t.currentLanguage(), prev)
+                    end
+                end
+                return true
+            end
+        end
+
+        for key, row in pairs(modRows) do
+            modCount = modCount + 1
+            local prev = S.modEntries[key]
+            local entry = { group = row.group, langs = row.langs, modId = id }
+            S.modEntries[key] = entry
+            keyGroup[key] = row.group
+            bundleUndo[#bundleUndo + 1] = function()
+                if S.modEntries[key] == entry then
+                    S.modEntries[key] = prev
+                end
+                keyGroup[key] = nil
+                return true
+            end
+        end
+
+        for key, ov in pairs(overrideRows) do
+            overrideCount = overrideCount + 1
+            S.overrides[key] = S.overrides[key] or {}
+            local stack = S.overrides[key]
+            local entry = { group = ov.group, langs = ov.langs, modId = id }
+            stack[#stack + 1] = entry
+            bundleUndo[#bundleUndo + 1] = function()
+                for i = #stack, 1, -1 do
+                    if stack[i] == entry then
+                        table.remove(stack, i)
+                        break
+                    end
+                end
+                if #stack == 0 then S.overrides[key] = nil end
+                return true
+            end
+        end
+
+        indexCache = nil
+        entryCache = {}
+        S.version = S.version + 1
+        ensureLocalizedTextHook()
+        if langCount > 0 then
+            ensureLanguageWidgetHook()
+            syncLanguageWidgets()
+        end
+
+        local active = true
+        local handle = {}
+        function handle:isActive() return active end
+        function handle:stats()
+            return { languages = langCount, modText = modCount, overrides = overrideCount }
+        end
+        function handle:restore()
+            if not active then return true end
+            active = false
+            for i = #bundleUndo, 1, -1 do
+                pcall(bundleUndo[i])
+            end
+            indexCache = nil
+            entryCache = {}
+            S.version = S.version + 1
+            syncLanguageWidgets()
+            return true
+        end
+        handle.unregister = handle.restore
+        ownership.defer(m, "text bundle", function() return handle:restore() end)
+        return handle
     end
 
     return t

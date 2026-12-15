@@ -121,6 +121,25 @@
 ---@field title string localized heading or key
 ---@field order? number lower values are placed first
 ---@field build fun(panel: Pndm.UIPanel) populate the screen panel
+---@class Pndm.UITitleCustomizeOptions
+---@field background? string mod-relative image (.png/.jpg) or video (.mp4/.wmv) file
+---@field music? string mod-relative audio file played on the music bus while on the title screen
+---@field versionText? string replacement version/subtitle text on the title widget
+---@field hideButtons? string[] WB_Title_C button property names to collapse while active
+---@field title? string title for the optional overlay panel
+---@field z? integer z-order for the optional overlay panel
+---@field overlay? fun(panel: Pndm.UIPanel, widget: userdata)
+---@field onShow? fun(widget: userdata)
+---@field onHide? fun()
+
+---@class Pndm.UITitleHandle
+---@field active boolean
+---@field off fun(self: Pndm.UITitleHandle): boolean, string|nil
+---@field isActive fun(self: Pndm.UITitleHandle): boolean
+
 ---@class Pndm.UITitleMenu
 ---@field addButton fun(opts: Pndm.UITitleButtonOptions): boolean, string|nil
 ---@field addScreen fun(opts: Pndm.UITitleScreenOptions): boolean, string|nil
+---@field customize fun(opts: Pndm.UITitleCustomizeOptions): boolean, Pndm.UITitleHandle|string|nil
+---@field restore fun(): boolean, integer
+---@field getWidget fun(): userdata|nil
