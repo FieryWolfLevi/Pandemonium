@@ -812,6 +812,10 @@ function M.replacementIndex(rep)
     if type(textApi) ~= "table" then return {} end
     local lang = "en"
     pcall(function()
+        if textApi and type(textApi.currentLanguage) == "function" then
+            local tl = textApi.currentLanguage()
+            if type(tl) == "string" and tl ~= "" then lang = tl; return end
+        end
         if Mod.lang and type(Mod.lang.current) == "function" then lang = Mod.lang.current() or "en" end
     end)
     local version = 0
