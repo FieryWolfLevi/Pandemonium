@@ -22,6 +22,52 @@
 ---@field previous? string previous room name
 ---@field source string transition source ("mainGame"|"searchMode"|"searchResume"|"chobiSearch"|"chobiResume"|"famRoom"|"subLevel"|"world"|"searchWidget"|"poll")
 
+---@class Pndm.Rotation
+---@field pitch? number
+---@field yaw? number
+---@field roll? number
+
+---@class Pndm.SpawnActorOptions
+---@field destroyOnCleanup? boolean destroy actor automatically on mod disable/reload (default true)
+
+---@class Pndm.SpawnedActorHandle
+---@field actor userdata spawned actor UObject
+---@field location Pndm.Location
+---@field rotation Pndm.Rotation
+---@field isValid fun(): boolean
+---@field destroy fun(): boolean
+
+---@class Pndm.InteractableDef
+---@field id string 1..64 alphanumeric/underscore/hyphen id
+---@field label? string display label
+---@field room? string room name
+---@field zone? string zone name
+---@field location? Pndm.Location
+---@field rotation? Pndm.Rotation
+---@field radius? number interaction radius (default 150)
+---@field enabled? boolean initial enabled state (default true)
+---@field actorClass? userdata|string optional actor UClass or path to spawn
+---@field when? fun(ctx?: table): boolean optional precondition
+---@field onInteract fun(ctx: table): any handler invoked when triggered
+
+---@class Pndm.InteractableHandle
+---@field id string
+---@field actor? Pndm.SpawnedActorHandle
+---@field remove fun(): boolean
+---@field setEnabled fun(enabled: boolean): boolean
+---@field isEnabled fun(): boolean
+---@field trigger fun(ctx?: table): boolean, any
+
+---@class Pndm.InteractableInfo
+---@field id string
+---@field label string
+---@field room? string
+---@field zone? string
+---@field location Pndm.Location
+---@field radius number
+---@field enabled boolean
+---@field modId string
+
 ---@class Pndm.World
 ---@field light fun(component: userdata, values: Pndm.LightOptions): boolean|nil, string|nil apply intensity to the explicitly supplied light component
 ---@field fog fun(component: userdata, values: Pndm.FogOptions): boolean|nil, string|nil apply settings to the explicitly supplied exponential height fog component
@@ -35,6 +81,11 @@
 ---@field zone fun(): "bar"|"restroom"|"femmeRoom"|"battle"|"unknown"
 ---@field onEnterRoom fun(fn: fun(room: string, info: Pndm.RoomInfo)): fun() subscribe to room/zone entry transitions; returns an unsubscribe function
 ---@field on fun(event: "interact"|"enterRoom", fn: fun(...): boolean|nil): fun() returns an unsubscribe function; return false on "interact" to request cancellation
+---@field spawnActor fun(classOrPath: userdata|string, location?: Pndm.Location, rotation?: Pndm.Rotation, opts?: Pndm.SpawnActorOptions): Pndm.SpawnedActorHandle|nil, string|nil spawn an actor in the active world with automatic A5 cleanup
+---@field addInteractable fun(def: Pndm.InteractableDef): Pndm.InteractableHandle|nil, string|nil register a custom interactable (optionally spawning an actor) with A5 cleanup
+---@field removeInteractable fun(id: string): boolean, string|nil remove a custom interactable registered by this mod
+---@field interactables fun(roomFilter?: string): Pndm.InteractableInfo[] list active custom interactables
+---@field triggerInteractable fun(id: string, ctx?: table): boolean, any trigger a registered custom interactable
 
 ---@class Pndm.LightOptions
 ---@field intensity? number light intensity, finite and >= 0

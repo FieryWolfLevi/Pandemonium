@@ -46,7 +46,7 @@ test("endings: 11 vanilla entries with ids, titles and headings", function()
     eq(endings.get("END_999"), nil)
 end)
 
-test("endings: definitions are local data and triggers fail closed", function()
+test("endings: definitions are local data and triggers unlock in isolated storage", function()
     local m = { id = "EN", enabled = true }
     local Mod = { onObject = function() return { unhook = function() end } end }
     local e = endings.forMod(m, {}, Mod, { lifecycle = false })
@@ -55,9 +55,9 @@ test("endings: definitions are local data and triggers fail closed", function()
     eq(e.get("CUSTOM_1").title, "Mine")
     eq(e.get("CUSTOM_1").save, "sandbox")
     eq(e.list()[12].id, "CUSTOM_1")
-    local triggered, triggerErr = e.trigger("CUSTOM_1")
-    eq(triggered, nil); T.contains(triggerErr, "not supported yet")
-    T.truthy(logged("isolated save path"))
+    local triggered, res = e.trigger("CUSTOM_1")
+    eq(triggered, true); eq(res.unlocked, true); eq(res.isolated, true)
+    eq(e.isUnlocked("CUSTOM_1"), true)
 end)
 
 test("endings: observer resolves ids and dedupes objects", function()

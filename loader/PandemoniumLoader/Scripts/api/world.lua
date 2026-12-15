@@ -1308,6 +1308,238 @@ function M.forMod(m, api, Mod)
         return ownership.subscription(m, "world enterRoom event", off)
     end
 
+    local function normalizeVec3(v, fallback)
+        if v == nil then return { x = fallback[1], y = fallback[2], z = fallback[3] } end
+        if type(v) ~= "table" then return nil, "expected a table with x, y, z" end
+        local x = v.x or v.X or v[1] or 0
+        local y = v.y or v.Y or v[2] or 0
+        local z = v.z or v.Z or v[3] or 0
+        if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number"
+            or x ~= x or y ~= y or z ~= z or math.abs(x) == math.huge or math.abs(y) == math.huge or math.abs(z) == math.huge then
+            return nil, "coordinates must be finite numbers"
+        end
+        return { x = x, y = y, z = z, X = x, Y = y, Z = z }
+    end
+
+    local function normalizeRot(v)
+        if v == nil then return { pitch = 0, yaw = 0, roll = 0, Pitch = 0, Yaw = 0, Roll = 0 } end
+        if type(v) ~= "table" then return nil, "rotation must be a table with pitch, yaw, roll" end
+        local p = v.pitch or v.Pitch or v[1] or 0
+        local y = v.yaw or v.Yaw or v[2] or 0
+        local r = v.roll or v.Roll or v[3] or 0
+        if type(p) ~= "number" or type(y) ~= "number" or type(r) ~= "number"
+            or p ~= p or y ~= y or r ~= r or math.abs(p) == math.huge or math.abs(y) == math.huge or math.abs(r) == math.huge then
+            return nil, "rotation angles must be finite numbers"
+        end
+        return { pitch = p, yaw = y, roll = r, Pitch = p, Yaw = y, Roll = r }
+    end
+
+    local function resolveClass(classOrPath)
+        if type(classOrPath) == "string" then
+            if classOrPath == "" or classOrPath:sub(1, 1) ~= "/" then
+                return nil, "class path must be a full cooked object path"
+            end
+            local find = rawget(_G, "StaticFindObject")
+            if type(find) ~= "function" then return nil, "StaticFindObject is unavailable" end
+            local ok, cls = pcall(find, classOrPath)
+            if not ok or not valid(cls) then
+                return nil, "class path is not a loaded object: " .. classOrPath
+            end
+            return cls
+        end
+        if valid(classOrPath) then return classOrPath end
+        return nil, "class must be a valid UClass or full object path"
+    end
+
+    local function destroyActorObj(actor)
+        if not valid(actor) then return true end
+        local ok = pcall(function() return actor:K2_DestroyActor() end)
+        if ok then return true end
+        ok = pcall(function() return actor:Destroy() end)
+        return ok
+    end
+
+    function world.spawnActor(classOrPath, location, rotation, opts)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.spawnActor") end
+        opts = opts or {}
+        if type(opts) ~= "table" then return fail(id, "spawnActor: opts must be a table") end
+        local cls, clsErr = resolveClass(classOrPath)
+        if not cls then return fail(id, "spawnActor: " .. tostring(clsErr)) end
+        local loc, locErr = normalizeVec3(location, { 0, 0, 0 })
+        if not loc then return fail(id, "spawnActor: " .. tostring(locErr)) end
+        local rot, rotErr = normalizeRot(rotation)
+        if not rot then return fail(id, "spawnActor: " .. tostring(rotErr)) end
+        local w = worldContext()
+        if not valid(w) then return fail(id, "spawnActor: no active UWorld") end
+
+        local ok, actor = pcall(function()
+            if type(w.SpawnActor) == "function" then
+                return w:SpawnActor(cls, loc, rot)
+            end
+            return nil
+        end)
+        if not ok or not valid(actor) then
+            return fail(id, "spawnActor: " .. (ok and "UWorld:SpawnActor returned invalid actor" or tostring(actor)))
+        end
+
+        local destroyed = false
+        local function doDestroy()
+            if destroyed then return true end
+            destroyed = true
+            return destroyActorObj(actor)
+        end
+
+        if opts.destroyOnCleanup ~= false then
+            ownership.defer(m, "spawned actor", function()
+                if not destroyed then return doDestroy() end
+            end)
+        end
+
+        local handle = {
+            actor = actor,
+            location = { x = loc.x, y = loc.y, z = loc.z },
+            rotation = { pitch = rot.pitch, yaw = rot.yaw, roll = rot.roll },
+        }
+        function handle.isValid()
+            return (not destroyed) and valid(actor)
+        end
+        function handle.destroy()
+            return doDestroy()
+        end
+        return handle
+    end
+
+    S.interactables = S.interactables or {}
+    local modInteractables = {}
+
+    function world.addInteractable(def)
+        if not alive() then return fail(id, "mod is disabled") end
+        if isEarlyStage() then return rejectEarly("Mod.world.addInteractable") end
+        if type(def) ~= "table" then return fail(id, "addInteractable: definition table required") end
+        local iid = type(def.id) == "string" and def.id or nil
+        if not iid or not iid:match("^[%w_%-]+$") or #iid > 64 then
+            return fail(id, "addInteractable: id must be 1..64 alphanumeric/underscore/hyphen chars")
+        end
+        if S.interactables[iid] then
+            return fail(id, "addInteractable: interactable '" .. iid .. "' is already registered")
+        end
+        if type(def.onInteract) ~= "function" then
+            return fail(id, "addInteractable: onInteract must be a function")
+        end
+        if def.when ~= nil and type(def.when) ~= "function" then
+            return fail(id, "addInteractable: when must be a function")
+        end
+        local loc, locErr = normalizeVec3(def.location, { 0, 0, 0 })
+        if not loc then return fail(id, "addInteractable: " .. tostring(locErr)) end
+        local radius = def.radius == nil and 150 or def.radius
+        if type(radius) ~= "number" or radius <= 0 or radius ~= radius or radius == math.huge then
+            return fail(id, "addInteractable: radius must be a finite positive number")
+        end
+
+        local spawnedHandle = nil
+        if def.actorClass ~= nil then
+            local sh, serr = world.spawnActor(def.actorClass, loc, def.rotation, { destroyOnCleanup = false })
+            if not sh then return fail(id, "addInteractable: " .. tostring(serr)) end
+            spawnedHandle = sh
+        end
+
+        local entry = {
+            id = iid,
+            modId = id,
+            label = type(def.label) == "string" and def.label ~= "" and def.label or iid,
+            room = type(def.room) == "string" and def.room ~= "" and def.room or nil,
+            zone = type(def.zone) == "string" and def.zone ~= "" and def.zone or nil,
+            location = { x = loc.x, y = loc.y, z = loc.z },
+            radius = radius,
+            enabled = def.enabled ~= false,
+            onInteract = def.onInteract,
+            when = def.when,
+            actor = spawnedHandle,
+            removed = false,
+        }
+        S.interactables[iid] = entry
+        modInteractables[iid] = entry
+
+        local function removeEntry()
+            if entry.removed then return false end
+            entry.removed = true
+            if S.interactables[iid] == entry then S.interactables[iid] = nil end
+            modInteractables[iid] = nil
+            if entry.actor then pcall(entry.actor.destroy) end
+            return true
+        end
+
+        ownership.defer(m, "interactable " .. iid, function()
+            removeEntry()
+            return true
+        end)
+
+        local handle = { id = iid, actor = spawnedHandle }
+        function handle.remove()
+            return removeEntry()
+        end
+        function handle.setEnabled(v)
+            entry.enabled = v == true
+            return entry.enabled
+        end
+        function handle.isEnabled()
+            return (not entry.removed) and entry.enabled == true
+        end
+        function handle.trigger(ctx)
+            return world.triggerInteractable(iid, ctx)
+        end
+        return handle
+    end
+
+    function world.removeInteractable(iid)
+        if not alive() then return false, "mod is disabled" end
+        local entry = modInteractables[iid]
+        if not entry or entry.removed then return false, "unknown interactable" end
+        entry.removed = true
+        if S.interactables[iid] == entry then S.interactables[iid] = nil end
+        modInteractables[iid] = nil
+        if entry.actor then pcall(entry.actor.destroy) end
+        return true
+    end
+
+    function world.interactables(roomFilter)
+        local out = {}
+        for _, entry in pairs(S.interactables) do
+            if not entry.removed then
+                if roomFilter == nil or entry.room == roomFilter or entry.zone == roomFilter then
+                    out[#out + 1] = {
+                        id = entry.id,
+                        label = entry.label,
+                        room = entry.room,
+                        zone = entry.zone,
+                        location = { x = entry.location.x, y = entry.location.y, z = entry.location.z },
+                        radius = entry.radius,
+                        enabled = entry.enabled,
+                        modId = entry.modId,
+                    }
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        return out
+    end
+
+    function world.triggerInteractable(iid, ctx)
+        if not alive() then return false, "mod is disabled" end
+        local entry = S.interactables[iid]
+        if not entry or entry.removed then return false, "unknown interactable: " .. tostring(iid) end
+        if not entry.enabled then return false, "interactable is disabled" end
+        if entry.when then
+            local ok, allowed = pcall(entry.when, ctx)
+            if not ok then return false, "when predicate failed: " .. tostring(allowed) end
+            if not allowed then return false, "interactable condition not met" end
+        end
+        local ok, res = pcall(entry.onInteract, ctx or { id = iid, room = entry.room, zone = entry.zone })
+        if not ok then return false, tostring(res) end
+        return true, res
+    end
+
     function fx.drunk(level)
         if not alive() then return fail(id, "mod is disabled") end
         if isEarlyStage() then return rejectEarly("Mod.fx.drunk") end
@@ -1396,6 +1628,7 @@ function M._reset()
     S.roomWorldNotify = false
     S.roomPolling = false
     S.lastRoom = nil
+    S.interactables = {}
 end
 
 return M
