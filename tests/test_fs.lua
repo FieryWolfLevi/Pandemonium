@@ -95,3 +95,17 @@ test("copy: a missing source leaves the existing destination untouched", functio
     T.falsy(ok)
     eq(fs.read(root .. "dst.bin"), "keep")
 end)
+
+test("paths and unicode: norm, join, and UTF-8 files/dirs", function()
+    eq(fs.norm("C:\\Games\\Pandemonium\\Mods\\"), "C:/Games/Pandemonium/Mods/")
+    eq(fs.join("C:\\Games\\", "/Mods/", "\\MyMod\\"), "C:/Games/Mods/MyMod/")
+    local root = T.tmpdir()
+    local udir = root .. "日本語_Mod_éàü/"
+    local ufile = udir .. "ファイル_тест.txt"
+    T.truthy(fs.mkdirs(udir))
+    T.truthy(fs.write(ufile, "unicode-payload-αβγ"))
+    T.truthy(fs.exists(ufile))
+    eq(fs.read(ufile), "unicode-payload-αβγ")
+    eq(lines(fs.listDirs(root)), "日本語_Mod_éàü")
+    eq(lines(fs.listFiles(udir)), "ファイル_тест.txt")
+end)

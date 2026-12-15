@@ -131,6 +131,7 @@ function M.validate(opts)
                 c.manifest = mf
                 c.loadStage = mf.loadStage or "ready"
                 c.dependencies = mf.dependencies or {}
+                c.loadAfter = mf.loadAfter or {}
                 c.api = mf.api
                 c.luaFile = mf.lua
                 if not c.luaFile and fs.exists(dir .. "main.lua") then c.luaFile = "main.lua" end
@@ -178,8 +179,8 @@ function M.validate(opts)
         end
 
         -- Early-stage mod changes cannot be hot-reloaded
-        local prevEarly = prev and prev.enabled and not prev.manifestError and (prev.loadStage or "ready") == "early"
-        local nextEarly = enabled and not c.manifestError and (c.loadStage or "ready") == "early"
+        local prevEarly = (prev and prev.enabled and not prev.manifestError and (prev.loadStage or "ready") == "early") == true
+        local nextEarly = (enabled and not c.manifestError and (c.loadStage or "ready") == "early") == true
         if prevEarly ~= nextEarly then
             irreversible[#irreversible + 1] = {
                 id = id, kind = "early_stage",
@@ -251,6 +252,21 @@ function M.validate(opts)
         end
     end
 
+    -- Case-insensitive mod id collision check
+    local seenLower = {}
+    for _, id in ipairs(ids) do
+        local low = id:lower()
+        local firstId = seenLower[low]
+        if firstId then
+            validationErrors[#validationErrors + 1] = {
+                id = id, kind = "collision",
+                message = string.format("mod '%s': id collides (case-insensitive) with '%s'", id, firstId),
+            }
+        else
+            seenLower[low] = id
+        end
+    end
+
     -- Dependency validation (missing, disabled, stage mismatch, cycles)
     local visitState = {}
     local function checkDeps(id)
@@ -291,6 +307,19 @@ function M.validate(opts)
                     }
                 else
                     checkDeps(depId)
+                end
+            end
+            for _, afterId in ipairs(c.loadAfter or {}) do
+                local d = candidates[afterId]
+                if d and not d.manifestError and d.enabled then
+                    if (c.loadStage or "ready") == "early" and (d.loadStage or "ready") ~= "early" then
+                        validationErrors[#validationErrors + 1] = {
+                            id = id, kind = "dependency",
+                            message = "early-stage mod '" .. id .. "' cannot loadAfter ready-stage mod '" .. afterId .. "'",
+                        }
+                    else
+                        checkDeps(afterId)
+                    end
                 end
             end
         end

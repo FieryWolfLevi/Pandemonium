@@ -167,6 +167,30 @@ test("reload: irreversible changes (paks, early-stage edits, cleanup failures) r
     _G.__TEST_IRREV = nil
 end)
 
+test("reload: validates loadAfter cycles, stage ordering, and id collisions", function()
+    local reg, mods = makeEnv()
+    writeMod(mods, "Alpha", {}, "return true")
+    writeMod(mods, "Beta", {}, "return true")
+    reg.boot()
+
+    -- Create a loadAfter cycle on disk
+    T.write(mods .. "Alpha/mod.json", json.encode({ format = 1, id = "Alpha", name = "Alpha", version = "1.0.0", loadAfter = { "Beta" } }))
+    T.write(mods .. "Beta/mod.json", json.encode({ format = 1, id = "Beta", name = "Beta", version = "1.0.0", loadAfter = { "Alpha" } }))
+    local resCyc = reg.reload()
+    eq(resCyc.ok, false)
+    eq(resCyc.status, "validation_failed")
+    T.contains(resCyc.reason, "circular")
+
+    -- Case-insensitive collision on disk
+    T.write(mods .. "Alpha/mod.json", json.encode({ format = 1, id = "Alpha", name = "Alpha", version = "1.0.0" }))
+    T.write(mods .. "Beta/mod.json", json.encode({ format = 1, id = "Beta", name = "Beta", version = "1.0.0" }))
+    writeMod(mods, "alpha", {}, "return true")
+    local resCol = reg.reload()
+    eq(resCol.ok, false, resCol.reason)
+    eq(resCol.status, "validation_failed", resCol.reason)
+    T.contains(resCol.reason, "collides")
+end)
+
 test("reload: main.lua binds Ctrl+R only when state.json has debug=true", function()
     local saved = {}
     local names = { "RegisterHook", "NotifyOnNewObject", "ExecuteInGameThread", "ExecuteWithDelay",

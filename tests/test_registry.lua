@@ -276,3 +276,47 @@ test("registry: bootEarly loads early mods before ready mods without re-running 
     eq(table.concat(order, ","), "early:early,ready:ready")
     _G.__earlyTestOrder = nil
 end)
+
+test("registry: loadAfter ordering, optional targets, cycles, stage gate, and id collisions", function()
+    local env = newEnv()
+    local order = {}
+    _G.__laOrder = order
+    addMod(env, "A_First", { lua = "main.lua", loadAfter = { "B_Second", "MissingMod" }, apiVersion = "^1.0" }, [[
+        _G.__laOrder[#_G.__laOrder + 1] = "A"
+    ]])
+    addMod(env, "B_Second", { lua = "main.lua" }, [[
+        _G.__laOrder[#_G.__laOrder + 1] = "B"
+    ]])
+    env.R.boot()
+    eq(env.R.get("A_First").state, "loaded")
+    eq(env.R.get("B_Second").state, "loaded")
+    eq(table.concat(order, ","), "B,A")
+    _G.__laOrder = nil
+
+    -- Mixed dependencies + loadAfter cycle
+    local envCyc = newEnv()
+    addMod(envCyc, "ModX", { lua = "main.lua", loadAfter = { "ModY" } }, "return true")
+    addMod(envCyc, "ModY", { lua = "main.lua", dependencies = { "ModX" } }, "return true")
+    envCyc.R.boot()
+    eq(envCyc.R.get("ModX").state, "error")
+    eq(envCyc.R.get("ModY").state, "error")
+    T.contains(envCyc.R.get("ModX").error, "circular")
+
+    -- Early mod cannot loadAfter enabled ready mod
+    local envStage = newEnv()
+    addMod(envStage, "ReadyTarget", { lua = "main.lua" }, "return true")
+    addMod(envStage, "EarlyAfter", { lua = "main.lua", loadStage = "early", loadAfter = { "ReadyTarget" } }, "return true")
+    envStage.R.bootEarly()
+    eq(envStage.R.get("EarlyAfter").state, "error")
+    T.contains(envStage.R.get("EarlyAfter").error, "loadAfter")
+
+    -- Case-insensitive mod id collision
+    local envCol = newEnv()
+    addMod(envCol, "MyMod", { lua = "main.lua" }, "return true")
+    addMod(envCol, "mymod", { lua = "main.lua" }, "return true")
+    envCol.R.boot()
+    eq(envCol.R.get("MyMod").state, "error")
+    eq(envCol.R.get("mymod").state, "error")
+    T.contains(envCol.R.get("MyMod").error, "collision")
+    T.contains(envCol.R.get("mymod").error, "collision")
+end)
