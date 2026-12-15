@@ -1131,9 +1131,17 @@ function M.new(opts)
         if pVal ~= nil then
             if state.origMaxIntox.player == nil then
                 local ppOrig, statusOrig
-                if rt.valid(pp) then
-                    local ok, v = pcall(function() return pp.CurrentAlcoholMax end)
-                    if ok and type(v) == "number" then ppOrig = v end
+                local gsMax = gameState().alcoholMax
+                if type(gsMax) == "number" and gsMax > 0 then
+                    ppOrig = gsMax
+                elseif rt.valid(pp) then
+                    local okA, va = pcall(function() return pp.AlcoholMax end)
+                    if okA and type(va) == "number" and va > 0 then
+                        ppOrig = va
+                    else
+                        local ok, v = pcall(function() return pp.CurrentAlcoholMax end)
+                        if ok and type(v) == "number" then ppOrig = v end
+                    end
                 end
                 if pStatus then
                     local ok, v = pcall(function() return pStatus.AlcoholMax end)
@@ -1148,10 +1156,10 @@ function M.new(opts)
             end
             if rt.valid(pp) then
                 pcall(function() pp:SetAlcoholMax(pVal) end)
-                pcall(function() pp:RefreshEffectiveAlcoholMax() end)
             end
             if pStatus then
-                pcall(function() pStatus:SetAlcoholMax(pVal) end)
+                local ok = pcall(function() pStatus:SetAlcoholMax(pVal) end)
+                if not ok then pcall(function() pStatus.AlcoholMax = pVal end) end
             end
         elseif state.origMaxIntox.player ~= nil then
             local orig = state.origMaxIntox.player
@@ -1160,10 +1168,10 @@ function M.new(opts)
             local statusOrig = type(orig) == "table" and orig.status or orig
             if ppOrig ~= nil and rt.valid(pp) then
                 pcall(function() pp:SetAlcoholMax(ppOrig) end)
-                pcall(function() pp:RefreshEffectiveAlcoholMax() end)
             end
             if statusOrig ~= nil and pStatus then
-                pcall(function() pStatus:SetAlcoholMax(statusOrig) end)
+                local ok = pcall(function() pStatus:SetAlcoholMax(statusOrig) end)
+                if not ok then pcall(function() pStatus.AlcoholMax = statusOrig end) end
             end
         end
 

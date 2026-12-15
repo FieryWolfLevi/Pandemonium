@@ -861,7 +861,12 @@ local function applyPostProcess(st, opts)
     end
     for _, vol in ipairs(allOf(PATHS.postProcessVolumes)) do
         if read(vol, "bUnbound") == true and read(vol, "bEnabled") == true then
-            targets[#targets + 1] = { obj = vol, settingsProp = "Settings", weightProp = "BlendWeight" }
+            targets[#targets + 1] = {
+                obj = vol,
+                settingsProp = "Settings",
+                weightProp = "BlendWeight",
+                priorityProp = "Priority",
+            }
         end
     end
     if #targets == 0 then return false, "no camera component found" end
@@ -890,6 +895,17 @@ local function applyPostProcess(st, opts)
                             1.0)
                     end
                 end
+                if target.priorityProp then
+                    local pr = read(obj, target.priorityProp)
+                    if type(pr) == "number" and pr < 100 then
+                        actions[#actions + 1] = function()
+                            return applyEffect(st, group, "postProcessPriority",
+                                function() return pr end,
+                                function(v) return not valid(obj) or write(obj, target.priorityProp, v) end,
+                                100.0)
+                        end
+                    end
+                end
             end
             for _, key in ipairs(keys) do
                 local spec, value = FX_SPEC[key], opts[key]
@@ -898,12 +914,15 @@ local function applyPostProcess(st, opts)
                         local ok, err = restoreFx(st, group, key)
                         if not ok then ownership.failed(st.mod, "effect " .. key, err) end
                         local updates = st.effectUpdates[group]
-                        if updates and updates.postProcessBlendWeight then
+                        if updates and (updates.postProcessBlendWeight or updates.postProcessPriority) then
                             local other = false
                             for k in pairs(updates) do
-                                if k ~= "postProcessBlendWeight" then other = true; break end
+                                if k ~= "postProcessBlendWeight" and k ~= "postProcessPriority" then other = true; break end
                             end
-                            if not other then restoreFx(st, group, "postProcessBlendWeight") end
+                            if not other then
+                                if updates.postProcessBlendWeight then restoreFx(st, group, "postProcessBlendWeight") end
+                                if updates.postProcessPriority then restoreFx(st, group, "postProcessPriority") end
+                            end
                         end
                         return ok, err
                     end

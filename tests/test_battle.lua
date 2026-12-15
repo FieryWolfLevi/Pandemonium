@@ -528,7 +528,7 @@ test("battle: setMaxIntox supports dynamic/round/battle modes and restores on cl
     eq(tok:value(), 60)
     eq(pp.CurrentAlcoholMax, 60)
     eq(famStatus.AlcoholMax, 60)
-    truthy(pp.refreshed >= 1)
+    eq(pp.refreshed, 0)
 
     tok:set(75)
     eq(pp.CurrentAlcoholMax, 75)
