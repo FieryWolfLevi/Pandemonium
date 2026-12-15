@@ -692,4 +692,49 @@ test("drinks-ext: nextDrinkModifier Cheer hooks mutate/restore DrinkData.Alcohol
     eq(h2.isActive(), false)
 end)
 
+test("drinks-ext: hideAbv hides and restores Points and Image_67 on board drink widgets", function()
+    resetEngine()
+    local function fakeVis(initial)
+        local w = { vis = initial or 0 }
+        function w:GetVisibility() return self.vis end
+        function w:SetVisibility(v) self.vis = v end
+        return w
+    end
+    local img = fakeVis(0)
+    local pt1 = fakeVis(0)
+    local pt2 = fakeVis(3)
+    local widget = {
+        Image_67 = img,
+        Points = { pt1, pt2 },
+        ["Current DrinkData"] = { Id = 12 },
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "WB_MainGame_Board_Drink_C" then return { widget } end
+        return {}
+    end)
+
+    local ownership = require("core.ownership")
+    local modInfo = { id = "HideAbvMod", cleanups = {} }
+    local x = ext.forMod(modInfo, {}, makeMod(makeBase()))
+    local tok = assert(x.drinks.hideAbv({ 12 }))
+    eq(tok:active(), true)
+    eq(img.vis, 1)
+    eq(pt1.vis, 1)
+    eq(pt2.vis, 1)
+
+    -- Updating target to a non-matching drink id restores previous visibilities
+    eq(tok:set({ 99 }), true)
+    eq(img.vis, 0)
+    eq(pt1.vis, 0)
+    eq(pt2.vis, 3)
+
+    -- Setting back to true hides again, then A5 cleanup restores
+    eq(tok:set(true), true)
+    eq(img.vis, 1)
+    eq(ownership.drain(modInfo.cleanups), true)
+    eq(tok:active(), false)
+    eq(img.vis, 0)
+    eq(pt2.vis, 3)
+end)
+
 resetEngine()

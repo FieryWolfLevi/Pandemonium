@@ -81,6 +81,20 @@
 ---@field cardId? integer restrict to a specific `SkillItemID` (nil matches all cards)
 ---@field ends boolean `true` forces ending `SelectTrickCard`; `false` prevents ending it
 
+---@class Pndm.ChaosExclusionToken
+---@field clear fun(self: Pndm.ChaosExclusionToken): boolean
+---@field active fun(self: Pndm.ChaosExclusionToken): boolean
+
+---@class Pndm.MaxIntoxOptions
+---@field who? "player"|"fam"|"both" target drinker (default `"player"`)
+---@field mode? "dynamic"|"round"|"battle" lifetime mode (default `"dynamic"`)
+---@field round? integer optional round index filter
+
+---@class Pndm.MaxIntoxToken
+---@field set fun(self: Pndm.MaxIntoxToken, value: number): boolean, string|nil
+---@field clear fun(self: Pndm.MaxIntoxToken): boolean
+---@field value fun(self: Pndm.MaxIntoxToken): integer|nil
+
 ---@class Pndm.Battle
 ---@field onPhase fun(phaseOrOpts: Pndm.BattlePhase|Pndm.BattlePhaseOptions|fun(phase: Pndm.BattlePhase, state: Pndm.GameState), fn?: fun(phase: Pndm.BattlePhase, state: Pndm.GameState)): fun()
 ---@field everyNTurns fun(n: integer, optsOrFn: Pndm.BattleCadenceOptions|fun(turn: integer, state: Pndm.GameState), fn?: fun(turn: integer, state: Pndm.GameState)): fun()
@@ -94,3 +108,5 @@
 ---@field addTempCard fun(cardIdOrAsset: integer|userdata, opts?: Pndm.TempCardOptions): Pndm.TempCardToken|nil, string|nil
 ---@field removeTempCard fun(token: Pndm.TempCardToken): boolean
 ---@field endsCardPhase fun(guardOrId: boolean|integer|Pndm.CardPhaseGuardOptions|fun(ctx: Pndm.CardPhaseContext): boolean|nil, maybeBool?: boolean): fun()
+---@field excludeFromChaosTrick fun(spec: boolean|integer|integer[]|{ ids?: integer[], allCustom?: boolean }): Pndm.ChaosExclusionToken|nil, string|nil
+---@field setMaxIntox fun(value: number, opts?: Pndm.MaxIntoxOptions): Pndm.MaxIntoxToken|nil, string|nil

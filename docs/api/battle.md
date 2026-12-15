@@ -80,3 +80,19 @@ end
 local unsubDouble = Mod.battle.endsCardPhase(2, false)
 local unsubKiss = Mod.battle.endsCardPhase(7, true)
 ```
+
+## Chaos Trick Exclusion (`excludeFromChaosTrick`)
+
+- `Mod.battle.excludeFromChaosTrick(spec)` — hooks `BCS_PlayerProgressSubsystem:ChangeAllCurrentSkillItemsByRandom` so matching cards in the player's hand are preserved when Chaos Trick runs. Pass `true` (all custom tricks), a single trick id, a list of ids, or `{ ids = { ... }, allCustom = true }`. Returns a token with `:clear()` and `:active()`.
+
+```lua
+local tok = Mod.battle.excludeFromChaosTrick(true) -- protect all custom tricks
+```
+
+## Max Intoxication (`setMaxIntox`)
+
+- `Mod.battle.setMaxIntox(value, [opts])` — sets max intoxication for `"player"` (default), `"fam"`, or `"both"`. `opts.mode` may be `"dynamic"` (default, persists across turns/rounds until cleared), `"round"` (expires on `roundChange`), or `"battle"` (expires on `gameEnd`). Optional `opts.round` restricts activation to a specific round index. Returns a token with `:set(value)`, `:clear()`, and `:value()`.
+
+```lua
+local intoxTok = Mod.battle.setMaxIntox(80, { who = "player", mode = "dynamic" })
+```

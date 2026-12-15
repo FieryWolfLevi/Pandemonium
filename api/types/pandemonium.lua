@@ -293,6 +293,7 @@
 ---@field levels Pndm.GameLevels level table rows (experimental)
 ---@field famRules Pndm.GameFamRules Femme rule pools and custom rules (experimental)
 ---@field fam Pndm.GameFam Femme state and AI pick override (experimental)
+---@field minigames Pndm.GameMinigames Heaven or Hell coin-flip and glass-pick minigame hooks
 ---@field souls Pndm.GameSouls souls (experimental)
 ---@field player Pndm.GamePlayer player intoxication / lives
 ---@field keys Pndm.GameKeys Silver / Gold / Goddess Fragment flags
@@ -332,6 +333,7 @@
 ---@field game Pndm.Game
 ---@field addDrink fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
 ---@field addCard fun(def: Pndm.CardDef|Pndm.TrickDef): boolean|nil, string|nil
+---@field addRule fun(def: Pndm.FamRuleDef): boolean, string|nil
 ---@field addSoul fun(def: Pndm.SoulDef): boolean|nil, string|nil
 ---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets

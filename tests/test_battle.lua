@@ -433,3 +433,110 @@ test("battle: A5 cleanup removes temp cards and unsubscribes hooks on mod disabl
     _G.FindAllOf = savedAll
     if not ok then error(err) end
 end)
+
+test("battle: excludeFromChaosTrick preserves excluded cards across Chaos Trick", function()
+    local hooks = {}
+    local hand = {
+        uobj({ SkillItemID = 1001, name = "CustomA" }),
+        uobj({ SkillItemID = 2, name = "VanillaB" }),
+    }
+    local savedA = hand[1]
+    local pp = uobj({
+        GetCurrentSkillItems = function() return hand end,
+        RemoveCurrentSkillItem = function(_, item)
+            for i = #hand, 1, -1 do
+                if hand[i] == item then table.remove(hand, i); break end
+            end
+        end,
+        AddCurrentSkillItemAllowOverLimit = function(_, item)
+            hand[#hand + 1] = item
+        end,
+    })
+
+    local ctrl = battleMod.new({
+        registerHook = function(path, pre, post) hooks[path] = { pre = pre, post = post }; return 1, 2 end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            return {}
+        end,
+        game = {
+            tricks = {
+                list = function()
+                    return { { id = 1001, custom = true }, { id = 2, custom = false } }
+                end,
+            },
+        },
+    })
+
+    local tok = ctrl.excludeFromChaosTrick(true)
+    truthy(tok ~= nil and tok:active())
+    local hk = hooks[battleMod.PATHS.changeAllRandom]
+    truthy(hk ~= nil, "chaos hook registered")
+
+    hk.pre(pp, false)
+    -- Simulate Chaos Trick replacing both cards with random ones:
+    hand = { uobj({ SkillItemID = 5 }), uobj({ SkillItemID = 6 }) }
+    hk.post(pp, false)
+
+    -- CustomA (1001) should be restored in hand; SkillItemID 5 at index 1 was replaced.
+    local foundSaved = false
+    for _, it in ipairs(hand) do
+        if it == savedA then foundSaved = true end
+    end
+    truthy(foundSaved, "excluded custom card survived Chaos Trick")
+    eq(tok:clear(), true)
+    eq(tok:active(), false)
+end)
+
+test("battle: setMaxIntox supports dynamic/round/battle modes and restores on clear", function()
+    local bus = {}
+    local game = {
+        on = function(ev, fn)
+            bus[ev] = bus[ev] or {}
+            bus[ev][#bus[ev] + 1] = fn
+            return function() end
+        end,
+        state = function() return { inGame = true, round = 2 } end,
+    }
+    local function emit(ev)
+        for _, fn in ipairs(bus[ev] or {}) do fn() end
+    end
+
+    local pp = uobj({
+        CurrentAlcoholMax = 100,
+        refreshed = 0,
+        SetAlcoholMax = function(self, v) self.CurrentAlcoholMax = v end,
+        RefreshEffectiveAlcoholMax = function(self) self.refreshed = self.refreshed + 1 end,
+    })
+    local famStatus = uobj({
+        AlcoholMax = 100,
+        SetAlcoholMax = function(self, v) self.AlcoholMax = v end,
+    })
+    local famDrinker = uobj({ DrinkerStatus = famStatus })
+
+    local ctrl = battleMod.new({
+        game = game,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_Drinker_Bartender" then return { famDrinker } end
+            return {}
+        end,
+    })
+
+    local tok = ctrl.setMaxIntox(60, { who = "both", mode = "round" })
+    truthy(tok ~= nil)
+    eq(tok:value(), 60)
+    eq(pp.CurrentAlcoholMax, 60)
+    eq(famStatus.AlcoholMax, 60)
+    truthy(pp.refreshed >= 1)
+
+    tok:set(75)
+    eq(pp.CurrentAlcoholMax, 75)
+    eq(famStatus.AlcoholMax, 75)
+
+    -- Round change expires mode="round" and restores original 100
+    emit("roundChange")
+    eq(tok:value(), nil)
+    eq(pp.CurrentAlcoholMax, 100)
+    eq(famStatus.AlcoholMax, 100)
+end)

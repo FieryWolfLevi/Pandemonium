@@ -14,6 +14,11 @@
 ---@field levels integer[] story levels whose pool contains this rule (1..5)
 ---@field active boolean true when the live battle reports this rule as active
 
+---@class Pndm.FamChallengeMultipliers
+---@field coinGain? number
+---@field famCoinGain? number
+---@field coinCost? number
+
 ---@class Pndm.FamRuleDef
 ---@field id integer >= 1000
 ---@field name string
@@ -28,6 +33,13 @@
 ---@field everyTurns? integer positive turn interval, counted per round
 ---@field everyRounds? integer positive round interval, counted per run from registration
 ---@field onTrigger? fun(ctx: Pndm.FamRuleTriggerCtx) called at a cadence threshold while the rule is active
+---@field rerolls? integer number of free rerolls per battle/turn (0..99) while active
+---@field hiddenAbvs? boolean|integer[] `true` or list of drink ids whose ABV UI is hidden while active
+---@field hiddenAbv? boolean|integer[] alias for `hiddenAbvs`
+---@field excludeFromChaosTrick? boolean|integer[] `true` (all custom tricks) or list of trick ids protected from Chaos Trick while active
+---@field challengeMultiplier? number multiplier in (0, 100] applied to `coinGain` and `famCoinGain` during Challenge runs while active
+---@field challengeBonusMul? number alias for `challengeMultiplier`
+---@field challengeMultipliers? Pndm.FamChallengeMultipliers per-key multipliers applied during Challenge runs while active
 
 ---@class Pndm.FamRuleCtx
 ---@field id integer
