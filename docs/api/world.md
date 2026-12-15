@@ -145,7 +145,7 @@ Mod.fx.stop("drunkDistortion")
 Mod.fx.stop()                   -- same as Mod.fx.reset()
 ```
 
-All effects are registered with the A5 ownership system. Disabling or reloading the mod runs the
+All effects are registered with the mod ownership system. Disabling or reloading the mod runs the
 same reverse-order restore path as `Mod.fx.reset()`, including the exact `FLinearColor` baseline
 for `screenSmoke` and the original drunk levels/weights/material parameters.
 

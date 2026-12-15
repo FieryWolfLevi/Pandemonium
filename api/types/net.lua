@@ -87,7 +87,7 @@
 ---@field poll fun(): integer pump pending Steam events and packets immediately; returns items delivered
 
 ---Low-level native Steamworks bridge shared across all mods.
----Prefer `Mod.net` for automatic channel namespacing and A5 cleanup.
+---Prefer `Mod.net` for automatic channel namespacing and automatic cleanup.
 ---@class Pndm.NetNative
 ---@field maxWirePayloadBytes integer hard native wire payload cap
 ---@field available fun(): boolean, string|nil

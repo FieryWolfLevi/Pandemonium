@@ -289,7 +289,7 @@ function T.forMod(m, alive, Mod)
 
     local sched = {}
 
-    -- Mod.gameThread(fn, opts?): runs fn on the game thread, guarded by A5 ownership.
+    -- Mod.gameThread(fn, opts?): runs fn on the game thread, guarded by mod ownership.
     function sched.gameThread(fn, opts)
         if type(fn) ~= "function" then error("Mod.gameThread: callback must be a function", 2) end
         opts = type(opts) == "table" and opts or {}

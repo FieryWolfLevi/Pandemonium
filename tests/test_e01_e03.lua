@@ -258,7 +258,7 @@ T.test("E3: cutscene.play completes once, interrupts safely, and cleans up on di
     T.eq(compOk2, false)
     T.eq(compReason2, "skipped")
 
-    -- A5 cleanup on mod disable interrupts active cutscene
+    -- automatic cleanup on mod disable interrupts active cutscene
     local disReason = nil
     local h3 = Mod.cutscene.play({
         source = function() end,

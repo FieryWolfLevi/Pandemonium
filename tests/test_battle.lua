@@ -381,7 +381,7 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
     uDouble(); uOther()
 end)
 
-test("battle: A5 cleanup removes temp cards and unsubscribes hooks on mod disable", function()
+test("battle: automatic cleanup removes temp cards and unsubscribes hooks on mod disable", function()
     local hand = {}
     local savedAll = _G.FindAllOf
     _G.FindAllOf = function(cls)

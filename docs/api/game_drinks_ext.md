@@ -136,7 +136,7 @@ When multiple active modifiers match a drinker (`target == who` or `target == "b
 - `expires = "turn"`: expires at the next turn (`SetupDrinkDeck`).
 - `expires = "battle"`: expires on run reset / battle end.
 - Manual cancellation: `handle.cancel()` deactivates the modifier immediately; `handle.isActive()` checks whether it is still active.
-- Mod unload (A5 cleanup): all modifiers registered by a mod are automatically cancelled when the mod is disabled or unloaded.
+- Mod unload (automatic cleanup): all modifiers registered by a mod are automatically cancelled when the mod is disabled or unloaded.
 
 ## Lineup event
 

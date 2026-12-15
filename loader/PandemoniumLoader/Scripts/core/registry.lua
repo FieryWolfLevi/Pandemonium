@@ -802,7 +802,7 @@ local function new(opts)
     -- Safe Ctrl+R Lua/data hot reload:
     --   1. Validates manifests, dependencies, Lua syntax, and JSON data before teardown.
     --   2. Guards against irreversible changes (paks, early-stage mods, failed cleanups, marked state).
-    --   3. Runs A5 reverse cleanup on ready-stage mods, re-scans, and re-activates.
+    --   3. Runs reverse-order cleanup on ready-stage mods, re-scans, and re-activates.
     function R.reload(_opts)
         if reloading then
             return { ok = false, status = "busy", restartRequired = false, reason = "reload already in progress", errors = {} }

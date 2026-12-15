@@ -963,7 +963,7 @@ do
             eq(obj.PassiveEffect.AlcoholMaxBonus, 2)
             eq(obj.NextRoundEffect.CoinGainedMultiplier, 1.5)
 
-            -- assignSlot / getAssigned + A5 cleanup
+            -- assignSlot / getAssigned + automatic cleanup
             T.truthy(ext.souls.assignSlot("bar", 2101))
             local assigned = ext.souls.getAssigned("bar")
             T.truthy(assigned); eq(assigned.id, 2101)

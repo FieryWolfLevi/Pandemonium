@@ -1,7 +1,7 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.safe: Mod.safe.{hook, weakRef, find, patchProperty}
--- Provides B2-aligned lifetime validation, structured diagnostics, and A5 teardown.
--- For deferred/game-thread scheduling from hooks, use D5 primitives (Mod.gameThread, Mod.delay, Mod.nextTick).
+-- Provides lifetime validation, structured diagnostics, and automatic teardown.
+-- For deferred/game-thread scheduling from hooks, use the scheduling primitives (Mod.gameThread, Mod.delay, Mod.nextTick).
 local log = require("core.log")
 local ownership = require("core.ownership")
 local objects = require("api.objects")

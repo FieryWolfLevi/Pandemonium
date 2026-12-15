@@ -87,7 +87,7 @@ test("status: target normalization and turn/battle/time/teardown expiry", functi
     falsy(st.has("haste")); falsy(timeStatus:isActive())
     eq(expiredReasons[3], "haste:seconds")
 
-    -- A5 ownership teardown removes remaining statuses cleanly
+    -- mod ownership teardown removes remaining statuses cleanly
     rec.enabled = false
     truthy(ownership.drain(rec.cleanups))
     falsy(rStatus:isActive()); eq(#st.list(), 0)

@@ -1,6 +1,6 @@
 # Status effects (`Mod.status`)
 
-`Mod.status` lets a mod apply, stack, query, and expire status effects on targets such as `"player"` or `"fam"` (or any custom target string). All active statuses and their lifecycle hooks are owned by the mod (A5) and removed cleanly when the mod is disabled or unloaded.
+`Mod.status` lets a mod apply, stack, query, and expire status effects on targets such as `"player"` or `"fam"` (or any custom target string). All active statuses and their lifecycle hooks are owned by the mod   and removed cleanly when the mod is disabled or unloaded.
 
 | Call | Purpose |
 |---|---|

@@ -84,7 +84,7 @@ paths call the same callback; `ctx.source` is `"hook"`, `"poll"`, or `"api"`.
 
 - **Existing slots**: Pass `spawn` or `slots` (e.g. `slots = { "WallMirror", "ToiletMirror" }`) to populate `FixedSpotCandidates` on the asset, or call `Mod.game.souls.assignSlot(spot, soulRef)` to place a soul into `BCS_SoulSubsystem.SearchAssignments` (restored automatically on mod disable/unload).
 - **Permanent vs. `nextRound` grants**: `Mod.game.souls.acquire(soulRef, opts)` / `Mod.game.souls.grant(soulRef, duration)` grants a soul immediately. `"permanent"` grants update `AcquiredSoulCounts` and persist across saves (`WriteToSaveData` / `ReadFromSaveData`) and restarts until `runReset`. `"nextRound"` grants queue into `PendingNextRoundSoulIDs` and expire automatically when the round advances or the run resets.
-- **Persistence & A5 cleanup**: Custom souls are re-realized before `ReadFromSaveData` so saved `AcquiredSoulCounts` and `PendingNextRoundSoulIDs` survive save/reload, backed by `Mod.data` grant tracking. Disabling or unloading a mod removes its `SoulCache` entry, disables the asset, restores `assignSlot` patches, and clears its pending drink links.
+- **Persistence & cleanup**: Custom souls are re-realized before `ReadFromSaveData` so saved `AcquiredSoulCounts` and `PendingNextRoundSoulIDs` survive save/reload, backed by `Mod.data` grant tracking. Disabling or unloading a mod removes its `SoulCache` entry, disables the asset, restores `assignSlot` patches, and clears its pending drink links.
 
 ### Unlocking a drink on swallow
 

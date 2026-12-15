@@ -212,7 +212,7 @@ T.test("net: per-mod channel namespacing isolates mods and enforces payload boun
     T.eq(#peerA.closedSessions, 1)
 end)
 
-T.test("net: A5 cleanup leaves lobby and unregisters listeners on mod disable", function()
+T.test("net: automatic cleanup leaves lobby and unregisters listeners on mod disable", function()
     local mockNet = netMod.createMockNetwork()
     local peerA = mockNet.addPeer("76561198000000001", "Alice")
     local peerB = mockNet.addPeer("76561198000000002", "Bob")

@@ -1,6 +1,6 @@
 # Low-level Lua and reflection guide
 
-Use the higher-level `Mod.*` APIs when they cover the job. When you need low-level reflection or hooks, prefer `Mod.safe` (`Mod.safe.find`, `Mod.safe.weakRef`, `Mod.safe.hook`, `Mod.safe.patchProperty`) for B2-aligned lifetime validation, diagnostics, and automatic A5 teardown. Raw `Mod.hook` and reflected property edits depend on engine names and live object state, so treat them as a last resort. The examples below use synthetic paths and values. Replace them only with names confirmed in your own supported game build.
+Use the higher-level `Mod.*` APIs when they cover the job. When you need low-level reflection or hooks, prefer `Mod.safe` (`Mod.safe.find`, `Mod.safe.weakRef`, `Mod.safe.hook`, `Mod.safe.patchProperty`) for lifetime validation, diagnostics, and automatic teardown. Raw `Mod.hook` and reflected property edits depend on engine names and live object state, so treat them as a last resort. The examples below use synthetic paths and values. Replace them only with names confirmed in your own supported game build.
 
 ## Find names before using them
 
@@ -92,7 +92,7 @@ handle (or `nil, err`) for registration. Call `hook.unhook()` when your feature 
 loader also cleans up registrations when a mod is disabled.
 
 Do not call engine object APIs from arbitrary callbacks or worker contexts. Schedule object work using
-the D5 ownership-aware helpers (`Mod.gameThread`, `Mod.delay`, `Mod.nextTick` — see [scheduling](api/helpers.md#ownership-aware-scheduling))
+the ownership-aware helpers (`Mod.gameThread`, `Mod.delay`, `Mod.nextTick` — see [scheduling](api/helpers.md#ownership-aware-scheduling))
 so queued callbacks cancel automatically on mod disable/reload or battle end. Avoid re-entering the hooked function from its own callback. Some
 native hook paths queue recursive dispatch; a deferred `skip` or return change may no longer affect the
 original invocation. Never hook `PlayerController:ClientRestart` in this game. Do not retain temporary

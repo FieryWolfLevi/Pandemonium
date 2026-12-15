@@ -375,7 +375,7 @@ function Mod.onConfigChanged(fn) end
 ---@param fn fun(widget: userdata) called each time WB_Title_C is constructed
 function Mod.onTitleScreen(fn) end
 
----Schedules `fn` on the game thread, guarded by A5 ownership.
+---Schedules `fn` on the game thread, guarded by mod ownership.
 ---@param fn fun()
 ---@param opts? Pndm.ScheduleOptions
 ---@return Pndm.TimerHandle

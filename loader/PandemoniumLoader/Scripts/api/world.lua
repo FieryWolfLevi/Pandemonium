@@ -1148,7 +1148,7 @@ local function stopCameraShake(st, immediate)
     end, function(err) ownership.failed(st.mod, "effect cameraShake", err) end)
 end
 
--- One A5 cleanup per mod: any shake that is still owned when the mod is disabled or reloaded is
+-- One automatic cleanup per mod: any shake that is still owned when the mod is disabled or reloaded is
 -- stopped through the same path as fx.cameraShake(false).
 local function ensureShakeUndo(st)
     if st.cameraShakeUndo then return end

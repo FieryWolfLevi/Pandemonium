@@ -515,7 +515,7 @@ test("drinks-ext: unknown freeChanges/changeCost fields fail soft with probe hin
 end)
 
 -- ---------------------------------------------------------------------------------------------
--- D04: Mod.addDrink aliases, AdditionalSkills weights, nextDrinkModifier & A5 cleanup
+-- D04: Mod.addDrink aliases, AdditionalSkills weights, nextDrinkModifier & automatic cleanup
 -- ---------------------------------------------------------------------------------------------
 test("drinks-ext: splitDrink accepts abv, weights, and onConsume aliases and rejects conflicts", function()
     resetEngine()
@@ -540,7 +540,7 @@ test("drinks-ext: splitDrink accepts abv, weights, and onConsume aliases and rej
     eq(c3, nil); T.contains(e3, "onConsume or onConsumed")
 end)
 
-test("drinks-ext: AdditionalSkills card weights apply and restore on A5 cleanup", function()
+test("drinks-ext: AdditionalSkills card weights apply and restore on automatic cleanup", function()
     resetEngine()
     local skill1 = { Skill = { SkillItemID = 1 }, Weight = 70 }
     local skill2 = { Skill = { SkillItemID = 2 }, Weight = 20 }
@@ -685,7 +685,7 @@ test("drinks-ext: nextDrinkModifier Cheer hooks mutate/restore DrinkData.Alcohol
     eq(drinkData.Alcohol, 5)
     eq(h.isActive(), false)
 
-    -- A5 cleanup cancels any remaining modifiers
+    -- automatic cleanup cancels any remaining modifiers
     local h2 = assert(x.nextDrinkModifier({ target = "fam", multAbv = 2, expires = "battle" }))
     eq(h2.isActive(), true)
     eq(ownership.drain(modInfo.cleanups), true)
@@ -728,7 +728,7 @@ test("drinks-ext: hideAbv hides and restores Points and Image_67 on board drink 
     eq(pt1.vis, 0)
     eq(pt2.vis, 3)
 
-    -- Setting back to true hides again, then A5 cleanup restores
+    -- Setting back to true hides again, then automatic cleanup restores
     eq(tok:set(true), true)
     eq(img.vis, 1)
     eq(ownership.drain(modInfo.cleanups), true)

@@ -436,7 +436,7 @@ local function deliver(item)
         return true
     end
 
-    -- subtitle-only mod message (D9)
+    -- subtitle-only mod message
     item.seconds = defs.clampSeconds(item.opts and item.opts.seconds)
     local shown = showText(item.text)
     if not shown and item.Mod and item.Mod.ui and type(item.Mod.ui.toast) == "function" then
@@ -1273,7 +1273,7 @@ function M.forMod(modInfo, api, Mod)
         return handle
     end
 
-    -- Convenience alias requested for mod messages (D9): Mod.ui.subtitle(text, seconds).
+    -- Convenience alias requested for mod messages: Mod.ui.subtitle(text, seconds).
     if type(Mod.ui) == "table" and Mod.ui.subtitle == nil then Mod.ui.subtitle = d.subtitle end
 
     return d

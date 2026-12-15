@@ -1,4 +1,4 @@
--- Mod.safe unit tests: B2 lifetime validation, diagnostics, and A5 teardown.
+-- Mod.safe unit tests: B2 lifetime validation, diagnostics, and automatic teardown.
 local modenv = require("core.modenv")
 local ownership = require("core.ownership")
 local fs = require("core.fs")
@@ -78,7 +78,7 @@ test("safe.weakRef: rejects nil, primitives, and invalid/stale objects", functio
     contains(e4, "invalid or stale UObject")
 end)
 
-test("safe.weakRef: validates lifetime across read/write/with, class drift, and A5 teardown", function()
+test("safe.weakRef: validates lifetime across read/write/with, class drift, and automatic teardown", function()
     local Mod, m = newMod("SafeWeakLife")
     local obj = makeMockObject({ value = 25, scale = 2.5, className = "BCS_TestActor" })
 
@@ -126,7 +126,7 @@ test("safe.weakRef: validates lifetime across read/write/with, class drift, and 
     falsy(okW2)
     contains(errW2, "no longer valid")
 
-    -- A5 teardown releases weakRef
+    -- automatic teardown releases weakRef
     obj:_setThrowStale(false)
     local ref2 = Mod.safe.weakRef(obj, "cleanup-target")
     truthy(ref2:isValid())
@@ -214,7 +214,7 @@ test("safe.hook: guards invalid self, tracks stats, and tears down via A5", func
     eq(st.skippedInvalidSelf, 2)
     contains(st.lastError, "callback boom")
 
-    -- A5 teardown unhooks cleanly
+    -- automatic teardown unhooks cleanly
     local drained, derr = ownership.drain(m.cleanups)
     truthy(drained)
     eq(derr, nil)
@@ -225,7 +225,7 @@ test("safe.hook: guards invalid self, tracks stats, and tears down via A5", func
     _G.RegisterHook, _G.UnregisterHook = origReg, origUnreg
 end)
 
-test("safe.patchProperty: rejects invalid targets, layers patches, and restores on A5 teardown", function()
+test("safe.patchProperty: rejects invalid targets, layers patches, and restores on automatic teardown", function()
     local shared = {}
     local ModA, mA = newMod("SafePatchA", shared)
     local ModB, mB = newMod("SafePatchB", shared)

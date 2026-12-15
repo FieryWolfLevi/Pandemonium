@@ -3,8 +3,8 @@ local ownership = require("core.ownership")
 -- api.assets: Mod.assets, one dispatcher for replacing and adding game assets from loose files.
 --
 -- The dispatcher picks the implementation from the replacement file's extension:
---   images   .png .jpg .jpeg .bmp .tga  -> ImportTexture + ReplaceReferences (native, task 19)
---   audio    .wav .ogg .mp3 .flac       -> Mod.audio.replace (PndmAudio, task 20)
+--   images   .png .jpg .jpeg .bmp .tga  -> ImportTexture + ReplaceReferences
+--   audio    .wav .ogg .mp3 .flac       -> Mod.audio.replace
 --   video    .mp4                       -> Mod.media.replace (api/media.lua)
 --   text     .json                      -> rows added through Mod.text
 --

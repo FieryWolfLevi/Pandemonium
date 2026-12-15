@@ -84,8 +84,8 @@
 ---@field zone fun(): "bar"|"restroom"|"femmeRoom"|"battle"|"unknown"
 ---@field onEnterRoom fun(fn: fun(room: string, info: Pndm.RoomInfo)): fun() subscribe to room/zone entry transitions; returns an unsubscribe function
 ---@field on fun(event: "interact"|"enterRoom", fn: fun(...): boolean|nil): fun() returns an unsubscribe function; return false on "interact" to request cancellation
----@field spawnActor fun(classOrPath: userdata|string, location?: Pndm.Location, rotation?: Pndm.Rotation, opts?: Pndm.SpawnActorOptions): Pndm.SpawnedActorHandle|nil, string|nil spawn an actor in the active world with automatic A5 cleanup
----@field addInteractable fun(def: Pndm.InteractableDef): Pndm.InteractableHandle|nil, string|nil register a custom interactable (optionally spawning an actor) with A5 cleanup
+---@field spawnActor fun(classOrPath: userdata|string, location?: Pndm.Location, rotation?: Pndm.Rotation, opts?: Pndm.SpawnActorOptions): Pndm.SpawnedActorHandle|nil, string|nil spawn an actor in the active world with automatic cleanup
+---@field addInteractable fun(def: Pndm.InteractableDef): Pndm.InteractableHandle|nil, string|nil register a custom interactable (optionally spawning an actor) with automatic cleanup
 ---@field removeInteractable fun(id: string): boolean, string|nil remove a custom interactable registered by this mod
 ---@field interactables fun(roomFilter?: string): Pndm.InteractableInfo[] list active custom interactables
 ---@field triggerInteractable fun(id: string, ctx?: table): boolean, any trigger a registered custom interactable

@@ -1,6 +1,6 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.battle: Mod.battle. Battle phase/cadence hooks (D2) and turn/glass/card-phase
--- control APIs (D3), with A5 reverse-order cleanup on mod disable/reload.
+-- control APIs, with reverse-order cleanup on mod disable/reload.
 local log = require("core.log")
 local ownership = require("core.ownership")
 
@@ -1108,7 +1108,7 @@ function M.new(opts)
     end
 
     -----------------------------------------------------------------------------------------------
-    -- Max intoxication overrides (D9)
+    -- Max intoxication overrides
     -----------------------------------------------------------------------------------------------
 
     local function applyMaxIntox()
@@ -1428,7 +1428,7 @@ function M.new(opts)
 end
 
 ---------------------------------------------------------------------------------------------------
--- shared runtime instance + per-mod facade with A5 cleanup
+-- shared runtime instance + per-mod facade with automatic cleanup
 ---------------------------------------------------------------------------------------------------
 
 local sharedCtrl

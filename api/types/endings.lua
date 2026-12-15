@@ -59,7 +59,7 @@
 ---@field list fun(): Pndm.EndingInfo[] copies
 ---@field get fun(id: string|integer): Pndm.EndingInfo|nil
 ---@field on fun(event: "ending", fn: fun(id: string|nil, info: Pndm.EndingEvent)): fun() returns unsubscribe
----@field add fun(def: Pndm.EndingDef): boolean|nil, string|nil register a custom ending with A5 cleanup
+---@field add fun(def: Pndm.EndingDef): boolean|nil, string|nil register a custom ending with automatic cleanup
 ---@field trigger fun(id: string, opts?: Pndm.EndingTriggerOptions): boolean|nil, Pndm.EndingTriggerResult|string trigger a custom ending with isolated reset and gallery unlock
 ---@field gallery fun(): Pndm.EndingGalleryEntry[] list vanilla and custom endings with unlock state
 ---@field isUnlocked fun(id: string): boolean check whether a custom (or vanilla) ending is unlocked

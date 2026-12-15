@@ -530,7 +530,7 @@ function M.listSoundWaves(prefix)
 end
 
 ---------------------------------------------------------------------------------------------------
--- native audio files (PndmAudio, task 18)
+-- native audio files
 ---------------------------------------------------------------------------------------------------
 -- The native runtime exposes this global table. It may be absent in an older loader or in tests;
 -- every use is guarded so a missing/broken native audio module only disables the new helpers.

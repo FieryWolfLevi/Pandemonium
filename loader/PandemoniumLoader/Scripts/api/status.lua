@@ -1,5 +1,5 @@
 -- Public PandemoniumAPI -- semver + deprecation policy apply.
--- api.status: Mod.status.apply with stacking, duration, turn/battle/run/time expiry, and A5 ownership.
+-- api.status: Mod.status.apply with stacking, duration, turn/battle/run/time expiry, and mod ownership.
 local log = require("core.log")
 local ownership = require("core.ownership")
 

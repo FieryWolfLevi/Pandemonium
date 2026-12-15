@@ -35,7 +35,7 @@ local function writeMod(mods, id, manifest, luaCode, extraFiles)
     end
 end
 
-test("reload: valid Lua/data change reloads with A5 reverse cleanup and soak safety", function()
+test("reload: valid Lua/data change reloads with reverse-order cleanup and soak safety", function()
     local reg, mods = makeEnv()
     _G.__TEST_RELOAD_LOG = {}
     writeMod(mods, "Alpha", {}, [[

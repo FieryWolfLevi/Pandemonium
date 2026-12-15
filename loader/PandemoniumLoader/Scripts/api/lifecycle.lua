@@ -368,7 +368,7 @@ function M.new(opts)
         if not isValid(widget) then return false end
         local path = classPath(widget) or PATHS.titleClass
         local any = false
-        -- Preferred: bind the button's OnClicked delegate directly (native BindDelegate, task 02).
+        -- Preferred: bind the button's OnClicked delegate directly (native BindDelegate).
         local bind = engine("BindDelegate")
         if bind and not self.titleDelegateBound then
             local okBtn, button = pcall(function() return widget.Button_NewGame end)

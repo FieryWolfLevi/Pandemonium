@@ -1,7 +1,7 @@
 # Mod.storage
 
 Versioned, persistent per-mod storage isolated by `saveNamespace`, with schema migration hooks and
-automatic A5 cleanup on mod disable or reload.
+automatic cleanup on mod disable or reload.
 
 Unlike `Mod.data` (which writes a single unversioned `data.json` inside the mod folder),
 `Mod.storage` stores versioned JSON envelopes under `PandemoniumLoader/config/storage/<saveNamespace>/`
@@ -75,6 +75,6 @@ letters, digits, `_`, `-`, `.`). When omitted, `saveNamespace` defaults to the m
 - Opening a file with a newer `schemaVersion` than `version` fails closed unless
   `allowDowngrade = true`.
 
-## A5 cleanup
+## Automatic cleanup
 
 All open store handles are automatically flushed and closed when the mod is disabled or reloaded.

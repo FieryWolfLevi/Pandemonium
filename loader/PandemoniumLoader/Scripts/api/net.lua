@@ -1,6 +1,6 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.net: Mod.net — Steamworks Lobbies & P2P packet transport over Valve SDR relay.
--- Wraps the native `PndmNet` global with per-mod channel namespacing, A5 lifecycle
+-- Wraps the native `PndmNet` global with per-mod channel namespacing, lifecycle
 -- cleanup (auto-leave lobby and unregister handlers on mod disable/reload), and
 -- full offline mockability for unit tests.
 local log = require("core.log")

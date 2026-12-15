@@ -118,7 +118,7 @@ test("modes: launch persists isolated progression across restart", function()
     _G.FindFirstOf = prevFind
 end)
 
-test("modes: launch installs save-write guard, snapshots vanilla, and restores on A5 cleanup", function()
+test("modes: launch installs save-write guard, snapshots vanilla, and restores on automatic cleanup", function()
     local prevFind = _G.FindFirstOf
     local prevReg = _G.RegisterHook
     local prevUnreg = _G.UnregisterHook
@@ -168,7 +168,7 @@ test("modes: launch installs save-write guard, snapshots vanilla, and restores o
     eq(skipped, true)
     eq(ret, true)
 
-    -- A5 cleanup restores vanilla state and removes hooks
+    -- automatic cleanup restores vanilla state and removes hooks
     m.enabled = false
     ownership.drain(m.cleanups)
     eq(session:isActive(), false)

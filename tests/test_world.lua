@@ -257,7 +257,7 @@ test("world: named screen effects preserve grading and restore exact baselines",
         eq(ps.SceneColorTint.R, 1); eq(ps.bOverride_SceneColorTint, false)
         eq(ps.ColorSaturation.R, 1); eq(ps.ColorGain.G, 0.9)
 
-        -- A5 teardown uses the same per-field undo and leaves the exact baseline.
+        -- automatic teardown uses the same per-field undo and leaves the exact baseline.
         eq(g.fx.postProcess({ screenSmoke = 0.4, vignette = 3, filmGrain = 0.5 }), true)
         eq(ps.SceneColorTint.R, 0.82); eq(ps.VignetteIntensity, 3)
         m.enabled = false
@@ -321,7 +321,7 @@ test("world: cameraShake plays the game shake asset and stops it", function()
         eq(stopped.id.Value, 7); eq(stopped.immediate, true)
         eq(g.fx.cameraShakeActive(), false)
 
-        -- A5 teardown stops a shake that is still owned when the mod goes away.
+        -- automatic teardown stops a shake that is still owned when the mod goes away.
         eq(g.fx.cameraShake(1), true)
         stopped = nil
         m.enabled = false

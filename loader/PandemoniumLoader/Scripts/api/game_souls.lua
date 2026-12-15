@@ -587,7 +587,7 @@ local function soulInfo(obj, textFn)
     local enabled = toBool((fieldOf(obj, F_ENABLED)))
     local custom = name:find("PNDM_Soul_", 1, true) ~= nil or S.souls[id] ~= nil
 
-    -- Optional text-table lookup from api/text.lua (task 06); harmless when absent.
+    -- Optional text-table lookup from api/text.lua ; harmless when absent.
     if type(textFn) == "function" then
         local function localize(v)
             if type(v) ~= "string" or not v:match("^[%u%d_]+$") then return v end

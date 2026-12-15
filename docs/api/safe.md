@@ -2,10 +2,10 @@
 
 `Mod.safe` wraps low-level UObject lookup, weak references, hooks, and property patching with:
 
-- **B2-aligned lifetime validation:** Every handle validates `IsValid()` and captured class identity before touching an object, rejecting stale or freed references with structured diagnostics instead of crashing.
+- **lifetime validation:** Every handle validates `IsValid()` and captured class identity before touching an object, rejecting stale or freed references with structured diagnostics instead of crashing.
 - **Diagnostics:** Failures return `nil, err` (or `false, err`) with context, and `Mod.safe.hook` / `weakRef` / `patchProperty` expose `.stats()` or `:info()` for inspection.
-- **A5 teardown:** Hooks, weak references, and property patches register cleanup actions so disabling or reloading a mod restores patched properties, unhooks callbacks, and releases references in reverse order.
-- **D5 scheduling:** `Mod.safe` does not add its own scheduler. To defer work from a hook onto the game thread, use [ownership-aware scheduling](helpers.md#ownership-aware-scheduling) (`Mod.gameThread`, `Mod.delay`, `Mod.nextTick`).
+- **Automatic teardown:** Hooks, weak references, and property patches register cleanup actions so disabling or reloading a mod restores patched properties, unhooks callbacks, and releases references in reverse order.
+- **Scheduling:** `Mod.safe` does not add its own scheduler. To defer work from a hook onto the game thread, use [ownership-aware scheduling](helpers.md#ownership-aware-scheduling) (`Mod.gameThread`, `Mod.delay`, `Mod.nextTick`).
 
 See also: [low-level Lua and reflection guide](../LOW_LEVEL_MODDING.md), [raw hooks](hooks.md), [native references](references.md).
 
@@ -58,7 +58,7 @@ Methods on a `SafeWeakRef`:
 | `ref:read(propPath)` | Validates `ref:get()`, then reads a dotted property path via `Mod.reflect.get` |
 | `ref:write(propPath, value)` | Validates `ref:get()`, then writes a dotted property path via `Mod.reflect.set` |
 | `ref:info()` | Returns `{ valid, label, fullName, className, released, lastError }` |
-| `ref:release()` | Releases the held reference (idempotent; also runs on A5 mod teardown) |
+| `ref:release()` | Releases the held reference (idempotent; also runs on mod teardown) |
 
 ## `Mod.safe.hook(path, preOrOpts, post?)`
 
@@ -68,7 +68,7 @@ Registers a hook via `Mod.hook`, validating `self` with `IsValid()` before invok
 local hook, err = Mod.safe.hook("/Script/ExampleModule.ExampleActor:OnPing", {
     pre = function(self, param, ctx)
         -- `self` is guaranteed valid here (unless `allowInvalidSelf = true`).
-        -- For deferred work, use Mod.nextTick / Mod.gameThread (D5).
+        -- For deferred work, use Mod.nextTick / Mod.gameThread.
         Mod.nextTick(function()
             if Mod.isValid(self) then
                 Mod.log.debug("deferred tick for %s", self:GetFullName())
@@ -87,11 +87,11 @@ Additional options in `preOrOpts`:
 
 - `allowInvalidSelf` (`boolean?`): skip the `IsValid(self)` guard (default `false`).
 - `handle.stats()` returns `{ path, active, calls, errors, skippedInvalidSelf, lastError }`.
-- `handle.unhook()` removes the hook (also runs automatically on A5 mod teardown).
+- `handle.unhook()` removes the hook (also runs automatically on mod teardown).
 
 ## `Mod.safe.patchProperty(target, propPath, value, opts?)`
 
-Safely patches a reflected property on a live `UObject` (or `SafeWeakRef`, or `Mod.safe.find` target string), verifies the write, and registers A5 teardown to restore the previous value. Layered patches from multiple mods on the same `(object, property)` slot unwind in reverse order.
+Safely patches a reflected property on a live `UObject` (or `SafeWeakRef`, or `Mod.safe.find` target string), verifies the write, and registers automatic teardown to restore the previous value. Layered patches from multiple mods on the same `(object, property)` slot unwind in reverse order.
 
 ```lua
 local patch, err = Mod.safe.patchProperty("PlayerController", "bShowMouseCursor", true)

@@ -78,7 +78,7 @@ end
 skip-ahead prices of the built-in challenge. `Mod.modes.vanilla` describes the built-in
 `99 Showdowns in Hell` entry.
 
-## Save isolation & A5 cleanup
+## Save isolation & cleanup
 
 When `Mod.modes.launch` runs in the live game:
 1. It installs pre-hooks on `BCS_PlayerProgressSubsystem:AsyncSaveData`,
@@ -86,5 +86,5 @@ When `Mod.modes.launch` runs in the live game:
    vanilla save writes while the custom mode is active. (If `RegisterHook` is present and the
    primary `AsyncSaveData` guard fails to install, `launch` fails closed.)
 2. It snapshots `BCS_PlayerProgressSubsystem` coins, level, and round before applying the mode's
-   state, and restores them on `session:stop()` or A5 mod disable/reload.
+   state, and restores them on `session:stop()` or mod disable/reload.
 3. Mode progression is persisted in `Mod.storage` (`mode_<id>`), respecting `saveNamespace` isolation.

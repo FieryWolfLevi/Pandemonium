@@ -136,13 +136,13 @@ test("storage: schema migrations, failure safety, and downgrade guard", function
     eq(downOk:get("rank"), "S")
 end)
 
-test("storage: list, delete, and A5 cleanup flushes autoSave=false", function()
+test("storage: list, delete, and automatic cleanup flushes autoSave=false", function()
     local root = T.tmpdir()
     local m, Mod = makeMod("CleanMod", nil, root)
     local s = Mod.storage.open({ name = "manual", version = 1, autoSave = false })
     s:set("pending", 99)
 
-    -- Disable mod -> A5 cleanup flushes and closes handle
+    -- Disable mod -> automatic cleanup flushes and closes handle
     m.enabled = false
     ownership.drain(m.cleanups)
     eq(s:isOpen(), false)

@@ -75,7 +75,7 @@ T.test("E5: world.spawnActor spawns, validates, and cleans up via A5", function(
     _G.FindFirstOf, _G.StaticFindObject = origFindFirst, origStaticFind
 end)
 
-T.test("E5: world.addInteractable, filtering, triggering, and A5 cleanup", function()
+T.test("E5: world.addInteractable, filtering, triggering, and automatic cleanup", function()
     worldMod._reset()
     local m = makeMod("e5_interact")
     local w = worldMod.forMod(m, {}, {}).world
@@ -226,7 +226,7 @@ T.test("E6: anim.playAfterMatch fires on post-match event and cleans up", functi
     ownership.drain(m.cleanups)
 end)
 
-T.test("E7: custom endings trigger, isolated reset, gallery, and A5 cleanup", function()
+T.test("E7: custom endings trigger, isolated reset, gallery, and automatic cleanup", function()
     local dataStore = {}
     local runResets, routeClears = 0, 0
     local fakeMod = {

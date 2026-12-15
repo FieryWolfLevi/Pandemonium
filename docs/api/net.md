@@ -80,10 +80,10 @@ Packets use `ISteamNetworkingMessages` over Valve's SDR relay (no port forwardin
 - `Mod.net.closeSession(peerId)` — closes the P2P session with one peer.
 - `Mod.net.poll()` — immediately pumps pending native events and messages on the current tick and returns the number of callbacks delivered. Normally unnecessary in live gameplay because the loader pumps on every tick, but useful in unit tests or tight synchronization loops.
 
-### Channel Namespacing & A5 Lifecycle Cleanup
+### Channel Namespacing & Lifecycle Cleanup
 
 - Every `Mod.net.send` / `Mod.net.broadcast` / `Mod.net.onMessage` channel is automatically namespaced to `<Mod.id>:<channel>` in a binary-safe wire frame. Two mods can both use channel `"sync"` or `"ping"` without colliding.
-- Every `Mod.net.on`, `Mod.net.onMessage`, `Mod.net.createLobby`, and `Mod.net.joinLobby` call is tracked under A5 mod ownership: when a mod is disabled or hot-reloaded, its event/message handlers are unregistered and the lobby is automatically left if no other enabled mod holds it.
+- Every `Mod.net.on`, `Mod.net.onMessage`, `Mod.net.createLobby`, and `Mod.net.joinLobby` call is tracked under mod ownership: when a mod is disabled or hot-reloaded, its event/message handlers are unregistered and the lobby is automatically left if no other enabled mod holds it.
 
 ```lua
 local offPing = Mod.net.onMessage("ping", function(peerId, payload, meta)
@@ -100,4 +100,4 @@ Mod.net.broadcast("ping", Mod.util.json.encode({ kind = "ping", seq = 1 }), { re
 
 In unit tests (without the game or Steam), `Mod.net` fails soft automatically (`Mod.net.available()` returns `false, reason`). To test multi-peer flows offline, `require("api.net").createMockNetwork()` provides an in-memory Steam lobby and P2P router that can be injected via `api.netBackend` or `_G.PndmNet`.
 
-Low-level code can also access the process-wide `PndmNet` global directly, though mods should prefer `Mod.net` so channel namespacing and A5 cleanup stay enforced.
+Low-level code can also access the process-wide `PndmNet` global directly, though mods should prefer `Mod.net` so channel namespacing and automatic cleanup stay enforced.

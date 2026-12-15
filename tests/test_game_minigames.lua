@@ -96,7 +96,7 @@ test("game_minigames: speed, forced outcome, coinFlip event, and onGlassPick", f
     eq(ctrl.state().outcomeForced, false)
 end)
 
-test("game_minigames: Mod.game.minigames attached with A5 cleanup", function()
+test("game_minigames: Mod.game.minigames attached with automatic cleanup", function()
     mgMod._reset()
     local m = { id = "mg_a5", name = "Minigame A5", version = "1.0.0", dir = "/", handlers = { config = {}, title = {} }, enabled = true }
     local _, Mod = modenv.create(m, {

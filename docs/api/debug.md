@@ -140,7 +140,7 @@ Developer controls for running isolated test scenarios and triggering safe
 - `Mod.debug.scenario.finish()` — drain scenario cleanups in reverse order and return a summary
 - `Mod.debug.scenario.status()` — return `{ active, name, durationMs, cleanups }`
 - `Mod.debug.scenario.defer(label, fn)` — register a scenario-scoped cleanup callback
-- `Mod.debug.scenario.reload()` — validate on disk, run A5 reverse cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart
+- `Mod.debug.scenario.reload()` — validate on disk, run reverse-order cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart
 - `Mod.debug.scenario.resetState()` — clear scenario, lifecycle detector, and event log state
 - `Mod.debug.scenario.run(name, fn, opts?)` — run `fn` inside `begin`/`finish` and return `ok, result, summary`
 

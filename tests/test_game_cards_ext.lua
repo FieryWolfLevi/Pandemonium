@@ -330,7 +330,7 @@ test("cards-ext: owned level patches survive out-of-order disable and report wri
 end)
 
 ---------------------------------------------------------------------------------------------------
--- D01: Mod.addCard, 4-rank art, localization, dynamic rank transitions & A5 cleanup
+-- D01: Mod.addCard, 4-rank art, localization, dynamic rank transitions & automatic cleanup
 ---------------------------------------------------------------------------------------------------
 test("cards-ext: localized text resolves language maps, fallbacks and Mod.lang.t", function()
     eq(cards.resolveLocalizedText("Plain", "ja-JP"), "Plain")
@@ -438,7 +438,7 @@ test("cards-ext: dynamic rank transitions fire onRankChange, update Icon, and cl
         eq(transitions[1].rank, 3)
         eq(trickObj.Icon._path, "art/r3.png")
 
-        -- A5 cleanup removes card tracking so further events do not fire
+        -- automatic cleanup removes card tracking so further events do not fire
         T.truthy(drain(m.cleanups))
         playerSt.AlcoholCurrent = 35
         for _, fn in ipairs(hooks.turnStart or {}) do fn() end

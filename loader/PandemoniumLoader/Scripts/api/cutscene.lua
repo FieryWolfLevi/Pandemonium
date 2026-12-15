@@ -1,6 +1,6 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.cutscene: Mod.cutscene. On-demand cutscenes (video, LevelSequence, EventScript, scripted steps)
--- with guaranteed single-shot completion callbacks and safe interruption / A5 cleanup.
+-- with guaranteed single-shot completion callbacks and safe interruption / automatic cleanup.
 local log = require("core.log")
 local ownership = require("core.ownership")
 

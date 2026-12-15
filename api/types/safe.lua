@@ -71,7 +71,7 @@
 ---@class Pndm.Safe
 local Safe = {}
 
----Wrap a live UObject in a B2-aligned lifetime-validated weak reference.
+---Wrap a live UObject in a lifetime-validated weak reference.
 ---@param obj any
 ---@param labelOrOpts? string|{ label?: string }
 ---@return Pndm.SafeWeakRef|nil, string|nil
@@ -83,14 +83,14 @@ function Safe.weakRef(obj, labelOrOpts) end
 ---@return any|nil, string|nil
 function Safe.find(target, opts) end
 
----Register a lifetime-validated hook with diagnostics and A5 teardown.
+---Register a lifetime-validated hook with diagnostics and automatic teardown.
 ---@param path string
 ---@param preOrOpts fun(self: any, ...: any)|Pndm.SafeHookOptions
 ---@param post? fun(self: any, ...: any)
 ---@return Pndm.SafeHookHandle|nil, string|nil
 function Safe.hook(path, preOrOpts, post) end
 
----Safely patch a reflected property with read-back verification and A5 teardown.
+---Safely patch a reflected property with read-back verification and automatic teardown.
 ---@param target any UObject, Pndm.SafeWeakRef, or lookup string
 ---@param propPath string dotted property path
 ---@param value any

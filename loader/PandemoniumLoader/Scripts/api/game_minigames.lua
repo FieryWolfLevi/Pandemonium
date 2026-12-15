@@ -1,6 +1,6 @@
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.game_minigames: Mod.game.minigames. Heaven or Hell coin-flip speed/outcome controls,
--- coin-flip event listeners, and trick glass-selection AI hooks (D9), with A5 cleanup.
+-- coin-flip event listeners, and trick glass-selection AI hooks, with automatic cleanup.
 local log = require("core.log")
 local ownership = require("core.ownership")
 
