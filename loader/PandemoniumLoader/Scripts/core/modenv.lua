@@ -87,10 +87,13 @@ function modenv.create(m, api)
         end)
     end
 
-    -- Mod.timer / Mod.keys / hooks / find / data / events / util / lang (see docs/MODDING.md)
-    local timer = timerMod.forMod(m, alive)
+    -- Mod.timer / Mod.gameThread / Mod.delay / Mod.nextTick / Mod.keys / hooks / find / data / events / util / lang
+    local timer, sched = timerMod.forMod(m, alive, Mod)
     m.cleanups[#m.cleanups + 1] = timer.cancelAll
     Mod.timer = timer
+    Mod.gameThread = sched.gameThread
+    Mod.delay = sched.delay
+    Mod.nextTick = sched.nextTick
     Mod.keys = keysMod.forMod(m, alive, api.getSetting, shared.keys, shared.conflicts)
     local hk = hooksMod.forMod(m, alive)
     Mod.hook, Mod.onObject = hk.hook, hk.onObject
@@ -170,6 +173,8 @@ function modenv.create(m, api)
     attach(Mod, m, "api.ui_widgets", api, function(w)
         Mod.ui.panel, Mod.ui.subtitle, Mod.ui.message, Mod.ui.confirmSpend, Mod.ui.title =
             w.panel, w.subtitle, w.message, w.confirmSpend, w.title
+        Mod.ui.banner, Mod.ui.confirm, Mod.ui.spendPrompt, Mod.ui.choiceModal, Mod.ui.settingsPanel =
+            w.banner, w.confirm, w.spendPrompt, w.choiceModal, w.settingsPanel
     end)
     attach(Mod, m, "api.ui_overlay", api, function(o) Mod.ui.overlay = o.overlay end)
 
@@ -179,6 +184,7 @@ function modenv.create(m, api)
     attach(Mod, m, "api.endings", api, function(f) Mod.endings = f end)
     attach(Mod, m, "api.modes", api, function(f) Mod.modes = f end)
     attach(Mod, m, "api.run_state", api, function(f) Mod.run = f end)
+    attach(Mod, m, "api.status", api, function(f) Mod.status = f end)
     -- Mod.dialogue (needs Mod.text, Mod.game; sets Mod.ui.subtitle only when widgets did not), Mod.audio/Mod.media, world/fx/console
     attach(Mod, m, "api.dialogue", api, function(f) Mod.dialogue = f end)
     attach(Mod, m, "api.media", api, function(f) Mod.audio, Mod.media = f.audio, f.media end)

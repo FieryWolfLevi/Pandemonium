@@ -7,9 +7,14 @@ disabled.
 |---|---|
 | `Mod.ui.panel(opts)` | a titled panel with text, buttons, checkboxes and sliders |
 | `Mod.ui.subtitle(text, seconds=4)` | bottom-centre subtitle (replaces the previous one) |
+| `Mod.ui.banner(opts_or_text, seconds=4)` | top-centre non-blocking banner with optional title |
 | `Mod.ui.message(title, text, buttons, fn)` | a simple modal message box |
-| `Mod.ui.overlay(opts)` | reusable full-picture image with optional fades |
+| `Mod.ui.confirm(opts_or_title, text, onConfirm, onCancel)` | two-button confirmation modal |
 | `Mod.ui.confirmSpend(opts)` | confirm, recheck current coins, and deduct once |
+| `Mod.ui.spendPrompt(opts)` | spend prompt returning `true, modalHandle` (or `false, err`) |
+| `Mod.ui.choiceModal(opts)` | vertical choice modal for multiple options |
+| `Mod.ui.settingsPanel(opts_or_path)` | build a settings panel from a JSON schema (`mod.json` or custom JSON) |
+| `Mod.ui.overlay(opts)` | reusable full-picture image with optional fades |
 
 The existing `Mod.ui.toast(text, seconds)` is unchanged.
 
@@ -127,6 +132,16 @@ coins). Tested in the game: Confirm deducts exactly, Cancel does not.
 
 The modal dims the screen, shows the mouse cursor and pauses the game (both best effort). Buttons are
 limited to eight.
+
+## Banners, prompts, choice modals and settings panels
+
+- `Mod.ui.banner(text, seconds)` or `Mod.ui.banner{ title, text, seconds }`: shows a non-blocking top-centre banner that auto-closes after `seconds` (clamped `0.5..30`) or on `:close()`.
+- `Mod.ui.confirm(title, text, onConfirm, onCancel)` or `Mod.ui.confirm{ title, text, confirmLabel, cancelLabel, pause, onConfirm, onCancel }`: two-button confirmation modal returning a `Pndm.UIMessage` handle.
+- `Mod.ui.spendPrompt(opts)`: alias for `Mod.ui.confirmSpend(opts)` that returns `true, modalHandle` when shown.
+- `Mod.ui.choiceModal{ title, text, choices, cancelLabel, pause, onSelect, onCancel }`: vertical modal for selecting one of `choices` (strings or `{ label, value }`).
+- `Mod.ui.settingsPanel(opts_or_path)`: reads a JSON settings array or `mod.json` `"settings"` schema, builds checkboxes/sliders/choice cyclers bound to `Mod.config`, and adds Reset Defaults / Close buttons.
+
+All panels and modals track nested input leases, mouse cursor visibility, widget focus (`SetInputMode_GameAndUIEx` / `SetInputMode_GameOnly`, `SetUserFocus`, `SetKeyboardFocus`), and pause state (`GameplayStatics:SetGamePaused`), cleanly restoring the previous state on close or mod teardown.
 
 ## Title menu extensions
 

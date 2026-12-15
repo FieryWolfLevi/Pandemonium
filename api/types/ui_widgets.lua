@@ -38,14 +38,79 @@
 ---@field close fun(self: Pndm.UIMessage) close the message without invoking the callback
 ---@field isOpen fun(self: Pndm.UIMessage): boolean
 
+---@class Pndm.UIBannerOptions
+---@field title? string
+---@field text string
+---@field seconds? number duration in seconds (default 4, clamped 0.5..30)
+---@field y? number top offset in pixels (default 44)
+---@field zOrder? number viewport Z order (default 9997)
+---@field z? number alias for zOrder
+
+---@class Pndm.UIBanner
+---@field close fun(self: Pndm.UIBanner)
+---@field hide fun(self: Pndm.UIBanner)
+---@field isOpen fun(self: Pndm.UIBanner): boolean
+---@field isVisible fun(self: Pndm.UIBanner): boolean
+
+---@class Pndm.UIConfirmOptions
+---@field title? string
+---@field text? string
+---@field confirmLabel? string (default "Confirm")
+---@field cancelLabel? string (default "Cancel")
+---@field pause? boolean pause game while open (default true)
+---@field input? boolean show mouse cursor and set UI input mode (default true)
+---@field z? number viewport Z order (default 20000)
+---@field onConfirm? fun()
+---@field onCancel? fun(reason: string)
+
+---@class Pndm.UIChoiceModalOptions
+---@field title? string
+---@field text? string
+---@field choices (string|Pndm.UIMessageButton)[]
+---@field cancelLabel? string|false optional cancel button label
+---@field cancel? boolean add default "Cancel" button if true
+---@field pause? boolean pause game while open (default true)
+---@field input? boolean show mouse cursor and set UI input mode (default true)
+---@field z? number viewport Z order (default 20000)
+---@field onSelect? fun(label: string, index: integer, value: any)
+---@field onChoice? fun(label: string, index: integer, value: any)
+---@field onCancel? fun(reason: string)
+
+---@class Pndm.UISettingsPanelOptions : Pndm.UIPanelOptions
+---@field path? string mod-relative JSON path (default "mod.json")
+---@field json? string raw JSON settings specification
+---@field settings? Pndm.Setting[] inline setting definitions
+---@field values? table<string, any> initial value overrides
+---@field useConfig? boolean load initial values from Mod.config (default true)
+---@field persist? boolean save changes to Mod.config (default true)
+---@field showReset? boolean include a Reset Defaults button (default true)
+---@field showClose? boolean include a Close button (default true)
+---@field onChange? fun(key: string, value: any, values: table<string, any>)
+---@field onReset? fun(values: table<string, any>)
+
+---@class Pndm.UISettingsPanel : Pndm.UIPanel
+---@field getValues fun(self: Pndm.UISettingsPanel): table<string, any>
+---@field setValue fun(self: Pndm.UISettingsPanel, key: string, value: any): boolean, any
+---@field resetDefaults fun(self: Pndm.UISettingsPanel): boolean
+
 ---@class Pndm.UIConfirmSpendOptions
 ---@field cost integer non-negative integer price
 ---@field title? string
 ---@field text? string
+---@field confirmLabel? string
+---@field cancelLabel? string
+---@field pause? boolean
+---@field input? boolean
+---@field z? number
 ---@field onConfirm? fun(cost: integer) runs after the cost was deducted
 ---@field onCancel? fun(reason: string)
 ---@class Pndm.UI
----@field confirmSpend fun(opts: Pndm.UIConfirmSpendOptions): boolean, string|nil Ask before spending coins; true when the prompt was shown
+---@field confirmSpend fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Ask before spending coins; true when the prompt was shown
+---@field spendPrompt fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Ask before spending coins; true, modal when shown
+---@field banner fun(opts: string|Pndm.UIBannerOptions, seconds?: number): Pndm.UIBanner
+---@field confirm fun(opts: string|Pndm.UIConfirmOptions, text?: string, onConfirm?: fun(), onCancel?: fun(reason: string)): Pndm.UIMessage
+---@field choiceModal fun(opts: Pndm.UIChoiceModalOptions): Pndm.UIMessage
+---@field settingsPanel fun(opts?: string|Pndm.UISettingsPanelOptions): Pndm.UISettingsPanel|nil, string|nil
 ---@field title Pndm.UITitleMenu
 
 ---@class Pndm.UITitleButtonOptions

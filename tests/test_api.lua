@@ -315,3 +315,43 @@ test("timer cleanup invalidates already queued next-frame callbacks", function()
     eq(calls, 0)
     ExecuteInGameThread = old
 end)
+
+test("scheduling: Mod.gameThread, Mod.delay, Mod.nextTick cancel on reload and battleEnd", function()
+    local saveD, saveE = rawget(_G, "ExecuteWithDelay"), rawget(_G, "ExecuteInGameThread")
+    local delayed, ticks = {}, {}
+    ExecuteWithDelay = function(ms, fn) delayed[#delayed + 1] = { ms = ms, fn = fn } end
+    ExecuteInGameThread = function(fn) ticks[#ticks + 1] = fn end
+    local function pumpTicks() local q = ticks; ticks = {}; for _, f in ipairs(q) do f() end end
+    local function pumpDelays() local q = delayed; delayed = {}; for _, d in ipairs(q) do d.fn() end; pumpTicks() end
+
+    local gameEvents = require("api.game_events")
+    local bus = gameEvents.new()
+    local m = { id = "Sched", enabled = true, cleanups = {} }
+    local Mod = { id = "Sched", game = { on = function(ev, fn) return bus.on(ev, fn, "Sched") end } }
+    local t, sched = timerMod.forMod(m, function() return m.enabled end, Mod)
+
+    local ran = { gt = 0, nt = 0, dl = 0, modDl = 0 }
+    local hGt = sched.gameThread(function() ran.gt = ran.gt + 1 end)
+    local hNt = sched.nextTick(function() ran.nt = ran.nt + 1 end)
+    local hDl = sched.delay(0.25, function() ran.dl = ran.dl + 1 end)
+    local hMod = sched.delay(0.5, function() ran.modDl = ran.modDl + 1 end, { scope = "mod" })
+    eq(delayed[1].ms, 250); eq(delayed[2].ms, 500)
+    T.truthy(hGt:isActive()); T.truthy(hNt:isActive()); T.truthy(hDl:isActive()); T.truthy(hMod:isActive())
+
+    -- battleEnd cancels battle-scoped nextTick & delay, but not mod-scoped delay or gameThread
+    bus.emit("battleEnd", "win")
+    T.falsy(hNt:isActive()); T.falsy(hDl:isActive()); T.truthy(hMod:isActive()); T.truthy(hGt:isActive())
+    pumpDelays()
+    eq(ran.gt, 1); eq(ran.nt, 0); eq(ran.dl, 0); eq(ran.modDl, 1)
+
+    -- reload / teardown cancels everything (including gameThread & mod-scoped delay)
+    local hGt2 = sched.gameThread(function() ran.gt = ran.gt + 1 end)
+    local hMod2 = sched.delay(1.0, function() ran.modDl = ran.modDl + 1 end, { scope = "mod" })
+    m.enabled = false
+    t.cancelAll()
+    T.falsy(hGt2:isActive()); T.falsy(hMod2:isActive())
+    pumpDelays()
+    eq(ran.gt, 1); eq(ran.modDl, 1)
+
+    ExecuteWithDelay, ExecuteInGameThread = saveD, saveE
+end)

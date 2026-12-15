@@ -244,3 +244,156 @@ test("ui widgets: title registration cleanup reports adapter failure and leaves 
     W.setTitleAdapter(nil)
     assert(ok, err)
 end)
+
+test("ui widgets: banner, confirm, spendPrompt, choiceModal, and JSON settingsPanel", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf", "ExecuteWithDelay" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+
+    local function widget()
+        return setmetatable({
+            IsValid = function() return true end,
+            IsInViewport = function() return true end,
+        }, { __index = function()
+            return function() return setmetatable({}, { __index = function() return function() end end }) end
+        end })
+    end
+    local pc = { IsValid = function() return true end, bShowMouseCursor = false }
+    function pc:SetShowMouseCursor(v) self.bShowMouseCursor = v end
+    local library = {
+        IsValid = function() return true end,
+        Create = widget,
+        SetInputMode_GameAndUIEx = function() end,
+        SetInputMode_GameOnly = function() end,
+    }
+    _G.StaticFindObject = function(path)
+        if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+        return widget()
+    end
+    _G.StaticConstructObject = widget
+    _G.FindFirstOf = function(class) if class == "PlayerController" then return pc end end
+    _G.FindAllOf = function() return {} end
+    local delayed = {}
+    _G.ExecuteWithDelay = function(_, fn) delayed[#delayed + 1] = fn end
+
+    local okTest, errTest = pcall(function()
+        local json = require("core.json")
+        local rec = { id = "UiNew", name = "UiNew", enabled = true, dir = T.tmpdir(), cleanups = {} }
+        local stored = {}
+        local fakeMod = {
+            id = rec.id, name = rec.name,
+            config = {
+                get = function(k) return stored[k] end,
+                set = function(k, v) stored[k] = v; return true end,
+            },
+            game = {
+                player = {
+                    getCoins = function() return 50 end,
+                    addCoins = function() return true end,
+                },
+            },
+        }
+        local fakeApi = {
+            fs = {
+                read = function(p)
+                    if p:find("mod.json", 1, true) then
+                        return json.encode({
+                            title = "Demo Config",
+                            settings = {
+                                { key = "enabled", label = "Enabled", type = "bool", default = true },
+                                { key = "rate", label = "Rate", type = "number", min = 1, max = 5, step = 1, default = 2 },
+                                { key = "mode", label = "Mode", type = "choice", choices = { "A", "B" }, default = "A" },
+                            },
+                        })
+                    end
+                    return nil, "not found"
+                end,
+            },
+        }
+        local U = W.forMod(rec, fakeApi, fakeMod)
+
+        local b = U.banner({ title = "Notice", text = "Hello", seconds = 2 })
+        truthy(b:isOpen())
+        b:close(); falsy(b:isOpen())
+
+        local c = U.confirm({ title = "Sure?", text = "Proceed?" })
+        truthy(c:isOpen()); c:close(); falsy(c:isOpen())
+
+        local okSpend, spHandle = U.spendPrompt({ cost = 20 })
+        truthy(okSpend); truthy(spHandle:isOpen()); spHandle:close(); falsy(spHandle:isOpen())
+
+        local cm = U.choiceModal({ title = "Pick", choices = { "One", "Two" }, cancelLabel = "Back" })
+        truthy(cm:isOpen()); cm:close(); falsy(cm:isOpen())
+
+        local changedKey, changedVal
+        local sp, err = U.settingsPanel({
+            path = "mod.json",
+            onChange = function(k, v) changedKey, changedVal = k, v end,
+        })
+        eq(err, nil); truthy(sp); truthy(sp:isVisible())
+        eq(sp:getValues().rate, 2)
+        local okSet = sp:setValue("mode", "B")
+        truthy(okSet); eq(stored.mode, "B"); eq(changedKey, "mode"); eq(changedVal, "B")
+        sp:resetDefaults()
+        eq(sp:getValues().mode, "A"); eq(stored.mode, "A")
+        sp:destroy(); truthy(sp:isDestroyed())
+    end)
+
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    assert(okTest, errTest)
+end)
+
+test("ui widgets: UE5 SetInputMode_GameAndUIEx, SetUserFocus, and pause restoration", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+
+    local focused, inputMode, pausedState = nil, nil, false
+    local function widget()
+        return setmetatable({
+            IsValid = function() return true end,
+            IsInViewport = function() return true end,
+            SetUserFocus = function(self) focused = self end,
+            SetKeyboardFocus = function() end,
+        }, { __index = function()
+            return function() return setmetatable({}, { __index = function() return function() end end }) end
+        end })
+    end
+    local pc = { IsValid = function() return true end, bShowMouseCursor = false }
+    function pc:SetShowMouseCursor(v) self.bShowMouseCursor = v end
+    local world = { IsValid = function() return true end }
+    local gs = {
+        IsValid = function() return true end,
+        IsGamePaused = function() return pausedState end,
+        SetGamePaused = function(_, _, v) pausedState = v; return true end,
+    }
+    local library = {
+        IsValid = function() return true end,
+        Create = widget,
+        SetInputMode_GameAndUIEx = function(_, _, host) inputMode = host end,
+        SetInputMode_GameOnly = function() inputMode = "gameOnly" end,
+    }
+    _G.StaticFindObject = function(path)
+        if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+        if path:find("GameplayStatics", 1, true) then return gs end
+        return widget()
+    end
+    _G.StaticConstructObject = widget
+    _G.FindFirstOf = function(class)
+        if class == "PlayerController" then return pc end
+        if class == "World" then return world end
+    end
+    _G.FindAllOf = function() return {} end
+
+    local ok, err = pcall(function()
+        local rec = { id = "UE5Focus", enabled = true, cleanups = {} }
+        local U = W.forMod(rec, {}, nil)
+        local m = U.confirm({ title = "PauseTest", text = "Body", pause = true })
+        eq(pausedState, true); eq(pc.bShowMouseCursor, true)
+        eq(inputMode, m._host); eq(focused, m._host)
+        m:close()
+        eq(pausedState, false); eq(pc.bShowMouseCursor, false); eq(inputMode, "gameOnly")
+    end)
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    assert(ok, err)
+end)
