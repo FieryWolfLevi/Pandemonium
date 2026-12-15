@@ -126,6 +126,8 @@ local function objParam(p)
 end
 
 local function currentLang(Mod)
+    local okT, lt = pcall(function() return Mod and Mod.text and Mod.text.currentLanguage() end)
+    if okT and type(lt) == "string" and lt ~= "" then return lt end
     local ok, l = pcall(function() return Mod and Mod.lang and Mod.lang.current() end)
     if ok and type(l) == "string" and l ~= "" then return l end
     return "en"

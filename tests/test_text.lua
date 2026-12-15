@@ -412,3 +412,202 @@ test("text: reads game localization arrays by key and language order", function(
         eq(t.entries("de")[1].text, "Eins")
     end)
 end)
+
+---------------------------------------------------------------------------------------------------
+-- D11d2: registerBundle, formatting tokens, locale switching, Ukrainian + Arabic shaping, hooks
+---------------------------------------------------------------------------------------------------
+test("text: registerBundle distinguishes modText, vanilla overrides, and selectable languages", function()
+    local text = newText()
+    local rows = fakeArray({
+        fakeStruct({ Key = "SYS_START", Texts = fakeArray({ "Start", "Start[ja]" }) }),
+        fakeStruct({ Key = "SYS_OTHER", Texts = fakeArray({ "Other", "Other[ja]" }) }),
+    })
+    local obj = textObject("System", rows, { "en", "ja" })
+    withEngine({ assets = { DA_LocalizeTextData_System = obj } }, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+
+        -- modText without mod prefix is rejected
+        local bad, berr = t.registerBundle({
+            modText = { NO_PREFIX = { en = "Hi" } },
+        })
+        eq(bad, nil)
+        contains(berr, "MYMOD_")
+
+        -- Valid bundle with selectable language, modText, and vanilla overrides
+        local handle, err = t.registerBundle({
+            language = { code = "uk", name = "Українська", fallback = "en" },
+            modText = {
+                MYMOD_WELCOME = { en = "Welcome, {name}!", uk = "Ласкаво просимо, {name}!" },
+            },
+            overrides = {
+                uk = {
+                    System = {
+                        SYS_START = "Почати гру",
+                    },
+                },
+            },
+        })
+        truthy(handle, err)
+        truthy(handle:isActive())
+        local st = handle:stats()
+        eq(st.languages, 1)
+        eq(st.modText, 1)
+        eq(st.overrides, 1)
+
+        -- Selectable language appears in languages()
+        local foundUk = false
+        for _, info in ipairs(t.languages()) do
+            if info.code == "uk" then
+                foundUk = true
+                eq(info.name, "Українська")
+                eq(info.rtl, false)
+                eq(info.builtin, false)
+            end
+        end
+        truthy(foundUk)
+
+        -- Switch runtime locale to "uk"
+        local events = {}
+        local off = t.onLanguageChanged(function(newL, oldL)
+            events[#events + 1] = oldL .. "->" .. newL
+        end)
+        local okSwitch, active = t.setLanguage("uk")
+        truthy(okSwitch)
+        eq(active, "uk")
+        eq(t.currentLanguage(), "uk")
+        eq(#events, 1)
+        eq(events[1], "en->uk")
+
+        -- Overridden vanilla key returns Ukrainian, missing key falls back to English
+        eq(t.get("SYS_START"), "Почати гру")
+        eq(t.get("SYS_OTHER"), "Other")
+        eq(t.get("SYS_START", "ja"), "Start[ja]")
+
+        -- Mod text with formatting tokens
+        eq(t.format("MYMOD_WELCOME", { name = "Аліса" }), "Ласкаво просимо, Аліса!")
+        eq(t.format("MYMOD_WELCOME", { name = "Alice" }, "en"), "Welcome, Alice!")
+
+        -- entries() reflects active language overrides + modText
+        local ukEntries = t.entries("uk")
+        local byKey = {}
+        for _, e in ipairs(ukEntries) do byKey[e.key] = e.text end
+        eq(byKey.SYS_START, "Почати гру")
+        eq(byKey.SYS_OTHER, "Other")
+        eq(byKey.MYMOD_WELCOME, "Ласкаво просимо, {name}!")
+
+        -- Clean teardown restores everything and reverts active language
+        off()
+        truthy(handle:restore())
+        falsy(handle:isActive())
+        eq(t.currentLanguage(), "en")
+        eq(t.get("SYS_START"), "Start")
+        eq(t.get("MYMOD_WELCOME"), nil)
+    end)
+end)
+
+test("text: formatting tokens support positional, named, double-brace, and printf", function()
+    local text = newText()
+    local t = facade(text, makeMod("MyMod", "en"))
+    local h = t.registerBundle({
+        modText = {
+            MYMOD_FMT = {
+                en = "Draw {1} cards for {{player}} ({missing}) - %s/%d",
+            },
+        },
+    })
+    truthy(h)
+    eq(t.format("MYMOD_FMT", { [1] = "OK", [2] = 7, player = "Barkeep" }),
+       "Draw OK cards for Barkeep ({missing}) - OK/7")
+    eq(t.get("MYMOD_FMT", { [1] = 2, player = "Soul" }),
+       "Draw 2 cards for Soul ({missing}) - 2/%d")
+    h:restore()
+end)
+
+test("text: Ukrainian normalization and Arabic contextual + RTL shaping", function()
+    local text = newText()
+    local t = facade(text, makeMod("MyMod", "en"))
+    local h = t.registerBundle({
+        languages = {
+            { code = "uk", name = "Українська" },
+            { code = "ar", name = "العربية" },
+        },
+        modText = {
+            MYMOD_UK = { en = "Hi", uk = "Кі\u{0308}ї\u{0027}в Ґанок Єнот" },
+            MYMOD_AR = { en = "Peace", ar = "سلام 42 {name}" },
+        },
+    })
+    truthy(h)
+
+    -- Ukrainian decomposed І/і + combining diaeresis normalizes to Ї/ї
+    local ukDecomp = "К\u{0456}\u{0308}їв Ґанок"
+    local ukNorm = t.shape(ukDecomp, "uk")
+    eq(ukNorm, "Кїїв Ґанок")
+
+    -- Arabic contextual joining: سلام -> س (initial) + ل+ا (Lam-Alef final ligature) + م (isolated)
+    local shaping = require("api.text_shaping")
+    local logical = shaping.shapeArabicLogical("سلام")
+    -- س initial = U+FEB3, لا final = U+FEFC, م isolated = U+FEE1
+    eq(logical, utf8.char(0xFEB3, 0xFEFC, 0xFEE1))
+
+    -- Visual RTL reordering keeps {name} and 42 intact in LTR while reversing RTL text
+    local visual = t.shape("سلام 42 {name}", "ar")
+    truthy(visual:find("{name}", 1, true) ~= nil)
+    truthy(visual:find("42", 1, true) ~= nil)
+    -- RTL characters are reversed relative to logical
+    truthy(visual:find(utf8.char(0xFEE1, 0xFEFC, 0xFEB3), 1, true) ~= nil)
+
+    -- Language metadata marks Arabic as RTL
+    local arInfo
+    for _, info in ipairs(t.languages()) do
+        if info.code == "ar" then arInfo = info end
+    end
+    truthy(arInfo)
+    eq(arInfo.rtl, true)
+
+    h:restore()
+end)
+
+test("text: live GetLocalizedText hook overrides vanilla keys and restores cleanly", function()
+    local text = newText()
+    local hooks = {}
+    local function fakeRegisterHook(path, fn)
+        hooks[path] = fn
+        return 1, 1
+    end
+    local prevReg = rawget(_G, "RegisterHook")
+    local prevFText = rawget(_G, "FText")
+    rawset(_G, "RegisterHook", fakeRegisterHook)
+    rawset(_G, "FText", function(s) return { __ftext = s, ToString = function(self) return self.__ftext end } end)
+
+    local ok, err = pcall(function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = t.registerBundle({
+            language = { code = "uk", name = "Українська" },
+            overrides = {
+                SYS_02BOT_10_00 = { uk = "Пекельна паща" },
+            },
+        })
+        truthy(h)
+        t.setLanguage("uk")
+
+        local hook = hooks["/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText"]
+        truthy(hook, "expected GetLocalizedText hook")
+
+        local written
+        local keyParam = { get = function() return "SYS_02BOT_10_00" end }
+        local ctxParam = { setReturn = function(_, v) written = v end }
+        hook({}, keyParam, ctxParam)
+        truthy(written)
+        eq(written:ToString(), "Пекельна паща")
+
+        -- After restore, hook no longer overrides the key
+        h:restore()
+        written = nil
+        hook({}, keyParam, ctxParam)
+        eq(written, nil)
+    end)
+
+    rawset(_G, "RegisterHook", prevReg)
+    rawset(_G, "FText", prevFText)
+    if not ok then error(err, 0) end
+end)

@@ -156,6 +156,7 @@ function modenv.create(m, api)
         end)
         attach(Mod, m, "api.game_souls", api, function(ext)
             Mod.game.souls, Mod.game.player, Mod.game.keys = ext.souls, ext.player, ext.keys
+            Mod.addSoul = ext.addSoul or (ext.souls and ext.souls.add)
         end)
         -- Bunny / soul-purchase interaction hooks: adds Mod.game.on("bunny" | "soulAcquired") and the coin tags.
         attach(Mod, m, "api.coin_sources", api, function(_ext) end)
