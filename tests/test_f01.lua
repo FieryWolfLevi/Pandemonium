@@ -548,7 +548,8 @@ test("registry: Mod.loader sees mods, conflicts and applies profiles; shared eff
         BETA_LOADER = Mod.loader ~= nil
     ]])
     env.R.boot()
-    eq(env.R.get("Alpha").state, "loaded"); eq(env.R.get("Beta").state, "loaded")
+    eq(env.R.get("Alpha").state, "loaded", "Alpha: " .. tostring(env.R.get("Alpha").error))
+    eq(env.R.get("Beta").state, "loaded", "Beta: " .. tostring(env.R.get("Beta").error))
     -- both mods claim the same drink id through the shared registry
     local c = env.R.conflicts()
     c.claim("drink", 3001, "Alpha"); c.claim("drink", 3001, "Beta")

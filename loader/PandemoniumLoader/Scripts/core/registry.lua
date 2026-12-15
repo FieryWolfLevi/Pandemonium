@@ -281,6 +281,7 @@ local function new(opts)
         m.settings, m.dependencies = mf.settings, mf.dependencies
         m.luaFile = mf.lua
         m.loadStage = mf.loadStage or "ready"
+        m.saveNamespace = mf.saveNamespace
         m.api, m.gameTested = mf.api, mf.game
         m.homepage, m.issues, m.license, m.update = mf.homepage, mf.issues, mf.license, mf.update
         m.authors, m.permissions = mf.authors or {}, mf.permissions or {}

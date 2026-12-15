@@ -306,7 +306,8 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | World, FX, console | `Mod.world.*`, `Mod.world.light`, `Mod.world.fog`, `Mod.fx.motionBlur`, `Mod.console(cmd)` | Experimental | [world and motion blur](api/world.md) |
 | UI widgets | `Mod.ui.toast/panel/subtitle/message/confirmSpend/overlay`, `Mod.ui.title.addButton/addScreen` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
 | Trophies and routes | `Mod.trophies.*`, `Mod.route.*` | Tested (pure Lua, no game access) | [trophies](api/trophies.md), [route](api/route.md) |
-| Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | Experimental. `Mod.endings.trigger` and `Mod.modes.launch` are unavailable | [endings](api/endings.md), [modes](api/modes.md) |
+| Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | `Mod.modes.launch` runs isolated with save-write guards and `Mod.storage` persistence; `Mod.endings.trigger` is unavailable | [endings](api/endings.md), [modes](api/modes.md) |
+| Persistent storage | `Mod.storage.open/namespace/list/delete` | Tested: versioned JSON stores, `saveNamespace` isolation, schema migrations | [storage](api/storage.md) |
 | Loader metadata | extra `mod.json` fields, data-conflict report, save backup | Tested (loader only) | [loader](api/loader.md) |
 
 Data-conflict report: when two enabled mods register the same drink, card, rule, soul, text key or key bind, the Mods menu

@@ -42,6 +42,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [soft_objects](soft_objects.md) | Soft object properties |
 | [souls_economy](souls_economy.md) | Souls, player stats, keys and per-run data |
 | [status](status.md) | Status effects (`Mod.status`) |
+| [storage](storage.md) | Versioned persistent mod storage (`Mod.storage`) |
 | [text](text.md) | Text tables (`Mod.text`) |
 | [trophies](trophies.md) | Mod.trophies |
 | [ui_widgets](ui_widgets.md) | UI widgets: panels, subtitles and messages |

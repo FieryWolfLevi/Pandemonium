@@ -1,0 +1,80 @@
+# Mod.storage
+
+Versioned, persistent per-mod storage isolated by `saveNamespace`, with schema migration hooks and
+automatic A5 cleanup on mod disable or reload.
+
+Unlike `Mod.data` (which writes a single unversioned `data.json` inside the mod folder),
+`Mod.storage` stores versioned JSON envelopes under `PandemoniumLoader/config/storage/<saveNamespace>/`
+so data survives mod updates and stays isolated across namespaces.
+
+## Quick start
+
+```lua
+local store, err = Mod.storage.open({
+    name = "progress",
+    version = 2,
+    defaults = { highScore = 0, unlocked = {} },
+    migrations = {
+        [2] = function(data, fromVersion)
+            data.unlocked = data.unlocked or {}
+            if data.bestScore ~= nil then
+                data.highScore = data.bestScore
+                data.bestScore = nil
+            end
+        end,
+    },
+})
+if store then
+    local score = store:get("highScore", 0)
+    store:set("highScore", math.max(score, 1200))
+end
+```
+
+## API
+
+| Call | |
+|---|---|
+| `Mod.storage.open(opts?)` | Opens (or creates/migrates) a store. `opts` may be a store name or `{ name?, version?, defaults?, migrations?, migrate?, allowDowngrade?, namespace?, autoSave? }`. Returns `store` or `nil, err` |
+| `Mod.storage.namespace()` | Returns the mod's effective `saveNamespace` (`mod.json` `saveNamespace` or `Mod.id`) |
+| `Mod.storage.list()` | Returns sorted store names in the mod's namespace |
+| `Mod.storage.delete(name?)` | Closes and deletes a store in the mod's namespace |
+
+### Store handle methods
+
+| Method | |
+|---|---|
+| `store:get(key, default?)` | Reads a key (returns a copy for tables, or `default` if unset) |
+| `store:set(key, value)` | Sets a JSON-encodable value (`nil` deletes). Auto-saves unless `autoSave = false` |
+| `store:delete(key)` | Removes `key` |
+| `store:has(key)` | Returns `true` if `key` is present |
+| `store:all()` | Returns a copy of all stored key/value pairs |
+| `store:clear()` | Removes all keys |
+| `store:save()` / `store:flush()` | Atomically writes the store to disk |
+| `store:reload()` | Reloads the store from disk |
+| `store:version()` | Returns the active schema version |
+| `store:namespace()` | Returns the store's `saveNamespace` |
+| `store:path()` | Returns the underlying file path |
+| `store:isOpen()` | Returns `true` while open and the mod is enabled |
+| `store:close()` | Flushes pending changes and closes the handle |
+
+## `saveNamespace` isolation
+
+In `mod.json`, you may set `"saveNamespace": "my_shared_namespace"` (1–64 safe characters:
+letters, digits, `_`, `-`, `.`). When omitted, `saveNamespace` defaults to the mod's `id`.
+
+- Two mods with different namespaces cannot read or overwrite each other's stores.
+- Passing `namespace` to `Mod.storage.open` that differs from the mod's effective `saveNamespace`
+  fails closed with `nil, err`.
+
+## Schema migrations and downgrade protection
+
+- `migrations[v]` runs sequentially for each version `storedVersion + 1 .. targetVersion`.
+- `migrate(data, fromVersion, toVersion)` runs if provided for custom or multi-step migrations.
+- If a migration throws or returns `false` / `nil, err`, `Mod.storage.open` fails without
+  overwriting the existing file on disk.
+- Opening a file with a newer `schemaVersion` than `version` fails closed unless
+  `allowDowngrade = true`.
+
+## A5 cleanup
+
+All open store handles are automatically flushed and closed when the mod is disabled or reloaded.
