@@ -173,6 +173,56 @@ function conflicts.new(opts)
         return out
     end
 
+    -- inspect(kind, id, active?) -> { kind, id, known, owners = { {mod=, active=} }, conflict = bool, activeMods = {...} }
+    -- Describes one id, including claims that are not (yet) a conflict. `active` ignores inactive mods for `conflict`.
+    function C.inspect(kind, id, active)
+        local owners, activeMods = {}, {}
+        for _, owner in ipairs(C.owners(kind, id)) do
+            local isActive = not active or active(owner) and true or false
+            owners[#owners + 1] = { mod = owner, active = isActive }
+            if isActive then activeMods[#activeMods + 1] = owner end
+        end
+        return {
+            kind = kind, id = tostring(id), known = conflicts.isKnownKind(kind),
+            owners = owners, activeMods = activeMods, conflict = #activeMods > 1,
+        }
+    end
+
+    -- report(active?) -> {
+    --   claims = total claims, kinds = { kind = { claims = n, conflicts = n } },
+    --   conflicts = [ {kind, id, mods} ],
+    --   mods = { modId = { claims = n, conflicts = n, with = { otherModId = n } } } }
+    -- Stable: every list is sorted.
+    function C.report(active)
+        local r = { claims = 0, kinds = {}, conflicts = C.list(active), mods = {} }
+        local function modRow(id)
+            local row = r.mods[id]
+            if not row then row = { claims = 0, conflicts = 0, with = {} }; r.mods[id] = row end
+            return row
+        end
+        for _, kind in ipairs(sortedKeys(C.claims)) do
+            local k = { claims = 0, conflicts = 0 }
+            r.kinds[kind] = k
+            for _, id in ipairs(sortedKeys(C.claims[kind])) do
+                for _, owner in ipairs(C.claims[kind][id]) do
+                    k.claims, r.claims = k.claims + 1, r.claims + 1
+                    modRow(owner).claims = modRow(owner).claims + 1
+                end
+            end
+        end
+        for _, c in ipairs(r.conflicts) do
+            r.kinds[c.kind].conflicts = r.kinds[c.kind].conflicts + 1
+            for _, a in ipairs(c.mods) do
+                local row = modRow(a)
+                row.conflicts = row.conflicts + 1
+                for _, b in ipairs(c.mods) do
+                    if a ~= b then row.with[b] = (row.with[b] or 0) + 1 end
+                end
+            end
+        end
+        return r
+    end
+
     -- Removes every claim (used by tests and by a full rescan).
     function C.clear()
         local had = next(C.claims) ~= nil
@@ -200,6 +250,21 @@ function conflicts.new(opts)
     end
 
     return C
+end
+
+-- Readable multi-line text for a report returned by C.report().
+function conflicts.format(report)
+    local out = {}
+    out[#out + 1] = string.format("%d claim(s), %d conflict(s)", report.claims or 0, #(report.conflicts or {}))
+    for _, c in ipairs(report.conflicts or {}) do
+        out[#out + 1] = string.format("  CONFLICT %s '%s': %s", c.kind, c.id, table.concat(c.mods, ", "))
+    end
+    local kinds = sortedKeys(report.kinds or {})
+    for _, kind in ipairs(kinds) do
+        local k = report.kinds[kind]
+        out[#out + 1] = string.format("  %-8s claims=%d conflicts=%d", kind, k.claims, k.conflicts)
+    end
+    return table.concat(out, "\n")
 end
 
 return conflicts

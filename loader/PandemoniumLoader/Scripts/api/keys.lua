@@ -5,6 +5,7 @@
 -- frees the key in the conflict table.  On an older runtime it only silences the handler.
 -- Disabling a mod unbinds everything it registered (see m.cleanups).
 local log = require("core.log")
+local profiler = require("core.profiler").shared
 
 local K = {}
 
@@ -121,7 +122,7 @@ function K.forMod(m, alive, getSetting, shared, conflicts)
             local ge = rawget(_G, "ExecuteInGameThread")
             local function call()
                 if not entry.active or not alive() then return end
-                local ok, err = pcall(fn)
+                local ok, err = pcall(profiler.wrap(id, "key", sig, fn))
                 if not ok then log.modError(id, "key handler (%s) failed: %s", sig, tostring(err)) end
             end
             if type(ge) == "function" then ge(call) else call() end
