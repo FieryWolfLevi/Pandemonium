@@ -2523,3 +2523,91 @@ fn failed_live_parameter_read_does_not_replay_snapshot() {
     "#,
     );
 }
+
+#[test]
+fn one_shot_jobs_and_delays_release_lua_registry_values() {
+    let fixture = fixture(demo());
+    // Install a LoopAsync driver that schedules 4 KiB-payload one-shot jobs & delays and measures Lua heap.
+    fixture.run(
+        r#"
+        _G.samples = {}
+        local step = 0
+        LoopAsync(1, function()
+            step = step + 1
+            if step <= 200 then
+                local payload = string.rep("x", 8192) .. tostring(step)
+                ExecuteInGameThread(function() return #payload end)
+                ExecuteWithDelay(1, function() return #payload end)
+            else
+                collectgarbage("collect")
+                collectgarbage("collect")
+                print("KB:" .. tostring(math.floor(collectgarbage("count"))))
+            end
+            return false
+        end)
+        "#,
+    );
+    let loop_cb = fixture.services.loops.lock().unwrap()[0].1;
+    let services = fixture.services.clone();
+    let lines = fixture.lines.clone();
+    install(fixture.host).unwrap();
+
+    // Run 200 rounds of scheduling + dispatching (400 one-shot callbacks * 8 KiB = ~3.2 MiB if leaked).
+    for _ in 0..200 {
+        assert!(dispatch_loop(loop_cb));
+        let jobs: Vec<u64> = services.jobs.lock().unwrap().drain(..).collect();
+        for j in jobs {
+            assert!(dispatch_job(j));
+        }
+        let timers: Vec<(u64, u64)> = services.timers.lock().unwrap().drain(..).collect();
+        for (_, d) in timers {
+            assert!(dispatch_delay(d));
+        }
+    }
+    assert!(dispatch_loop(loop_cb));
+    shutdown();
+
+    let log = read_log(&lines);
+    let kb: i64 = log
+        .lines()
+        .find_map(|line| line.strip_prefix("KB:"))
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| panic!("missing KB line in log: {log}"));
+    // Without remove_registry_value, 400 x 8 KiB payloads would pin > 3,200 KB in LUA_REGISTRYINDEX.
+    assert!(
+        kb < 512,
+        "one-shot callbacks leaked into Lua registry: heap={kb} KB (expected < 512 KB)"
+    );
+}
+
+#[test]
+fn pndm_list_dir_lists_sorted_dirs_and_files() {
+    let root = std::env::temp_dir().join(format!(
+        "pndm-listdir-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("alpha")).unwrap();
+    std::fs::create_dir_all(root.join("beta")).unwrap();
+    std::fs::write(root.join("z.json"), "{}").unwrap();
+    std::fs::write(root.join("a.lua"), "return 1").unwrap();
+
+    let fixture = fixture(demo());
+    let paths = pndm_common::LoaderPaths::from_win64(&root.join("PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64"));
+    fixture.host.set_paths(&paths).unwrap();
+    let root_str = root.to_string_lossy().replace('\\', "/");
+    fixture.run(&format!(
+        r#"
+        local dirs, files, err = PNDM.listDir("{root_str}")
+        assert(err == nil, tostring(err))
+        assert(#dirs == 2 and dirs[1] == "alpha" and dirs[2] == "beta")
+        assert(#files == 2 and files[1] == "a.lua" and files[2] == "z.json")
+        local d2, f2, err2 = PNDM.listDir("{root_str}/does-not-exist")
+        assert(d2 == nil and f2 == nil and type(err2) == "string")
+        "#
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}

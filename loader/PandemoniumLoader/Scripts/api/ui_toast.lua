@@ -6,7 +6,10 @@ local queueLib = require("api.toast_queue")
 
 local M = {}
 local Q = queueLib.new(5)
-local S = { widget = nil, vbox = nil, tree = nil, font = nil, gen = 0 }
+local S = { widget = nil, vbox = nil, tree = nil, font = nil, rows = {}, gen = 0, nextExp = nil, loopActive = false, viewportTried = false }
+
+local VIS_COLLAPSED = 1
+local VIS_HITINVIS = 3
 
 local function valid(o)
     if o == nil or type(o) ~= "userdata" then return false end
@@ -69,50 +72,100 @@ local function build()
     slot:SetAlignment({ X = 1, Y = 0 })
     slot:SetPosition({ X = -40, Y = 40 })
     slot:SetAutoSize(true)
-    pcall(function() w:SetVisibility(3) end) -- HitTestInvisible: never steals clicks
-    w:AddToViewport(9999)
-    S.widget, S.tree, S.vbox = w, tree, vbox
+    pcall(function() w:SetVisibility(VIS_HITINVIS) end) -- HitTestInvisible: never steals clicks
+    pcall(function() w:AddToViewport(9999) end)
+    S.widget, S.tree, S.vbox, S.rows, S.viewportTried = w, tree, vbox, {}, true
 end
 
 local function ensure()
     if valid(S.widget) and valid(S.vbox) then
         local ok, inVp = pcall(function() return S.widget:IsInViewport() end)
         if ok and inVp then return end
-        pcall(function() S.widget:AddToViewport(9999) end)
-        local ok2, in2 = pcall(function() return S.widget:IsInViewport() end)
-        if ok2 and in2 then return end
+        if not S.viewportTried then
+            S.viewportTried = true
+            pcall(function() S.widget:AddToViewport(9999) end)
+        end
+        return
     end
     build()
 end
 
+local function ensureRow(i)
+    local row = S.rows[i]
+    if row and valid(row.border) and valid(row.tb) then return row end
+    local border = mk("Border", S.tree)
+    border:SetBrushColor({ R = 0.02, G = 0.0, B = 0.04, A = 0.85 })
+    border:SetPadding({ Left = 22, Top = 10, Right = 22, Bottom = 10 })
+    local tb = mk("TextBlock", S.tree)
+    applyFont(tb, 26)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.55, B = 0.8, A = 1 }, ColorUseRule = 0 }) end)
+    pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }); tb:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.8 }) end)
+    border:SetContent(tb)
+    local vs = S.vbox:AddChildToVerticalBox(border)
+    pcall(function() vs:SetPadding({ Left = 0, Top = 0, Right = 0, Bottom = 8 }) end)
+    row = { border = border, tb = tb }
+    S.rows[i] = row
+    return row
+end
+
 local function render(items)
     ensure()
-    S.vbox:ClearChildren()
-    for _, it in ipairs(items) do
-        local border = mk("Border", S.tree)
-        border:SetBrushColor({ R = 0.02, G = 0.0, B = 0.04, A = 0.85 })
-        border:SetPadding({ Left = 22, Top = 10, Right = 22, Bottom = 10 })
-        local tb = mk("TextBlock", S.tree)
-        applyFont(tb, 26)
-        tb:SetText(FText(it.text))
-        pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.55, B = 0.8, A = 1 }, ColorUseRule = 0 }) end)
-        pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }); tb:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.8 }) end)
-        border:SetContent(tb)
-        local vs = S.vbox:AddChildToVerticalBox(border)
-        pcall(function() vs:SetPadding({ Left = 0, Top = 0, Right = 0, Bottom = 8 }) end)
+    local n = #items
+    for i = 1, n do
+        local row = ensureRow(i)
+        row.tb:SetText(FText(items[i].text))
+        pcall(function() row.border:SetVisibility(VIS_HITINVIS) end)
+    end
+    for i = n + 1, #S.rows do
+        local row = S.rows[i]
+        if row and valid(row.border) then
+            pcall(function() row.border:SetVisibility(VIS_COLLAPSED) end)
+        end
     end
 end
 
-local function refresh()
+local refresh
+
+local function toastLoopTick()
+    if S.nextExp == nil then
+        S.loopActive = false
+        return true
+    end
+    if now() >= S.nextExp then
+        refresh()
+        if S.nextExp == nil then
+            S.loopActive = false
+            return true
+        end
+    end
+    return false
+end
+
+local function useNativeToastLoop()
+    local la = rawget(_G, "LoopAsync")
+    local pndm = rawget(_G, "PNDM")
+    return type(la) == "function" and type(pndm) == "table" and type(pndm.setContext) == "function"
+end
+
+refresh = function()
     local items, nextExp = Q.active(now())
+    S.nextExp = nextExp
     local ok, err = pcall(render, items)
     if not ok then log.warn("[toast] cannot render: %s", tostring(err):match("[^\n]*")) end
-    if nextExp and type(ExecuteWithDelay) == "function" then
-        S.gen = S.gen + 1
-        local gen = S.gen
-        ExecuteWithDelay(math.max(50, math.floor((nextExp - now()) * 1000) + 30), function()
-            if gen == S.gen then ExecuteInGameThread(refresh) end
-        end)
+    if nextExp then
+        if useNativeToastLoop() then
+            if not S.loopActive then
+                S.loopActive = true
+                local okL = pcall(LoopAsync, 100, toastLoopTick)
+                if not okL then S.loopActive = false end
+            end
+        elseif type(ExecuteWithDelay) == "function" then
+            S.gen = S.gen + 1
+            local gen = S.gen
+            ExecuteWithDelay(math.max(50, math.floor((nextExp - now()) * 1000) + 30), function()
+                if gen == S.gen then ExecuteInGameThread(refresh) end
+            end)
+        end
     end
 end
 
@@ -120,6 +173,12 @@ end
 function M.toast(text, seconds)
     local id = Q.push(text, seconds, now())
     if not id then return false end
+    if useNativeToastLoop() then
+        -- Native Lua callbacks already run on the game thread; rendering inline avoids leaking
+        -- one-shot ExecuteInGameThread callbacks on hosts that do not expire dropped keys.
+        refresh()
+        return true
+    end
     if type(ExecuteInGameThread) ~= "function" then return true end
     ExecuteInGameThread(refresh)
     return true

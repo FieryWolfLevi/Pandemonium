@@ -207,6 +207,7 @@ impl Core {
                 let _ = lua.remove_registry_value(key);
             }
         }
+        lua.expire_registry_values();
     }
 
     fn callback(&self, id: u64) -> Option<Rc<RegistryKey>> {
@@ -326,6 +327,7 @@ impl Drop for EntryGuard {
         if outermost {
             watchdog::leave();
             drain_deferred();
+            with_host(|host| host.lua.expire_registry_values());
         }
     }
 }
@@ -538,6 +540,40 @@ impl LuaHost {
                     }
                     Err(err) => Ok((None, Some(err))),
                 }
+            }).map_err(|err| err.to_string())?,
+        ).map_err(|err| err.to_string())?;
+        pndm.set(
+            "listDir",
+            lua.create_function(|lua, directory: String| {
+                let iter = match fs::read_dir(Path::new(&directory)) {
+                    Ok(iter) => iter,
+                    Err(err) => return Ok((None, None, Some(format!("cannot list {directory}: {err}")))),
+                };
+                let mut dirs = Vec::new();
+                let mut files = Vec::new();
+                for entry in iter.flatten() {
+                    let name = match entry.file_name().into_string() {
+                        Ok(name) if name != "." && name != ".." => name,
+                        _ => continue,
+                    };
+                    let Ok(ft) = entry.file_type() else { continue };
+                    if ft.is_dir() {
+                        dirs.push(name);
+                    } else if ft.is_file() {
+                        files.push(name);
+                    }
+                }
+                dirs.sort();
+                files.sort();
+                let dir_table = lua.create_table()?;
+                for (i, name) in dirs.into_iter().enumerate() {
+                    dir_table.set(i + 1, name)?;
+                }
+                let file_table = lua.create_table()?;
+                for (i, name) in files.into_iter().enumerate() {
+                    file_table.set(i + 1, name)?;
+                }
+                Ok((Some(dir_table), Some(file_table), None::<String>))
             }).map_err(|err| err.to_string())?,
         ).map_err(|err| err.to_string())?;
         globals.set("PNDM", pndm).map_err(|err| err.to_string())
@@ -2147,7 +2183,21 @@ fn dispatch_callback(id: u64, args: Vec<Value>, one_shot: bool, label: &str) -> 
     } else {
         host.core.callback(id)?
     };
-    let function: Function = match host.lua.registry_value(key.as_ref()) {
+    let function_res: mlua::Result<Function> = host.lua.registry_value(key.as_ref());
+    if one_shot {
+        match Rc::try_unwrap(key) {
+            Ok(raw_key) => {
+                let _ = host.lua.remove_registry_value(raw_key);
+            }
+            Err(shared_key) => {
+                drop(shared_key);
+                host.lua.expire_registry_values();
+            }
+        }
+    } else {
+        drop(key);
+    }
+    let function = match function_res {
         Ok(function) => function,
         Err(err) => {
             host.core

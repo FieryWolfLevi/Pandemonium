@@ -68,7 +68,7 @@ test("reload: valid Lua/data change reloads with A5 reverse cleanup and soak saf
         ]], i, i, i), { ["data/items.json"] = '{"ok":true}' })
 
         local res = reg.reload()
-        eq(res.ok, true)
+        eq(res.ok, true, tostring(res.reason))
         eq(res.status, "reloaded")
         eq(res.restartRequired, false)
         eq(res.reloaded, 2)
@@ -217,4 +217,149 @@ test("reload: main.lua binds Ctrl+R only when state.json has debug=true", functi
     for k in pairs(_G) do if not seenG[k] then _G[k] = nil end end
     PNDM.paths.mods, PNDM.paths.pak, PNDM.paths.state = oldP.mods, oldP.pak, oldP.state
     for _, m in ipairs({ "ui.title_menu", "core.registry" }) do package.loaded[m] = nil end
+end)
+
+test("reload: repeated hot reloads do not leak hooks, notifies, early subscriptions, or Lua heap", function()
+    local saved = {}
+    local names = { "RegisterHook", "UnregisterHook", "NotifyOnNewObject", "UnregisterNotify",
+        "ExecuteInGameThread", "ExecuteWithDelay", "FindAllOf", "FindFirstOf", "StaticFindObject", "GetObjectFunctions" }
+    for _, n in ipairs(names) do saved[n] = rawget(_G, n) end
+
+    local nextId = 0
+    local hooks, notifies, delays = {}, {}, {}
+    _G.RegisterHook = function(path, pre, post)
+        nextId = nextId + 1
+        hooks[nextId] = { path = path, pre = pre, post = post }
+        return nextId, 0
+    end
+    _G.UnregisterHook = function(id) hooks[id] = nil; return true end
+    _G.NotifyOnNewObject = function(cls, fn)
+        nextId = nextId + 1
+        notifies[nextId] = { cls = cls, fn = fn }
+        return nextId
+    end
+    _G.UnregisterNotify = function(id) notifies[id] = nil; return true end
+    _G.ExecuteWithDelay = function(_, fn) delays[#delays + 1] = fn; return #delays end
+    _G.ExecuteInGameThread = function(fn) fn() end
+    _G.FindAllOf = function() return {} end
+    _G.FindFirstOf = function() return nil end
+    _G.StaticFindObject = function() return nil end
+    _G.GetObjectFunctions = function() return {} end
+
+    local function count(tbl)
+        local n = 0
+        for _ in pairs(tbl) do n = n + 1 end
+        return n
+    end
+
+    local ok, err = pcall(function()
+        local lifecycle = require("api.lifecycle")
+        lifecycle.reset()
+        local reg, mods = makeEnv()
+        _G.__SOAK_PONGS = {}
+        writeMod(mods, "EarlyDriver", { loadStage = "early" }, [[
+            Mod.events.on("Target:pong", function(v) __SOAK_PONGS[#__SOAK_PONGS + 1] = v end)
+            __SOAK_PONGS.emit = function() Mod.events.emit("ping") end
+        ]])
+        writeMod(mods, "Target", {}, [[
+            Mod.timer.every(5000, function() end)
+            Mod.events.on("EarlyDriver:ping", function() Mod.events.emit("pong", 1) end)
+        ]])
+        reg.bootEarly()
+        reg.boot()
+
+        local baseHooks = count(hooks)
+        local baseNotifies = count(notifies)
+
+        local kb5
+        for i = 1, 30 do
+            writeMod(mods, "Target", {}, string.format([[
+                Mod.timer.every(5000, function() end)
+                Mod.events.on("EarlyDriver:ping", function() Mod.events.emit("pong", %d) end)
+            ]], i + 1))
+            local res = reg.reload()
+            eq(res.ok, true, tostring(res.reason))
+            local q = delays
+            delays = {}
+            for _, fn in ipairs(q) do pcall(fn) end
+            for k in ipairs(_G.__SOAK_PONGS) do _G.__SOAK_PONGS[k] = nil end
+            _G.__SOAK_PONGS.emit()
+            eq(#_G.__SOAK_PONGS, 1)
+            eq(_G.__SOAK_PONGS[1], i + 1)
+            if i == 5 then
+                collectgarbage("collect"); collectgarbage("collect")
+                kb5 = collectgarbage("count")
+            end
+        end
+
+        collectgarbage("collect"); collectgarbage("collect")
+        local kb30 = collectgarbage("count")
+        eq(count(hooks), baseHooks, "hook registrations must stay constant across reloads")
+        eq(count(notifies), baseNotifies, "notify registrations must stay constant across reloads")
+        T.truthy((kb30 - kb5) < 64, string.format("Lua heap grew too much across 25 reloads: +%.2f KB", kb30 - kb5))
+        lifecycle.reset()
+    end)
+
+    _G.__SOAK_PONGS = nil
+    _G.__SOAK_DRIVER_EMIT = nil
+    for _, n in ipairs(names) do _G[n] = saved[n] end
+    if not ok then error(err, 0) end
+end)
+
+test("reload: native scanReloadFiles fast-path validates without shelling out to listDirs/listFiles", function()
+    local reloadMod = require("core.reload")
+    local listCalls = 0
+    local files = {
+        ["/mods/Good/mod.json"] = '{"format":1,"id":"Good","name":"Good","version":"1.0.0","api":"^1.0","lua":"main.lua"}',
+        ["/mods/Good/main.lua"] = "return true",
+        ["/mods/Good/nested/items.json"] = '{"ok":true}',
+    }
+    local cachedDirs
+    local fakeFs = {
+        exists = function(p) return files[p] ~= nil end,
+        read = function(p) return files[p] end,
+        size = function(p) return files[p] and #files[p] or nil end,
+        listDirs = function() listCalls = listCalls + 1; return {} end,
+        listFiles = function() listCalls = listCalls + 1; return {} end,
+        dirExists = function(p) return p == "/mods/Good" end,
+        cacheLiveDirs = function(_, dirs) cachedDirs = dirs end,
+        scanReloadFiles = function(dir)
+            if dir == "/mods/" then
+                return {
+                    ["Good/mod.json"] = "1:0:10",
+                    ["Good/main.lua"] = "1:0:11",
+                    ["Good/nested/items.json"] = "1:0:11",
+                }
+            end
+            return nil
+        end,
+    }
+    local res = reloadMod.validate({
+        fs = fakeFs,
+        modsRoot = "/mods/",
+        pakDir = "/paks/",
+        state = { enabled = { Good = true }, order = { "Good" } },
+        currentMods = {},
+        bootPaks = {},
+        apiVersion = "1.4.0",
+    })
+    eq(res.ok, true, tostring(res.reason))
+    eq(listCalls, 0, "native scanReloadFiles fast-path must not call listDirs/listFiles for non-pak mods")
+    eq(#(cachedDirs or {}), 1)
+    eq(cachedDirs[1], "Good")
+
+    -- Broken JSON in nested file is still caught via pre-scanned list
+    files["/mods/Good/nested/items.json"] = "{broken"
+    local bad = reloadMod.validate({
+        fs = fakeFs,
+        modsRoot = "/mods/",
+        pakDir = "/paks/",
+        state = { enabled = { Good = true }, order = { "Good" } },
+        currentMods = {},
+        bootPaks = {},
+        apiVersion = "1.4.0",
+    })
+    eq(bad.ok, false)
+    eq(bad.status, "validation_failed")
+    T.contains(bad.reason, "nested/items.json")
 end)

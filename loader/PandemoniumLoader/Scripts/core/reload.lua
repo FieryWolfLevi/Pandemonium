@@ -65,6 +65,38 @@ local function validateJsonTree(fs, dir, depth, state, errors, id)
     end
 end
 
+local function validatePreScannedJson(fs, dir, relFiles, errors, id)
+    local count = 0
+    for _, rel in ipairs(relFiles) do
+        count = count + 1
+        if count > MAX_JSON_FILES then return end
+        local lower = rel:lower()
+        local _, slashes = rel:gsub("/", "/")
+        if slashes <= MAX_JSON_DEPTH and lower:sub(-5) == ".json" then
+            local skip = false
+            if slashes == 0 and (rel == "config.json" or rel == "data.json" or rel == "mod.json") then
+                skip = true
+            else
+                for seg in rel:gmatch("([^/]+)/") do
+                    if seg:sub(1, 1) == "." or seg:sub(1, 1) == "_" then skip = true; break end
+                end
+            end
+            if not skip then
+                local path = dir .. rel
+                local text, rerr = fs.read(path)
+                if not text then
+                    errors[#errors + 1] = { id = id, kind = "json", message = "cannot read " .. rel .. ": " .. tostring(rerr) }
+                else
+                    local data, jerr = json.decode(text)
+                    if data == nil then
+                        errors[#errors + 1] = { id = id, kind = "json", message = rel .. ": " .. tostring(jerr or "invalid JSON") }
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- Validates candidate mods on disk before any live teardown occurs.
 -- Returns { ok = bool, status = "ok"|"validation_failed"|"restart_required",
 --           restartRequired = bool, reason = string|nil, errors = {}, irreversible = {}, candidates = {} }
@@ -81,18 +113,61 @@ function M.validate(opts)
     local irreversible = {}
     local candidates = {}
 
-    local dirs = fs.listDirs and fs.listDirs(modsRoot)
     local ids = {}
-    if type(dirs) == "table" then
-        for _, d in ipairs(dirs) do
-            if d:sub(1, 1) ~= "_" and d:sub(1, 1) ~= "." then ids[#ids + 1] = d end
+    local preScannedJson = nil -- id -> sorted array of mod-relative .json paths
+    local nativeScan = type(fs.scanReloadFiles) == "function" and fs.scanReloadFiles(modsRoot, "") or nil
+    if type(nativeScan) == "table" then
+        local seen = {}
+        preScannedJson = {}
+        for rel in pairs(nativeScan) do
+            local modId, inner = rel:match("^([^/]+)/(.+)$")
+            if modId and modId:sub(1, 1) ~= "_" and modId:sub(1, 1) ~= "." then
+                if not seen[modId] then
+                    seen[modId] = true
+                    ids[#ids + 1] = modId
+                end
+                local list = preScannedJson[modId]
+                if not list then list = {}; preScannedJson[modId] = list end
+                list[#list + 1] = inner
+            end
         end
-    elseif state and type(state.order) == "table" then
-        for _, id in ipairs(state.order) do
-            if fs.exists(modsRoot .. id .. "/mod.json") then ids[#ids + 1] = id end
+        for id in pairs(currentMods) do
+            if not seen[id] and id:sub(1, 1) ~= "_" and id:sub(1, 1) ~= "." then
+                if type(fs.dirExists) == "function" and fs.dirExists(modsRoot .. id) == true then
+                    seen[id] = true
+                    ids[#ids + 1] = id
+                    preScannedJson[id] = {}
+                end
+            end
         end
+        if state and type(state.order) == "table" then
+            for _, id in ipairs(state.order) do
+                if not seen[id] and id:sub(1, 1) ~= "_" and id:sub(1, 1) ~= "."
+                    and fs.exists(modsRoot .. id .. "/mod.json") then
+                    seen[id] = true
+                    ids[#ids + 1] = id
+                    preScannedJson[id] = {}
+                end
+            end
+        end
+        table.sort(ids)
+        for _, list in pairs(preScannedJson) do table.sort(list) end
+        if type(fs.cacheLiveDirs) == "function" then
+            fs.cacheLiveDirs(modsRoot, ids)
+        end
+    else
+        local dirs = fs.listDirs and fs.listDirs(modsRoot)
+        if type(dirs) == "table" then
+            for _, d in ipairs(dirs) do
+                if d:sub(1, 1) ~= "_" and d:sub(1, 1) ~= "." then ids[#ids + 1] = d end
+            end
+        elseif state and type(state.order) == "table" then
+            for _, id in ipairs(state.order) do
+                if fs.exists(modsRoot .. id .. "/mod.json") then ids[#ids + 1] = id end
+            end
+        end
+        table.sort(ids)
     end
-    table.sort(ids)
 
     local idSet = {}
     for _, id in ipairs(ids) do
@@ -221,7 +296,11 @@ function M.validate(opts)
                     end
                 end
             end
-            validateJsonTree(fs, dir, 0, { count = 0 }, validationErrors, id)
+            if preScannedJson ~= nil then
+                validatePreScannedJson(fs, dir, preScannedJson[id] or {}, validationErrors, id)
+            else
+                validateJsonTree(fs, dir, 0, { count = 0 }, validationErrors, id)
+            end
         end
 
         candidates[id] = c

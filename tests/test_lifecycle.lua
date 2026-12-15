@@ -409,3 +409,44 @@ test("coins: public event names are added to Mod.game", function()
     T.truthy(inGlobal)
     coinSources.reset()
 end)
+
+test("lifecycle: stop and reset unregister all hooks and object notifiers", function()
+    local nextId = 0
+    local activeHooks, activeNotifies = {}, {}
+    local eng = fakeEngine()
+    eng.registerHook = function(path, pre, post)
+        nextId = nextId + 1
+        activeHooks[nextId] = path
+        eng.hooks[path] = { path = path, pre = pre, post = post }
+        return nextId, 0
+    end
+    eng.unregisterHook = function(id)
+        local existed = activeHooks[id] ~= nil
+        activeHooks[id] = nil
+        return existed
+    end
+    eng.notifyOnNewObject = function(path, fn)
+        nextId = nextId + 1
+        activeNotifies[nextId] = path
+        eng.notifiers[path] = fn
+        return nextId
+    end
+    eng.unregisterNotify = function(id)
+        local existed = activeNotifies[id] ~= nil
+        activeNotifies[id] = nil
+        return existed
+    end
+    local function count(tbl)
+        local n = 0
+        for _ in pairs(tbl) do n = n + 1 end
+        return n
+    end
+
+    lifecycle.configure(eng)
+    T.truthy(count(activeHooks) > 0)
+    T.truthy(count(activeNotifies) > 0)
+
+    lifecycle.reset()
+    eq(count(activeHooks), 0, "lifecycle.reset() must unregister all native hooks")
+    eq(count(activeNotifies), 0, "lifecycle.reset() must unregister all native notifiers")
+end)
