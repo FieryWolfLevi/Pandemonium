@@ -563,3 +563,132 @@ test("title menu: returning to a new title with the same object path gets a fres
     restore()
     if not ok then error(err, 0) end
 end)
+
+test("title menu: install button hidden when can_apply is false or PNDM.installUpdate is missing", function()
+    local dir = T.tmpdir()
+    local statusPath = dir .. "update/update-status.json"
+    T.write(statusPath, '{"state":"available","latest_version":"1.4.0","can_apply":false}')
+    local H, _, restore = boot({ PNDM = {
+        version = "1.3.1",
+        paths = { loader = dir },
+        installUpdate = function() return true end,
+    } })
+    local ok, err = pcall(function()
+        local notice = findText(H, "Out of date: v1.4.0 available (re-run installer)")
+        T.truthy(notice, "fallback notice must be shown when can_apply is false")
+        local btn = findText(H, "Install update")
+        T.truthy(btn, "install button widget should exist")
+        eq(btn.visibility, 1, "install button must stay collapsed when can_apply is false")
+    end)
+    restore()
+    if not ok then error(err, 0) end
+
+    -- can_apply == true without PNDM.installUpdate keeps the button collapsed too.
+    T.write(statusPath, '{"state":"available","latest_version":"1.4.0","can_apply":true}')
+    local H2, _, restore2 = boot({ PNDM = {
+        version = "1.3.1",
+        paths = { loader = dir },
+    } })
+    local ok2, err2 = pcall(function()
+        local notice = findText(H2, "Out of date: v1.4.0 available (re-run installer)")
+        T.truthy(notice)
+        local btn = findText(H2, "Install update")
+        eq(btn.visibility, 1, "install button must stay collapsed without PNDM.installUpdate")
+    end)
+    restore2()
+    if not ok2 then error(err2, 0) end
+end)
+
+test("title menu: clicking Install v<ver> installs, hides button, and polls installing -> staged", function()
+    local dir = T.tmpdir()
+    local statusPath = dir .. "update/update-status.json"
+    T.write(statusPath, '{"state":"available","latest_version":"1.4.0","can_apply":true}')
+    local installCalls = 0
+    local H, _, restore = boot({ PNDM = {
+        version = "1.3.1",
+        paths = { loader = dir },
+        installUpdate = function()
+            installCalls = installCalls + 1
+            return true
+        end,
+    } })
+    local loopCallbacks = {}
+    _G.LoopAsync = function(ms, fn)
+        loopCallbacks[#loopCallbacks + 1] = { ms = ms, fn = fn }
+        return #loopCallbacks
+    end
+    local ok, err = pcall(function()
+        local btn = findText(H, "Install v1.4.0")
+        T.truthy(btn, "Install v1.4.0 button must be visible when available and can_apply")
+        eq(btn.visibility, 0)
+        clickLabel(H, "Mods")
+        clickLabel(H, "Install v1.4.0")
+        eq(installCalls, 1)
+        T.truthy(findText(H, "Installing update..."), "footer must update immediately to Installing update...")
+        eq(btn.visibility, 1, "install button must hide while installing")
+
+        -- Transition status file to installing, then run ~480ms worth of 80ms polls.
+        T.write(statusPath, '{"state":"installing","latest_version":"1.4.0","can_apply":true}')
+        local fastLoop
+        for _, l in ipairs(loopCallbacks) do if l.ms == 80 then fastLoop = l.fn end end
+        T.truthy(fastLoop, "80ms poll loop missing")
+        for _ = 1, 6 do fastLoop() end
+        T.truthy(findText(H, "Installing update v1.4.0..."), "poll should show Installing update v1.4.0...")
+        eq(btn.visibility, 1)
+
+        -- Transition status file to staged and poll again.
+        T.write(statusPath, '{"state":"staged","latest_version":"1.4.0","can_apply":true}')
+        for _ = 1, 6 do fastLoop() end
+        T.truthy(findText(H, "Update v1.4.0 ready - restart the game to apply"), "poll should show staged banner")
+        eq(btn.visibility, 1, "install button must stay collapsed once staged")
+    end)
+    restore()
+    if not ok then error(err, 0) end
+end)
+
+test("title menu: install failure displays error in RED and allows retry when can_apply is true", function()
+    local dir = T.tmpdir()
+    local statusPath = dir .. "update/update-status.json"
+    T.write(statusPath, '{"state":"available","latest_version":"1.4.0","can_apply":true}')
+    local attempt = 0
+    local H, _, restore = boot({ PNDM = {
+        version = "1.3.1",
+        paths = { loader = dir },
+        installUpdate = function()
+            attempt = attempt + 1
+            return true
+        end,
+    } })
+    local loopCallbacks = {}
+    _G.LoopAsync = function(ms, fn)
+        loopCallbacks[#loopCallbacks + 1] = { ms = ms, fn = fn }
+        return #loopCallbacks
+    end
+    local ok, err = pcall(function()
+        clickLabel(H, "Mods")
+        local btn = findText(H, "Install v1.4.0")
+        T.truthy(btn)
+        clickLabel(H, "Install v1.4.0")
+        eq(attempt, 1)
+        eq(btn.visibility, 1)
+
+        local fastLoop
+        for _, l in ipairs(loopCallbacks) do if l.ms == 80 then fastLoop = l.fn end end
+        T.write(statusPath, '{"state":"error","latest_version":"1.4.0","can_apply":true,"error":"network timeout"}')
+        for _ = 1, 6 do fastLoop() end
+
+        local errNotice = findText(H, "Update failed: network timeout")
+        T.truthy(errNotice, "error banner must display failure reason")
+        eq(btn.visibility, 0, "retry button must reappear when can_apply is true")
+
+        -- Retry succeeds cleanly.
+        clickLabel(H, "Install v1.4.0")
+        eq(attempt, 2)
+        T.write(statusPath, '{"state":"staged","latest_version":"1.4.0","can_apply":true}')
+        for _ = 1, 6 do fastLoop() end
+        T.truthy(findText(H, "Update v1.4.0 ready - restart the game to apply"))
+        eq(btn.visibility, 1)
+    end)
+    restore()
+    if not ok then error(err, 0) end
+end)

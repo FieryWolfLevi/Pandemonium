@@ -30,7 +30,7 @@ local function step()
         Mod.log("Found %s", widget:GetFullName())
     end
     if not widget:IsInViewport() then return end
-    local player = widget.LogoMediaPlayer
+    local player = valid(widget.LogoMediaPlayer) and widget.LogoMediaPlayer or widget.MediaPlayer
     local playing = valid(player) and player:IsPlaying()
     if ticks == 1 or ticks % 40 == 0 then
         Mod.log("Boot active, movie=%s, playing=%s, start=%s", tostring(valid(player)), tostring(playing), tostring(valid(widget.Start)))

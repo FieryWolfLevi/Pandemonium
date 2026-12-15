@@ -72,6 +72,79 @@ local function apiVersion()
     return ok and tostring(v) or "?"
 end
 
+local function readUpdateBanner()
+    local pndm = rawget(_G, "PNDM")
+    local loaderDir = type(pndm) == "table" and type(pndm.paths) == "table" and pndm.paths.loader or nil
+    if type(loaderDir) ~= "string" or loaderDir == "" then return nil end
+    local sep = loaderDir:find("\\", 1, true) and "\\" or "/"
+    local base = loaderDir:gsub("[/\\]+$", "")
+    local path = base .. sep .. "update" .. sep .. "update-status.json"
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local raw = f:read("*a")
+    f:close()
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local okJson, json = pcall(require, "core.json")
+    if not okJson or type(json) ~= "table" or type(json.decode) ~= "function" then return nil end
+    local okDec, data = pcall(json.decode, raw)
+    if not okDec or type(data) ~= "table" then return nil end
+    local state = data.state
+    local latest = type(data.latest_version) == "string" and data.latest_version or ""
+    local canApply = data.can_apply == true
+    local err = type(data.error) == "string" and data.error ~= "" and data.error or nil
+    local hasInstaller = type(pndm) == "table" and type(pndm.installUpdate) == "function"
+    if state == "staged" then
+        if latest == "" then return nil end
+        return {
+            state = state,
+            latest_version = latest,
+            can_apply = canApply,
+            error = err,
+            text = string.format("Update v%s ready - restart the game to apply", latest),
+            color = AMBER,
+        }
+    elseif state == "installing" then
+        return {
+            state = state,
+            latest_version = latest ~= "" and latest or nil,
+            can_apply = canApply,
+            error = err,
+            text = latest ~= "" and string.format("Installing update v%s...", latest) or "Installing update...",
+            color = AMBER,
+        }
+    elseif state == "available" and latest ~= "" and latest ~= loaderVersion() then
+        return {
+            state = state,
+            latest_version = latest,
+            can_apply = canApply,
+            error = err,
+            text = (canApply and hasInstaller)
+                and string.format("Out of date: v%s available", latest)
+                or string.format("Out of date: v%s available (re-run installer)", latest),
+            color = AMBER,
+        }
+    elseif state == "incompatible" and latest ~= "" and latest ~= loaderVersion() then
+        return {
+            state = state,
+            latest_version = latest,
+            can_apply = canApply,
+            error = err,
+            text = string.format("Update v%s requires a newer game version", latest),
+            color = GREY,
+        }
+    elseif state == "error" then
+        return {
+            state = state,
+            latest_version = latest ~= "" and latest or nil,
+            can_apply = canApply,
+            error = err,
+            text = err and ("Update failed: " .. err) or "Update failed",
+            color = RED,
+        }
+    end
+    return nil
+end
+
 local addTitleEntry
 
 ---------------------------------------------------------------------------------------------------
@@ -827,7 +900,76 @@ local function updateFooter()
     local need = false
     pcall(function() need = Registry.restartRequired() == true end)
     local n = #(Registry.list() or {})
-    local sig = tostring(need) .. ":" .. n
+    local upd = readUpdateBanner()
+    local pndm = rawget(_G, "PNDM")
+    local hasInstaller = type(pndm) == "table" and type(pndm.installUpdate) == "function"
+
+    if upd then
+        if upd.state == "staged" then
+            S.installing = false
+            S.installError = nil
+        elseif upd.state == "installing" then
+            S.ignoreStaleError = false
+        elseif upd.state == "error" then
+            if S.ignoreStaleError then
+                -- Suppressed for the immediate post-click footer update on retry.
+            elseif S.installing then
+                S.installing = false
+                S.installError = upd.error or "update failed"
+            elseif S.installAttempted and not S.installError then
+                S.installError = upd.error or "update failed"
+            end
+        elseif upd.state == "up-to-date" or upd.state == "incompatible" then
+            S.installing = false
+            S.ignoreStaleError = false
+        end
+    end
+
+    local noticeBanner = upd
+    if S.installing then
+        if upd and upd.state == "installing" then
+            noticeBanner = upd
+        else
+            noticeBanner = {
+                state = "installing",
+                latest_version = (upd and upd.latest_version) or S.installVersion,
+                can_apply = true,
+                text = "Installing update...",
+                color = AMBER,
+            }
+        end
+    elseif S.installError then
+        noticeBanner = {
+            state = "error",
+            latest_version = (upd and upd.latest_version) or S.installVersion,
+            can_apply = upd and upd.can_apply or false,
+            error = S.installError,
+            text = "Update failed: " .. S.installError,
+            color = RED,
+        }
+    elseif upd and upd.state == "error" and not upd.latest_version then
+        noticeBanner = nil
+    end
+
+    local btnVersion = (upd and upd.latest_version) or S.installVersion
+    local showInstallBtn = hasInstaller
+        and not S.installing
+        and upd ~= nil
+        and upd.can_apply == true
+        and type(btnVersion) == "string" and btnVersion ~= "" and btnVersion ~= loaderVersion()
+        and (upd.state == "available" or (upd.state == "error" and (S.installAttempted or S.installError ~= nil)))
+
+    S.updateState = noticeBanner and noticeBanner.state or (upd and upd.state) or nil
+
+    local sig = table.concat({
+        tostring(need),
+        tostring(n),
+        tostring(S.folderStatus and S.folderStatus.text or ""),
+        tostring(noticeBanner and noticeBanner.text or ""),
+        tostring(noticeBanner and noticeBanner.state or ""),
+        tostring(showInstallBtn),
+        tostring(btnVersion or ""),
+    }, "\1")
     if sig == S.footerSig then return end
     S.footerSig = sig
     if S.folderStatus then
@@ -843,6 +985,62 @@ local function updateFooter()
     end
     setText(S.count, string.format("%d mod%s   |   PandemoniumLoader v%s \194\183 API %s",
         n, n == 1 and "" or "s", loaderVersion(), apiVersion()))
+    if valid(S.updateNotice) then
+        if noticeBanner then
+            setText(S.updateNotice, noticeBanner.text)
+            pcall(function() S.updateNotice:SetColorAndOpacity({ SpecifiedColor = noticeBanner.color, ColorUseRule = 0 }) end)
+            S.updateNotice:SetVisibility(VIS_HITINVIS)
+        else
+            S.updateNotice:SetVisibility(VIS_COLLAPSED)
+        end
+    end
+    if valid(S.installUpdateBtn) then
+        if showInstallBtn then
+            pcall(function() S.installUpdateBtn:SetText(FText(string.format("Install v%s", btnVersion))) end)
+            pcall(function() S.installUpdateBtn:SetIsEnabled(true) end)
+            S.installUpdateBtn:SetVisibility(VIS_VISIBLE)
+        else
+            pcall(function() S.installUpdateBtn:SetIsEnabled(false) end)
+            S.installUpdateBtn:SetVisibility(VIS_COLLAPSED)
+        end
+    end
+end
+
+local function installUpdate()
+    if not S or S.installing then return end
+    local upd = readUpdateBanner()
+    if upd and upd.latest_version then
+        S.installVersion = upd.latest_version
+    end
+    S.installAttempted = true
+    local pndm = rawget(_G, "PNDM")
+    local installer = type(pndm) == "table" and pndm.installUpdate or nil
+    if type(installer) ~= "function" then
+        S.installError = "in-game updater is unavailable"
+        S.footerSig = nil
+        updateFooter()
+        return
+    end
+    local ok, started, err = pcall(installer)
+    if ok and started == true then
+        S.installing = true
+        S.installError = nil
+        S.ignoreStaleError = (upd and upd.state == "error") or false
+        S.footerSig = nil
+        updateFooter()
+        return
+    end
+    local reason = ok and err or started
+    reason = tostring(reason or "unable to start update")
+    if reason:lower():find("already", 1, true) then
+        S.installing = true
+        S.installError = nil
+    else
+        S.installing = false
+        S.installError = reason
+    end
+    S.footerSig = nil
+    updateFooter()
 end
 
 local function openModsFolder()
@@ -1216,6 +1414,13 @@ local function commitEdits()
     end
 end
 
+local function cachedPlayerController()
+    if S and valid(S.gpc) then return S.gpc end
+    local gpc = FindFirstOf("PlayerController")
+    if S and valid(gpc) then S.gpc = gpc end
+    return gpc
+end
+
 -- A mouse press on a text box must focus it (the title's UINav layer would otherwise swallow the keys).
 setMenuInput = function(allow)
     if not S or S.menuInput == allow then return end
@@ -1223,7 +1428,7 @@ setMenuInput = function(allow)
     if valid(pc) and pcall(function() pc:SetAllowAllMenuInput(allow) end) then
         -- the game also has plain key shortcuts (e.g. a letter that opens its Settings screen); while typing,
         -- the PlayerController must not see keys at all. Native key binds do not depend on it.
-        local gpc = FindFirstOf("PlayerController")
+        local gpc = cachedPlayerController()
         if valid(gpc) then
             pcall(function() if allow then gpc:EnableInput(gpc) else gpc:DisableInput(gpc) end end)
         end
@@ -1243,7 +1448,7 @@ local function focusClickedEdit()
         end
     end
     setMenuInput(not typing)
-    local pc = FindFirstOf("PlayerController")
+    local pc = cachedPlayerController()
     if not valid(pc) then return end
     local okd, down = pcall(function() return pc:IsInputKeyDown({ KeyName = FName("LeftMouseButton") }) end)
     if not okd or not down then S.mouseWasDown = false return end
@@ -1264,11 +1469,26 @@ local pollToken = 0
 local function startPolling()
     pollToken = pollToken + 1
     local token = pollToken
+    local updatePollElapsed = 0
+    local function tickUpdatePoll()
+        if not (S and S.open) then return end
+        if not (S.installing or S.updateState == "installing") then
+            updatePollElapsed = 0
+            return
+        end
+        updatePollElapsed = updatePollElapsed + 80
+        if updatePollElapsed >= 480 then
+            updatePollElapsed = 0
+            S.ignoreStaleError = false
+            updateFooter()
+        end
+    end
     local loop = rawget(_G, "LoopAsync")
     if type(loop) == "function" then
         loop(80, function()
             if token ~= pollToken or not S or not S.open then return true end
             focusClickedEdit()
+            tickUpdatePoll()
             return false
         end)
         loop(700, function()
@@ -1283,6 +1503,7 @@ local function startPolling()
         ExecuteInGameThread(function()
             if token ~= pollToken or not S or not S.open then return end
             focusClickedEdit()
+            tickUpdatePoll()
         end)
         ExecuteWithDelay(80, fast)
     end
@@ -1312,6 +1533,7 @@ openPanel = function()
     if not S or not valid(S.panel) or S.open then return end
     -- An early click must not synchronously build every row and import every icon.
     S.folderStatus = nil
+    S.installError = nil
     S.footerSig = nil
     local started = os.clock()
     if S.built then
@@ -1370,10 +1592,19 @@ local mirrorToken = 0
 local function startMirror(ref, mine)
     mirrorToken = mirrorToken + 1
     local token = mirrorToken
-    local lastO, lastV
+    local lastO, lastV, lastX
     local function step()
         if token ~= mirrorToken or not S then return true end
         if not valid(S.title) or not valid(ref) or not valid(mine) then return true end
+        -- Mirror horizontal inset if another mod (e.g. Ultrawide) shifts the left column inward.
+        local okX, refX = pcall(function() return ref.Slot:GetPosition().X end)
+        if okX and type(refX) == "number" and (lastX == nil or math.abs(refX - lastX) > 0.01) then
+            lastX = refX
+            pcall(function()
+                local pos = mine.Slot:GetPosition()
+                mine.Slot:SetPosition({ X = -refX, Y = pos.Y })
+            end)
+        end
         -- the title animates the social buttons themselves (children of the column), not the column
         local okO, o = pcall(function()
             local v = ref.RenderOpacity
@@ -1431,7 +1662,7 @@ local function inject(title)
         if valid(c) and c:GetFName():ToString() == "VerticalBox_1" then vb = c end
     end
 
-    S = { title = title, tree = tree, root = root, tpl = tpl, edits = {}, open = false,
+    S = { title = title, tree = tree, root = root, tpl = tpl, edits = {}, open = false, menuInput = true,
           selected = nil, disableList = {}, mainStyle = title.Button_NewGame['Button Style'],
           btns = {}, staticBtns = {}, rows = {}, rowSig = {} }
     static = {}
@@ -1574,9 +1805,19 @@ local function inject(title)
     local fl = mk("VerticalBox", tree)
     S.notice = makeText("Restart the game to apply changes", 20, AMBER, { wrap = true })
     S.count = makeText("", 20, GREY)
+    S.updateNotice = makeText("", 18, AMBER, { wrap = true })
+    S.updateNotice:SetVisibility(VIS_COLLAPSED)
     addV(fl, S.notice, 2)
-    addV(fl, S.count, 0)
+    addV(fl, S.count, 2)
+    addV(fl, S.updateNotice, 0)
     addH(foot, fl, 20, true)
+    local installBtn = makeBtn("Install update", 240, 62, {
+        pink = true, keepText = true, hoverLook = true, static = true, handler = installUpdate,
+    })
+    pcall(function() installBtn:SetIsEnabled(false) end)
+    installBtn:SetVisibility(VIS_COLLAPSED)
+    addH(foot, installBtn, 12)
+    S.installUpdateBtn = installBtn
     local openFolder = makeBtn("Open Mods folder", 320, 62, {
         keepText = true, hoverLook = true, static = true, handler = openModsFolder,
     })

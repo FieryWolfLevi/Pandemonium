@@ -24,7 +24,7 @@ use pndm_ue::{
 };
 
 use crate::live::LiveEngine;
-use crate::{name_index_limit, text_bridge, CalibratedContext, Log};
+use crate::{text_bridge_with_cdo, CalibratedContext, Log};
 
 const M4_NOTIFY_WINDOW: Duration = Duration::from_secs(30);
 const M4_TICK_WINDOW: Duration = Duration::from_secs(5);
@@ -981,7 +981,7 @@ pub(crate) fn install_runtime(
         .checked_add(gu_rva as usize)
         .ok_or_else(|| "GUObjectArray address overflows".to_string())?;
     let array = ObjectArray::new(&M4_MEMORY, gu, layout);
-    let limit = name_index_limit(&array);
+    let limit = context.name_index_limit;
 
     let mut source = EngineNameSource::new(module_base, offsets)?;
     source.set_fname_layout(context.fname_layout);
@@ -992,15 +992,16 @@ pub(crate) fn install_runtime(
     engine.set_name_layout(context.fname_layout);
     engine.set_name_index_limit(limit);
     engine.set_layouts(context.layouts);
-    let ufunction_class = reflection
-        .find_object_by_path("/Script/CoreUObject.Function")
-        .map(|class| class.raw())
-        .unwrap_or(0);
+    let found = reflection.find_objects_by_paths_direct(&[
+        "/Script/CoreUObject.Function",
+        "/Script/Engine.Default__KismetTextLibrary",
+    ]);
+    let ufunction_class = found[0].map(|class| class.raw()).unwrap_or(0);
     if ufunction_class == 0 {
         log.log("M4: /Script/CoreUObject.Function not found; UFunction class check disabled");
     }
     engine.set_object_check(gu, layout, ufunction_class);
-    let bridge = text_bridge(&mut reflection, log);
+    let bridge = text_bridge_with_cdo(&mut reflection, found[1], log);
     match bridge {
         Some(bridge) => engine.set_text_bridge(bridge),
         None => log.log("M4: KismetTextLibrary bridge unavailable; FText rendering will be raw"),
@@ -1108,7 +1109,7 @@ pub(crate) fn runtime_handle(
         .checked_add(gu_rva as usize)
         .ok_or_else(|| "GUObjectArray address overflows".to_string())?;
     let array = ObjectArray::new(&M4_MEMORY, gu, layout);
-    let limit = name_index_limit(&array);
+    let limit = context.name_index_limit;
     let mut source = EngineNameSource::new(module_base, offsets)?;
     source.set_fname_layout(context.fname_layout);
     source.set_name_index_limit(limit);

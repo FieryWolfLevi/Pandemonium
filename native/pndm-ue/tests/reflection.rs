@@ -430,3 +430,37 @@ fn searches_by_path_and_class_name() {
     );
     assert!(reflection.find_all_of("DoesNotExist").is_empty());
 }
+
+#[test]
+fn direct_path_lookup_stops_early_and_matches_indexed_lookup() {
+    let mem = fixture();
+    let array = ObjectArray::new(&mem, GU, LAYOUT);
+    let mut reflection = Reflection::new(array, MockNames::new(names()));
+
+    let found = reflection.find_objects_by_paths_direct(&[
+        "/Script/CoreUObject.Object",
+        "/Script/CoreUObject.MyObj",
+    ]);
+    assert_eq!(
+        found,
+        vec![
+            Some(ObjPtr::from_raw(object_addr(1))),
+            Some(ObjPtr::from_raw(object_addr(3))),
+        ]
+    );
+    // Slot 4 ("Other") sits after slot 3 and should not have been decoded.
+    assert_eq!(
+        reflection.names().source().calls(4),
+        0,
+        "direct lookup must stop as soon as every requested path is found"
+    );
+
+    assert_eq!(
+        reflection.find_object_by_path_direct("/Script/CoreUObject.Other"),
+        Some(ObjPtr::from_raw(object_addr(4)))
+    );
+    assert_eq!(
+        reflection.find_object_by_path_direct("/Script/CoreUObject.Missing"),
+        None
+    );
+}

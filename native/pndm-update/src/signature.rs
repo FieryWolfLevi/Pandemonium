@@ -39,6 +39,7 @@ pub fn verify_with_key(key_text: &str, signature_text: &str, data: &[u8]) -> Res
 }
 
 /// Verify against the key embedded in this build.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn verify_embedded(signature_text: &str, data: &[u8]) -> Result<()> {
     let key = embedded_key().ok_or_else(|| {
         Error::new("no release public key was embedded at build time (api/release-pubkey.minisign is missing)")
@@ -47,14 +48,18 @@ pub fn verify_embedded(signature_text: &str, data: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use base64::Engine;
     use ed25519_dalek::{Signer, SigningKey};
 
     /// Build a minisign-format keypair and signature in the test.
-    fn signed_blob(seed: u8, key_id: [u8; 8], message: &[u8]) -> (String, String, SigningKey) {
+    pub(crate) fn signed_blob(
+        seed: u8,
+        key_id: [u8; 8],
+        message: &[u8],
+    ) -> (String, String, SigningKey) {
         let seed_bytes = [seed; 32];
         let signing = SigningKey::from_bytes(&seed_bytes);
         let public = signing.verifying_key();
