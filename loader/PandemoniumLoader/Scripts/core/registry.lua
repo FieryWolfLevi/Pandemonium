@@ -201,6 +201,7 @@ local function new(opts)
         i.dir = m.dir
         i.icon = m.icon
         i.dependencies = m.dependencies
+        i.loadAfter = m.loadAfter
         i.homepage, i.issues, i.license, i.update = m.homepage, m.issues, m.license, m.update
         i.authors = m.authors or {}
         i.touchesSave = m.touchesSave == true
@@ -211,7 +212,7 @@ local function new(opts)
         end
         i.warnings = w
         i.compat = m.compat or "ok"
-        i.api, i.gameTested = m.api, m.gameTested
+        i.api, i.apiVersion, i.gameTested = m.api, m.apiVersion, m.gameTested
         i.loadStage = m.loadStage or "ready"
     end
 
@@ -253,7 +254,7 @@ local function new(opts)
             id = id, name = id, version = "", author = "", description = "", dir = dir,
             enabled = false, state = "disabled", hasLua = false, hasPaks = false,
             loadStage = "ready",
-            settings = {}, dependencies = {}, warnings = {}, compatWarnings = {}, deprecations = {}, cleanups = {}, compat = "ok", handlers = { config = {}, title = {} },
+            settings = {}, dependencies = {}, loadAfter = {}, warnings = {}, compatWarnings = {}, deprecations = {}, cleanups = {}, compat = "ok", handlers = { config = {}, title = {} },
             pakEntries = {}, bootPaks = {}, values = {}, info = {},
             authors = {}, permissions = {}, touchesSave = false,
             conflictWarnings = {}, saveBackedUp = false,
@@ -278,11 +279,11 @@ local function new(opts)
             return m
         end
         m.name, m.version, m.author, m.description = mf.name, mf.version, mf.author, mf.description
-        m.settings, m.dependencies = mf.settings, mf.dependencies
+        m.settings, m.dependencies, m.loadAfter = mf.settings, mf.dependencies, mf.loadAfter or {}
         m.luaFile = mf.lua
         m.loadStage = mf.loadStage or "ready"
         m.saveNamespace = mf.saveNamespace
-        m.api, m.gameTested = mf.api, mf.game
+        m.api, m.apiVersion, m.gameTested = mf.api, mf.apiVersion, mf.game
         m.homepage, m.issues, m.license, m.update = mf.homepage, mf.issues, mf.license, mf.update
         m.authors, m.permissions = mf.authors or {}, mf.permissions or {}
         m.touchesSave = mf.touchesSave == true
@@ -343,10 +344,28 @@ local function new(opts)
             end
         end
         table.sort(ids)
+        local byLower = {}
         for _, id in ipairs(ids) do
             local m = scanOne(id)
             m.saveBackedUp = state.hasSaveBackup(id)
             mods[id] = m
+            local low = id:lower()
+            local firstId = byLower[low]
+            if firstId then
+                local msg = string.format("mod id collision with '%s' (case-insensitive)", firstId)
+                m.manifestError = msg
+                m.error = msg
+                m.enabled = false
+                local first = mods[firstId]
+                if first and not first.manifestError then
+                    local msgFirst = string.format("mod id collision with '%s' (case-insensitive)", id)
+                    first.manifestError = msgFirst
+                    first.error = msgFirst
+                    first.enabled = false
+                end
+            else
+                byLower[low] = id
+            end
             if not m.manifestError then
                 if state.enabled[id] == nil then state.setEnabled(id, true) end
                 m.enabled = state.isEnabled(id)
@@ -494,7 +513,11 @@ local function new(opts)
                 why = "early-stage mod cannot depend on ready-stage mod '" .. depId .. "'"
             else
                 loadMod(d)
-                if d.error then why = "dependency '" .. depId .. "' failed to load" end
+                if m.error == "circular dependency" or d.error == "circular dependency" then
+                    why = "circular dependency"
+                elseif d.error then
+                    why = "dependency '" .. depId .. "' failed to load"
+                end
             end
             if why then
                 m.loading = false
@@ -502,6 +525,27 @@ local function new(opts)
                 m.depFailed = true
                 log.modError(m.id, "not loaded: %s", why)
                 return false
+            end
+        end
+        for _, afterId in ipairs(m.loadAfter or {}) do
+            local d = mods[afterId]
+            if d and not d.manifestError and d.enabled then
+                local why
+                if m.loadStage == "early" and (d.loadStage or "ready") ~= "early" then
+                    why = "early-stage mod cannot loadAfter ready-stage mod '" .. afterId .. "'"
+                else
+                    loadMod(d)
+                    if m.error == "circular dependency" or d.error == "circular dependency" then
+                        why = "circular dependency"
+                    end
+                end
+                if why then
+                    m.loading = false
+                    m.error = why
+                    m.depFailed = true
+                    log.modError(m.id, "not loaded: %s", why)
+                    return false
+                end
             end
         end
         local ok = true

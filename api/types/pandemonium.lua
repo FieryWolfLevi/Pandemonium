@@ -44,6 +44,7 @@
 ---@field name string
 ---@field version string semver
 ---@field api? string semver range of the mod API, e.g. "^1.0"
+---@field apiVersion? string semver range or version of the mod API (alias for api)
 ---@field game? string tested game version
 ---@field author? string
 ---@field description? string
@@ -51,6 +52,9 @@
 ---@field lua? string entry script (default main.lua)
 ---@field paks? boolean false ignores paks/
 ---@field dependencies? string[] mod ids loaded first
+---@field loadAfter? string[] optional mod ids loaded first if present and enabled
+---@field loadStage? "ready"|"early" load stage ("ready" default, "early" opt-in)
+---@field saveNamespace? string persistent storage namespace for Mod.storage
 ---@field settings? Pndm.Setting[]
 ---@field update? Pndm.Update GitHub repo or an external update manifest URL
 ---@field homepage? string https:// project page
