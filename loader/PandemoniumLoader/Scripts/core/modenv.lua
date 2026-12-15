@@ -139,6 +139,8 @@ function modenv.create(m, api)
         attach(Mod, m, "api.game_drinks_ext", api, function(ext)
             for k, v in pairs(ext.drinks or {}) do Mod.game.drinks[k] = v end
             for k, v in pairs(ext.rules or {}) do Mod.game.rules[k] = v end
+            Mod.addDrink = ext.addDrink or Mod.game.drinks.add
+            Mod.nextDrinkModifier = ext.nextDrinkModifier
         end)
         attach(Mod, m, "api.game_cards_ext", api, function(ext)
             for k, v in pairs(ext.tricks or {}) do Mod.game.tricks[k] = v end

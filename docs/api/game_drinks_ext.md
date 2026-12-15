@@ -1,8 +1,6 @@
 # Extended drinks: dynamic ABV, pools, card odds and lineups
 
-`Mod.game.drinks` and `Mod.game.rules` accept a few extra fields on top of the basic `drinks.add` /
-`drinks.modify` API. They are aimed at drinks whose ABV depends on the battle state, at custom House
-Specials and at mods that need to see (or change) the three drinks picked for the next board.
+`Mod.addDrink` (alias of `Mod.game.drinks.add`), `Mod.nextDrinkModifier` (alias of `Mod.game.drinks.nextModifier`), `Mod.game.drinks`, and `Mod.game.rules` extend the basic drinks API. They are aimed at drinks whose ABV depends on the battle state, custom House Specials, per-drink card weights, consumption modifiers, and mods that need to see (or change) the three drinks picked for the next board.
 
 All calls stay pcall-protected and return `ok, err` instead of throwing. Engine details that could not be
 verified offline fail soft and log one warning; use the `probe` helpers below to confirm them in a live game.
@@ -27,13 +25,15 @@ Mod.game.drinks.add({
 
 | Field | Type | Meaning |
 |---|---|---|
-| `alcohol` | number or `function(ctx)` | Fixed ABV, or a function evaluated when the lineup is built / each turn. Must return a number; it is rounded and clamped to `-99..99`. |
+| `alcohol` / `abv` | number or `function(ctx)` | Fixed ABV, or a function evaluated when the lineup is built / each turn. Must return a number; it is rounded and clamped to `-99..99`. Specify `alcohol` or `abv`, not both. |
 | `tp` | integer 1..3 | Challenge bonus. `api.game_defs` still accepts the historical `0..99`; values outside `1..3` only log a warning. |
 | `pool` | `"start"`, `"special"`, `"rule"`, `"card"` | `start` = normal deck, `special` = House Special (`bIsSpecial`), `rule`/`card` = only obtained by a rule/card (`bDrawOnlyByTransform`). Explicit `special` / `onlyByTransform` fields win over the pool mapping. |
-| `cards` | `{ [skillId] = weight }` | Per-drink card draw weights. The game base map is card id 1 = 70, 2 = 20, 3 = 10; overrides are merged over it. Weights are integers 0..1000. |
+| `cards` / `weights` | `{ [skillId] = weight }` | Per-drink card draw weights (`AdditionalSkills`). The game base map is card id 1 = 70, 2 = 20, 3 = 10; overrides are merged over it. Weights are integers 0..1000. Specify `cards` or `weights`, not both. |
+| `icon` | string | Mod-relative image path imported as the drink's icon texture. |
 | `name` / `description` | string or language table | A plain string, or `{ en = "...", ja = "..." }`. The table is resolved with the current game language (fallback `en`, then the first available language). |
 | `reaction` | string or string list | Dialogue text keys stored on the drink for reaction scripts. They are exposed by `drinks.get(id).reaction`; playing them is the job of the dialogue API. |
 | `unlockedBySoul` | positive integer soul ID | Registers an acquisition unlock and sets the drink's initial `unlock` flag to `false`. Available in `add` and `addFromFile`. |
+| `onConsume` / `onConsumed` | `function(ctx)` | Callback invoked when this drink is consumed (`ctx.id`, `ctx.who`, `ctx.drink`, `ctx.drinks`). Specify `onConsume` or `onConsumed`, not both. |
 
 The fields above other than `unlockedBySoul` work in `Mod.game.drinks.modify(id, patch)`. A patch that only contains extra fields (for
 example `{ reaction = { "KEY" } }`) does not need any of the basic fields.
@@ -84,18 +84,18 @@ throwing disables the update for that drink and logs a warning (the previous ABV
 ## Per-drink consumed callback
 
 ```lua
-Mod.game.drinks.add({
+Mod.addDrink({
     id = 2001,
     name = "Moonshine Mule",
-    alcohol = 7,
-    onConsumed = function(ctx)
+    abv = 7,
+    onConsume = function(ctx)
         Mod.log("%s drank %s (ABV %s)", ctx.who, ctx.drink.name,
             tostring(ctx.drink.alcohol))
     end,
 })
 ```
 
-`onConsumed` runs once for each matching entry in a `Mod.game.on("drink", fn)` notification.
+`onConsume` (and its legacy alias `onConsumed`) runs once for each matching entry in a `Mod.game.on("drink", fn)` notification.
 The loader listens to the player and bartender achievement events. It passes the matching
 `id`, the drinker (`who` is `"player"` or `"fam"`), the matching entry as `drink` and the
 whole notification list as `drinks`. Read the asset’s alcohol value from `ctx.drink.alcohol`.
@@ -103,6 +103,40 @@ The notification does not provide before-and-after intoxication snapshots.
 
 The callback’s return value is ignored. Register it in Lua, since JSON cannot contain functions.
 See [drink hooks in the game systems guide](../GAME_SYSTEMS.md#8-tested-in-the-game) for the event sources.
+
+## Drink consumption modifiers (`nextDrinkModifier`)
+
+`Mod.nextDrinkModifier(opts)` (also exposed as `Mod.game.drinks.nextModifier(opts)`) queues a modifier that alters ABV and/or prevents busting on upcoming drink consumptions during `GA_MainGameState_Cheer_C:Apply Drink Player` / `Apply Drink Bartender`:
+
+```lua
+local handle, err = Mod.nextDrinkModifier({
+    target = "player",     -- "player" | "fam" | "bartender" | "both" (required)
+    addAbv = 2,            -- additive delta
+    multAbv = 2,           -- multiplier
+    capAbv = 10,           -- upper ABV cap
+    preventPuke = true,    -- clamp alcohol at AlcoholMax and suppress bust
+    expires = "drink",     -- "drink" (default) | "turn" | "battle"
+    uses = 1,              -- positive integer per targeted drinker when expires == "drink"
+})
+```
+
+### Evaluation order & stacking
+
+When multiple active modifiers match a drinker (`target == who` or `target == "both"`), they are evaluated in deterministic phases:
+
+1. **`addAbv`**: all matching `addAbv` deltas are added in registration order.
+2. **`multAbv`**: all matching `multAbv` factors are multiplied in registration order.
+3. **`capAbv`**: the tightest (minimum) `capAbv` is applied (`math.min(abv, capAbv)`).
+4. **Rounding & clamping**: the result is rounded half-away-from-zero to an integer and clamped to `-99..99`.
+5. **`preventPuke`**: if any matching modifier has `preventPuke = true`, the drinker's resulting alcohol gain is capped to `max(0, AlcoholMax - 1 - AlcoholCurrent)` so they stay below `AlcoholMax` without busting.
+
+### Expiry & cleanup
+
+- `expires = "drink"` (default): decrements `uses` (default `1`) for the targeted drinker after that drinker's drink is applied. For `target = "both"`, each of `"player"` and `"fam"` has its own `uses` counter.
+- `expires = "turn"`: expires at the next turn (`SetupDrinkDeck`).
+- `expires = "battle"`: expires on run reset / battle end.
+- Manual cancellation: `handle.cancel()` deactivates the modifier immediately; `handle.isActive()` checks whether it is still active.
+- Mod unload (A5 cleanup): all modifiers registered by a mod are automatically cancelled when the mod is disabled or unloaded.
 
 ## Lineup event
 

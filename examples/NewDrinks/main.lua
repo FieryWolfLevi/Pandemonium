@@ -25,9 +25,14 @@ else
             if drink.id == DRINK_ID then
                 -- re-rolled every time the bar is drawn (turn start and each reroll)
                 drink.alcohol = function() return math.random(1, 5) end
-                drink.onConsumed = onSinoffIceConsumed
+                drink.onConsume = function(ctx)
+                    onSinoffIceConsumed(ctx)
+                    if ctx and ctx.id == DRINK_ID and ctx.who == "player" then
+                        Mod.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true })
+                    end
+                end
             end
-            local ok, registerErr = Mod.game.drinks.add(drink)
+            local ok, registerErr = Mod.addDrink(drink)
             if ok then
                 registered = registered + 1
             else

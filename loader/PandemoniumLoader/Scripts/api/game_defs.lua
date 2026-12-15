@@ -105,7 +105,10 @@ function M.normalizeDrink(def)
     err = checkDrinkFields(def)
     if err then return nil, err end
     if def.onConsumed ~= nil and type(def.onConsumed) ~= "function" then return nil, "onConsumed must be a function" end
+    if def.onConsume ~= nil and type(def.onConsume) ~= "function" then return nil, "onConsume must be a function" end
+    if def.onConsumed ~= nil and def.onConsume ~= nil then return nil, "specify either onConsume or onConsumed, not both" end
     local d = copyKnown(def, DRINK_KEYS)
+    if d.alcohol == nil and def.abv ~= nil then d.alcohol = def.abv end
     if d.alcohol == nil then d.alcohol = 5 end
     if d.tp == nil then d.tp = 1 end
     if d.template == nil then d.template = (d.alcohol >= 3) and 20 or 10 end
