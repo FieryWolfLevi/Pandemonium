@@ -1,0 +1,53 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for `Mod.status` status effects.
+-- Guide: docs/api/status.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---@alias Pndm.StatusStacking "stack"|"refresh"|"replace"|"ignore"|"independent"
+---@alias Pndm.StatusExpires "turn"|"battle"|"run"|"manual"|"time"
+
+---@class Pndm.StatusApplyOptions
+---@field id string unique status identifier
+---@field target? string target identifier ("player", "fam", "bartender", or custom; default "player")
+---@field label? string optional display label
+---@field stacks? integer stacks to apply (default 1)
+---@field maxStacks? integer maximum stack cap
+---@field stacking? Pndm.StatusStacking stacking policy (default "stack")
+---@field turns? integer number of turns before expiry
+---@field duration? integer alias for turns
+---@field seconds? number real-time duration in seconds
+---@field expires? Pndm.StatusExpires expiry scope (default "battle", or "time" when only seconds is set)
+---@field refreshDuration? boolean refresh turns/seconds on stack (default true)
+---@field data? table custom payload
+---@field onApply? fun(status: Pndm.StatusHandle)
+---@field onStack? fun(status: Pndm.StatusHandle, delta: integer, prevStacks: integer)
+---@field onTick? fun(status: Pndm.StatusHandle, reason: string)
+---@field onExpire? fun(status: Pndm.StatusHandle, reason: string)
+---@field onRemove? fun(status: Pndm.StatusHandle, reason: string)
+
+---@class Pndm.StatusHandle
+---@field instanceId integer
+---@field id string
+---@field target string
+---@field label string
+---@field stacks integer
+---@field maxStacks? integer
+---@field stacking Pndm.StatusStacking
+---@field expires Pndm.StatusExpires
+---@field remainingTurns? integer
+---@field data? table
+---@field isActive fun(self: Pndm.StatusHandle): boolean
+---@field getStacks fun(self: Pndm.StatusHandle): integer
+---@field remove fun(self: Pndm.StatusHandle, reason?: string): boolean
+---@field cancel fun(self: Pndm.StatusHandle, reason?: string): boolean
+---@field refresh fun(self: Pndm.StatusHandle, newTurns?: integer, newSeconds?: number): boolean
+
+---@class Pndm.Status
+---@field apply fun(opts: Pndm.StatusApplyOptions): Pndm.StatusHandle|nil, string|nil
+---@field get fun(id: string, target?: string): Pndm.StatusHandle|nil
+---@field has fun(id: string, target?: string): boolean
+---@field stacks fun(id: string, target?: string): integer
+---@field list fun(target?: string): Pndm.StatusHandle[]
+---@field remove fun(id: string, target?: string, reason?: string): boolean
+---@field clear fun(target?: string, reason?: string): integer
+---@field tickTurn fun(n?: integer): integer

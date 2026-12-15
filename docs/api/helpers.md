@@ -17,6 +17,14 @@ Player settings live in `config.json` and use the separate `Mod.config` API.
 Use `Mod.log.error(format, ...)` to report a failed operation. Use `Mod.timer.cancelAll()`
 when every timer belonging to this mod should stop. To cancel one timer, keep its handle.
 
+## Ownership-aware scheduling
+
+| Call | Behaviour |
+|---|---|
+| `Mod.gameThread(fn, opts?)` | Run `fn` on the game thread, cancelled on mod reload/disable (or on `battleEnd` if `opts.scope == "battle"`). |
+| `Mod.delay(seconds, fn, opts?)` | Run `fn` on the game thread after `seconds`, cancelling on reload and applicable `battleEnd` (pass `{ scope = "mod" }` to survive battle end). |
+| `Mod.nextTick(fn, opts?)` | Run `fn` on the next game-thread tick, cancelling on reload and applicable `battleEnd`. |
+
 ## Pure Lua helpers
 
 These functions work without a running game.

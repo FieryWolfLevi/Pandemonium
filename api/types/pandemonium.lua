@@ -119,6 +119,10 @@
 -- Mod.timer / keys / data / events / util / lang
 ------------------------------------------------------------------------------------------------
 
+---@class Pndm.ScheduleOptions
+---@field cancelOnBattleEnd? boolean cancel if a battle ends before execution
+---@field scope? "battle"|"mod" scheduling lifetime scope
+
 ---@class Pndm.Timer
 ---@field cancelAll fun() cancels all timers owned by this mod
 ---@field after fun(ms: integer, fn: fun()): Pndm.TimerHandle
@@ -337,6 +341,7 @@
 ---@field fx Pndm.FX drunk / post-process effects (experimental)
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
 ---@field run Pndm.Run per-run key/value data
+---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
@@ -348,6 +353,25 @@ function Mod.onConfigChanged(fn) end
 
 ---@param fn fun(widget: userdata) called each time WB_Title_C is constructed
 function Mod.onTitleScreen(fn) end
+
+---Schedules `fn` on the game thread, guarded by A5 ownership.
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.gameThread(fn, opts) end
+
+---Schedules `fn` on the game thread after `seconds`, cancelling on reload and applicable battle end.
+---@param seconds number
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.delay(seconds, fn, opts) end
+
+---Schedules `fn` on the next game-thread tick, cancelling on reload and applicable battle end.
+---@param fn fun()
+---@param opts? Pndm.ScheduleOptions
+---@return Pndm.TimerHandle
+function Mod.nextTick(fn, opts) end
 
 ---Loads `name.lua` from the mod folder (cached; `name` may contain `/`).
 ---@param name string
