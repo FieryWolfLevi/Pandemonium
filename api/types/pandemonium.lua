@@ -324,6 +324,8 @@
 ---@field util Pndm.Util
 ---@field lang Pndm.Lang
 ---@field game Pndm.Game
+---@field addDrink fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
+---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets
 ---@field ui Pndm.UI
 ---@field debug Pndm.Debug reflection dump / inspect (developer tool)

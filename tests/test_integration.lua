@@ -28,6 +28,8 @@ test("integration: every 1.2.0 module is attached to Mod", function()
     end
     eq(type(Mod.game.phase), "function")
     eq(type(Mod.game.drinks.lineup), "function")
+    eq(type(Mod.addDrink), "function")
+    eq(type(Mod.nextDrinkModifier), "function")
     eq(type(Mod.game.tricks.addToken), "function")
 end)
 

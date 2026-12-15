@@ -25,6 +25,9 @@ local PATHS = {
     -- Blueprint function behind the bar's reroll button (tested: fires once per reroll). The class is not
     -- loaded until a run starts, so the hook is installed with retries.
     reroll = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_PlayDrinkToBoard.GA_MainGameState_PlayDrinkToBoard_C:Reroll",
+    applyDrinkPlayer = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:Apply Drink Player",
+    applyDrinkBartender = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:Apply Drink Bartender",
+    glassClass = "BP_Glass_C",
     drinkClass = "BCS_DrinkDataAsset",
     stationClass = "BCS_MainGameSubsystem",
     progressClass = "BCS_PlayerProgressSubsystem",
@@ -36,8 +39,9 @@ local PATHS = {
         "DrinkLineup", "CurrentDrinkLineup", "DrinkDeck", "CurrentDrinkDeck",
         "BoardDrinks", "CurrentBoardDrinks", "DeckDrinks", "SelectedDrinks",
     },
-    -- untested: where the per-drink card weight map lives (TMap or array of structs)
+    -- where the per-drink card weight map lives (array of BCS_WeightedAdditionalSkill or TMap)
     cardProps = {
+        "AdditionalSkills",
         "CardWeights", "DrinkCardWeights", "SkillItemWeights", "SkillItemWeightMap", "CardWeightMap",
     },
     -- untested: where the active Femme rules are stored (used for ctx.rules ids)
@@ -75,6 +79,12 @@ local S = {
     gameBus = nil,
     hook = { state = "idle", attempts = 0, scheduled = false, lastError = nil },
     lineupThisCall = false,
+    modifiers = {},
+    nextModifierId = 1,
+    cheerHooked = false,
+    cheerScheduled = false,
+    pendingDrinkRestore = { player = nil, fam = nil },
+    lifecycleHooked = false,
 }
 
 -----------------------------------------------------------------------------------------------
@@ -267,14 +277,20 @@ function M.splitDrink(def, opts)
     local core, extra = {}, {}
     for k, v in pairs(def) do core[k] = v end
 
-    if type(def.alcohol) == "function" then
-        extra.dynamicAlcohol = def.alcohol
+    if def.alcohol ~= nil and def.abv ~= nil then
+        return nil, nil, "specify either alcohol or abv, not both"
+    end
+    local abvValue = def.alcohol ~= nil and def.alcohol or def.abv
+    if type(abvValue) == "function" then
+        extra.dynamicAlcohol = abvValue
         core.alcohol = nil
-    elseif def.alcohol ~= nil and not isInt(def.alcohol) then
+    elseif abvValue ~= nil and not isInt(abvValue) then
         return nil, nil, "alcohol must be an integer or a function(ctx)"
-    elseif def.alcohol ~= nil then
+    elseif abvValue ~= nil then
+        core.alcohol = abvValue
         if opts.patch then extra.staticAlcohol = true end -- a numeric patch drops an earlier dynamic function
     end
+    core.abv = nil
 
     if def.tp ~= nil then
         if not isInt(def.tp) then return nil, nil, "tp must be an integer 1..3" end
@@ -306,12 +322,17 @@ function M.splitDrink(def, opts)
         if def.onlyByTransform == nil then core.onlyByTransform = flags.onlyByTransform end
     end
 
-    if def.cards ~= nil then
-        local cards, cerr = normalizeCards(def.cards)
+    if def.cards ~= nil and def.weights ~= nil then
+        return nil, nil, "specify either cards or weights, not both"
+    end
+    local cardWeights = def.cards ~= nil and def.cards or def.weights
+    if cardWeights ~= nil then
+        local cards, cerr = normalizeCards(cardWeights)
         if not cards then return nil, nil, cerr end
         extra.cards = cards
         core.cards = nil
     end
+    core.weights = nil
 
     if def.reaction ~= nil then
         local reaction, rerr = normalizeReaction(def.reaction)
@@ -320,11 +341,17 @@ function M.splitDrink(def, opts)
         core.reaction = nil
     end
 
-    if def.onConsumed ~= nil then
-        if type(def.onConsumed) ~= "function" then return nil, nil, "onConsumed must be a function(ctx)" end
-        extra.onConsumed = def.onConsumed
+    if def.onConsumed ~= nil and def.onConsume ~= nil then
+        return nil, nil, "specify either onConsume or onConsumed, not both"
+    end
+    local consumeField = def.onConsume ~= nil and "onConsume" or "onConsumed"
+    local consumeFn = def.onConsume ~= nil and def.onConsume or def.onConsumed
+    if consumeFn ~= nil then
+        if type(consumeFn) ~= "function" then return nil, nil, consumeField .. " must be a function(ctx)" end
+        extra.onConsumed = consumeFn
         core.onConsumed = nil
     end
+    core.onConsume = nil
 
     local lang = opts.lang or M.currentLanguage(opts.Mod)
     local textApi = opts.textApi or (opts.Mod and opts.Mod.text)
@@ -617,6 +644,10 @@ local function applyCardWeights(obj, cards, extra)
                         local ok = pcall(function() entry = v[i] end)
                         if ok and entry ~= nil then
                             local sid = anyField(entry, "SkillItemID") or anyField(entry, "SkillID")
+                            if sid == nil then
+                                local sk = objectField(entry, "Skill")
+                                if sk then sid = anyField(sk, "SkillItemID") or anyField(sk, "SkillID") end
+                            end
                             if sid ~= nil and cards[sid] ~= nil then
                                 if writeStructWeight(extra, obj, prop, i, entry, cards[sid]) then applied = true end
                             end
@@ -796,7 +827,11 @@ local function applyStoredRules()
     end
 end
 
+local ensureCheerHooks
+
 local function hookPre(self)
+    M.expireModifiers("turn")
+    if #S.modifiers > 0 and ensureCheerHooks then ensureCheerHooks() end
     local mg = param(self) or findFirst(PATHS.stationClass)
     S.lineupThisCall = false
     if not valid(mg) then return end
@@ -1098,6 +1133,388 @@ function M.probeDrink(id)
 end
 
 -----------------------------------------------------------------------------------------------
+-- nextDrinkModifier: pure evaluation, consumption, expiry, and live Cheer hooks
+-----------------------------------------------------------------------------------------------
+local VALID_TARGETS = { player = "player", fam = "fam", bartender = "fam", both = "both" }
+local VALID_EXPIRES = { drink = true, turn = true, battle = true }
+
+local function isFiniteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function roundClampAbv(v)
+    if v >= 0 then v = math.floor(v + 0.5) else v = math.ceil(v - 0.5) end
+    if v < -99 then return -99 end
+    if v > 99 then return 99 end
+    return v
+end
+
+local function modifierMatches(m, who)
+    if m.active ~= true then return false end
+    if m.target ~= who and m.target ~= "both" then return false end
+    if m.expires == "drink" and (m.remaining[who] or 0) <= 0 then return false end
+    return true
+end
+
+-- Evaluates all active modifiers for `who` ("player"|"fam") against `baseAbv`.
+-- Evaluation order:
+--   1. addAbv (summed in registration order)
+--   2. multAbv (multiplied in registration order)
+--   3. capAbv (minimum cap across matching modifiers)
+--   4. round half-away-from-zero and clamp to -99..99
+--   5. preventPuke (logical OR across matching modifiers)
+function M.evaluateDrinkModifiers(baseAbv, who)
+    local abv = tonumber(baseAbv) or 0
+    local matched = {}
+    for _, m in ipairs(S.modifiers) do
+        if modifierMatches(m, who) then matched[#matched + 1] = m end
+    end
+    for _, m in ipairs(matched) do
+        if m.addAbv ~= nil then abv = abv + m.addAbv end
+    end
+    for _, m in ipairs(matched) do
+        if m.multAbv ~= nil then abv = abv * m.multAbv end
+    end
+    for _, m in ipairs(matched) do
+        if m.capAbv ~= nil then abv = math.min(abv, m.capAbv) end
+    end
+    local preventPuke = false
+    local ids = {}
+    for _, m in ipairs(matched) do
+        if m.preventPuke then preventPuke = true end
+        ids[#ids + 1] = m.id
+    end
+    return roundClampAbv(abv), preventPuke, ids
+end
+
+local function pruneInactiveModifiers()
+    local kept = {}
+    for _, m in ipairs(S.modifiers) do
+        if m.active then kept[#kept + 1] = m end
+    end
+    S.modifiers = kept
+end
+
+function M.consumeDrinkModifiers(who)
+    if who ~= "player" and who ~= "fam" then return end
+    for _, m in ipairs(S.modifiers) do
+        if m.active and m.expires == "drink" and (m.remaining[who] or 0) > 0 then
+            m.remaining[who] = m.remaining[who] - 1
+            if (m.remaining.player or 0) <= 0 and (m.remaining.fam or 0) <= 0 then
+                m.active = false
+            end
+        end
+    end
+    pruneInactiveModifiers()
+end
+
+function M.expireModifiers(reason)
+    if reason == "turn" then
+        for _, m in ipairs(S.modifiers) do
+            if m.expires == "turn" then m.active = false end
+        end
+    elseif reason == "battle" or reason == "runReset" then
+        for _, m in ipairs(S.modifiers) do m.active = false end
+    end
+    pruneInactiveModifiers()
+end
+
+function M.listModifiers(who)
+    local out = {}
+    for _, m in ipairs(S.modifiers) do
+        if m.active and (who == nil or modifierMatches(m, who)) then
+            out[#out + 1] = {
+                id = m.id,
+                modId = m.modId,
+                target = m.target,
+                addAbv = m.addAbv,
+                multAbv = m.multAbv,
+                capAbv = m.capAbv,
+                preventPuke = m.preventPuke,
+                expires = m.expires,
+                remaining = { player = m.remaining.player, fam = m.remaining.fam },
+            }
+        end
+    end
+    return out
+end
+
+local function hasActiveModifierFor(who)
+    for _, m in ipairs(S.modifiers) do
+        if modifierMatches(m, who) then return true end
+    end
+    return false
+end
+
+local function drinkerActorFor(who)
+    local cls = who == "player" and PATHS.playerDrinker or PATHS.famDrinker
+    return findFirst(cls)
+end
+
+local function drinkerStatusFor(who)
+    local dr = drinkerActorFor(who)
+    return dr and objectField(dr, "DrinkerStatus") or nil
+end
+
+local function selectedGlassesFor(who)
+    local out = {}
+    local actor = drinkerActorFor(who)
+    local actorName = fullName(actor)
+    local fallbackNeedle = who == "player" and "Player" or "BT"
+    for _, g in ipairs(findAll(PATHS.glassClass)) do
+        if valid(g) then
+            local sel = objectField(g, "SelectedBy")
+            local dd = objectField(g, "DrinkData")
+            if valid(sel) and valid(dd) then
+                local selName = fullName(sel) or ""
+                local matched = (actor ~= nil and sel == actor)
+                    or (actorName ~= nil and selName == actorName)
+                    or (actor == nil and selName:find(fallbackNeedle, 1, true) ~= nil)
+                if matched then
+                    out[#out + 1] = { glass = g, drinkData = dd }
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function cheerDrinkDataList(ga, who)
+    if valid(ga) then
+        local prop = who == "player" and "Drink Datas Player" or "Drink Datas Bartender"
+        local arr = objectField(ga, prop)
+        local n = call0(arr, "GetArrayNum")
+        if type(n) == "number" and n > 0 then
+            local out = {}
+            for i = 1, n do
+                local ok, dd = pcall(function() return arr[i] end)
+                if ok and valid(dd) then out[#out + 1] = { drinkData = dd } end
+            end
+            if #out > 0 then return out end
+        end
+    end
+    return selectedGlassesFor(who)
+end
+
+local function cheerDrinkPre(self, who)
+    if S.pendingDrinkRestore[who] ~= nil then return end
+    if not hasActiveModifierFor(who) then return end
+    local ga = param(self)
+    local status = drinkerStatusFor(who)
+    local curAlc = status and anyField(status, "AlcoholCurrent")
+    local maxAlc = status and anyField(status, "AlcoholMax")
+    local running = type(curAlc) == "number" and curAlc or 0
+    local items = cheerDrinkDataList(ga, who)
+    if #items == 0 then return end
+    local restore = { glasses = {}, preventPuke = false, ga = ga }
+    for _, item in ipairs(items) do
+        local dd = item.drinkData
+        local orig = anyField(dd, "Alcohol")
+        if type(orig) == "number" then
+            local eff, prevent = M.evaluateDrinkModifiers(orig, who)
+            if prevent then
+                restore.preventPuke = true
+                if type(maxAlc) == "number" then
+                    local safeMax = math.max(0, maxAlc - 1)
+                    local headroom = math.max(0, safeMax - running)
+                    if eff > headroom then eff = headroom end
+                end
+            end
+            running = running + eff
+            restore.glasses[#restore.glasses + 1] = { drinkData = dd, origAlcohol = orig }
+            pcall(function() dd.Alcohol = eff end)
+        end
+    end
+    S.pendingDrinkRestore[who] = restore
+end
+
+local function cheerDrinkPost(self, who, fromDrinkEvent)
+    local restore = S.pendingDrinkRestore[who]
+    S.pendingDrinkRestore[who] = nil
+    if restore then
+        for _, item in ipairs(restore.glasses or {}) do
+            if valid(item.drinkData) then
+                pcall(function() item.drinkData.Alcohol = item.origAlcohol end)
+            end
+        end
+        if restore.preventPuke then
+            local status = drinkerStatusFor(who)
+            if valid(status) then
+                local maxAlc = anyField(status, "AlcoholMax")
+                local curAlc = anyField(status, "AlcoholCurrent")
+                local busted = anyField(status, "bBusted")
+                local safeMax = type(maxAlc) == "number" and math.max(0, maxAlc - 1) or nil
+                if safeMax ~= nil and ((type(curAlc) == "number" and curAlc > safeMax) or busted == true) then
+                    pcall(function() status:SetCurrentAlcohol(safeMax, false) end)
+                    pcall(function() status.bBusted = false end)
+                end
+            end
+            local ga = restore.ga or param(self)
+            if valid(ga) then
+                local bustProp = who == "player" and "IsBustedPlayer" or "IsBustedBartender"
+                pcall(function() ga[bustProp] = false end)
+            end
+        end
+        M.consumeDrinkModifiers(who)
+    elseif not fromDrinkEvent then
+        M.consumeDrinkModifiers(who)
+    end
+end
+
+function ensureCheerHooks()
+    if S.cheerHooked then return true end
+    local reg = rawget(_G, "RegisterHook")
+    if type(reg) ~= "function" then return false end
+    local okP = pcall(reg, PATHS.applyDrinkPlayer,
+        function(self) pcall(cheerDrinkPre, self, "player") end,
+        function(self) pcall(cheerDrinkPost, self, "player") end)
+    local okF = pcall(reg, PATHS.applyDrinkBartender,
+        function(self) pcall(cheerDrinkPre, self, "fam") end,
+        function(self) pcall(cheerDrinkPost, self, "fam") end)
+    if okP and okF then
+        S.cheerHooked = true
+        return true
+    end
+    return false
+end
+
+local function scheduleCheerRetry(attempt)
+    if S.cheerHooked or S.cheerScheduled or attempt > 120 then return end
+    local delay = rawget(_G, "ExecuteWithDelay")
+    if type(delay) ~= "function" then return end
+    S.cheerScheduled = true
+    delay(500, function()
+        local onGame = rawget(_G, "ExecuteInGameThread")
+        local function run()
+            S.cheerScheduled = false
+            if not ensureCheerHooks() then scheduleCheerRetry(attempt + 1) end
+        end
+        if type(onGame) == "function" then onGame(run) else run() end
+    end)
+end
+
+local function ensureLifecycleHook()
+    if S.lifecycleHooked then return end
+    S.lifecycleHooked = true
+    local okL, lifecycle = pcall(require, "api.lifecycle")
+    if okL and type(lifecycle) == "table" and type(lifecycle.on) == "function" then
+        pcall(lifecycle.on, "runReset", function() M.expireModifiers("runReset") end)
+    end
+end
+
+function M._installModifierHooks(Mod)
+    M._installHook(Mod)
+    ensureLifecycleHook()
+    if not S.phaseDrinkHooked and Mod and type(Mod.game) == "table" and type(Mod.game.on) == "function" then
+        S.phaseDrinkHooked = true
+        pcall(Mod.game.on, "phaseChange", function(phase)
+            if phase == "SelectedGlassBoth" or phase == "Cheer" then
+                pcall(cheerDrinkPre, nil, "player")
+                pcall(cheerDrinkPre, nil, "fam")
+            end
+        end)
+        pcall(Mod.game.on, "drink", function(ev)
+            if type(ev) == "table" and (ev.who == "player" or ev.who == "fam") then
+                pcall(cheerDrinkPost, nil, ev.who, true)
+            end
+        end)
+    end
+    if not S.modifierPollActive and Mod and type(Mod.timer) == "table" and type(Mod.timer.every) == "function"
+        and type(Mod.game) == "table" and type(Mod.game.phase) == "function" then
+        S.modifierPollActive = true
+        local timerHandle
+        timerHandle = Mod.timer.every(50, function()
+            if #S.modifiers == 0 then
+                S.modifierPollActive = false
+                if timerHandle and type(timerHandle.cancel) == "function" then pcall(timerHandle.cancel) end
+                return
+            end
+            local ok, phase = pcall(Mod.game.phase)
+            if ok and (phase == "SelectedGlassBoth" or phase == "Cheer") then
+                pcall(cheerDrinkPre, nil, "player")
+                pcall(cheerDrinkPre, nil, "fam")
+            end
+        end)
+    end
+    if not ensureCheerHooks() then scheduleCheerRetry(0) end
+end
+
+function M.addModifier(opts, modInfo, Mod)
+    if modInfo and modInfo.enabled == false then return nil, "mod is disabled" end
+    if type(opts) ~= "table" then return nil, "nextDrinkModifier: options must be a table" end
+    local target = VALID_TARGETS[opts.target]
+    if not target then
+        return nil, "nextDrinkModifier: target must be 'player', 'fam', or 'both'"
+    end
+    if opts.addAbv ~= nil and not isFiniteNumber(opts.addAbv) then
+        return nil, "nextDrinkModifier: addAbv must be a finite number"
+    end
+    if opts.multAbv ~= nil and not isFiniteNumber(opts.multAbv) then
+        return nil, "nextDrinkModifier: multAbv must be a finite number"
+    end
+    if opts.capAbv ~= nil and not isFiniteNumber(opts.capAbv) then
+        return nil, "nextDrinkModifier: capAbv must be a finite number"
+    end
+    if opts.preventPuke ~= nil and type(opts.preventPuke) ~= "boolean" then
+        return nil, "nextDrinkModifier: preventPuke must be a boolean"
+    end
+    if opts.addAbv == nil and opts.multAbv == nil and opts.capAbv == nil and opts.preventPuke ~= true then
+        return nil, "nextDrinkModifier: specify at least one of addAbv, multAbv, capAbv, or preventPuke"
+    end
+    local expires = opts.expires == nil and "drink" or opts.expires
+    if not VALID_EXPIRES[expires] then
+        return nil, "nextDrinkModifier: expires must be 'drink', 'turn', or 'battle'"
+    end
+    local uses = opts.uses == nil and 1 or opts.uses
+    if opts.uses ~= nil then
+        if expires ~= "drink" then
+            return nil, "nextDrinkModifier: uses is only supported when expires == 'drink'"
+        end
+        if not (isInt(uses) and uses >= 1) then
+            return nil, "nextDrinkModifier: uses must be a positive integer"
+        end
+    end
+
+    local entry = {
+        id = S.nextModifierId,
+        modId = modInfo and modInfo.id or "unknown",
+        target = target,
+        addAbv = opts.addAbv,
+        multAbv = opts.multAbv,
+        capAbv = opts.capAbv,
+        preventPuke = opts.preventPuke == true,
+        expires = expires,
+        remaining = {
+            player = (target == "player" or target == "both") and uses or 0,
+            fam = (target == "fam" or target == "both") and uses or 0,
+        },
+        active = true,
+    }
+    S.nextModifierId = S.nextModifierId + 1
+    S.modifiers[#S.modifiers + 1] = entry
+
+    local function cancel()
+        if not entry.active then return false end
+        entry.active = false
+        pruneInactiveModifiers()
+        return true
+    end
+
+    if modInfo then
+        ownership.defer(modInfo, "nextDrinkModifier " .. entry.id, function()
+            cancel()
+        end)
+    end
+    M._installModifierHooks(Mod)
+
+    return {
+        id = entry.id,
+        cancel = cancel,
+        isActive = function() return entry.active == true end,
+    }, nil
+end
+
+-----------------------------------------------------------------------------------------------
 -- per-mod facade
 -----------------------------------------------------------------------------------------------
 function M.forMod(modInfo, api, Mod)
@@ -1374,7 +1791,17 @@ function M.forMod(modInfo, api, Mod)
             return baseOn(name, ...)
         end
     end
-    return { drinks = d, rules = r }
+
+    function d.nextModifier(opts)
+        return M.addModifier(opts, modInfo, Mod)
+    end
+
+    return {
+        drinks = d,
+        rules = r,
+        addDrink = d.add,
+        nextDrinkModifier = d.nextModifier,
+    }
 end
 
 -- Diagnostics: re-applies every extended drink now and returns what each lookup found.
@@ -1401,6 +1828,13 @@ function M._reset()
     S.gameBus = nil
     S.hook = { state = "idle", attempts = 0, scheduled = false, lastError = nil }
     S.lineupThisCall = false
+    S.modifiers = {}
+    S.nextModifierId = 1
+    S.cheerHooked, S.cheerScheduled = false, false
+    S.phaseDrinkHooked = false
+    S.modifierPollActive = false
+    S.pendingDrinkRestore = { player = nil, fam = nil }
+    S.lifecycleHooked = false
 end
 
 return M

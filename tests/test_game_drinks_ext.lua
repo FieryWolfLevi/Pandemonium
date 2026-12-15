@@ -514,4 +514,182 @@ test("drinks-ext: unknown freeChanges/changeCost fields fail soft with probe hin
     eq(#T.logs > 0, true)
 end)
 
+-- ---------------------------------------------------------------------------------------------
+-- D04: Mod.addDrink aliases, AdditionalSkills weights, nextDrinkModifier & A5 cleanup
+-- ---------------------------------------------------------------------------------------------
+test("drinks-ext: splitDrink accepts abv, weights, and onConsume aliases and rejects conflicts", function()
+    resetEngine()
+    local fn = function() end
+    local core, extra, err = ext.splitDrink({
+        id = 2100,
+        name = { en = "Alias Brew", ja = "別名" },
+        abv = 6,
+        weights = { [1] = 40, [2] = 60 },
+        onConsume = fn,
+    })
+    assert(core, err)
+    eq(core.alcohol, 6)
+    eq(extra.cards[1], 40); eq(extra.cards[2], 60)
+    eq(extra.onConsumed, fn)
+
+    local c1, _, e1 = ext.splitDrink({ id = 2101, name = "X", alcohol = 3, abv = 4 })
+    eq(c1, nil); T.contains(e1, "alcohol or abv")
+    local c2, _, e2 = ext.splitDrink({ id = 2102, name = "X", cards = { [1] = 10 }, weights = { [1] = 20 } })
+    eq(c2, nil); T.contains(e2, "cards or weights")
+    local c3, _, e3 = ext.splitDrink({ id = 2103, name = "X", onConsume = fn, onConsumed = fn })
+    eq(c3, nil); T.contains(e3, "onConsume or onConsumed")
+end)
+
+test("drinks-ext: AdditionalSkills card weights apply and restore on A5 cleanup", function()
+    resetEngine()
+    local skill1 = { Skill = { SkillItemID = 1 }, Weight = 70 }
+    local skill2 = { Skill = { SkillItemID = 2 }, Weight = 20 }
+    local asset = {
+        DrinkID = 2110,
+        AdditionalSkills = {
+            skill1,
+            skill2,
+            GetArrayNum = function(self) return #self end,
+        },
+        GetFullName = function() return "BCS_DrinkDataAsset /Game/Test/DA_2110.DA_2110" end,
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BCS_DrinkDataAsset" then return { asset } end
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function() return nil end)
+
+    local ownership = require("core.ownership")
+    local modInfo = { id = "TestMod", cleanups = {} }
+    local x = ext.forMod(modInfo, {}, makeMod(makeBase()))
+    local ok, err = x.addDrink({
+        id = 2110,
+        name = "Weighted",
+        abv = 4,
+        weights = { [1] = 10, [2] = 90 },
+    })
+    eq(ok, true, err)
+    eq(skill1.Weight, 10)
+    eq(skill2.Weight, 90)
+
+    local drained, derr = ownership.drain(modInfo.cleanups)
+    eq(drained, true, derr)
+    eq(skill1.Weight, 70)
+    eq(skill2.Weight, 20)
+end)
+
+test("drinks-ext: nextDrinkModifier validation, evaluation order, stacking, targeting, and expiry", function()
+    resetEngine()
+    local modInfo = { id = "ModA", cleanups = {} }
+    local x = ext.forMod(modInfo, {}, makeMod(makeBase()))
+
+    -- validation
+    local h0, e0 = x.nextDrinkModifier("bad")
+    eq(h0, nil); T.contains(e0, "table")
+    local h1, e1 = x.nextDrinkModifier({ addAbv = 2 })
+    eq(h1, nil); T.contains(e1, "target")
+    local h2, e2 = x.nextDrinkModifier({ target = "player" })
+    eq(h2, nil); T.contains(e2, "at least one")
+    local h3, e3 = x.nextDrinkModifier({ target = "player", addAbv = 1, expires = "turn", uses = 2 })
+    eq(h3, nil); T.contains(e3, "uses")
+
+    -- evaluation order: addAbv -> multAbv -> capAbv -> round/clamp
+    local m1 = assert(x.nextDrinkModifier({ target = "player", addAbv = 2 }))
+    local m2 = assert(x.nextDrinkModifier({ target = "both", multAbv = 2, capAbv = 12 }))
+    local m3 = assert(x.nextDrinkModifier({ target = "player", capAbv = 9, preventPuke = true }))
+    T.truthy(m1.isActive() and m2.isActive() and m3.isActive())
+
+    -- base 3: (3 + 2) * 2 = 10 -> min(10, 12, 9) = 9
+    local effP, pukeP = ext.evaluateDrinkModifiers(3, "player")
+    eq(effP, 9); eq(pukeP, true)
+    -- fam only sees m2: 3 * 2 = 6 -> min(6, 12) = 6, preventPuke=false
+    local effF, pukeF = ext.evaluateDrinkModifiers(3, "fam")
+    eq(effF, 6); eq(pukeF, false)
+
+    -- consuming player drink expires m1 and m3, keeps m2 for fam
+    ext.consumeDrinkModifiers("player")
+    eq(m1.isActive(), false)
+    eq(m3.isActive(), false)
+    eq(m2.isActive(), true)
+
+    local effP2, pukeP2 = ext.evaluateDrinkModifiers(3, "player")
+    eq(effP2, 3); eq(pukeP2, false)
+    local effF2, _ = ext.evaluateDrinkModifiers(3, "fam")
+    eq(effF2, 6)
+
+    -- consuming fam drink expires m2
+    ext.consumeDrinkModifiers("fam")
+    eq(m2.isActive(), false)
+
+    -- turn / battle expiry + manual cancel
+    local mt = assert(x.nextDrinkModifier({ target = "player", addAbv = 5, expires = "turn" }))
+    local mb = assert(x.nextDrinkModifier({ target = "fam", addAbv = 4, expires = "battle" }))
+    local mc = assert(x.nextDrinkModifier({ target = "player", addAbv = 1, uses = 3 }))
+    eq(mc.cancel(), true)
+    eq(mc.isActive(), false)
+    ext.expireModifiers("turn")
+    eq(mt.isActive(), false)
+    eq(mb.isActive(), true)
+    ext.expireModifiers("battle")
+    eq(mb.isActive(), false)
+end)
+
+test("drinks-ext: nextDrinkModifier Cheer hooks mutate/restore DrinkData.Alcohol and preventPuke", function()
+    resetEngine()
+    local hooks = {}
+    rawset(_G, "RegisterHook", function(path, pre, post)
+        hooks[path] = { pre = pre, post = post }
+        return 1, 2
+    end)
+
+    local drinkData = { DrinkID = 10, Alcohol = 5 }
+    local playerStatus = {
+        AlcoholCurrent = 12,
+        AlcoholMax = 15,
+        bBusted = false,
+        SetCurrentAlcohol = function(self, v) self.AlcoholCurrent = v end,
+    }
+    local playerActor = {
+        DrinkerStatus = playerStatus,
+        GetFullName = function() return "BP_Drinker_Player_C /Game/Test.Drinker_Player" end,
+    }
+    local glass = {
+        SelectedBy = playerActor,
+        DrinkData = drinkData,
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BP_Glass_C" then return { glass } end
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function(cls)
+        if cls == "BCS_Drinker_Player" then return playerActor end
+        return nil
+    end)
+
+    local ownership = require("core.ownership")
+    local modInfo = { id = "CheerMod", cleanups = {} }
+    local x = ext.forMod(modInfo, {}, makeMod(makeBase()))
+    local h = assert(x.nextDrinkModifier({ target = "player", addAbv = 3, preventPuke = true }))
+    local cheer = hooks[ext.PATHS.applyDrinkPlayer]
+    T.truthy(cheer)
+
+    -- Pre: base 5 + 3 = 8, safeMax = 15 - 1 = 14, headroom = 14 - 12 = 2 -> clamped to 2
+    cheer.pre()
+    eq(drinkData.Alcohol, 2)
+    playerStatus.AlcoholCurrent = playerStatus.AlcoholCurrent + drinkData.Alcohol
+    eq(playerStatus.AlcoholCurrent, 14)
+    eq(playerStatus.bBusted, false)
+
+    -- Post: restores DrinkData.Alcohol to 5 and consumes modifier
+    cheer.post()
+    eq(drinkData.Alcohol, 5)
+    eq(h.isActive(), false)
+
+    -- A5 cleanup cancels any remaining modifiers
+    local h2 = assert(x.nextDrinkModifier({ target = "fam", multAbv = 2, expires = "battle" }))
+    eq(h2.isActive(), true)
+    eq(ownership.drain(modInfo.cleanups), true)
+    eq(h2.isActive(), false)
+end)
+
 resetEngine()
