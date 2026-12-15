@@ -83,9 +83,21 @@ function M.forMod(m, api, Mod, opts)
         if routes[sid] then return routes[sid] end
 
         if type(steps) ~= "table" then error("Mod.route.new: steps must be an array of step names", 2) end
-        local list, seen = {}, {}
+        local list, seen, meta = {}, {}, {}
         for i = 1, #steps do
-            local name = stepName(steps[i])
+            local raw = steps[i]
+            local name, room, interactable, onEnter
+            if type(raw) == "table" then
+                name = stepName(raw.name or raw.id)
+                room = type(raw.room) == "string" and trim(raw.room) ~= "" and trim(raw.room) or nil
+                interactable = type(raw.interactable) == "string" and trim(raw.interactable) ~= "" and trim(raw.interactable) or nil
+                if raw.onEnter ~= nil and type(raw.onEnter) ~= "function" then
+                    error("Mod.route.new: step #" .. i .. " onEnter must be a function", 2)
+                end
+                onEnter = raw.onEnter
+            else
+                name = stepName(raw)
+            end
             if not name then
                 error("Mod.route.new: step #" .. i .. " must be a non-empty string", 2)
             end
@@ -94,6 +106,7 @@ function M.forMod(m, api, Mod, opts)
             end
             seen[name] = true
             list[#list + 1] = name
+            meta[name] = { name = name, room = room, interactable = interactable, onEnter = onEnter }
         end
         if #list == 0 then error("Mod.route.new: at least one step is required", 2) end
 
@@ -195,11 +208,58 @@ function M.forMod(m, api, Mod, opts)
             return i and list[i + 1] or nil
         end
 
-        -- progress() -> { index = 1..n|nil, total = n, current = step|nil, complete = bool }
+        -- progress() -> { index = 1..n|nil, total = n, current = step|nil, complete = bool, room = string|nil }
         function r.progress()
             load()
             local i = st.current and indexOf(st.current) or nil
-            return { index = i, total = #list, current = st.current, complete = st.complete == true }
+            local curMeta = st.current and meta[st.current] or nil
+            return {
+                index = i,
+                total = #list,
+                current = st.current,
+                complete = st.complete == true,
+                room = curMeta and curMeta.room or nil,
+            }
+        end
+
+        function r.room()
+            load()
+            if st.complete or not st.current then return nil end
+            local curMeta = meta[st.current]
+            return curMeta and curMeta.room or nil
+        end
+
+        function r.stepInfo(a, b)
+            local name = (a == r) and b or a
+            load()
+            local key = name ~= nil and stepName(name) or st.current
+            if not key or not meta[key] then return nil end
+            local d = meta[key]
+            return { name = d.name, room = d.room, interactable = d.interactable }
+        end
+
+        function r.bindWorld(a, b)
+            local worldApi = (a == r) and b or a
+            worldApi = worldApi or (Mod and Mod.world)
+            if type(worldApi) ~= "table" or type(worldApi.onEnterRoom) ~= "function" then
+                return nil, "Mod.world.onEnterRoom is unavailable"
+            end
+            local off = worldApi.onEnterRoom(function(room, info)
+                load()
+                if st.complete or not st.current then return end
+                local curMeta = meta[st.current]
+                if not curMeta or not curMeta.room then return end
+                local zone = type(info) == "table" and info.zone or nil
+                if room == curMeta.room or zone == curMeta.room then
+                    if curMeta.onEnter then
+                        local ok, err = pcall(curMeta.onEnter, room, info, r)
+                        if not ok then
+                            logError("route '%s': step '%s' onEnter failed: %s", sid, st.current, tostring(err))
+                        end
+                    end
+                end
+            end)
+            return off
         end
 
         -- advance()           moves to the next step.

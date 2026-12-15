@@ -66,3 +66,9 @@ trigger without changing this call shape.
   engine sees one observer per class no matter how many mods subscribe.
 - The same ending state object is only reported once.
 - Ending ids, titles and headings come from the game's ending text entries (`END_000` … `END_100`).
+
+## Custom Endings, Isolated Reset & Gallery
+
+- `Mod.endings.trigger(id, opts?)`: Evaluates `when` (unless `opts.skipWhen == true`), plays optional `video`/`voice` fail-soft, unlocks the custom ending in isolated mod storage (`pndm.endings.unlocked`), resets mod-owned run/route state when `reset == true` (without touching vanilla saves), and emits the `"ending"` event.
+- `Mod.endings.gallery()`: Returns vanilla and custom endings with `{ id, title, heading, custom, unlocked, unlockedAt, description }`.
+- `Mod.endings.isUnlocked(id)` / `Mod.endings.unlock(id)` / `Mod.endings.clearUnlocked(id?)`: Queries or updates custom ending unlock state in isolated storage.

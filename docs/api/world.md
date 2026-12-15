@@ -160,3 +160,11 @@ Camera, HUD, zone and interaction lookups depend on names that can change betwee
 They always return a result or `false, err`, never throw. If a helper is silent on your build,
 set `"debug": true` in `<Win64>/PandemoniumLoader/config/state.json` and check the loader log for `[YourModId] [world]`
 lines.
+
+## Spawning Actors and Custom Interactables
+
+- `Mod.world.spawnActor(classOrPath, location?, rotation?, opts?)`: Spawns an actor in the active `UWorld` and returns a handle (`actor`, `isValid()`, `destroy()`). Destroyed automatically on mod disable/reload unless `opts.destroyOnCleanup = false`.
+- `Mod.world.addInteractable(def)`: Registers a custom interactable (`id`, `label`, `room`, `zone`, `location`, `radius`, `actorClass`, `when`, `onInteract`). Returns a handle (`id`, `actor`, `remove()`, `setEnabled(bool)`, `isEnabled()`, `trigger(ctx)`). Cleaned up automatically on mod disable/reload.
+- `Mod.world.removeInteractable(id)`: Removes a custom interactable registered by this mod.
+- `Mod.world.interactables(roomFilter?)`: Lists active custom interactables, optionally filtered by `room` or `zone`.
+- `Mod.world.triggerInteractable(id, ctx?)`: Evaluates `when` (if provided) and invokes `onInteract`.
