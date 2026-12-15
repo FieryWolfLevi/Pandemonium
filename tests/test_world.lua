@@ -49,8 +49,19 @@ test("world pure: zones, point ids, option normalisation", function()
 
     local o = assert(worldMod.pure.normalizePostProcess({ vignette = 99, grain = -1, motionBlur = 0.4 }))
     eq(o.vignette, 10); eq(o.grain, 0); eq(o.motionBlur, 0.4)
+    local aliased = assert(worldMod.pure.normalizePostProcess({ filmGrain = 2, flashRim = 70, screenSmoke = 2 }))
+    eq(aliased.grain, 2); eq(aliased.bloom, 50)
+    eq(aliased.screenSmoke.R, 0.55); eq(aliased.screenSmoke.G, 0.55)
+    eq(aliased.screenSmoke.B, 0.55); eq(aliased.screenSmoke.A, 1)
+    local _, dup = worldMod.pure.normalizePostProcess({ grain = 1, filmGrain = 2 })
+    T.contains(dup, "more than once")
     local _, err = worldMod.pure.normalizePostProcess({ nope = 1 }); T.contains(err, "unknown")
     local _, err2 = worldMod.pure.normalizePostProcess({ bloom = "x" }); T.contains(err2, "number")
+    local snap = assert(worldMod.pure.snapshotColor({ R = 0.25, G = 0.5, B = 0.75, A = 1 }))
+    eq(snap.R, 0.25); eq(snap.G, 0.5); eq(snap.B, 0.75); eq(snap.A, 1)
+    local vec = assert(worldMod.pure.snapshotColor({ X = 1, Y = 2, Z = 3, W = 4 }))
+    eq(vec.R, 1); eq(vec.G, 2); eq(vec.B, 3); eq(vec.A, 4)
+    eq(worldMod.pure.snapshotColor({}), nil)
     eq(worldMod.pure.normalizeDrunkLevel(false), 0)
     eq(worldMod.pure.normalizeDrunkLevel(4), 4)
     eq(select(2, worldMod.pure.normalizeDrunkLevel(5)) ~= nil, true)
@@ -182,6 +193,305 @@ test("world: postProcess writes overrides and fx.reset restores them", function(
     end)
 end)
 
+test("world: named screen effects preserve grading and restore exact baselines", function()
+    local baseline = {
+        VignetteIntensity = 0.5, bOverride_VignetteIntensity = false,
+        FilmGrainIntensity = 0.0, bOverride_FilmGrainIntensity = false,
+        SceneFringeIntensity = 0.0, bOverride_SceneFringeIntensity = false,
+        MotionBlurAmount = 0.1, bOverride_MotionBlurAmount = true,
+        BloomIntensity = 2.0, bOverride_BloomIntensity = false,
+        SceneColorTint = { R = 1, G = 1, B = 1, A = 1 }, bOverride_SceneColorTint = false,
+        ColorSaturation = { R = 1, G = 1, B = 1, A = 1 },
+        ColorGain = { R = 1.1, G = 0.9, B = 1.0, A = 1 },
+        ColorGamma = { R = 1, G = 1, B = 1, A = 1 },
+    }
+    local cam = obj("CameraComponent", { PostProcessSettings = baseline })
+    cam.IsActive = function(self) return true end
+
+    withGlobals({
+        FindFirstOf = function(cls) if cls == "World" then return obj("World") end return nil end,
+        FindAllOf = function(cls) if cls == "CameraComponent" then return { cam } end return {} end,
+        StaticFindObject = function() return nil end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "ScreenFxTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local ps = cam.PostProcessSettings
+
+        eq(g.fx.screenSmoke(1), true)
+        eq(ps.SceneColorTint.R, 0.55); eq(ps.SceneColorTint.A, 1)
+        eq(ps.bOverride_SceneColorTint, true)
+        eq(g.fx.screenSmoke(false), true)
+        eq(ps.SceneColorTint.R, 1); eq(ps.bOverride_SceneColorTint, false)
+
+        eq(g.fx.vignette(2), true)
+        eq(ps.VignetteIntensity, 2); eq(ps.bOverride_VignetteIntensity, true)
+        eq(g.fx.filmGrain(true), true)
+        eq(ps.FilmGrainIntensity, 0.3); eq(ps.bOverride_FilmGrainIntensity, true)
+        eq(g.fx.chromaticAberration(1), true)
+        eq(ps.SceneFringeIntensity, 1); eq(ps.bOverride_SceneFringeIntensity, true)
+        eq(g.fx.motionBlur(0.5), true)
+        eq(ps.MotionBlurAmount, 0.5)
+        eq(g.fx.flashRim(4), true)
+        eq(ps.BloomIntensity, 4); eq(ps.bOverride_BloomIntensity, true)
+
+        -- Unrelated color grading is untouched while the effects are live.
+        eq(ps.ColorSaturation.R, 1); eq(ps.ColorGain.G, 0.9); eq(ps.ColorGamma.B, 1)
+
+        eq(g.fx.postProcess({ filmGrain = 0.2, flashRim = 3 }), true)
+        eq(ps.FilmGrainIntensity, 0.2); eq(ps.BloomIntensity, 3)
+        local dupOk, dupErr = g.fx.postProcess({ grain = 0.1, filmGrain = 0.2 })
+        eq(dupOk, false); T.contains(dupErr, "more than once")
+
+        eq(g.fx.stop("screenSmoke"), true)
+        eq(g.fx.stop("vignette"), true)
+        eq(g.fx.stop("filmGrain"), true)
+        eq(g.fx.stop("chromaticAberration"), true)
+        eq(g.fx.stop("motionBlur"), true)
+        eq(g.fx.stop("flashRim"), true)
+        eq(ps.VignetteIntensity, 0.5); eq(ps.bOverride_VignetteIntensity, false)
+        eq(ps.FilmGrainIntensity, 0.0); eq(ps.bOverride_FilmGrainIntensity, false)
+        eq(ps.SceneFringeIntensity, 0.0); eq(ps.bOverride_SceneFringeIntensity, false)
+        eq(ps.MotionBlurAmount, 0.1); eq(ps.bOverride_MotionBlurAmount, true)
+        eq(ps.BloomIntensity, 2.0); eq(ps.bOverride_BloomIntensity, false)
+        eq(ps.SceneColorTint.R, 1); eq(ps.bOverride_SceneColorTint, false)
+        eq(ps.ColorSaturation.R, 1); eq(ps.ColorGain.G, 0.9)
+
+        -- A5 teardown uses the same per-field undo and leaves the exact baseline.
+        eq(g.fx.postProcess({ screenSmoke = 0.4, vignette = 3, filmGrain = 0.5 }), true)
+        eq(ps.SceneColorTint.R, 0.82); eq(ps.VignetteIntensity, 3)
+        m.enabled = false
+        T.truthy(ownership.drain(m.cleanups))
+        eq(ps.SceneColorTint.R, 1); eq(ps.bOverride_SceneColorTint, false)
+        eq(ps.VignetteIntensity, 0.5); eq(ps.bOverride_VignetteIntensity, false)
+        eq(ps.FilmGrainIntensity, 0.0); eq(ps.bOverride_FilmGrainIntensity, false)
+        eq(ps.ColorSaturation.R, 1); eq(ps.ColorGain.G, 0.9)
+    end)
+end)
+
+test("world: cameraShake plays the game shake asset and stops it", function()
+    -- This game ships Gameplay Cameras CameraShakeAsset objects: start/stop go through
+    -- StartCameraShakeAsset/StopCameraShakeAsset with a CameraShakeInstanceID (0 = invalid).
+    local assetClass = obj("CameraShakeAsset")
+    local asset = obj("CameraShake_Common")
+    asset.GetClass = function() return assetClass end
+
+    local playing = {}
+    local started, stopped = nil, nil
+    local pcm = obj("PlayerCameraManager", {})
+    pcm.StartCameraShakeAsset = function(_, shake, scale, playSpace, rot)
+        started = { shake = shake, scale = scale, playSpace = playSpace, rot = rot }
+        local id = { Value = 7 }
+        playing[id] = true
+        return id
+    end
+    pcm.IsCameraShakeAssetPlaying = function(_, id) return playing[id] == true end
+    pcm.StopCameraShakeAsset = function(_, id, immediate)
+        stopped = { id = id, immediate = immediate }
+        playing[id] = false
+        return true
+    end
+    local pc = obj("PlayerController", { PlayerCameraManager = pcm })
+
+    withGlobals({
+        FindFirstOf = function(name)
+            if name == "PlayerController" or name == "BCS_PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+        LoadAsset = function(path)
+            if tostring(path):find("CameraShake_Common", 1, true) then return asset end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+        LoadClass = function() return nil end,
+    }, function()
+        local m = { id = "ShakeAssetTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.cameraShakeActive(), false)
+        eq(g.fx.cameraShake(2), true)
+        eq(started.shake, asset); eq(started.scale, 2); eq(started.playSpace, 0)
+        eq(started.rot.Pitch, 0); eq(started.rot.Yaw, 0); eq(started.rot.Roll, 0)
+        eq(g.fx.cameraShakeActive(), true)
+        eq(select(2, g.fx.cameraShakeActive()), "asset")
+
+        local ok, detail = g.fx.cameraShake(false)
+        eq(ok, true); eq(detail, "stopped camera shake asset")
+        eq(stopped.id.Value, 7); eq(stopped.immediate, true)
+        eq(g.fx.cameraShakeActive(), false)
+
+        -- A5 teardown stops a shake that is still owned when the mod goes away.
+        eq(g.fx.cameraShake(1), true)
+        stopped = nil
+        m.enabled = false
+        T.truthy(ownership.drain(m.cleanups))
+        eq(stopped.id.Value, 7); eq(stopped.immediate, true)
+        eq(g.fx.cameraShakeActive(), false)
+    end)
+end)
+
+test("world: cameraShake falls back to a UCameraShakeBase class", function()
+    local cls = obj("Class")
+    local instance = obj("CameraShakeInstance")
+    local started, stopped = nil, nil
+    local pcm = obj("PlayerCameraManager", {})
+    pcm.StartCameraShake = function(self, shakeClass, scale, playSpace, rot)
+        started = { shakeClass = shakeClass, scale = scale, playSpace = playSpace, rot = rot }
+        return instance
+    end
+    pcm.StopCameraShake = function(self, handle, immediate)
+        stopped = { handle = handle, immediate = immediate }
+        return true
+    end
+    local pc = obj("PlayerController", { PlayerCameraManager = pcm })
+
+    withGlobals({
+        FindFirstOf = function(name)
+            if name == "PlayerController" or name == "BCS_PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+        LoadAsset = function() return nil end,
+        ExecuteInGameThread = function(fn) fn() end,
+        LoadClass = function(path)
+            if tostring(path):find("CameraShake_Common", 1, true) then return cls end
+            return nil
+        end,
+    }, function()
+        local m = { id = "ShakeClassTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.cameraShake(2), true)
+        eq(started.shakeClass, cls); eq(started.scale, 2); eq(started.playSpace, 0)
+        eq(select(2, g.fx.cameraShakeActive()), "instance")
+        eq(g.fx.cameraShake(false), true)
+        eq(stopped.handle, instance); eq(stopped.immediate, true)
+        eq(g.fx.cameraShakeActive(), false)
+    end)
+end)
+
+test("world: cameraShake rejects paths it cannot start or stop safely", function()
+    local pc = obj("PlayerController", { PlayerCameraManager = obj("PlayerCameraManager", {}) })
+
+    withGlobals({
+        FindFirstOf = function(name)
+            if name == "PlayerController" or name == "BCS_PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+        LoadAsset = function() return nil end,
+        ExecuteInGameThread = function(fn) fn() end,
+        LoadClass = function() return nil end,
+    }, function()
+        -- No asset and no class: a clear failure, not a silent no-op.
+        local noSource = { id = "NoShakeSource", enabled = true, cleanups = {} }
+        local g1 = worldMod.forMod(noSource, {}, {})
+        local ok, err = g1.fx.cameraShake(1)
+        eq(ok, false); T.contains(err, "no camera shake asset or class")
+        eq(g1.fx.cameraShakeActive(), false)
+
+        -- An accepted class call that exposes no instance still stops by class, so it cannot leak.
+        local classStop = nil
+        local cls = obj("Class")
+        local pcm = obj("PlayerCameraManager", {})
+        pcm.StartCameraShake = function() return nil end
+        pcm.StopAllInstancesOfCameraShake = function(_, shakeClass, immediate)
+            classStop = { class = shakeClass, immediate = immediate }
+            return true
+        end
+        pc.PlayerCameraManager = pcm
+        LoadClass = function() return cls end
+        local classMod = { id = "ClassStopShake", enabled = true, cleanups = {} }
+        local g2 = worldMod.forMod(classMod, {}, {})
+        local ok2, detail = g2.fx.cameraShake(1)
+        eq(ok2, true); T.contains(detail, "without an instance handle")
+        eq(g2.fx.cameraShake(false), true)
+        eq(classStop.class, cls); eq(classStop.immediate, true)
+    end)
+end)
+
+test("world: cameraShake asset start failure falls through to the class path", function()
+    local assetClass = obj("CameraShakeAsset")
+    local asset = obj("CameraShake_Common")
+    asset.GetClass = function() return assetClass end
+    local cls = obj("Class")
+    local instance = obj("CameraShakeInstance")
+    local seen = {}
+    local pcm = obj("PlayerCameraManager", {})
+    -- No StartCameraShakeAsset on the manager: the asset path cannot run at all.
+    pcm.StartCameraShake = function(_, shakeClass, scale)
+        seen.classStart = { class = shakeClass, scale = scale }
+        return instance
+    end
+    pcm.StopCameraShake = function(_, handle) seen.classStop = handle; return true end
+    local pc = obj("PlayerController", { PlayerCameraManager = pcm })
+
+    withGlobals({
+        FindFirstOf = function(name)
+            if name == "PlayerController" or name == "BCS_PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+        LoadAsset = function() return asset end,
+        ExecuteInGameThread = function(fn) fn() end,
+        LoadClass = function() return cls end,
+    }, function()
+        local m = { id = "FallbackShake", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.cameraShake(1), true)
+        eq(seen.classStart.class, cls)
+        eq(select(2, g.fx.cameraShakeActive()), "instance")
+        eq(g.fx.cameraShake(false), true)
+        eq(seen.classStop, instance)
+    end)
+end)
+
+test("world: cameraShake asset that never reports playing stays unverified", function()
+    local assetClass = obj("CameraShakeAsset")
+    local asset = obj("CameraShake_Common")
+    asset.GetClass = function() return assetClass end
+    local seen = {}
+    local pcm = obj("PlayerCameraManager", {})
+    pcm.StartCameraShakeAsset = function(_, shake, scale)
+        seen.scale = scale
+        return { Value = 9 }
+    end
+    pcm.IsCameraShakeAssetPlaying = function() return false end
+    pcm.StopCameraShakeAsset = function(_, id, immediate)
+        seen.stop = { id = id, immediate = immediate }
+        return true
+    end
+    local startedClass = false
+    pcm.StartCameraShake = function() startedClass = true; return nil end
+    local pc = obj("PlayerController", { PlayerCameraManager = pcm })
+
+    withGlobals({
+        FindFirstOf = function(name)
+            if name == "PlayerController" or name == "BCS_PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+        LoadAsset = function() return asset end,
+        ExecuteInGameThread = function(fn) fn() end,
+        LoadClass = function() return obj("Class") end,
+    }, function()
+        local m = { id = "UnverifiedShake", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.cameraShake(2), true)
+        eq(seen.scale, 2)
+        local active, kind, verified = g.fx.cameraShakeActive()
+        eq(active, true); eq(kind, "asset"); eq(verified, false)
+        eq(startedClass, false)
+        eq(g.fx.cameraShake(false), true)
+        eq(seen.stop.id.Value, 9); eq(seen.stop.immediate, true)
+        eq(g.fx.cameraShakeActive(), false)
+    end)
+end)
+
 test("world: drunk writes an actor level and weighted blendables, reset restores", function()
     local function material(n)
         return obj("MI_PostProcess_Drunk_0" .. n .. ".MI_PostProcess_Drunk_0" .. n)
@@ -209,6 +519,17 @@ test("world: drunk writes an actor level and weighted blendables, reset restores
         eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[3].Weight, 0)
         eq(g.fx.reset(), true)
         eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1)
+
+        eq(g.fx.drunkDistortion(3), true)
+        eq(actor.DrunkLevel, 3); eq(entries[4].Weight, 1)
+        eq(g.fx.stop("drunkDistortion"), true)
+        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[4].Weight, 0)
+
+        eq(g.fx.drunkDistortion(true), true)
+        eq(actor.DrunkLevel, 1)
+        m.enabled = false
+        T.truthy(ownership.drain(m.cleanups))
+        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[2].Weight, 0)
         eq(select(2, g.fx.drunk(9)) ~= nil, true)
     end)
 end)

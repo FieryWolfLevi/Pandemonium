@@ -11,9 +11,12 @@
 ---@class Pndm.PostProcessOptions
 ---@field vignette? number|false intensity 0..10; false restores the original setting
 ---@field grain? number|false film grain 0..10
+---@field filmGrain? number|false descriptive alias for `grain`
 ---@field chromaticAberration? number|false scene fringe 0..10
 ---@field motionBlur? number|false amount 0..1
 ---@field bloom? number|false intensity 0..50
+---@field flashRim? number|false bloom-pulse alias for `bloom`
+---@field screenSmoke? number|false grey screen veil 0..1 (SceneColorTint)
 
 ---@class Pndm.RoomInfo
 ---@field room string resolved room name or level name
@@ -95,7 +98,16 @@
 ---@field startDistance? number StartDistance in world units, finite and >= 0
 
 ---@class Pndm.FX
----@field drunk fun(level: integer|false): boolean|nil, string|nil 0..4, false turns it off
+---@field drunk fun(level: integer|false): boolean|nil, string|nil 0..4, false restores the baseline drunk state
+---@field drunkDistortion fun(level: integer|boolean): boolean|nil, string|nil descriptive alias for `drunk`; true means level 1
 ---@field postProcess fun(values: Pndm.PostProcessOptions): boolean|nil, string|nil
+---@field vignette fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets 1, false restores, number sets 0..10
+---@field filmGrain fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets 0.3, false restores, number sets 0..10
+---@field chromaticAberration fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets 1, false restores, number sets 0..10
 ---@field motionBlur fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets amount to 1, false restores the original value, number sets 0..1
----@field reset fun(): boolean|nil, string|nil restore this mod's post-processing and drunk changes
+---@field screenSmoke fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets 1, false restores, number sets 0..1 grey screen veil
+---@field flashRim fun(onOrAmount: boolean|number): boolean|nil, string|nil true sets 3, false restores, number sets 0..50 bloom pulse
+---@field cameraShake fun(onOrScale: boolean|number): boolean|nil, string|nil true sets scale 1, false stops the instance, number sets scale 0..10
+---@field cameraShakeActive fun(): boolean, string|nil, boolean|nil true while this mod owns a running shake; second result is "asset" or "instance", third is engine verification
+---@field stop fun(name?: string): boolean|nil, string|nil restore one named effect, or all effects when omitted
+---@field reset fun(): boolean|nil, string|nil restore this mod's post-processing, drunk and camera-shake changes
