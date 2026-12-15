@@ -19,6 +19,7 @@ local PATHS = {
     playerControllers = { "BCS_PlayerController", "PlayerController" },
     worlds = { "World" },
     cameras = { "CameraComponent" },
+    postProcessVolumes = { "PostProcessVolume" },
     widgets = { "UserWidget" },
 
     interactHooks = { -- untested: no interact-point UFunction has been observed live yet
@@ -116,7 +117,7 @@ local ZONE_TOKENS = {
     femmeRoom = { "famroom", "fam_room", "femmeroom", "femme_room", "femme" },
     restroom = { "toilet", "restroom", "bathroom", "washroom" },
     battle = { "battle", "duel", "showdown" },
-    bar = { "barpainting", "doortobar", "backroomdoor", "bookpile", "stool", "bar" },
+    bar = { "barpainting", "doortobar", "backroomdoor", "bookpile", "stool", "lv_sandbox_maingame", "sandbox_maingame", "bar" },
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -846,6 +847,7 @@ local function hudApply(st, visible)
 end
 
 local function applyPostProcess(st, opts)
+    local targets = {}
     local cameras = allOf(PATHS.cameras)
     local active = {}
     for _, cam in ipairs(cameras) do
@@ -854,29 +856,61 @@ local function applyPostProcess(st, opts)
         if isActive == true then active[#active + 1] = cam end
     end
     if #active == 0 and #cameras > 0 then active[1] = cameras[1] end
-    if #active == 0 then return false, "no camera component found" end
+    for _, cam in ipairs(active) do
+        targets[#targets + 1] = { obj = cam, settingsProp = "PostProcessSettings", weightProp = "PostProcessBlendWeight" }
+    end
+    for _, vol in ipairs(allOf(PATHS.postProcessVolumes)) do
+        if read(vol, "bUnbound") == true and read(vol, "bEnabled") == true then
+            targets[#targets + 1] = { obj = vol, settingsProp = "Settings", weightProp = "BlendWeight" }
+        end
+    end
+    if #targets == 0 then return false, "no camera component found" end
 
     local actions, seenSettings = {}, false
     local keys = {}
     for key in pairs(opts) do keys[#keys + 1] = key end
     table.sort(keys)
-    for _, cam in ipairs(active) do
-        local ps = read(cam, "PostProcessSettings")
+    local anySet = false
+    for _, key in ipairs(keys) do
+        if opts[key] ~= false then anySet = true; break end
+    end
+    for _, target in ipairs(targets) do
+        local obj, settingsProp, weightProp = target.obj, target.settingsProp, target.weightProp
+        local ps = read(obj, settingsProp)
         if open(ps) then
             seenSettings = true
+            local group = address(obj) or obj
+            if anySet then
+                local bw = read(obj, weightProp)
+                if type(bw) == "number" and bw < 1 then
+                    actions[#actions + 1] = function()
+                        return applyEffect(st, group, "postProcessBlendWeight",
+                            function() return bw end,
+                            function(v) return not valid(obj) or write(obj, weightProp, v) end,
+                            1.0)
+                    end
+                end
+            end
             for _, key in ipairs(keys) do
                 local spec, value = FX_SPEC[key], opts[key]
-                local group = address(cam) or cam
                 actions[#actions + 1] = function()
                     if value == false then
                         local ok, err = restoreFx(st, group, key)
                         if not ok then ownership.failed(st.mod, "effect " .. key, err) end
+                        local updates = st.effectUpdates[group]
+                        if updates and updates.postProcessBlendWeight then
+                            local other = false
+                            for k in pairs(updates) do
+                                if k ~= "postProcessBlendWeight" then other = true; break end
+                            end
+                            if not other then restoreFx(st, group, "postProcessBlendWeight") end
+                        end
                         return ok, err
                     end
                     local function set(pair)
-                        if not valid(cam) then return true end
-                        local current = read(cam, "PostProcessSettings")
-                        if not open(current) then return false, "PostProcessSettings is unavailable" end
+                        if not valid(obj) then return true end
+                        local current = read(obj, settingsProp)
+                        if not open(current) then return false, settingsProp .. " is unavailable" end
                         -- Undo attempts both fields even if either setter fails.
                         return ownership.drain({
                             function() return write(current, spec.prop, pair[2]) end,
@@ -1042,6 +1076,9 @@ local function shakeAsset()
         end
         if valid(asset) and className(asset) == "CameraShakeAsset" then return asset end
     end
+    for _, asset in ipairs(allOf({ "CameraShakeAsset" })) do
+        if valid(asset) then return asset end
+    end
     return nil
 end
 
@@ -1063,6 +1100,7 @@ end
 
 -- Stops exactly the shake this mod started; gameplay shakes keep playing.
 local function stopCameraShake(st, immediate)
+    st.cameraShakeGen = (st.cameraShakeGen or 0) + 1
     local state = st.cameraShake
     if not state then return true, "no active camera shake" end
     st.cameraShake = nil
@@ -1103,9 +1141,12 @@ end
 
 local function applyCameraShake(st, scale)
     if scale == false then return stopCameraShake(st) end
+    local gen = (st.cameraShakeGen or 0) + 1
+    st.cameraShakeGen = gen
     -- StartCameraShake/StopCameraShake are UObject calls on the game thread; calling them from a
     -- non-game-thread Lua callback (such as a title/UI hook) crashes the process.
     return onGameThread(function()
+        if st.cameraShakeGen ~= gen then return true, "cancelled" end
         if st.mod.enabled == false then return false, "mod is disabled" end
         local pcm = playerCameraManager()
         if not valid(pcm) then return false, "no player camera manager" end
@@ -1142,7 +1183,7 @@ local function applyCameraShake(st, scale)
                     -- The shake may not be evaluated on the frame it was queued, so give it one
                     -- more game-thread tick before calling it a no-op.
                     onGameThread(function()
-                        if st.cameraShake ~= state then return true end
+                        if st.cameraShakeGen ~= gen or st.cameraShake ~= state then return true end
                         state.verified = shakeAssetPlaying(state.pcm, state.id)
                         if not state.verified then
                             log.modWarn(st.mod.id,
@@ -1156,8 +1197,6 @@ local function applyCameraShake(st, scale)
                 return true
             end
             log.modWarn(st.mod.id, "[fx] StartCameraShakeAsset failed: %s", tostring(id))
-        else
-            log.modWarn(st.mod.id, "[fx] no CameraShakeAsset found at the game shake paths")
         end
 
         -- 2. Legacy UCameraShakeBase class (engine games and other titles).

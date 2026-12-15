@@ -729,3 +729,106 @@ test("world: early stage rejects world/fx APIs and defers console commands until
     T.contains(joined, "[EarlyWorldTest]")
     T.contains(joined, "deferred until ready")
 end)
+
+test("world: postProcess enables CameraComponent.PostProcessBlendWeight and updates unbound PostProcessVolume", function()
+    local cam = obj("CameraComponent", {
+        PostProcessBlendWeight = 0,
+        PostProcessSettings = {
+            VignetteIntensity = 0.4, bOverride_VignetteIntensity = false,
+        },
+    })
+    cam.IsActive = function() return true end
+
+    local vol = obj("PostProcessVolume", {
+        bUnbound = true,
+        bEnabled = true,
+        BlendWeight = 0.5,
+        Priority = 0,
+        Settings = {
+            VignetteIntensity = 0.4, bOverride_VignetteIntensity = false,
+        },
+    })
+
+    withGlobals({
+        FindFirstOf = function(cls) if cls == "World" then return obj("World") end return nil end,
+        FindAllOf = function(cls)
+            if cls == "CameraComponent" then return { cam } end
+            if cls == "PostProcessVolume" then return { vol } end
+            return {}
+        end,
+        StaticFindObject = function() return nil end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "BlendWeightTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.vignette(2.5), true)
+        eq(cam.PostProcessBlendWeight, 1.0)
+        eq(cam.PostProcessSettings.VignetteIntensity, 2.5)
+        eq(cam.PostProcessSettings.bOverride_VignetteIntensity, true)
+        eq(vol.BlendWeight, 1.0)
+        eq(vol.Settings.VignetteIntensity, 2.5)
+        eq(vol.Settings.bOverride_VignetteIntensity, true)
+
+        eq(g.fx.vignette(false), true)
+        eq(cam.PostProcessBlendWeight, 0)
+        eq(cam.PostProcessSettings.VignetteIntensity, 0.4)
+        eq(cam.PostProcessSettings.bOverride_VignetteIntensity, false)
+        eq(vol.BlendWeight, 0.5)
+        eq(vol.Settings.VignetteIntensity, 0.4)
+        eq(vol.Settings.bOverride_VignetteIntensity, false)
+    end)
+end)
+
+test("world: same-tick cameraShake + reset cancels pending game-thread shake", function()
+    local started = 0
+    local queued = {}
+    local pcm = obj("PlayerCameraManager")
+    pcm.StartCameraShakeAsset = function() started = started + 1; return { Value = 1 } end
+    pcm.IsCameraShakeAssetPlaying = function() return true end
+    local asset = obj("CameraShakeAsset")
+
+    withGlobals({
+        FindFirstOf = function(cls)
+            if cls == "World" then return obj("World") end
+            if cls == "PlayerCameraManager" then return pcm end
+            return nil
+        end,
+        FindAllOf = function(cls)
+            if cls == "CameraShakeAsset" then return { asset } end
+            return {}
+        end,
+        LoadAsset = function() return nil end,
+        StaticFindObject = function() return nil end,
+        ExecuteInGameThread = function(fn) queued[#queued + 1] = fn end,
+    }, function()
+        local m = { id = "ShakeRaceTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.cameraShake(1), true)
+        eq(g.fx.reset(), true)
+        eq(g.fx.cameraShakeActive(), false)
+
+        for _, fn in ipairs(queued) do fn() end
+        eq(started, 0)
+        eq(g.fx.cameraShakeActive(), false)
+    end)
+end)
+
+test("world: zone maps LV_Sandbox_MainGame to bar", function()
+    eq(worldMod.pure.zoneFromText("LV_Sandbox_MainGame"), "bar")
+    local world = obj("World")
+    local gs = obj("GameplayStatics")
+    gs.GetCurrentLevelName = function() return "LV_Sandbox_MainGame" end
+    withGlobals({
+        FindFirstOf = function(cls) if cls == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "SandboxZoneTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.world.zone(), "bar")
+    end)
+end)

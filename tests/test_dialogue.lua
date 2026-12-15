@@ -27,6 +27,7 @@ local function widget()
     function w:OnChangedCurrentDialogueText_Event(t)
         self.shown[#self.shown + 1] = type(t) == "table" and t:ToString() or tostring(t)
     end
+    function w:Out() self.outCalled = true end
     return w
 end
 
@@ -475,7 +476,8 @@ test("dialogue: react on drink builds a context and says the returned key", func
         eq(seen.event, "drink"); eq(seen.who, "player"); eq(seen.drink.id, 101); eq(seen.state.turn, 3)
         local w = widget(); env.widgets = { w }
         runAll(env)
-        eq(w.shown[#w.shown], "Reaction line")
+        eq(w.shown[1], "Reaction line")
+        eq(w.shown[#w.shown], "")
         off()
         seen = nil
         env.gameHandlers.drink[1]({ who = "fam", drinks = { { id = 101 } } })
@@ -528,7 +530,8 @@ test("dialogue: barTalk reacts to BAR_TALK keys in the request hook", function()
         eq(seen.event, "barTalk"); eq(seen.key, "BAR_TALK_01"); eq(seen.text, "Tap tap"); eq(seen.speaker, "Femme")
         eq(seen.state.turn, 3)
         runAll(env)
-        eq(w.shown[#w.shown], "Bar line")
+        eq(w.shown[1], "Bar line")
+        eq(w.shown[#w.shown], "")
     end)
 end)
 
@@ -562,7 +565,8 @@ test("dialogue: pools pick weighted keys and say the winner", function()
         local h, key = p:say({ allow = true }, { rng = function() return 0.1 end })
         T.truthy(h); eq(key, "B")
         runAll(env)
-        eq(w.shown[#w.shown], "Line B")
+        eq(w.shown[1], "Line B")
+        eq(w.shown[#w.shown], "")
     end)
 end)
 
@@ -593,7 +597,8 @@ test("dialogue: native request path is attempted by default and can be disabled"
         d.say("LINE")
         runAll(env)
         eq(env.changed.id, 7); eq(env.changed.text, "Native line")
-        eq(w.shown[#w.shown], "Native line")
+        eq(w.shown[1], "Native line")
+        eq(w.shown[#w.shown], "")
 
         env.changed = nil
         d.say("LINE", { native = false })
@@ -612,7 +617,8 @@ test("dialogue: add works without Mod.text and duplicate keys are rejected acros
         local w = widget(); env.widgets = { w }
         T.truthy(d.say("LOCAL"))
         runAll(env)
-        eq(w.shown[#w.shown], "Local text")
+        eq(w.shown[1], "Local text")
+        eq(w.shown[#w.shown], "")
 
         local Mod2 = fakeMod(env, "Other")
         local d2 = dlg.forMod({ id = "Other", enabled = true }, nil, Mod2)
@@ -653,5 +659,22 @@ test("dialogue: disabled mods do not deliver queued lines", function()
         local w = widget(); env.widgets = { w }
         runAll(env)
         eq(#w.shown, 0)
+    end)
+end)
+
+test("dialogue: subtitle auto-dismisses widget after requested duration", function()
+    withEngine(function(env)
+        local Mod = fakeMod(env)
+        local d = dlg.forMod({ id = "M", enabled = true }, nil, Mod)
+        local w = widget(); env.widgets = { w }
+        local h = d.subtitle("Auto dismiss", 1.5)
+        T.truthy(h)
+        runNext(env) -- 1ms pump -> delivers subtitle
+        eq(w.shown[1], "Auto dismiss")
+        eq(w.outCalled, nil)
+        runAll(env) -- drains 150ms re-assert + 1500ms done()
+        eq(w.shown[#w.shown], "")
+        eq(w.outCalled, true)
+        eq(h:isActive(), false)
     end)
 end)

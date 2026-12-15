@@ -1130,31 +1130,40 @@ function M.new(opts)
 
         if pVal ~= nil then
             if state.origMaxIntox.player == nil then
-                local orig
+                local ppOrig, statusOrig
                 if rt.valid(pp) then
                     local ok, v = pcall(function() return pp.CurrentAlcoholMax end)
-                    if ok and type(v) == "number" then orig = v end
+                    if ok and type(v) == "number" then ppOrig = v end
                 end
-                if orig == nil and pStatus then
+                if pStatus then
                     local ok, v = pcall(function() return pStatus.AlcoholMax end)
-                    if ok and type(v) == "number" then orig = v end
+                    if ok and type(v) == "number" then statusOrig = v end
                 end
-                state.origMaxIntox.player = orig
+                if ppOrig ~= nil or statusOrig ~= nil then
+                    state.origMaxIntox.player = { pp = ppOrig, status = statusOrig }
+                end
+            elseif type(state.origMaxIntox.player) == "table" and state.origMaxIntox.player.status == nil and pStatus then
+                local ok, v = pcall(function() return pStatus.AlcoholMax end)
+                if ok and type(v) == "number" then state.origMaxIntox.player.status = v end
             end
             if rt.valid(pp) then
                 pcall(function() pp:SetAlcoholMax(pVal) end)
                 pcall(function() pp:RefreshEffectiveAlcoholMax() end)
-            elseif pStatus then
+            end
+            if pStatus then
                 pcall(function() pStatus:SetAlcoholMax(pVal) end)
             end
         elseif state.origMaxIntox.player ~= nil then
             local orig = state.origMaxIntox.player
             state.origMaxIntox.player = nil
-            if rt.valid(pp) then
-                pcall(function() pp:SetAlcoholMax(orig) end)
+            local ppOrig = type(orig) == "table" and orig.pp or orig
+            local statusOrig = type(orig) == "table" and orig.status or orig
+            if ppOrig ~= nil and rt.valid(pp) then
+                pcall(function() pp:SetAlcoholMax(ppOrig) end)
                 pcall(function() pp:RefreshEffectiveAlcoholMax() end)
-            elseif pStatus then
-                pcall(function() pStatus:SetAlcoholMax(orig) end)
+            end
+            if statusOrig ~= nil and pStatus then
+                pcall(function() pStatus:SetAlcoholMax(statusOrig) end)
             end
         end
 

@@ -231,6 +231,26 @@ local function showText(str)
     return shown
 end
 
+local function hideWidget()
+    S.textGen = S.textGen + 1
+    if type(FindAllOf) ~= "function" then return false end
+    local ok, list = pcall(FindAllOf, PATHS.dialogueWidget)
+    if not ok or type(list) ~= "table" then return false end
+    local hidden = false
+    for _, w in ipairs(list) do
+        if valid(w) then
+            pcall(function()
+                if valid(w.TextBlock_1Line) then
+                    w:OnChangedCurrentDialogueText_Event(makeText(""))
+                    pcall(function() w:Out() end)
+                    hidden = true
+                end
+            end)
+        end
+    end
+    return hidden
+end
+
 local function loadSound(voice)
     if voice == nil or voice == false then return nil end
     if type(voice) ~= "string" then return valid(voice) and voice or nil end
@@ -342,6 +362,7 @@ local function newHandle(item)
         end
         if S.active == item then
             S.active = nil
+            if #S.queue == 0 then hideWidget() end
             if not later(1, function() pump() end) then gameThread(pump) end
         end
         return true
@@ -453,6 +474,7 @@ pump = function()
             for _, fn in ipairs(callbacks) do pcall(fn) end
         end
         pump()
+        if S.active == nil then hideWidget() end
     end
     if not later(secs * 1000, done) then done() end
 end
