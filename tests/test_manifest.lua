@@ -132,3 +132,32 @@ test("loadStage defaults to ready and validates early/ready", function()
     local _, e1 = manifest.parse(modWith('"loadStage":"late"'), "A"); T.contains(e1, "loadStage")
     local _, e2 = manifest.parse(modWith('"loadStage":123'), "A"); T.contains(e2, "loadStage")
 end)
+
+test("apiVersion and loadAfter and duplicate dependency gates", function()
+    local av = assert(manifest.parse(modWith('"apiVersion":"^1.0"'), "A"))
+    eq(av.api, "^1.0"); eq(av.apiVersion, "^1.0")
+
+    local avExact = assert(manifest.parse(modWith('"apiVersion":"1.2.0"'), "A"))
+    eq(avExact.api, "1.2.0"); eq(avExact.apiVersion, "1.2.0")
+
+    local avSame = assert(manifest.parse(modWith('"api":"^1.0","apiVersion":"^1.0"'), "A"))
+    eq(avSame.api, "^1.0")
+
+    local _, eConflict = manifest.parse(modWith('"api":"^1.0","apiVersion":"^2.0"'), "A")
+    T.contains(eConflict, "disagree")
+
+    local _, eBadAv = manifest.parse(modWith('"apiVersion":"not-a-ver"'), "A")
+    T.contains(eBadAv, "apiVersion")
+
+    local la = assert(manifest.parse(modWith('"loadAfter":["Dep_1","Dep_2"]'), "A"))
+    eq(#la.loadAfter, 2); eq(la.loadAfter[1], "Dep_1"); eq(la.loadAfter[2], "Dep_2")
+
+    local _, eSelfLa = manifest.parse(modWith('"loadAfter":["A"]'), "A")
+    T.contains(eSelfLa, "itself")
+
+    local _, eDupLa = manifest.parse(modWith('"loadAfter":["B","B"]'), "A")
+    T.contains(eDupLa, "duplicate")
+
+    local _, eDupDep = manifest.parse(modWith('"dependencies":["B","B"]'), "A")
+    T.contains(eDupDep, "duplicate")
+end)

@@ -96,7 +96,7 @@ function manifest.validate(m, folderName)
     local out = {
         format = m.format, id = m.id, name = m.name, version = m.version,
         author = m.author or "", description = m.description or "",
-        dependencies = {}, settings = {}, authors = {},
+        dependencies = {}, loadAfter = {}, settings = {}, authors = {},
         touchesSave = false, permissions = {},
     }
     if m.homepage ~= nil then out.homepage = m.homepage end
@@ -150,6 +150,18 @@ function manifest.validate(m, folderName)
         if not r then return nil, "'api' is not a valid version range: " .. tostring(rerr) end
         out.api = m.api
     end
+    if m.apiVersion ~= nil then
+        if not isString(m.apiVersion) then
+            return nil, "'apiVersion' must be a version or range such as \"1.0.0\" or \"^1.0\""
+        end
+        local r, rerr = semver.parseRange(m.apiVersion)
+        if not r then return nil, "'apiVersion' is not a valid version or range: " .. tostring(rerr) end
+        if out.api ~= nil and out.api ~= m.apiVersion then
+            return nil, "'api' and 'apiVersion' cannot disagree"
+        end
+        out.api = out.api or m.apiVersion
+        out.apiVersion = m.apiVersion
+    end
     if m.game ~= nil then
         if not isString(m.game) or not semver.parse(m.game) then
             return nil, "'game' must be a version such as \"1.0.0\""
@@ -190,12 +202,28 @@ function manifest.validate(m, folderName)
     end
     if m.dependencies ~= nil then
         if type(m.dependencies) ~= "table" then return nil, "'dependencies' must be an array of mod ids" end
+        local seenDeps = {}
         for i, d in ipairs(m.dependencies) do
             if not isString(d) or not d:match("^[%w_]+$") then
                 return nil, "'dependencies' entry #" .. i .. " is not a valid mod id"
             end
             if d == m.id then return nil, "a mod cannot depend on itself" end
+            if seenDeps[d] then return nil, "duplicate dependency '" .. d .. "'" end
+            seenDeps[d] = true
             out.dependencies[#out.dependencies + 1] = d
+        end
+    end
+    if m.loadAfter ~= nil then
+        if type(m.loadAfter) ~= "table" then return nil, "'loadAfter' must be an array of mod ids" end
+        local seenAfter = {}
+        for i, d in ipairs(m.loadAfter) do
+            if not isString(d) or not d:match("^[%w_]+$") then
+                return nil, "'loadAfter' entry #" .. i .. " is not a valid mod id"
+            end
+            if d == m.id then return nil, "a mod cannot loadAfter itself" end
+            if seenAfter[d] then return nil, "duplicate loadAfter entry '" .. d .. "'" end
+            seenAfter[d] = true
+            out.loadAfter[#out.loadAfter + 1] = d
         end
     end
     if m.settings ~= nil then
