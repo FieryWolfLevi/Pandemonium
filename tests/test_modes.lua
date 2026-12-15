@@ -1,5 +1,27 @@
 local modes = require("api.modes")
+local modenv = require("core.modenv")
+local ownership = require("core.ownership")
+local fs = require("core.fs")
 local test, eq = T.test, T.eq
+
+local function makeMod(id, storageRoot)
+    local m = {
+        id = id or "MD",
+        name = "Mode Test",
+        version = "1.0.0",
+        dir = T.tmpdir(),
+        enabled = true,
+        handlers = { config = {}, title = {} },
+        cleanups = {},
+    }
+    local _, Mod = modenv.create(m, {
+        fs = fs,
+        storageRoot = storageRoot or T.tmpdir(),
+        getSetting = function() end,
+        setSetting = function() return true end,
+    })
+    return m, Mod
+end
 
 test("modes: add defaults, list order, get and copy", function()
     local t = modes.forMod({ id = "MD", enabled = true }, {}, {})
@@ -55,14 +77,107 @@ test("modes: validation", function()
     eq(ok, nil); T.contains(err, "already registered")
 end)
 
-test("modes: launch is a fail-soft experimental stub", function()
-    local t = modes.forMod({ id = "MD", enabled = true }, {}, {})
-    t.add({ id = "m", name = "Mode" })
-    local ok, err = t.launch("m")
-    eq(ok, nil); T.contains(err, "not supported yet")
-    local ok2, err2 = t.launch("nope")
+test("modes: launch persists isolated progression across restart", function()
+    local prevFind = _G.FindFirstOf
+    _G.FindFirstOf = nil
+    local root = T.tmpdir()
+    local _, Mod = makeMod("ModeMod", root)
+    eq(Mod.modes.add({ id = "marathon", name = "Marathon", rounds = 30, level = 4, startCoins = 150, save = "sandbox" }), true)
+
+    local ok2, err2 = Mod.modes.launch("nope")
     eq(ok2, nil); T.contains(err2, "unknown mode")
-    T.truthy(t.launch(1.5) == nil)
-    local ok3, err3 = t.start("m")
-    eq(ok3, nil); T.contains(err3, "not supported yet")
+    T.truthy(Mod.modes.launch(1.5) == nil)
+
+    local session, lerr = Mod.modes.launch("marathon")
+    T.truthy(session, lerr)
+    eq(session:isActive(), true)
+    eq(session.isolated, true)
+    eq(Mod.modes.active(), session)
+    eq(session:state().coins, 150)
+    eq(session:state().level, 4)
+    eq(session:state().round, 0)
+
+    -- Duplicate launch without replace fails soft
+    local dup, derr = Mod.modes.launch("marathon")
+    eq(dup, nil); T.contains(derr, "already active")
+
+    session:setState({ round = 7, coins = 320 })
+    eq(session:save(), true)
+    eq(session:stop(), true)
+    eq(session:isActive(), false)
+    eq(Mod.modes.active(), nil)
+
+    -- Simulated restart: new modenv with same storageRoot resumes isolated progress
+    local _, Mod2 = makeMod("ModeMod", root)
+    eq(Mod2.modes.add({ id = "marathon", name = "Marathon", rounds = 30, level = 4, startCoins = 150, save = "sandbox" }), true)
+    local session2 = Mod2.modes.start("marathon")
+    T.truthy(session2)
+    eq(session2:state().round, 7)
+    eq(session2:state().coins, 320)
+    session2:stop()
+    _G.FindFirstOf = prevFind
+end)
+
+test("modes: launch installs save-write guard, snapshots vanilla, and restores on A5 cleanup", function()
+    local prevFind = _G.FindFirstOf
+    local prevReg = _G.RegisterHook
+    local prevUnreg = _G.UnregisterHook
+
+    local coins, level, round = 999, 2, 5
+    local fakePP = {
+        IsValid = function() return true end,
+        GetCoin = function() return coins end,
+        SetCoin = function(_, v) coins = v end,
+        GetCurrentGameLevel = function() return level end,
+        SetCurrentGameLevel = function(_, v) level = v end,
+        SetChallengeBGMGameLevel = function() end,
+        GetCurrentRoundIndex = function() return round end,
+        SetCurrentRoundIndex = function(_, v) round = v end,
+    }
+    local hooks = {}
+    local nextHookId = 1
+    _G.FindFirstOf = function(cls) if cls == "BCS_PlayerProgressSubsystem" then return fakePP end end
+    _G.RegisterHook = function(path, fn)
+        local id = nextHookId; nextHookId = nextHookId + 1
+        hooks[id] = { path = path, fn = fn }
+        return id
+    end
+    _G.UnregisterHook = function(id) hooks[id] = nil; return true end
+
+    local m, Mod = makeMod("LiveModeMod")
+    Mod.modes.add({ id = "custom1", name = "Custom 1", rounds = 15, level = 3, startCoins = 50, save = "sandbox" })
+    local session, err = Mod.modes.launch("custom1")
+    T.truthy(session, err)
+
+    -- Live subsystem now reflects mode state, not vanilla
+    eq(coins, 50)
+    eq(level, 3)
+    eq(round, 0)
+
+    -- Verify AsyncSaveData guard hook skips vanilla save writes
+    local asyncHook
+    for _, h in pairs(hooks) do
+        if h.path == "/Script/Bacchus.BCS_PlayerProgressSubsystem:AsyncSaveData" then asyncHook = h.fn end
+    end
+    T.truthy(asyncHook, "AsyncSaveData guard hook installed")
+    local skipped, ret = false, nil
+    asyncHook(fakePP, {
+        skip = function() skipped = true end,
+        setReturn = function(_, v) ret = v end,
+    })
+    eq(skipped, true)
+    eq(ret, true)
+
+    -- A5 cleanup restores vanilla state and removes hooks
+    m.enabled = false
+    ownership.drain(m.cleanups)
+    eq(session:isActive(), false)
+    eq(coins, 999)
+    eq(level, 2)
+    eq(round, 5)
+    eq(next(hooks), nil)
+
+    _G.FindFirstOf = prevFind
+    _G.RegisterHook = prevReg
+    _G.UnregisterHook = prevUnreg
 end)

@@ -325,6 +325,7 @@
 ---@field timer Pndm.Timer
 ---@field keys Pndm.Keys
 ---@field data Pndm.Data
+---@field storage Pndm.Storage versioned persistent storage isolated by saveNamespace
 ---@field events Pndm.Events
 ---@field util Pndm.Util
 ---@field lang Pndm.Lang
@@ -351,7 +352,7 @@
 ---@field trophies Pndm.Trophies mod-local achievements
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
----@field modes Pndm.Modes challenge-mode definitions (launch is a stub)
+---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch
 local Mod = {}
 
 ---@param fn fun(key: string, value: any)
