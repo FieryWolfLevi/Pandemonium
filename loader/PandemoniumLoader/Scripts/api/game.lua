@@ -31,7 +31,7 @@ local S = {
 -- helpers
 ---------------------------------------------------------------------------------------------------
 local function valid(o)
-    if o == nil or type(o) ~= "userdata" then return false end
+    if o == nil or (type(o) ~= "userdata" and not (type(o) == "table" and type(o.IsValid) == "function")) then return false end
     local ok, v = pcall(function() return o:IsValid() end)
     return ok and v == true
 end
@@ -54,8 +54,57 @@ local function gameThread(fn)
     if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(fn) else fn() end
 end
 
-local function progress() local o = FindFirstOf and FindFirstOf("BCS_PlayerProgressSubsystem"); return valid(o) and o or nil end
-local function mainGame() local o = FindFirstOf and FindFirstOf("BCS_MainGameSubsystem"); return valid(o) and o or nil end
+local function isCDO(o)
+    local fn = fullName(o)
+    return type(fn) == "string" and fn:find("Default__", 1, true) ~= nil
+end
+
+local function findLive(className, pred)
+    if type(FindAllOf) == "function" then
+        local ok, list = pcall(FindAllOf, className)
+        if ok and type(list) == "table" then
+            local fallback
+            for _, o in ipairs(list) do
+                if valid(o) and not isCDO(o) then
+                    if not pred or pred(o) then return o end
+                    if not fallback then fallback = o end
+                end
+            end
+            if fallback then return fallback end
+        end
+    end
+    if type(FindFirstOf) == "function" then
+        local ok, o = pcall(FindFirstOf, className)
+        if ok and valid(o) and not isCDO(o) then return o end
+    end
+    return nil
+end
+
+local function progress() return findLive("BCS_PlayerProgressSubsystem") end
+local function captureMainGame(ctx)
+    local obj = ctx
+    pcall(function()
+        if type(ctx) == "userdata" and type(ctx.get) == "function" then obj = ctx:get() end
+    end)
+    if valid(obj) and not isCDO(obj) then S.liveMainGame = obj end
+end
+
+local function mainGame()
+    if valid(S.liveMainGame) and not isCDO(S.liveMainGame) then
+        local ok, active = pcall(function()
+            return valid(S.liveMainGame.MainGameRule) or valid(S.liveMainGame.Player) or valid(S.liveMainGame.Bartender)
+        end)
+        if ok and active then return S.liveMainGame end
+    end
+    local mg = findLive("BCS_MainGameSubsystem", function(o)
+        local ok, active = pcall(function()
+            return valid(o.MainGameRule) or valid(o.Player) or valid(o.Bartender)
+        end)
+        return ok and active
+    end)
+    if mg then S.liveMainGame = mg end
+    return mg
+end
 
 local function mapHas(map, key)
     local ok, v = pcall(function() return map:Find(key) end)
@@ -604,10 +653,16 @@ function M.state()
     local mg = mainGame()
     if mg then
         st.turn = try(function() return mg.CurrentTurn end)
-        st.inGame = try(function() return valid(mg.MainGameRule) end) or false
-        local pl, fam = FindFirstOf("BCS_Drinker_Player"), FindFirstOf("BCS_Drinker_Bartender")
-        if valid(pl) then st.player = try(function() local s = pl.DrinkerStatus return { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } end) end
-        if valid(fam) then st.fam = try(function() local s = fam.DrinkerStatus return { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } end) end
+        st.inGame = try(function() return valid(mg.MainGameRule) or valid(mg.Player) or valid(mg.Bartender) end) or false
+    end
+    local pl = (mg and try(function() return valid(mg.Player) and mg.Player or nil end))
+        or findLive("BCS_Drinker_Player", function(o) return try(function() return valid(o.DrinkerStatus) end) == true end)
+    local fam = (mg and try(function() return valid(mg.Bartender) and mg.Bartender or nil end))
+        or findLive("BCS_Drinker_Bartender", function(o) return try(function() return valid(o.DrinkerStatus) end) == true end)
+    if valid(pl) then st.player = try(function() local s = pl.DrinkerStatus return valid(s) and { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } or nil end) end
+    if valid(fam) then st.fam = try(function() local s = fam.DrinkerStatus return valid(s) and { alcohol = s.AlcoholCurrent, max = s.AlcoholMax } or nil end) end
+    if not st.inGame and st.player ~= nil and st.fam ~= nil then
+        st.inGame = true
     end
     return st
 end
@@ -632,9 +687,11 @@ end
 
 HOOKS = {
     gameStart = function()
-        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", function()
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", function(self)
+            captureMainGame(self)
             scheduleRealize()
-        end, function()
+        end, function(self)
+            captureMainGame(self)
             applyRules()
             bus.emit("gameStart", M.state())
         end)
@@ -645,7 +702,8 @@ HOOKS = {
         end)
     end,
     turnStart = function()
-        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck", nil, function()
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck", nil, function(self)
+            captureMainGame(self)
             bus.emit("turnStart", M.state())
         end)
     end,
@@ -654,7 +712,8 @@ HOOKS = {
         -- path), so it cannot be hooked.  The main-game subsystem announces every drink with
         -- On{Player,Bartender}DrinkedForAchievement(LastDrink: TArray<DrinkData>) instead.
         local function emitter(who)
-            return function(_, lastDrink)
+            return function(self, lastDrink)
+                captureMainGame(self)
                 local list = {}
                 pcall(function()
                     local arr = param(lastDrink)
