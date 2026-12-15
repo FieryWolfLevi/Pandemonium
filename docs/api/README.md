@@ -15,6 +15,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [anim](anim.md) | Animation montages |
 | [assets](assets.md) | Assets (`Mod.assets`) |
 | [audio_native](audio_native.md) | Native audio |
+| [battle](battle.md) | Battle controls, Chaos exclusion, and max intoxication (`Mod.battle`) |
 | [counters](counters.md) | Progression counters (`Mod.counters`) |
 | [cutscene](cutscene.md) | On-demand cutscenes (`Mod.cutscene`) |
 | [debug](debug.md) | Reflection dump, live inspector and profiler (`Mod.debug`) |
@@ -26,6 +27,7 @@ For project-relative exported asset names used by `Mod.assets`, see the [asset e
 | [fam_rules](fam_rules.md) | Femme's rules and AI (`Mod.game.famRules`, `Mod.game.fam`) |
 | [game_cards_ext](game_cards_ext.md) | Script-effect cards, tokens and levels |
 | [game_drinks_ext](game_drinks_ext.md) | Extended drinks: dynamic ABV, pools, card odds and lineups |
+| [game_minigames](game_minigames.md) | Heaven or Hell coin-flip and glass-pick minigames (`Mod.game.minigames`) |
 | [game_phases](game_phases.md) | Battle phases and status events |
 | [helpers](helpers.md) | Data, timers, utilities, game lookups and run lifecycle internals |
 | [hooks](hooks.md) | Hooks, object listeners and key binds |

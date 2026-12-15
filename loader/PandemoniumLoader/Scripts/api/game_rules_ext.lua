@@ -92,6 +92,7 @@ local PATHS = {
     selectPropProps = { "SelectedGlassBartender", "SelectedGlass", "CurrentGlass", "SelectGlassIndex" },
     glassProps = { "DrinkID", "Alcohol", "bSelected", "IsSelected" },
     glassClass = "BP_Glass_C",
+    getRerollCost = "/Script/Bacchus.BCS_MainGameSubsystem:GetRerollCost",
 }
 
 M.PATHS = PATHS -- introspection only; not part of the stable API contract
@@ -111,6 +112,15 @@ local MIN_CUSTOM_ID, MAX_CUSTOM_ID = 1000, 99999
 local RF_PUBLIC_STANDALONE = 3
 local CADENCE_FIELDS = { glasses = "everyGlasses", turns = "everyTurns", rounds = "everyRounds" }
 
+-- Rule-definition option -> Mod.game.rules name. Only applied while the rule is active and the
+-- current run is in challenge mode.
+local CHALLENGE_KEYS = {
+    coinGain = "coinGainMultiplier",
+    famCoinGain = "famCoinGainMultiplier",
+    coinCost = "coinCostMultiplier",
+}
+M.CHALLENGE_KEYS = CHALLENGE_KEYS
+
 local S = {
     custom = {},       -- id -> { def, modId, modDir, obj, pooled, enabled, game, errors, textProps }
     pickers = {},      -- { fn, modId, enabled }
@@ -126,6 +136,8 @@ local S = {
     refreshing = false,
     lastPick = nil,
     pickHandled = {},  -- hook path -> true when the pre callback already picked
+    appliedChallenge = {}, -- modId -> { ruleName -> true }
+    rerollHookedMods = {}, -- modId -> true
 }
 
 local bus = events.new({
@@ -190,6 +202,54 @@ end
 -- pure definition helpers (unit tested)
 ---------------------------------------------------------------------------------------------------
 
+-- `true` means "everything"; otherwise a de-duplicated list of positive integer ids.
+local function normalizeIdSelection(value, field)
+    if value == nil or value == false then return nil end
+    if value == true then return true end
+    if type(value) ~= "table" then return nil, field .. " must be true or a list of ids" end
+    local out = {}
+    for _, id in ipairs(value) do
+        if not (isInt(id) and id > 0 and id <= MAX_CUSTOM_ID) then
+            return nil, field .. " entries must be positive integer ids"
+        end
+        out[#out + 1] = id
+    end
+    out = dedupe(out)
+    if #out == 0 then return true end
+    return out
+end
+
+local function normalizeChallengeMultipliers(def)
+    local scalar = def.challengeMultiplier
+    if scalar == nil then scalar = def.challengeBonusMul end
+    if def.challengeMultiplier ~= nil and def.challengeBonusMul ~= nil then
+        return nil, "specify either challengeMultiplier or challengeBonusMul, not both"
+    end
+    local list = def.challengeMultipliers
+    if list ~= nil and type(list) ~= "table" then
+        return nil, "challengeMultipliers must be an object keyed by coinGain, famCoinGain, or coinCost"
+    end
+    local out
+    if scalar ~= nil then
+        if type(scalar) ~= "number" or scalar ~= scalar or scalar <= 0 or scalar > 100 then
+            return nil, "challengeMultiplier must be a number in (0, 100]"
+        end
+        out = { coinGain = scalar, famCoinGain = scalar }
+    end
+    for key, value in pairs(list or {}) do
+        if CHALLENGE_KEYS[key] == nil then
+            return nil, "challengeMultipliers: unknown key '" .. tostring(key) ..
+                "' (allowed: coinGain, famCoinGain, coinCost)"
+        end
+        if type(value) ~= "number" or value ~= value or value < 0 or value > 100 then
+            return nil, "challengeMultipliers." .. key .. " must be a number in [0, 100]"
+        end
+        out = out or {}
+        out[key] = value
+    end
+    return out
+end
+
 -- Returns a clean custom-rule definition, or nil, err.
 function M.normalizeAdd(def)
     if type(def) ~= "table" then return nil, "rule definition must be an object" end
@@ -232,6 +292,16 @@ function M.normalizeAdd(def)
     if hasCadence ~= (def.onTrigger ~= nil) then
         return nil, "onTrigger requires at least one cadence interval and each interval requires onTrigger"
     end
+    local rerolls = def.rerolls
+    if rerolls ~= nil and not (isInt(rerolls) and rerolls >= 0 and rerolls <= 99) then
+        return nil, "rerolls must be an integer 0..99"
+    end
+    local hidden, hErr = normalizeIdSelection(def.hiddenAbvs ~= nil and def.hiddenAbvs or def.hiddenAbv, "hiddenAbvs")
+    if hErr then return nil, hErr end
+    local excluded, cErr = normalizeIdSelection(def.excludeFromChaosTrick, "excludeFromChaosTrick")
+    if cErr then return nil, cErr end
+    local challenge, chErr = normalizeChallengeMultipliers(def)
+    if chErr then return nil, chErr end
     return {
         id = def.id,
         name = def.name,
@@ -246,6 +316,10 @@ function M.normalizeAdd(def)
         everyGlasses = def.everyGlasses,
         everyTurns = def.everyTurns,
         everyRounds = def.everyRounds,
+        rerolls = rerolls,
+        hiddenAbvs = hidden,
+        excludeFromChaosTrick = excluded,
+        challengeMultipliers = challenge,
     }
 end
 
@@ -428,12 +502,36 @@ local function containerKind(c)
     return nil
 end
 
+local function structItemId(raw)
+    if raw == nil or (type(raw) ~= "userdata" and type(raw) ~= "table") then return nil end
+    local okS, si = pcall(function() return raw.SkillItem end)
+    if not okS or si == nil then return nil end
+    local okGet, obj = pcall(function() return si:Get() end)
+    if okGet and valid(obj) then
+        local id = readId(obj) or parseRuleId(shortName(obj))
+        if id then return id, obj end
+    end
+    local okStr, s = pcall(function() return tostring(si) end)
+    if okStr and type(s) == "string" then
+        local id = parseRuleId(s)
+        if id then return id, s end
+    end
+    return nil
+end
+
 local function collectContainer(c, kind)
     local out, seen, keys = {}, {}, {}
     local function add(raw, key)
         local v = deref(raw)
         local isObj = valid(v)
-        if not isObj and not isInt(v) and type(v) ~= "string" then return end
+        if not isObj and not isInt(v) and type(v) ~= "string" then
+            local sid, sval = structItemId(v)
+            if sid then
+                out[#out + 1] = sid
+                if key ~= nil then keys[sid] = key end
+            end
+            return
+        end
         if isObj then
             local addr
             local ok, a = pcall(function() return v:GetAddress() end)
@@ -713,8 +811,13 @@ local function writePool(meta, ids)
 end
 
 local function poolIds(level)
-    local ids = readPool(level)
-    return ids or {}
+    local ids = readPool(level) or {}
+    for rid, entry in pairs(S.custom) do
+        if entry.enabled() and contains(entry.def.levels, level) and not contains(ids, rid) then
+            ids[#ids + 1] = rid
+        end
+    end
+    return ids
 end
 
 local function applyPool(level, normalised)
@@ -936,6 +1039,115 @@ local function emitRuleChanged(payload)
     pcall(bus.emit, "ruleChanged", payload)
 end
 
+local function isChallengeActive(ids)
+    for _, id in ipairs(ids or {}) do
+        local e = S.custom[id]
+        if e and e.Mod and e.Mod.game and type(e.Mod.game.state) == "function" then
+            local ok, st = pcall(e.Mod.game.state)
+            if ok and type(st) == "table" then return st.challenge == true end
+        end
+    end
+    for _, e in pairs(S.custom) do
+        if e.Mod and e.Mod.game and type(e.Mod.game.state) == "function" then
+            local ok, st = pcall(e.Mod.game.state)
+            if ok and type(st) == "table" then return st.challenge == true end
+        end
+    end
+    return false
+end
+
+local function syncChallengeMultipliers(ids)
+    local isChallenge = isChallengeActive(ids)
+    local desired = {} -- modId -> { mod = Mod, mul = { ruleName -> val } }
+    if isChallenge then
+        for _, id in ipairs(ids or {}) do
+            local e = S.custom[id]
+            if e and e.enabled() and e.def.challengeMultipliers and e.Mod
+                and e.Mod.game and e.Mod.game.rules then
+                local bucket = desired[e.modId]
+                if not bucket then
+                    bucket = { mod = e.Mod, mul = {} }
+                    desired[e.modId] = bucket
+                end
+                for k, v in pairs(e.def.challengeMultipliers) do
+                    local ruleName = CHALLENGE_KEYS[k]
+                    if ruleName then
+                        bucket.mul[ruleName] = (bucket.mul[ruleName] or 1) * v
+                    end
+                end
+            end
+        end
+    end
+
+    -- Clear any previously applied challenge multipliers that are no longer desired.
+    for modId, applied in pairs(S.appliedChallenge) do
+        local bucket = desired[modId]
+        local modObj = applied._mod
+        for ruleName in pairs(applied) do
+            if ruleName ~= "_mod" and (not bucket or bucket.mul[ruleName] == nil) then
+                if modObj and modObj.game and modObj.game.rules and type(modObj.game.rules.clear) == "function" then
+                    pcall(modObj.game.rules.clear, ruleName)
+                end
+                applied[ruleName] = nil
+            end
+        end
+    end
+
+    -- Apply desired challenge multipliers.
+    for modId, bucket in pairs(desired) do
+        local applied = S.appliedChallenge[modId]
+        if not applied then
+            applied = { _mod = bucket.mod }
+            S.appliedChallenge[modId] = applied
+        end
+        applied._mod = bucket.mod
+        if type(bucket.mod.game.rules.set) == "function" then
+            for ruleName, val in pairs(bucket.mul) do
+                pcall(bucket.mod.game.rules.set, ruleName, val)
+                applied[ruleName] = true
+            end
+        end
+    end
+end
+
+local function clearEntryTokens(e)
+    if not e then return end
+    if e.hideAbvToken then
+        pcall(function() e.hideAbvToken:clear() end)
+        e.hideAbvToken = nil
+    end
+    if e.chaosToken then
+        pcall(function() e.chaosToken:clear() end)
+        e.chaosToken = nil
+    end
+end
+
+local function syncRuleEffects(ids, removed)
+    for _, id in ipairs(removed or {}) do
+        clearEntryTokens(S.custom[id])
+    end
+    for _, id in ipairs(ids or {}) do
+        local e = S.custom[id]
+        if e and e.enabled() and e.Mod then
+            if e.def.hiddenAbvs ~= nil and not e.hideAbvToken then
+                local drinks = e.Mod.game and e.Mod.game.drinks
+                if drinks and type(drinks.hideAbv) == "function" then
+                    local ok, tok = pcall(drinks.hideAbv, e.def.hiddenAbvs, { ruleId = e.def.id })
+                    if ok and tok then e.hideAbvToken = tok end
+                end
+            end
+            if e.def.excludeFromChaosTrick ~= nil and not e.chaosToken then
+                local battle = e.Mod.battle
+                if battle and type(battle.excludeFromChaosTrick) == "function" then
+                    local ok, tok = pcall(battle.excludeFromChaosTrick, e.def.excludeFromChaosTrick)
+                    if ok and tok then e.chaosToken = tok end
+                end
+            end
+        end
+    end
+    syncChallengeMultipliers(ids)
+end
+
 local function refreshActive()
     if S.refreshing then return end
     local ids = readActiveIds()
@@ -945,6 +1157,7 @@ local function refreshActive()
     if not S.activeKnown then
         S.activeKnown = true
         S.activeIds, S.activeKey = ids, key
+        syncRuleEffects(ids, nil)
         emitRuleChanged({ rules = copyList(ids), previous = {}, added = copyList(ids), removed = {}, initial = true })
         for _, id in ipairs(ids) do
             local e = S.custom[id]
@@ -957,6 +1170,7 @@ local function refreshActive()
         local previous = copyList(S.activeIds)
         local added, removed = diffIds(previous, ids)
         S.activeIds, S.activeKey = ids, key
+        syncRuleEffects(ids, removed)
         emitRuleChanged({ rules = copyList(ids), previous = previous, added = added, removed = removed })
         for _, id in ipairs(removed) do
             local e = S.custom[id]
@@ -976,6 +1190,7 @@ local function onTurnAll()
     realizePending(true)
     refreshActive()
     local ids = S.activeIds or {}
+    syncChallengeMultipliers(ids)
     for id, e in pairs(S.custom) do
         if contains(ids, id) then callDef(e, "onTurn", makeCtx(e, ids)) end
     end
@@ -1342,6 +1557,11 @@ local function getPool(level, spec, registerPatch)
     if normalised then return registerPatch(level, normalised) end
     local ids, err = readPool(level)
     if ids == nil then return nil, err end
+    for rid, entry in pairs(S.custom) do
+        if entry.enabled() and contains(entry.def.levels, level) and not contains(ids, rid) then
+            ids[#ids + 1] = rid
+        end
+    end
     return ids
 end
 
@@ -1362,7 +1582,29 @@ local function addRule(def, modInfo, Mod)
         errors = {},
         enabled = function() return modInfo.enabled ~= false end,
         game = Mod and Mod.game or nil,
+        Mod = Mod,
     }
+    if d.rerolls ~= nil and Mod and type(Mod.hook) == "function" and not S.rerollHookedMods[modInfo.id] then
+        local okH = pcall(Mod.hook, PATHS.getRerollCost, {
+            post = function(_self, rerollCount, ctx)
+                if type(ctx) ~= "userdata" and type(ctx) ~= "table" then return end
+                if type(ctx.setReturn) ~= "function" then return end
+                local maxFree
+                for _, rid in ipairs(S.activeIds or {}) do
+                    local e = S.custom[rid]
+                    if e and e.enabled() and e.def.rerolls ~= nil then
+                        if maxFree == nil or e.def.rerolls > maxFree then
+                            maxFree = e.def.rerolls
+                        end
+                    end
+                end
+                if maxFree ~= nil and (tonumber(rerollCount) or 0) < maxFree then
+                    ctx:setReturn(0)
+                end
+            end,
+        })
+        if okH then S.rerollHookedMods[modInfo.id] = true end
+    end
     if d.onTrigger then
         local stop, subErr = subscribeCadence(entry, Mod and Mod.run)
         if not stop then return false, subErr end
@@ -1513,6 +1755,8 @@ function M.forMod(modInfo, api, Mod)
                     end
                 end
                 if S.custom[rid] == entry then S.custom[rid] = nil end
+                clearEntryTokens(entry)
+                syncChallengeMultipliers(S.activeIds)
                 if valid(entry.obj) then
                     undo[#undo + 1] = function()
                         entry.obj.bIsEnabled = false

@@ -514,3 +514,97 @@ test("famRules.on passes non-rule events to Mod.game.on", function()
     local ok = pcall(api.famRules.on, "nope", fn)
     T.falsy(ok)
 end)
+
+test("famRules normalizeAdd validates D8 options", function()
+    local m = freshModule()
+    local d, err = m.normalizeAdd({
+        id = 1200,
+        name = "D8 Rule",
+        rerolls = 2,
+        hiddenAbvs = { 1, 2, 1 },
+        excludeFromChaosTrick = true,
+        challengeMultiplier = 1.5,
+    })
+    T.truthy(d, tostring(err))
+    eq(d.rerolls, 2)
+    eq(#d.hiddenAbvs, 2)
+    eq(d.excludeFromChaosTrick, true)
+    eq(d.challengeMultipliers.coinGain, 1.5)
+    eq(d.challengeMultipliers.famCoinGain, 1.5)
+
+    local bad1 = select(2, m.normalizeAdd({ id = 1201, name = "Bad", rerolls = -1 }))
+    T.contains(bad1, "rerolls")
+    local bad2 = select(2, m.normalizeAdd({ id = 1202, name = "Bad", challengeMultiplier = 2, challengeBonusMul = 3 }))
+    T.contains(bad2, "both")
+    local bad3 = select(2, m.normalizeAdd({ id = 1203, name = "Bad", challengeMultipliers = { nope = 1 } }))
+    T.contains(bad3, "unknown key")
+end)
+
+test("famRules D8 effects wire hiddenAbv, chaos exclusion, challenge multipliers, and rerolls", function()
+    local ctx = setup()
+    local hiddenCalls, chaosCalls, ruleSets, ruleClears = {}, {}, {}, {}
+    local isChallenge = true
+    local hookRegistry = {}
+    ctx.Mod.hook = function(path, cbs)
+        hookRegistry[path] = cbs
+        return function() hookRegistry[path] = nil end
+    end
+    ctx.Mod.game = {
+        state = function() return { challenge = isChallenge } end,
+        drinks = {
+            hideAbv = function(target)
+                local tok = { target = target, cleared = false }
+                function tok:clear() self.cleared = true end
+                hiddenCalls[#hiddenCalls + 1] = tok
+                return tok
+            end,
+        },
+        rules = {
+            set = function(k, v) ruleSets[k] = v end,
+            clear = function(k) ruleClears[k] = true; ruleSets[k] = nil end,
+        },
+    }
+    ctx.Mod.battle = {
+        excludeFromChaosTrick = function(spec)
+            local tok = { spec = spec, cleared = false }
+            function tok:clear() self.cleared = true end
+            chaosCalls[#chaosCalls + 1] = tok
+            return tok
+        end,
+    }
+
+    local _, api = apiFor(ctx)
+    ctx.mg.CurrentFamRules = fakeArray({ 1250 })
+    local ok, err = api.famRules.add({
+        id = 1250,
+        name = "High Stakes",
+        rerolls = 2,
+        hiddenAbvs = true,
+        excludeFromChaosTrick = { 10, 20 },
+        challengeMultipliers = { coinGain = 2.0, coinCost = 0.5 },
+    })
+    T.truthy(ok, tostring(err))
+    eq(#hiddenCalls, 1)
+    eq(hiddenCalls[1].target, true)
+    eq(#chaosCalls, 1)
+    eq(ruleSets.coinGainMultiplier, 2.0)
+    eq(ruleSets.coinCostMultiplier, 0.5)
+
+    -- Reroll hook returns 0 while RerollCount < 2
+    local rerollHook = hookRegistry["/Script/Bacchus.BCS_MainGameSubsystem:GetRerollCost"]
+    T.truthy(rerollHook, "reroll hook registered")
+    local ret
+    rerollHook.post(ctx.mg, 1, { setReturn = function(_, v) ret = v end })
+    eq(ret, 0)
+    ret = nil
+    rerollHook.post(ctx.mg, 2, { setReturn = function(_, v) ret = v end })
+    eq(ret, nil)
+
+    -- Deactivating the rule clears tokens and challenge multipliers
+    ctx.mg.CurrentFamRules = fakeArray({})
+    ctx.hooks["/Script/Bacchus.BCS_MainGameSubsystem:SuggestChangeRules"].post()
+    eq(hiddenCalls[1].cleared, true)
+    eq(chaosCalls[1].cleared, true)
+    eq(ruleClears.coinGainMultiplier, true)
+    eq(ruleClears.coinCostMultiplier, true)
+end)

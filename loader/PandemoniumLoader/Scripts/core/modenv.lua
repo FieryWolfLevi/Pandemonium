@@ -155,6 +155,7 @@ function modenv.create(m, api)
         end)
         attach(Mod, m, "api.game_rules_ext", api, function(ext)
             Mod.game.famRules, Mod.game.fam = ext.famRules, ext.fam
+            Mod.addRule = ext.famRules and ext.famRules.add
         end)
         attach(Mod, m, "api.game_souls", api, function(ext)
             Mod.game.souls, Mod.game.player, Mod.game.keys = ext.souls, ext.player, ext.keys
@@ -167,6 +168,9 @@ function modenv.create(m, api)
             for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
             Mod.game.player = Mod.game.player or {}
             for k, v in pairs(ext.player or {}) do Mod.game.player[k] = v end
+        end)
+        attach(Mod, m, "api.game_minigames", api, function(ext)
+            Mod.game.minigames = ext
         end)
     end
 

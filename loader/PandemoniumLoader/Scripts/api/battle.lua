@@ -14,6 +14,7 @@ local PATHS = {
     selectGlassBartender = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectGlassBartender.GA_MainGameState_SelectGlassBartender_C:K2_ActivateAbility",
     selectedGlassBoth = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C:K2_ActivateAbility",
     drink = "/Script/Bacchus.BCS_DrinkerStatusComponent:Drink",
+    changeAllRandom = "/Script/Bacchus.BCS_PlayerProgressSubsystem:ChangeAllCurrentSkillItemsByRandom",
 }
 M.PATHS = PATHS
 
@@ -137,8 +138,19 @@ local function makeRuntime(opts)
 
     local function toArray(arr)
         if type(arr) ~= "table" and type(arr) ~= "userdata" then return {} end
-        if type(arr) == "table" and arr.GetArrayNum == nil then return arr end
+        if type(arr) == "table" and arr.GetArrayNum == nil and arr.ForEach == nil then return arr end
         local out = {}
+        local okEach = pcall(function()
+            arr:ForEach(function(_, elem)
+                local v = elem
+                if type(elem) == "userdata" and type(elem.get) == "function" then
+                    local okG, g = pcall(function() return elem:get() end)
+                    if okG then v = g end
+                end
+                out[#out + 1] = v
+            end)
+        end)
+        if okEach and #out > 0 then return out end
         local ok, n = pcall(function() return arr:GetArrayNum() end)
         if not ok or type(n) ~= "number" then return out end
         for i = 1, n do
@@ -252,6 +264,10 @@ function M.new(opts)
         skipRules = {},        -- list of { id, mode, who, remaining, fn, active }
         cardPhaseGuards = {},  -- list of { id, fn, active }
         tempTokens = {},       -- list of token records
+        chaosExclusions = {},  -- list of { id, allCustom, ids, active }
+        pendingChaosRestore = nil,
+        maxIntoxRules = {},    -- list of { id, value, who, mode, round, active }
+        origMaxIntox = { player = nil, fam = nil },
         nextId = 0,
         hooks = {
             trick = false,
@@ -260,6 +276,8 @@ function M.new(opts)
             selectedBoth = false,
             drink = false,
             gameEvents = false,
+            chaos = false,
+            maxIntox = false,
         },
         duplicatedDrinks = setmetatable({}, { __mode = "k" }),
     }
@@ -935,6 +953,320 @@ function M.new(opts)
     end
 
     -----------------------------------------------------------------------------------------------
+    -- Chaos Trick exclusion (D8)
+    -----------------------------------------------------------------------------------------------
+
+    local function skillItemId(item)
+        if not rt.valid(item) then return nil end
+        for _, k in ipairs({ "SkillItemID", "Id", "ID" }) do
+            local ok, v = pcall(function() return item[k] end)
+            if ok and type(v) == "number" and v == math.floor(v) then return v end
+        end
+        return nil
+    end
+
+    local function resolveChaosExcludedIds()
+        local ids = {}
+        local needCustom = false
+        for _, entry in ipairs(state.chaosExclusions) do
+            if entry.active then
+                if entry.allCustom then needCustom = true end
+                for eid in pairs(entry.ids) do ids[eid] = true end
+            end
+        end
+        if needCustom then
+            local tricks = opts.game and opts.game.tricks
+            if tricks and type(tricks.list) == "function" then
+                local ok, list = pcall(tricks.list)
+                if ok and type(list) == "table" then
+                    for _, t in ipairs(list) do
+                        if type(t) == "table" and t.custom == true and type(t.id) == "number" then
+                            ids[t.id] = true
+                        end
+                    end
+                end
+            end
+        end
+        return ids
+    end
+
+    local function ensureChaosHook()
+        if state.hooks.chaos then return end
+        state.hooks.chaos = true
+        rt.registerHook(PATHS.changeAllRandom,
+            function(pp)
+                state.pendingChaosRestore = nil
+                local hasActive = false
+                for _, entry in ipairs(state.chaosExclusions) do
+                    if entry.active then hasActive = true; break end
+                end
+                if not hasActive or not rt.valid(pp) then return end
+                local excluded = resolveChaosExcludedIds()
+                if next(excluded) == nil then return end
+                local okItems, rawItems = pcall(function() return pp:GetCurrentSkillItems() end)
+                if not okItems or rawItems == nil then
+                    okItems, rawItems = pcall(function() return pp.CurrentSkillItems end)
+                end
+                if not okItems or rawItems == nil then return end
+                local items = rt.toArray(rawItems)
+                local saved = {}
+                for i, item in ipairs(items) do
+                    local sid = skillItemId(item)
+                    if sid and excluded[sid] then
+                        saved[#saved + 1] = { index = i, item = item, id = sid }
+                    end
+                end
+                if #saved > 0 then
+                    state.pendingChaosRestore = { pp = pp, saved = saved }
+                end
+            end,
+            function(pp)
+                local pending = state.pendingChaosRestore
+                state.pendingChaosRestore = nil
+                if not pending or not rt.valid(pp) then return end
+                local okAfter, rawAfter = pcall(function() return pp:GetCurrentSkillItems() end)
+                if not okAfter or rawAfter == nil then
+                    okAfter, rawAfter = pcall(function() return pp.CurrentSkillItems end)
+                end
+                local after = (okAfter and rawAfter ~= nil) and rt.toArray(rawAfter) or {}
+                for _, rec in ipairs(pending.saved) do
+                    local already = false
+                    for _, item in ipairs(after) do
+                        if skillItemId(item) == rec.id and rt.sameObj(item, rec.item) then
+                            already = true; break
+                        end
+                    end
+                    if not already then
+                        local replaced = after[rec.index]
+                        if replaced and not rt.sameObj(replaced, rec.item) and rt.valid(replaced) then
+                            pcall(function() pp:RemoveCurrentSkillItem(replaced) end)
+                        end
+                        local toAdd = rec.item
+                        if not rt.valid(toAdd) then
+                            local baseAsset = rt.findSkillItemById(rec.id)
+                            if baseAsset and type(pp.MakeSkillItemInstance) == "function" then
+                                local okM, inst = pcall(function() return pp:MakeSkillItemInstance(baseAsset, pp) end)
+                                if okM and rt.valid(inst) then toAdd = inst end
+                            end
+                        end
+                        if rt.valid(toAdd) then
+                            local okAdd = pcall(function() pp:AddCurrentSkillItemAllowOverLimit(toAdd) end)
+                            if not okAdd then
+                                pcall(function() pp:AddCurrentSkillItem(toAdd) end)
+                            end
+                            after[#after + 1] = toAdd
+                        end
+                    end
+                end
+            end
+        )
+    end
+
+    local function normalizeChaosSpec(spec)
+        if spec == true then return true, {} end
+        if type(spec) == "number" and spec > 0 and spec == math.floor(spec) then
+            return false, { [spec] = true }
+        end
+        if type(spec) == "table" then
+            local allCustom = spec.allCustom == true
+            local list = type(spec.ids) == "table" and spec.ids or spec
+            local ids = {}
+            local count = 0
+            for _, v in ipairs(list) do
+                if type(v) == "number" and v > 0 and v == math.floor(v) then
+                    ids[v] = true
+                    count = count + 1
+                end
+            end
+            if count == 0 and not allCustom and spec.ids == nil then allCustom = true end
+            return allCustom, ids
+        end
+        return nil, nil
+    end
+
+    function ctrl.excludeFromChaosTrick(spec)
+        local allCustom, ids = normalizeChaosSpec(spec)
+        if allCustom == nil then
+            return nil, "excludeFromChaosTrick expects true, a trick id, a list of ids, or { ids = ... }"
+        end
+        ensureChaosHook()
+        local entry = { id = nextId(), allCustom = allCustom, ids = ids, active = true }
+        state.chaosExclusions[#state.chaosExclusions + 1] = entry
+        local token = {}
+        function token:clear()
+            if not entry.active then return false end
+            entry.active = false
+            for i, e in ipairs(state.chaosExclusions) do
+                if e == entry then table.remove(state.chaosExclusions, i); break end
+            end
+            return true
+        end
+        function token:active()
+            return entry.active == true
+        end
+        return token
+    end
+
+    -----------------------------------------------------------------------------------------------
+    -- Max intoxication overrides (D9)
+    -----------------------------------------------------------------------------------------------
+
+    local function applyMaxIntox()
+        local curRound = gameState().round
+        local pVal, fVal
+        for _, rule in ipairs(state.maxIntoxRules) do
+            if rule.active and (rule.round == nil or rule.round == curRound) then
+                if rule.who == "player" or rule.who == "both" then pVal = rule.value end
+                if rule.who == "fam" or rule.who == "both" then fVal = rule.value end
+            end
+        end
+
+        local pp = rt.progress()
+        local pDrinker = rt.playerDrinker()
+        local pStatus = pDrinker and (function()
+            local ok, s = pcall(function() return pDrinker.DrinkerStatus end)
+            return ok and rt.valid(s) and s or nil
+        end)() or nil
+
+        if pVal ~= nil then
+            if state.origMaxIntox.player == nil then
+                local orig
+                if rt.valid(pp) then
+                    local ok, v = pcall(function() return pp.CurrentAlcoholMax end)
+                    if ok and type(v) == "number" then orig = v end
+                end
+                if orig == nil and pStatus then
+                    local ok, v = pcall(function() return pStatus.AlcoholMax end)
+                    if ok and type(v) == "number" then orig = v end
+                end
+                state.origMaxIntox.player = orig
+            end
+            if rt.valid(pp) then
+                pcall(function() pp:SetAlcoholMax(pVal) end)
+                pcall(function() pp:RefreshEffectiveAlcoholMax() end)
+            elseif pStatus then
+                pcall(function() pStatus:SetAlcoholMax(pVal) end)
+            end
+        elseif state.origMaxIntox.player ~= nil then
+            local orig = state.origMaxIntox.player
+            state.origMaxIntox.player = nil
+            if rt.valid(pp) then
+                pcall(function() pp:SetAlcoholMax(orig) end)
+                pcall(function() pp:RefreshEffectiveAlcoholMax() end)
+            elseif pStatus then
+                pcall(function() pStatus:SetAlcoholMax(orig) end)
+            end
+        end
+
+        local fDrinker = rt.famDrinker()
+        local fStatus = fDrinker and (function()
+            local ok, s = pcall(function() return fDrinker.DrinkerStatus end)
+            return ok and rt.valid(s) and s or nil
+        end)() or nil
+
+        if fVal ~= nil then
+            if state.origMaxIntox.fam == nil and fStatus then
+                local ok, v = pcall(function() return fStatus.AlcoholMax end)
+                if ok and type(v) == "number" then state.origMaxIntox.fam = v end
+            end
+            if fStatus then
+                pcall(function() fStatus:SetAlcoholMax(fVal) end)
+            end
+        elseif state.origMaxIntox.fam ~= nil then
+            local orig = state.origMaxIntox.fam
+            state.origMaxIntox.fam = nil
+            if fStatus then
+                pcall(function() fStatus:SetAlcoholMax(orig) end)
+            end
+        end
+    end
+
+    local function ensureMaxIntoxHooks()
+        if state.hooks.maxIntox then return end
+        state.hooks.maxIntox = true
+        gameOn("gameStart", function()
+            applyMaxIntox()
+        end)
+        gameOn("turnStart", function()
+            applyMaxIntox()
+        end)
+        gameOn("roundChange", function()
+            for i = #state.maxIntoxRules, 1, -1 do
+                local rule = state.maxIntoxRules[i]
+                if rule.mode == "round" and rule.round == nil then
+                    rule.active = false
+                    table.remove(state.maxIntoxRules, i)
+                end
+            end
+            applyMaxIntox()
+        end)
+        gameOn("battleEnd", function()
+            for i = #state.maxIntoxRules, 1, -1 do
+                local rule = state.maxIntoxRules[i]
+                if rule.mode == "round" or rule.mode == "battle" then
+                    rule.active = false
+                    table.remove(state.maxIntoxRules, i)
+                end
+            end
+            applyMaxIntox()
+        end)
+    end
+
+    function ctrl.setMaxIntox(value, mopts)
+        if type(value) ~= "number" or value ~= value or value <= 0 then
+            return nil, "setMaxIntox expects a positive number"
+        end
+        mopts = mopts or {}
+        local who = mopts.who or "player"
+        if who ~= "player" and who ~= "fam" and who ~= "both" then
+            return nil, "setMaxIntox who must be 'player', 'fam', or 'both'"
+        end
+        local mode = mopts.mode or "dynamic"
+        if mode ~= "dynamic" and mode ~= "round" and mode ~= "battle" then
+            return nil, "setMaxIntox mode must be 'dynamic', 'round', or 'battle'"
+        end
+        local roundFilter = mopts.round
+        if roundFilter ~= nil and (type(roundFilter) ~= "number" or roundFilter ~= math.floor(roundFilter)) then
+            return nil, "setMaxIntox round must be an integer"
+        end
+        ensureMaxIntoxHooks()
+        local rule = {
+            id = nextId(),
+            value = math.floor(value + 0.5),
+            who = who,
+            mode = mode,
+            round = roundFilter,
+            active = true,
+        }
+        state.maxIntoxRules[#state.maxIntoxRules + 1] = rule
+        applyMaxIntox()
+
+        local token = {}
+        function token:set(newVal)
+            if not rule.active then return false, "token cleared" end
+            if type(newVal) ~= "number" or newVal ~= newVal or newVal <= 0 then
+                return false, "setMaxIntox expects a positive number"
+            end
+            rule.value = math.floor(newVal + 0.5)
+            applyMaxIntox()
+            return true
+        end
+        function token:clear()
+            if not rule.active then return false end
+            rule.active = false
+            for i, r in ipairs(state.maxIntoxRules) do
+                if r == rule then table.remove(state.maxIntoxRules, i); break end
+            end
+            applyMaxIntox()
+            return true
+        end
+        function token:value()
+            return rule.active and rule.value or nil
+        end
+        return token
+    end
+
+    -----------------------------------------------------------------------------------------------
     -- phase & cadence hooks (onPhase, everyNTurns, everyNGlasses)
     -----------------------------------------------------------------------------------------------
 
@@ -1152,6 +1484,22 @@ function M.forMod(m, _api, Mod)
 
     function facade.endsCardPhase(guardOrId, maybeBool)
         return wrapSub("battle.endsCardPhase", ctrl.endsCardPhase(guardOrId, maybeBool))
+    end
+
+    function facade.excludeFromChaosTrick(spec)
+        local tok, err = ctrl.excludeFromChaosTrick(spec)
+        if tok then
+            ownership.defer(m, "battle.excludeFromChaosTrick", function() tok:clear() end)
+        end
+        return tok, err
+    end
+
+    function facade.setMaxIntox(value, mopts)
+        local tok, err = ctrl.setMaxIntox(value, mopts)
+        if tok then
+            ownership.defer(m, "battle.setMaxIntox", function() tok:clear() end)
+        end
+        return tok, err
     end
 
     return facade

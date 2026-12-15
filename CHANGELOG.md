@@ -8,6 +8,8 @@
 - The installer reports the release version in its command-line output and installation records.
 - Updated the audio, Lua and signing dependencies. The mod API remains at 1.4.0.
 - Added `Mod.addCard` with 4-rank art (`card_1.png`–`card_4.png` or explicit paths), background/fallback art, localized text, scripted effects, and dynamic rank transitions.
+- Added `Mod.addRule` (alias for `Mod.game.famRules.add`) with `rerolls`, `hiddenAbvs`, `excludeFromChaosTrick`, and `challengeMultipliers`, plus `Mod.game.drinks.hideAbv` and `Mod.battle.excludeFromChaosTrick`.
+- Added `Mod.game.minigames` (Heaven or Hell speed/outcome controls, coin-flip events, and trick glass-pick AI hooks) and `Mod.battle.setMaxIntox`.
 
 ## 1.1.0
 

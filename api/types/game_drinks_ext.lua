@@ -73,6 +73,11 @@
 ---@field cancel fun(): boolean
 ---@field isActive fun(): boolean
 
+---@class Pndm.HideAbvToken
+---@field set fun(self: Pndm.HideAbvToken, target: boolean|integer|integer[]): boolean, string|nil
+---@field clear fun(self: Pndm.HideAbvToken): boolean
+---@field active fun(self: Pndm.HideAbvToken): boolean
+
 ---@class Pndm.GameDrinksExt
 ---@field add fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
 ---@field addFromFile fun(rel?: string): integer|nil, string|nil
@@ -84,6 +89,7 @@
 ---@field refresh fun(id?: integer): boolean re-evaluates dynamic ABV / re-applies card weights now
 ---@field probe fun(id?: integer): table|nil, string|nil diagnostic: candidate engine properties and found fields
 ---@field nextModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
+---@field hideAbv fun(target: boolean|integer|integer[], opts?: { ruleId?: integer }): Pndm.HideAbvToken|nil, string|nil
 
 -----------------------------------------------------------------------------------------------
 -- Extended rules facade

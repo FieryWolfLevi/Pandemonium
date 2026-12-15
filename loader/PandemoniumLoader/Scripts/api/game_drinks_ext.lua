@@ -85,6 +85,10 @@ local S = {
     cheerScheduled = false,
     pendingDrinkRestore = { player = nil, fam = nil },
     lifecycleHooked = false,
+    hideAbvTokens = {},
+    nextHideAbvId = 1,
+    savedAbvVis = {},
+    hideAbvHooked = false,
 }
 
 -----------------------------------------------------------------------------------------------
@@ -801,6 +805,7 @@ local function processLineup(mg)
     applyWriteback(found)
     S.lastLineup = copyList(found.ids)
     for i = 1, 3 do applyEntry(found.ids[i], S.extras[found.ids[i]], ctx) end
+    if next(S.hideAbvTokens) ~= nil then M._refreshHideAbv() end
     return true
 end
 
@@ -1515,6 +1520,153 @@ function M.addModifier(opts, modInfo, Mod)
 end
 
 -----------------------------------------------------------------------------------------------
+-- hidden ABV widgets
+-----------------------------------------------------------------------------------------------
+function M.normalizeHiddenTarget(target)
+    if target == nil or target == false then return nil end
+    if target == true then return true end
+    if isInt(target) and target > 0 then return { [target] = true } end
+    if type(target) ~= "table" then
+        return nil, "hideAbv target must be true, false, a drink id, or a list of drink ids"
+    end
+    local out = {}
+    local count = 0
+    for _, v in ipairs(target) do
+        if not (isInt(v) and v > 0) then
+            return nil, "hideAbv id list entries must be positive integers"
+        end
+        out[v] = true
+        count = count + 1
+    end
+    if count == 0 then
+        for k, v in pairs(target) do
+            if isInt(k) and k > 0 and v then
+                out[k] = true
+                count = count + 1
+            end
+        end
+    end
+    if count == 0 then return nil end
+    return out
+end
+
+local function eachArrayItem(arr, fn)
+    if arr == nil then return end
+    if type(arr) == "table" then
+        for _, item in ipairs(arr) do fn(item) end
+        return
+    end
+    local okEach = pcall(function()
+        arr:ForEach(function(_, elem)
+            local obj = elem
+            if type(elem) == "userdata" and type(elem.get) == "function" then
+                local okG, v = pcall(function() return elem:get() end)
+                if okG then obj = v end
+            end
+            fn(obj)
+        end)
+    end)
+    if not okEach then
+        pcall(function()
+            for i = 1, #arr do fn(arr[i]) end
+        end)
+    end
+end
+
+local function widgetDrinkId(widget)
+    if not valid(widget) then return nil end
+    local ok, data = pcall(function()
+        return widget["Current DrinkData"] or widget.CurrentDrinkData
+    end)
+    if not (ok and valid(data)) then return nil end
+    for _, field in ipairs({ "Id", "DrinkID", "ID" }) do
+        local okId, v = pcall(function() return data[field] end)
+        if okId and isInt(v) then return v end
+    end
+    return nil
+end
+
+local function setWidgetElemHidden(el, hide, savedMap)
+    if not valid(el) then return end
+    if hide then
+        if savedMap[el] == nil then
+            local okV, cur = pcall(function() return el:GetVisibility() end)
+            savedMap[el] = okV and cur or 0
+        end
+        pcall(function() el:SetVisibility(1) end)
+    elseif savedMap[el] ~= nil then
+        local prev = savedMap[el]
+        savedMap[el] = nil
+        pcall(function() el:SetVisibility(prev) end)
+    end
+end
+
+function M.applyHideAbvToWidget(widget, hidden, savedMap)
+    if not valid(widget) then return false end
+    savedMap = savedMap or S.savedAbvVis
+    local hide = false
+    if hidden == true then
+        hide = true
+    elseif type(hidden) == "table" then
+        local did = widgetDrinkId(widget)
+        hide = did ~= nil and hidden[did] == true
+    end
+    local okImg, img = pcall(function() return widget.Image_67 end)
+    if okImg and img ~= nil then
+        setWidgetElemHidden(img, hide, savedMap)
+    end
+    local okPts, pts = pcall(function() return widget.Points end)
+    if okPts and pts ~= nil then
+        eachArrayItem(pts, function(pt) setWidgetElemHidden(pt, hide, savedMap) end)
+    end
+    return hide
+end
+
+local function effectiveHideAbvTarget()
+    local merged
+    for _, entry in pairs(S.hideAbvTokens) do
+        if entry.active and entry.target ~= nil then
+            if entry.target == true then return true end
+            if type(entry.target) == "table" then
+                merged = merged or {}
+                for k, v in pairs(entry.target) do
+                    if v then merged[k] = true end
+                end
+            end
+        end
+    end
+    return merged
+end
+
+function M._refreshHideAbv(widgetsOverride)
+    local hidden = effectiveHideAbvTarget()
+    local widgets = widgetsOverride or findAll("WB_MainGame_Board_Drink_C")
+    for _, w in ipairs(widgets or {}) do
+        M.applyHideAbvToWidget(w, hidden, S.savedAbvVis)
+    end
+end
+
+function M._installHideAbvHook(Mod)
+    if S.hideAbvHooked then return end
+    if type(Mod) ~= "table" or type(Mod.hook) ~= "function" then return end
+    S.hideAbvHooked = true
+    pcall(Mod.hook, "/Game/Bacchus/Art/UI/MainGame/Board/WB_MainGame_Board_Drink.WB_MainGame_Board_Drink_C:Change DrinkData", {
+        post = function(self)
+            if next(S.hideAbvTokens) ~= nil then
+                M.applyHideAbvToWidget(self, effectiveHideAbvTarget(), S.savedAbvVis)
+            end
+        end,
+    })
+    pcall(Mod.hook, "/Game/Bacchus/Art/UI/MainGame/Board/WB_MainGame_Board_Drink.WB_MainGame_Board_Drink_C:Reset", {
+        post = function(self)
+            if next(S.hideAbvTokens) ~= nil then
+                M.applyHideAbvToWidget(self, effectiveHideAbvTarget(), S.savedAbvVis)
+            end
+        end,
+    })
+end
+
+-----------------------------------------------------------------------------------------------
 -- per-mod facade
 -----------------------------------------------------------------------------------------------
 function M.forMod(modInfo, api, Mod)
@@ -1796,6 +1948,40 @@ function M.forMod(modInfo, api, Mod)
         return M.addModifier(opts, modInfo, Mod)
     end
 
+    function d.hideAbv(target, _opts)
+        if modInfo.enabled == false then return nil, "mod is disabled" end
+        local norm, err = M.normalizeHiddenTarget(target)
+        if err then return nil, err end
+        M._installHideAbvHook(Mod)
+        local tokId = S.nextHideAbvId
+        S.nextHideAbvId = tokId + 1
+        local entry = { id = tokId, modId = id, target = norm, active = true }
+        S.hideAbvTokens[tokId] = entry
+        M._refreshHideAbv()
+
+        local token = {}
+        function token:set(newTarget)
+            if not entry.active then return false, "token cleared" end
+            local n2, err2 = M.normalizeHiddenTarget(newTarget)
+            if err2 then return false, err2 end
+            entry.target = n2
+            M._refreshHideAbv()
+            return true
+        end
+        function token:clear()
+            if not entry.active then return false end
+            entry.active = false
+            S.hideAbvTokens[tokId] = nil
+            M._refreshHideAbv()
+            return true
+        end
+        function token:active()
+            return entry.active == true
+        end
+        ownership.defer(modInfo, "drinks.hideAbv", function() token:clear() end)
+        return token
+    end
+
     return {
         drinks = d,
         rules = r,
@@ -1835,6 +2021,10 @@ function M._reset()
     S.modifierPollActive = false
     S.pendingDrinkRestore = { player = nil, fam = nil }
     S.lifecycleHooked = false
+    S.hideAbvTokens = {}
+    S.nextHideAbvId = 1
+    S.savedAbvVis = {}
+    S.hideAbvHooked = false
 end
 
 return M
