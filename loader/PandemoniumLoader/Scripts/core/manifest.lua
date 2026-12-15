@@ -180,6 +180,14 @@ function manifest.validate(m, folderName)
     else
         out.loadStage = "ready"
     end
+    if m.saveNamespace ~= nil then
+        if not isString(m.saveNamespace) or m.saveNamespace == "" or #m.saveNamespace > 64
+            or m.saveNamespace == "." or m.saveNamespace == ".."
+            or not m.saveNamespace:match("^[%w_.-]+$") then
+            return nil, "'saveNamespace' must be 1..64 characters of letters, digits, '_', '-', or '.'"
+        end
+        out.saveNamespace = m.saveNamespace
+    end
     if m.dependencies ~= nil then
         if type(m.dependencies) ~= "table" then return nil, "'dependencies' must be an array of mod ids" end
         for i, d in ipairs(m.dependencies) do

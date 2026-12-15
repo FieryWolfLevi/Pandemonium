@@ -17,6 +17,8 @@ local gameversion = require("core.gameversion")
 local eventsMod = require("api.events")
 local keysMod = require("api.keys")
 local conflictsMod = require("core.conflicts")
+local profilesMod = require("core.profiles")
+local effectsMod = require("api.effects")
 local savebackup = require("core.savebackup")
 local loaderPaths = require("core.paths")
 local errortoast = require("core.errortoast")
@@ -54,7 +56,8 @@ local function new(opts)
     local conflicts = conflictsMod.new({
         onError = function(err) log.error("conflict listener failed: %s", tostring(err)) end,
     })
-    local shared = { events = eventsMod.newBus(), keys = keysMod.newShared(), conflicts = conflicts }
+    local shared = { events = eventsMod.newBus(), keys = keysMod.newShared(), conflicts = conflicts,
+        effects = effectsMod.newShared() }
 
     function R.configure(o)
         o = o or {}
@@ -278,6 +281,7 @@ local function new(opts)
         m.settings, m.dependencies = mf.settings, mf.dependencies
         m.luaFile = mf.lua
         m.loadStage = mf.loadStage or "ready"
+        m.saveNamespace = mf.saveNamespace
         m.api, m.gameTested = mf.api, mf.game
         m.homepage, m.issues, m.license, m.update = mf.homepage, mf.issues, mf.license, mf.update
         m.authors, m.permissions = mf.authors or {}, mf.permissions or {}
@@ -923,6 +927,30 @@ local function new(opts)
 
     -- Shared data-conflict registry (also handed to mods as api.shared.conflicts).
     function R.conflicts() return conflicts end
+
+    -- Enabled, valid mods only (the claims that count as conflicts).
+    local function activePredicate()
+        local active = {}
+        for _, id in ipairs(orderIds) do
+            local mm = mods[id]
+            if mm and mm.enabled and not mm.manifestError then active[id] = true end
+        end
+        return function(id) return active[id] == true end
+    end
+
+    -- Structured conflict report for enabled mods (see core.conflicts report()).
+    function R.conflictReport() return conflicts.report(activePredicate()) end
+    function R.inspectConflict(kind, id) return conflicts.inspect(kind, id, activePredicate()) end
+
+    -- Named mod profiles stored in state.json (see core.profiles).
+    local profiles = profilesMod.new({
+        state = function() return state end,
+        list = function() return R.list() end,
+        setEnabled = function(id, value) return R.setEnabled(id, value) end,
+        now = function() return os.time() end,
+    })
+    function R.profiles() return profiles end
+    shared.registry = R
 
     -- Keep ModInfo.warnings up to date when a feature module registers data after load (e.g. at game start).
     conflicts.onChange(function()

@@ -143,3 +143,32 @@ Developer controls for running isolated test scenarios and triggering safe
 - `Mod.debug.scenario.reload()` — validate on disk, run A5 reverse cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart
 - `Mod.debug.scenario.resetState()` — clear scenario, lifecycle detector, and event log state
 - `Mod.debug.scenario.run(name, fn, opts?)` — run `fn` inside `begin`/`finish` and return `ok, result, summary`
+
+## Profiling dashboard (`Mod.debug.profiler`)
+
+Opt-in per-mod callback profiler that times hooks, timers, key handlers, and object listeners across
+all mods. Disabled by default (a single boolean check per callback when off).
+
+- `Mod.debug.profiler.enable()` / `Mod.debug.profiler.disable()` / `Mod.debug.profiler.isEnabled()` — toggle timing
+- `Mod.debug.profiler.reset()` — clear recorded samples
+- `Mod.debug.profiler.snapshot(modId?)` — structured per-mod timing snapshot sorted by `totalMs`
+- `Mod.debug.profiler.dashboard(opts?)` — fixed-width text table (`{ top?, mod? }`)
+- `Mod.debug.profiler.measure(label, fn, ...)` — time a custom block under this mod
+- `Mod.debug.profiler.write(name?)` — write `<name>.txt` and `<name>.json` into the loader dump folder
+- `Mod.debug.profiler.show(opts?)` / `Mod.debug.profiler.hide()` — open or close an on-screen `Mod.ui.panel` dashboard
+
+## Live object inspector (`Mod.debug.inspector`)
+
+Structured search, snapshotting, diffing, live property watching, and an optional on-screen panel
+built on `Mod.debug.inspect` and `Mod.debug.functions`:
+
+- `Mod.debug.inspector.find(query, opts?)` — find live UObjects by class name or `/...` path (excludes `Default__*` CDOs unless `includeCDO = true`)
+- `Mod.debug.inspector.snapshot(obj, opts?)` — structured `{ valid, name, fullName, class, properties, functions, raw }`
+- `Mod.debug.inspector.diff(before, after)` — compare two snapshots or tables into `{ changed, added, removed }`
+- `Mod.debug.inspector.readPath(obj, propPath)` — safely traverse dotted property paths
+- `Mod.debug.inspector.watch(target, propPaths, opts)` — poll watched properties on a timer and fire `opts.onChange(changes, values)` (auto-cleaned on mod disable)
+- `Mod.debug.inspector.show(targetOrQuery, opts?)` / `Mod.debug.inspector.hide()` — open or close an on-screen `Mod.ui.panel` inspector
+
+## Conflict summary (`Mod.debug.conflicts`)
+
+- `Mod.debug.conflicts()` — shortcut returning the readable multi-line conflict report from `Mod.loader.conflictText()`

@@ -24,11 +24,15 @@ A trophy definition is not persisted: call `add` again on every launch (for exam
 
 | Call | |
 |---|---|
-| `Mod.trophies.add(def)` | Registers `{id, name, description?, icon?, hidden?}`. `id` is a non-empty string (or an integer) and is local to your mod. Returns `true` or `nil, err`. |
+| `Mod.trophies.add(def)` | Registers `{id, name, description?, icon?, hidden?, counter?, goal?}`. `id` is a non-empty string (or an integer) and is local to your mod. When `counter` and `goal` are provided, progress tracks that `Mod.counters` counter and unlocks automatically when it reaches `goal`. Returns `true` or `nil, err`. |
 | `Mod.trophies.unlock(id)` | Unlocks the trophy, stores the time, shows `Trophy unlocked: <name>` and returns `true`. A second call returns `false, "already unlocked"`. |
 | `Mod.trophies.isUnlocked(id)` | `true`/`false`; unknown ids return `false`. |
 | `Mod.trophies.progress(id, cur, max)` | Stores progress and returns `true, justUnlocked`. When `cur >= max` the trophy unlocks automatically (with a toast). Values are clamped to `0..max`. `Mod.trophies.progress(id)` without `cur`/`max` returns the stored `{cur, max}` or `nil`. |
 | `Mod.trophies.list()` | All registered trophies in registration order, with `unlocked`, `unlockedAt` (UNIX seconds) and `progress` when present. Returns copies. |
+| `Mod.trophies.get(id)` | Returns a single trophy entry by id, or `nil`. |
+| `Mod.trophies.onUnlock(fn)` | Subscribes `fn(trophy)` to newly unlocked trophies. Returns an unsubscribe function. |
+| `Mod.trophies.reset(id)` | Clears unlock state and progress for a trophy. Returns `true` or `nil, err`. |
+| `Mod.trophies.stats()` | Returns `{ total, unlocked, percent }` over registered trophies. |
 
 `icon` is stored for your own trophy viewer; the core toast is text-only. `hidden` is also for your
 viewer (`list` includes hidden trophies).

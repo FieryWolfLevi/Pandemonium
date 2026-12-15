@@ -92,7 +92,7 @@ local log = require("core.log")
 T.logs = {}
 log.sink = function(line) T.logs[#T.logs + 1] = line end
 
-local suites = { "test_json", "test_settings", "test_manifest", "test_state", "test_fs", "test_paks", "test_registry", "test_reload", "test_game", "test_compat", "test_api", "test_status", "test_debug", "test_hooks", "test_safe", "test_enum", "test_phases", "test_text", "test_dialogue", "test_media", "test_game_drinks_ext", "test_game_cards_ext", "test_rules_fam", "test_souls_economy", "test_world", "test_trophies", "test_route", "test_endings", "test_modes", "test_loader", "test_ui_widgets", "test_main", "test_title_menu", "test_lifecycle", "test_assets", "test_integration", "test_e01_e03", "test_battle" }
+local suites = { "test_json", "test_settings", "test_manifest", "test_state", "test_fs", "test_paks", "test_registry", "test_reload", "test_game", "test_compat", "test_api", "test_status", "test_debug", "test_hooks", "test_safe", "test_enum", "test_phases", "test_text", "test_dialogue", "test_media", "test_game_drinks_ext", "test_game_cards_ext", "test_rules_fam", "test_souls_economy", "test_world", "test_trophies", "test_route", "test_endings", "test_modes", "test_storage", "test_loader", "test_ui_widgets", "test_main", "test_title_menu", "test_lifecycle", "test_assets", "test_integration", "test_e01_e03", "test_e05_e07", "test_f01", "test_battle" }
 for _, s in ipairs(suites) do
     print(s)
     local ok, err = pcall(require, s)

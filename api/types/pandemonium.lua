@@ -325,6 +325,7 @@
 ---@field timer Pndm.Timer
 ---@field keys Pndm.Keys
 ---@field data Pndm.Data
+---@field storage Pndm.Storage versioned persistent storage isolated by saveNamespace
 ---@field events Pndm.Events
 ---@field util Pndm.Util
 ---@field lang Pndm.Lang
@@ -346,13 +347,19 @@
 ---@field fx Pndm.FX drunk / post-process effects (experimental)
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
 ---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
+---@field anim Pndm.Animation montage playback, chaining, safe interruption, and post-match transitions
 ---@field battle Pndm.Battle battle phase/cadence hooks, glass manipulation, and turn/card-phase guards
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements
+---@field random Pndm.Random deterministic seeded random streams
+---@field counters Pndm.Counters persistent progression counters with thresholds
+---@field effects Pndm.Effects shared cross-mod effect definitions and instances
+---@field loader Pndm.Loader loader state, conflict inspection, and mod profiles
+---@field input Pndm.Input controller and Steam Deck input awareness
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
----@field modes Pndm.Modes challenge-mode definitions (launch is a stub)
+---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch
 local Mod = {}
 
 ---@param fn fun(key: string, value: any)

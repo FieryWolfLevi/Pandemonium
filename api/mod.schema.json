@@ -19,6 +19,7 @@
     "lua": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+$", "description": "Entry script. Default main.lua." },
     "paks": { "type": "boolean", "description": "false ignores the paks/ folder." },
     "loadStage": { "enum": ["ready", "early"], "description": "When the mod loads: \"ready\" (default) or \"early\" (opt-in earliest safe init)." },
+    "saveNamespace": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?!\\.\\.?$)[A-Za-z0-9_.-]+$", "description": "Optional persistent storage namespace for Mod.storage; defaults to the mod id." },
     "dependencies": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }, "uniqueItems": true, "description": "Mod ids that must be enabled and load first." },
     "settings": { "type": "array", "items": { "$ref": "#/definitions/setting" } },
     "update": { "$ref": "#/definitions/update" },
