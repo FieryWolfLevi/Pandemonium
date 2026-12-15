@@ -299,8 +299,8 @@ impl Inner {
         };
         match outcome {
             AttachOutcome::Attached(table) => {
-                self.table = Some(table);
-                Ok(table)
+                self.table = Some(*table);
+                Ok(*table)
             }
             AttachOutcome::DllNotLoaded => Err((false, "steam_api64.dll is not loaded".to_string())),
             AttachOutcome::MissingExport(name) => Err((
@@ -684,7 +684,7 @@ impl SteamNet {
         let ready = inner.runtime_ready().ok()?;
         match steam_id {
             None => ready.persona_name,
-            Some(id) if id == 0 => None,
+            Some(0) => None,
             Some(id) => Some(lookup_persona(&ready, id)),
         }
     }
@@ -1723,14 +1723,20 @@ mod tests {
         assert!(!st.available && !st.dll_loaded);
 
         reset_fake(|f| f.pipe = 0);
-        let uninit = SteamNet::with_probe(|| AttachOutcome::Attached(fake_table()), Duration::ZERO);
+        let uninit = SteamNet::with_probe(
+            || AttachOutcome::Attached(Box::new(fake_table())),
+            Duration::ZERO,
+        );
         let err = uninit.available().unwrap_err();
         assert!(err.contains("not initialized"), "got: {err}");
         let st = uninit.status();
         assert!(st.dll_loaded && !st.pipe_active && !st.available);
 
         reset_fake(|f| f.logged_on = false);
-        let offline = SteamNet::with_probe(|| AttachOutcome::Attached(fake_table()), Duration::ZERO);
+        let offline = SteamNet::with_probe(
+            || AttachOutcome::Attached(Box::new(fake_table())),
+            Duration::ZERO,
+        );
         let err = offline.available().unwrap_err();
         assert!(err.contains("offline"), "got: {err}");
         let st = offline.status();
@@ -1741,7 +1747,10 @@ mod tests {
     fn lobby_lifecycle_diffs_members_and_data_and_cleans_up_on_leave() {
         let _lock = TEST_LOCK.lock().unwrap();
         reset_fake(|_| {});
-        let net = SteamNet::with_probe(|| AttachOutcome::Attached(fake_table()), Duration::ZERO);
+        let net = SteamNet::with_probe(
+            || AttachOutcome::Attached(Box::new(fake_table())),
+            Duration::ZERO,
+        );
         assert!(net.available().is_ok());
 
         net.create_lobby(CreateLobbyOptions {
@@ -1827,7 +1836,10 @@ mod tests {
     fn p2p_send_bounds_and_receive_releases_messages() {
         let _lock = TEST_LOCK.lock().unwrap();
         reset_fake(|_| {});
-        let net = SteamNet::with_probe(|| AttachOutcome::Attached(fake_table()), Duration::ZERO);
+        let net = SteamNet::with_probe(
+            || AttachOutcome::Attached(Box::new(fake_table())),
+            Duration::ZERO,
+        );
 
         // Oversized payload rejected before touching Steam
         let huge = vec![0u8; MAX_WIRE_PAYLOAD_BYTES + 1];

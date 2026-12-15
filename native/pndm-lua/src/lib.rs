@@ -1732,7 +1732,7 @@ fn install_net_globals(lua: &Lua, globals: &Table, core: Rc<Core>) -> mlua::Resu
     table.set(
         "localId",
         lua.create_function(move |lua, ()| match local_id.local_id() {
-            Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+            Some(id) => Ok(Value::String(lua.create_string(id.to_string())?)),
             None => Ok(Value::Nil),
         })?,
     )?;
@@ -1797,7 +1797,7 @@ fn install_net_globals(lua: &Lua, globals: &Table, core: Rc<Core>) -> mlua::Resu
     table.set(
         "currentLobby",
         lua.create_function(move |lua, ()| match current_lobby.current_lobby() {
-            Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+            Some(id) => Ok(Value::String(lua.create_string(id.to_string())?)),
             None => Ok(Value::Nil),
         })?,
     )?;
@@ -1868,7 +1868,7 @@ fn install_net_globals(lua: &Lua, globals: &Table, core: Rc<Core>) -> mlua::Resu
                 },
             };
             match owner.get_lobby_owner(target) {
-                Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+                Some(id) => Ok(Value::String(lua.create_string(id.to_string())?)),
                 None => Ok(Value::Nil),
             }
         })?,
@@ -2092,12 +2092,10 @@ fn parse_channels_list(value: Option<Value>) -> Vec<i32> {
         return vec![0];
     };
     let mut out = Vec::new();
-    for pair in table.sequence_values::<Value>() {
-        if let Ok(v) = pair {
-            if let Some(ch) = net_channel(&v) {
-                if !out.contains(&ch) {
-                    out.push(ch);
-                }
+    for v in table.sequence_values::<Value>().flatten() {
+        if let Some(ch) = net_channel(&v) {
+            if !out.contains(&ch) {
+                out.push(ch);
             }
         }
     }

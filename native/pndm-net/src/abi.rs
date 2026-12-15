@@ -200,7 +200,7 @@ unsafe impl Sync for SteamFnTable {}
 /// Outcome of attempting to attach to the already-loaded `steam_api64.dll`.
 #[derive(Clone)]
 pub enum AttachOutcome {
-    Attached(SteamFnTable),
+    Attached(Box<SteamFnTable>),
     DllNotLoaded,
     MissingExport(&'static str),
     UnsupportedPlatform,
@@ -392,7 +392,7 @@ mod win {
             message_release: req!("SteamAPI_SteamNetworkingMessage_t_Release"),
         };
 
-        AttachOutcome::Attached(table)
+        AttachOutcome::Attached(Box::new(table))
     }
 }
 
