@@ -59,8 +59,8 @@ use pndm_ue::{
     calibrate_layouts_with, call_function, flags_mark_template, function_param_info,
     is_class_meta_class_name, retry_until, CalibrationError, CalibrationProgress,
     CalibrationTargets, EngineNameSource, EngineOps, ExpectedNames, FNameLayout, FNameValue,
-    FunctionInfo, Layouts, NameCache, ObjPtr, ObjectArray, Reflection, RetryPolicy, TextBridge,
-    Value, FNAME_ADD, FNAME_FIND,
+    FunctionInfo, Layouts, NameCache, ObjPtr, ObjectArray, Reflection, RetryPolicy, SlotSnapshot,
+    TextBridge, Value, FNAME_ADD, FNAME_FIND,
 };
 
 use live::LiveEngine;
@@ -127,6 +127,7 @@ const M3_TEXT_BLOCK_PATH: &str = "/Script/UMG.TextBlock";
 struct CalibratedContext {
     layouts: Layouts,
     fname_layout: FNameLayout,
+    name_index_limit: u32,
 }
 
 /// Symbols that must point into an executable section.
@@ -625,9 +626,27 @@ fn integer(value: Option<i32>) -> String {
 /// stale object can therefore never hand an arbitrary integer to the engine.
 fn name_index_limit(array: &ObjectArray<'_, winmem::ProcessMemory>) -> u32 {
     let mut max = 0u32;
-    for (_, object) in array.iter() {
-        if let Some((comparison_index, _)) = array.name_key(object) {
-            max = max.max(comparison_index);
+    let count = array.count();
+    let mut batch = [SlotSnapshot::default(); 128];
+    let mut index = 0u32;
+    while index < count {
+        let read = array.read_slot_snapshots(index, &mut batch);
+        if read > 0 {
+            for slot in &batch[..read] {
+                if let Some(object) = slot.object {
+                    if let Some((comparison_index, _)) = array.name_key(object) {
+                        max = max.max(comparison_index);
+                    }
+                }
+            }
+            index = index.saturating_add(read as u32);
+        } else {
+            if let Some(object) = array.get(index) {
+                if let Some((comparison_index, _)) = array.name_key(object) {
+                    max = max.max(comparison_index);
+                }
+            }
+            index = index.saturating_add(1);
         }
     }
     max.saturating_mul(4).saturating_add(65_536)
@@ -1118,18 +1137,22 @@ fn m2b_self_test(
     // Locate the calibration anchors with the M2a path lookup.  It is proven
     // in game and only calls `FName::ToString` on live object names.
     let mut reflection = Reflection::new(array, source);
-    log.log("M2b: locating calibration anchors via M2a path lookup");
-    let object = reflection
-        .find_object_by_path("/Script/CoreUObject.Object")
+    log.log("M2b: locating calibration anchors via direct path lookup");
+    let anchors_started = Instant::now();
+    let anchors = reflection.find_objects_by_paths_direct(&[
+        "/Script/CoreUObject.Object",
+        "/Script/Engine.Actor",
+        "/Script/Engine.Pawn",
+    ]);
+    let object = anchors[0]
         .ok_or_else(|| "cannot find /Script/CoreUObject.Object".to_string())?;
-    let actor = reflection
-        .find_object_by_path("/Script/Engine.Actor")
+    let actor = anchors[1]
         .ok_or_else(|| "cannot find /Script/Engine.Actor".to_string())?;
-    let pawn = reflection
-        .find_object_by_path("/Script/Engine.Pawn")
+    let pawn = anchors[2]
         .ok_or_else(|| "cannot find /Script/Engine.Pawn".to_string())?;
     log.log(&format!(
-        "M2b: anchors Object={object} Actor={actor} Pawn={pawn}"
+        "M2b: anchors Object={object} Actor={actor} Pawn={pawn} ({})",
+        millis(anchors_started.elapsed())
     ));
 
     // Debug the constructor before trusting it: log the raw words it writes
@@ -1385,6 +1408,7 @@ fn m2b_self_test(
     Ok(CalibratedContext {
         layouts,
         fname_layout,
+        name_index_limit: tostring_limit,
     })
 }
 
@@ -2033,30 +2057,29 @@ fn schedule_m3(state: Arc<Mutex<M3State>>, tx: Sender<M3Message>) {
 }
 
 /// Build the `KismetTextLibrary` CDO bridge (`Conv_StringToText` /
-/// `Conv_TextToString`).
-fn text_bridge(
+/// `Conv_TextToString`), optionally using an already-located CDO to avoid
+/// rescanning `GUObjectArray`.
+fn text_bridge_with_cdo(
     reflection: &mut Reflection<'_, winmem::ProcessMemory, EngineNameSource>,
+    prelocated: Option<ObjPtr>,
     log: &mut Log,
 ) -> Option<TextBridge> {
-    let cdo = {
-        let candidates = reflection.find_all_of("KismetTextLibrary");
-        let mut found = None;
-        for object in candidates {
-            if reflection
-                .name(object)
-                .is_some_and(|name| name.starts_with("Default__"))
-            {
-                found = Some(object);
-                break;
-            }
-        }
-        match found {
-            Some(object) => object,
-            None => {
-                log.log("M3: Default__KismetTextLibrary not found by class; trying its path");
-                reflection.find_object_by_path("/Script/Engine.Default__KismetTextLibrary")?
-            }
-        }
+    let cdo = match prelocated {
+        Some(object) => object,
+        None => reflection
+            .find_object_by_path_direct("/Script/Engine.Default__KismetTextLibrary")
+            .or_else(|| {
+                let candidates = reflection.find_all_of("KismetTextLibrary");
+                for object in candidates {
+                    if reflection
+                        .name(object)
+                        .is_some_and(|name| name.starts_with("Default__"))
+                    {
+                        return Some(object);
+                    }
+                }
+                None
+            })?,
     };
     let class = reflection.class(cdo)?;
     let from_string = reflection.find_function(class, "Conv_StringToText")?;
@@ -2070,6 +2093,15 @@ fn text_bridge(
         from_string.address,
         to_string.address,
     ))
+}
+
+/// Build the `KismetTextLibrary` CDO bridge (`Conv_StringToText` /
+/// `Conv_TextToString`).
+fn text_bridge(
+    reflection: &mut Reflection<'_, winmem::ProcessMemory, EngineNameSource>,
+    log: &mut Log,
+) -> Option<TextBridge> {
+    text_bridge_with_cdo(reflection, None, log)
 }
 
 /// Install the always-on `UGameEngine::Tick` detour used by the game-thread
@@ -2412,6 +2444,30 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
     log.log(&format!("cache: {}", cache_path.display()));
     log.log(&format!("log: {}", log_path.display()));
 
+    // Start the background update check (6h ETag cache, never blocks boot,
+    // writes update/update-status.json for the Mods panel footer).
+    let _update_thread = pndm_update::start(
+        &pndm_update::Paths::from_loader_dir(paths.loader_dir()),
+        pndm_common::loader_version(),
+        None,
+    );
+
+    // Preload the loader's shared Lua modules on a background thread while
+    // exe hashing, validation, and Unreal Engine boot run in parallel.
+    let preloaded_sources = if !paths.switch("no-lua").exists() {
+        let scripts_dir = paths.scripts_dir();
+        thread::Builder::new()
+            .name("pndm-lua-preload".into())
+            .spawn(move || {
+                let t0 = Instant::now();
+                let sources = pndm_lua::startup::Sources::read(&scripts_dir);
+                (sources, t0.elapsed())
+            })
+            .ok()
+    } else {
+        None
+    };
+
     let host_base = unsafe { GetModuleHandleW(std::ptr::null()) };
     if host_base.is_null() {
         log.log("GetModuleHandleW(NULL) returned null");
@@ -2671,7 +2727,7 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
             if !paths.switch("no-lua").exists() && !pndm_common::safeboot::session_no_mods() {
                 guard::spawn_save_backup(&paths);
             }
-            m6::run(runtime, &paths, win64, &mut log);
+            m6::run(runtime, &paths, win64, preloaded_sources, &mut log);
         }
         Err(err) => log.log(&format!("M6: runtime unavailable: {err}")),
     }

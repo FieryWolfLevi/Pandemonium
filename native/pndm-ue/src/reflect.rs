@@ -479,6 +479,83 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         None
     }
 
+    /// Direct batched scan for a small set of exact full paths without
+    /// populating the full path/class/instance indexes.
+    ///
+    /// Intended for startup anchors (`/Script/CoreUObject.Object`,
+    /// `/Script/Engine.Actor`, core CDOs, etc.) that live near the front of
+    /// `GUObjectArray` and are queried on short-lived `Reflection` instances
+    /// where building the full index would waste seconds. Stops as soon as all
+    /// requested paths have been found.
+    pub fn find_objects_by_paths_direct(&mut self, paths: &[&str]) -> Vec<Option<ObjPtr>> {
+        let mut results = vec![None; paths.len()];
+        let mut remaining = paths.len();
+        if remaining == 0 {
+            return results;
+        }
+        let leaves: Vec<&str> = paths
+            .iter()
+            .map(|path| path.rsplit('.').next().unwrap_or(path))
+            .collect();
+
+        let count = self.array.count();
+        let mut batch = [SlotSnapshot::default(); 128];
+        let mut index = 0u32;
+        while index < count && remaining > 0 {
+            let read = self.array.read_slot_snapshots(index, &mut batch);
+            if read > 0 {
+                for slot in &batch[..read] {
+                    let Some(object) = slot.object else {
+                        continue;
+                    };
+                    let Some(name) = self.name(object) else {
+                        continue;
+                    };
+                    for (i, leaf) in leaves.iter().enumerate() {
+                        if results[i].is_none()
+                            && name == *leaf
+                            && self.path_matches(object, paths[i])
+                        {
+                            results[i] = Some(object);
+                            remaining -= 1;
+                            if remaining == 0 {
+                                return results;
+                            }
+                        }
+                    }
+                }
+                index = index.saturating_add(read as u32);
+            } else {
+                if let Some(object) = self.array.get(index) {
+                    if let Some(name) = self.name(object) {
+                        for (i, leaf) in leaves.iter().enumerate() {
+                            if results[i].is_none()
+                                && name == *leaf
+                                && self.path_matches(object, paths[i])
+                            {
+                                results[i] = Some(object);
+                                remaining -= 1;
+                                if remaining == 0 {
+                                    return results;
+                                }
+                            }
+                        }
+                    }
+                }
+                index = index.saturating_add(1);
+            }
+        }
+        results
+    }
+
+    /// Direct batched scan for one exact full path without building indexes.
+    pub fn find_object_by_path_direct(&mut self, path: &str) -> Option<ObjPtr> {
+        self.find_objects_by_paths_direct(&[path])
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
     /// First object whose class is exactly the class named `class_name`.
     ///
     /// The class name resolves through the incremental class index and the
@@ -965,7 +1042,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         let mut index = start;
         while index < count {
             if index != start
-                && index.is_multiple_of(16)
+                && index.is_multiple_of(4)
                 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
             {
                 break;

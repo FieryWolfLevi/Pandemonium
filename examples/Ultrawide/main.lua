@@ -628,12 +628,11 @@ end
 local function fixTitle(w, active, vp)
     local st = stateOf(w)
     local movie = child(w, "Movie")
-    local frame = child(w, "WB_Common_Frame")
     if active then
-        -- background video behind the border, border behind the buttons (once per instance)
+        -- Keep the background video behind the ornate border; preserve the frame's own Z-order so it stays
+        -- above edge-anchored buttons (including the loader's Mods button) just like vanilla.
         if not st.zDone then
             if movie and isValid(movie.Slot) then movie.Slot:SetZOrder(-2) end
-            if frame and isValid(frame.Slot) then frame.Slot:SetZOrder(-1) end
             st.zDone = true
         end
         if movie then
@@ -1048,6 +1047,7 @@ local function fixCommonFrame(w, active, vp)
         L.checks = (L.checks or 0) + 1
         if L.checks <= 12 or vp.changed or tickN - (L.geoAt or 0) >= 25 then
             L.geoAt = tickN
+            pcall(fillSlot, w)
             local pg = geomOf(w)
             if pg and math.abs(pg.w / pg.h - L.aspect) > 0.01 then layoutPanes(L, pg.w / pg.h) end
         end

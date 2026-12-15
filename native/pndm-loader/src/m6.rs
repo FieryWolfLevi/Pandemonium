@@ -6,7 +6,7 @@
 //! the loader folder disables it (see [`pndm_lua::discover`] for the script
 //! location).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -135,7 +135,7 @@ fn probe_spawn_object(
     log: &mut Log,
 ) -> Option<pndm_ue::StrictObjectRef> {
     const CDO: &str = "/Script/Engine.Default__GameplayStatics";
-    let Some(library) = reflection.find_object_by_path(CDO) else {
+    let Some(library) = reflection.find_object_by_path_direct(CDO) else {
         log.log(&format!(
             "M6: StaticConstructObject: {CDO} not found; direct fallback only"
         ));
@@ -3684,12 +3684,37 @@ fn make_logger() -> Arc<dyn Logger> {
 /// keeps every later lookup a hash probe without ever adding a visible tick.
 const INDEX_TICK_BUDGET: Duration = Duration::from_micros(1_500);
 
+/// When the reflection index is already caught up with `GUObjectArray`, run the
+/// rotating reconciliation sweep every N ticks instead of every single frame so
+/// idle title/gameplay ticks stay near zero overhead.
+const IDLE_SWEEP_INTERVAL_TICKS: u32 = 6;
+
+thread_local! {
+    static IDLE_SWEEP_COOLDOWN: Cell<u32> = const { Cell::new(0) };
+}
+
 /// Tick observer: advance the incremental reflection indexes and run Lua
 /// callbacks that were deferred until after the active Lua entry.
 extern "system" fn drain_deferred_lua() {
     if let Some(state) = live() {
-        if let Ok(mut reflection) = state.reflection.try_borrow_mut() {
-            reflection.advance_indexes(INDEX_TICK_BUDGET);
+        let should_advance = IDLE_SWEEP_COOLDOWN.with(|cooldown| {
+            let left = cooldown.get();
+            if left == 0 {
+                true
+            } else {
+                cooldown.set(left - 1);
+                false
+            }
+        });
+        if should_advance {
+            if let Ok(mut reflection) = state.reflection.try_borrow_mut() {
+                let complete = reflection.advance_indexes(INDEX_TICK_BUDGET);
+                if complete {
+                    IDLE_SWEEP_COOLDOWN.with(|cooldown| {
+                        cooldown.set(IDLE_SWEEP_INTERVAL_TICKS - 1);
+                    });
+                }
+            }
         }
     }
     pndm_lua::drain_deferred();
@@ -3702,6 +3727,7 @@ fn start(
     services: Arc<LiveServices>,
     paths: &LoaderPaths,
     discovery: &pndm_lua::DiscoverResult,
+    preloaded_sources: Option<std::thread::JoinHandle<(pndm_lua::startup::Sources, Duration)>>,
     log: &mut Log,
 ) -> Result<(), String> {
     let backend = Box::new(LiveBackend {
@@ -3710,10 +3736,27 @@ fn start(
     let services_state = services.state.clone();
     let services_trait: Arc<dyn Services> = services;
     let logger = make_logger();
-    let started = Instant::now();
-    let sources = pndm_lua::startup::Sources::read(&paths.scripts_dir());
-    log.log(&format!("M6: worker read {} shared modules in {:.1} ms",
-        sources.count(), started.elapsed().as_secs_f64() * 1000.0));
+    let join_started = Instant::now();
+    let sources = match preloaded_sources.and_then(|handle| handle.join().ok()) {
+        Some((sources, bg_elapsed)) => {
+            log.log(&format!(
+                "M6: preloaded {} shared modules (bg {:.1} ms, wait {:.1} ms)",
+                sources.count(),
+                bg_elapsed.as_secs_f64() * 1000.0,
+                join_started.elapsed().as_secs_f64() * 1000.0
+            ));
+            sources
+        }
+        None => {
+            let sources = pndm_lua::startup::Sources::read(&paths.scripts_dir());
+            log.log(&format!(
+                "M6: worker read {} shared modules in {:.1} ms",
+                sources.count(),
+                join_started.elapsed().as_secs_f64() * 1000.0
+            ));
+            sources
+        }
+    };
     let discovery = discovery.clone();
     let paths = paths.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -3762,7 +3805,13 @@ fn launch(
 }
 
 /// Build the shared state and start the host unless the kill switch is set.
-pub fn run(runtime: m4::Runtime, paths: &LoaderPaths, win64: &Path, log: &mut Log) {
+pub fn run(
+    runtime: m4::Runtime,
+    paths: &LoaderPaths,
+    win64: &Path,
+    preloaded_sources: Option<std::thread::JoinHandle<(pndm_lua::startup::Sources, Duration)>>,
+    log: &mut Log,
+) {
     // Write the update shim's boot-success marker once the game is clearly
     // up.  This runs even if the Lua host is disabled or its script is
     // missing, so a valid update is never rolled back forever.
@@ -3802,7 +3851,7 @@ pub fn run(runtime: m4::Runtime, paths: &LoaderPaths, win64: &Path, log: &mut Lo
     });
     let services = Arc::new(LiveServices::new(state));
     pndm_hook::set_tick_hook(drain_deferred_lua as *const () as usize);
-    if let Err(error) = start(services, paths, &discovery, log) {
+    if let Err(error) = start(services, paths, &discovery, preloaded_sources, log) {
         log.log(&format!("M6: {error}"));
     }
 }

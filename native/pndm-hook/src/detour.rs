@@ -526,7 +526,9 @@ mod live {
     }
 
     use windows_sys::core::BOOL;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, HANDLE, STILL_ACTIVE,
+    };
     use windows_sys::Win32::System::Diagnostics::Debug::{
         FlushInstructionCache, GetThreadContext, CONTEXT, CONTEXT_CONTROL_AMD64,
     };
@@ -539,8 +541,9 @@ mod live {
         PAGE_NOACCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread,
-        SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
+        GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetExitCodeThread, OpenThread,
+        ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION,
+        THREAD_SUSPEND_RESUME,
     };
 
     /// What a chained detour rewrote, so [`Detour::uninstall`] can reverse
@@ -818,10 +821,78 @@ mod live {
     #[repr(C, align(16))]
     struct AlignedContext(CONTEXT);
 
+    const MAX_LOGGED_FAILURES: usize = 8;
+
+    #[derive(Clone, Copy)]
+    struct ThreadFail {
+        tid: u32,
+        op: &'static str,
+        err: u32,
+    }
+
+    struct SuspendFailure {
+        count: usize,
+        exited_ignored: usize,
+        samples: [ThreadFail; MAX_LOGGED_FAILURES],
+        sample_len: usize,
+    }
+
+    impl SuspendFailure {
+        fn new() -> Self {
+            Self {
+                count: 0,
+                exited_ignored: 0,
+                samples: [ThreadFail {
+                    tid: 0,
+                    op: "",
+                    err: 0,
+                }; MAX_LOGGED_FAILURES],
+                sample_len: 0,
+            }
+        }
+
+        fn record(&mut self, tid: u32, op: &'static str, err: u32) {
+            self.count += 1;
+            if self.sample_len < MAX_LOGGED_FAILURES {
+                self.samples[self.sample_len] = ThreadFail { tid, op, err };
+                self.sample_len += 1;
+            }
+        }
+
+        fn format_details(&self) -> String {
+            let mut out = String::new();
+            for (i, sample) in self.samples[..self.sample_len].iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                let _ = core::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("tid={} {} err={}", sample.tid, sample.op, sample.err),
+                );
+            }
+            if self.count > self.sample_len {
+                let _ = core::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!(", +{} more", self.count - self.sample_len),
+                );
+            }
+            if self.exited_ignored > 0 {
+                let _ = core::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("; ignored {} exited", self.exited_ignored),
+                );
+            }
+            out
+        }
+    }
+
     enum SuspendOutcome {
-        Suspended(SuspendedThreads),
+        Suspended {
+            threads: SuspendedThreads,
+            exited_ignored: usize,
+        },
         Busy,
-        Failed(usize),
+        Failed(SuspendFailure),
     }
 
     /// Suspended thread handles that resume themselves on drop.  Keeping this
@@ -884,12 +955,15 @@ mod live {
     fn suspend_others(addr: usize, len: usize) -> SuspendOutcome {
         let ids = other_thread_ids();
         if ids.is_empty() {
-            return SuspendOutcome::Suspended(SuspendedThreads {
-                handles: Vec::new(),
-            });
+            return SuspendOutcome::Suspended {
+                threads: SuspendedThreads {
+                    handles: Vec::new(),
+                },
+                exited_ignored: 0,
+            };
         }
-        let mut handles = Vec::with_capacity(ids.len());
-        let mut failed = 0usize;
+        let mut opened: Vec<(u32, HANDLE)> = Vec::with_capacity(ids.len());
+        let mut failure = SuspendFailure::new();
         for id in ids {
             let handle = unsafe {
                 OpenThread(
@@ -899,33 +973,66 @@ mod live {
                 )
             };
             if handle.is_null() {
-                failed += 1;
+                let err = unsafe { GetLastError() };
+                if err == ERROR_INVALID_PARAMETER {
+                    // Thread already exited between snapshot and OpenThread.
+                    failure.exited_ignored += 1;
+                } else {
+                    failure.record(id, "OpenThread", err);
+                }
             } else {
-                handles.push(handle);
+                opened.push((id, handle));
             }
         }
-        if failed > 0 {
-            // Nothing has been suspended yet.  Let the guard close the handles
-            // that did open, then report the failure without patching.
-            let _handles = SuspendedThreads { handles };
-            return SuspendOutcome::Failed(failed);
+        if failure.count > 0 {
+            // Nothing has been suspended yet. Close opened handles without
+            // calling ResumeThread, then report the failure.
+            for (_, handle) in opened {
+                unsafe {
+                    CloseHandle(handle);
+                }
+            }
+            return SuspendOutcome::Failed(failure);
         }
-        let threads = SuspendedThreads { handles };
-        let mut suspend_failed = 0usize;
-        for &handle in &threads.handles {
+        // Pre-allocate before suspending any thread so no heap allocation
+        // happens while another thread might hold the process heap lock.
+        let mut threads = SuspendedThreads {
+            handles: Vec::with_capacity(opened.len()),
+        };
+        for &(id, handle) in &opened {
             if unsafe { SuspendThread(handle) } == u32::MAX {
-                suspend_failed += 1;
+                let err = unsafe { GetLastError() };
+                let mut exit_code = 0u32;
+                let exited = unsafe { GetExitCodeThread(handle, &mut exit_code) } != 0
+                    && exit_code != STILL_ACTIVE as u32;
+                unsafe {
+                    CloseHandle(handle);
+                }
+                if exited {
+                    failure.exited_ignored += 1;
+                } else {
+                    failure.record(id, "SuspendThread", err);
+                }
+            } else {
+                threads.handles.push(handle);
             }
         }
-        if suspend_failed > 0 {
-            // `threads` resumes everything already suspended when dropped.
-            return SuspendOutcome::Failed(suspend_failed);
+        if failure.count > 0 {
+            // Dropping `threads` resumes and closes every handle we suspended.
+            drop(threads);
+            return SuspendOutcome::Failed(failure);
         }
         let end = addr.saturating_add(len);
         for &handle in &threads.handles {
             let mut context = AlignedContext(CONTEXT::default());
             context.0.ContextFlags = CONTEXT_CONTROL_AMD64;
             if unsafe { GetThreadContext(handle, &mut context.0) } == 0 {
+                let mut exit_code = 0u32;
+                let exited = unsafe { GetExitCodeThread(handle, &mut exit_code) } != 0
+                    && exit_code != STILL_ACTIVE as u32;
+                if exited {
+                    continue;
+                }
                 // We could not prove where this thread stopped, so patching is
                 // unsafe.  Drop the guard (resuming every thread) and retry.
                 return SuspendOutcome::Busy;
@@ -938,7 +1045,10 @@ mod live {
                 return SuspendOutcome::Busy;
             }
         }
-        SuspendOutcome::Suspended(threads)
+        SuspendOutcome::Suspended {
+            threads,
+            exited_ignored: failure.exited_ignored,
+        }
     }
 
     /// Allocation-free code write used while every other thread is suspended.
@@ -1114,9 +1224,14 @@ mod live {
             "M3: preparing atomic patch at {addr:#x} ({} bytes, suspending other threads)",
             bytes.len()
         ));
+        const MAX_SUSPEND_FAIL_RETRIES: usize = 4;
+        let mut failed_attempts = 0usize;
         for _ in 0..32 {
             match suspend_others(guard_addr, guard_len) {
-                SuspendOutcome::Suspended(mut threads) => {
+                SuspendOutcome::Suspended {
+                    mut threads,
+                    exited_ignored,
+                } => {
                     let suspended = threads.len();
                     // No formatting/allocation may happen while the threads
                     // are suspended: another thread could hold the heap lock.
@@ -1127,24 +1242,42 @@ mod live {
                     let result = result.map_err(|()| {
                         HookError::Patch(format!("VirtualProtect(RWX) failed at {addr:#x}"))
                     });
-                    log(&format!(
-                        "M3: VirtualProtect(RWX) + patch written with {suspended} other thread(s) suspended"
-                    ));
+                    if exited_ignored > 0 {
+                        log(&format!(
+                            "M3: VirtualProtect(RWX) + patch written with {suspended} other thread(s) suspended (ignored {exited_ignored} exited)"
+                        ));
+                    } else {
+                        log(&format!(
+                            "M3: VirtualProtect(RWX) + patch written with {suspended} other thread(s) suspended"
+                        ));
+                    }
                     log("M3: FlushInstructionCache ok, original protection restored, threads resumed");
                     return result;
                 }
                 SuspendOutcome::Busy => {
                     thread::sleep(Duration::from_millis(1));
                 }
-                SuspendOutcome::Failed(count) => {
+                SuspendOutcome::Failed(failure) => {
+                    failed_attempts += 1;
+                    let details = failure.format_details();
+                    if failed_attempts < MAX_SUSPEND_FAIL_RETRIES {
+                        log(&format!(
+                            "M3: could not suspend {} thread(s) (attempt {failed_attempts}/{MAX_SUSPEND_FAIL_RETRIES}; {details}); retrying in 15ms",
+                            failure.count
+                        ));
+                        thread::sleep(Duration::from_millis(15));
+                        continue;
+                    }
                     // Patching while some thread could not be suspended (and
                     // therefore could not be verified) is not safe.  Leave the
                     // target untouched; all handles were closed by the guard.
                     log(&format!(
-                        "M3: could not suspend {count} thread(s); refusing to patch (target left untouched)"
+                        "M3: could not suspend {} thread(s) after {failed_attempts} attempt(s) ({details}); refusing to patch (target left untouched)",
+                        failure.count
                     ));
                     return Err(HookError::Patch(format!(
-                        "could not suspend {count} other thread(s); target left unpatched"
+                        "could not suspend {} other thread(s) ({details}); target left unpatched",
+                        failure.count
                     )));
                 }
             }

@@ -72,6 +72,44 @@ local function apiVersion()
     return ok and tostring(v) or "?"
 end
 
+local function readUpdateBanner()
+    local pndm = rawget(_G, "PNDM")
+    local loaderDir = type(pndm) == "table" and type(pndm.paths) == "table" and pndm.paths.loader or nil
+    if type(loaderDir) ~= "string" or loaderDir == "" then return nil end
+    local sep = loaderDir:find("\\", 1, true) and "\\" or "/"
+    local base = loaderDir:gsub("[/\\]+$", "")
+    local path = base .. sep .. "update" .. sep .. "update-status.json"
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local raw = f:read("*a")
+    f:close()
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local okJson, json = pcall(require, "core.json")
+    if not okJson or type(json) ~= "table" or type(json.decode) ~= "function" then return nil end
+    local okDec, data = pcall(json.decode, raw)
+    if not okDec or type(data) ~= "table" then return nil end
+    local state = data.state
+    local latest = type(data.latest_version) == "string" and data.latest_version or ""
+    if latest == "" then return nil end
+    if state == "staged" then
+        return {
+            text = string.format("Update v%s ready - restart the game to apply", latest),
+            color = AMBER,
+        }
+    elseif state == "available" and latest ~= loaderVersion() then
+        return {
+            text = string.format("Out of date: v%s available (re-run installer)", latest),
+            color = AMBER,
+        }
+    elseif state == "incompatible" and latest ~= loaderVersion() then
+        return {
+            text = string.format("Update v%s requires a newer game version", latest),
+            color = GREY,
+        }
+    end
+    return nil
+end
+
 local addTitleEntry
 
 ---------------------------------------------------------------------------------------------------
@@ -827,7 +865,8 @@ local function updateFooter()
     local need = false
     pcall(function() need = Registry.restartRequired() == true end)
     local n = #(Registry.list() or {})
-    local sig = tostring(need) .. ":" .. n
+    local upd = readUpdateBanner()
+    local sig = tostring(need) .. ":" .. n .. ":" .. (upd and upd.text or "")
     if sig == S.footerSig then return end
     S.footerSig = sig
     if S.folderStatus then
@@ -843,6 +882,15 @@ local function updateFooter()
     end
     setText(S.count, string.format("%d mod%s   |   PandemoniumLoader v%s \194\183 API %s",
         n, n == 1 and "" or "s", loaderVersion(), apiVersion()))
+    if valid(S.updateNotice) then
+        if upd then
+            setText(S.updateNotice, upd.text)
+            pcall(function() S.updateNotice:SetColorAndOpacity({ SpecifiedColor = upd.color, ColorUseRule = 0 }) end)
+            S.updateNotice:SetVisibility(VIS_HITINVIS)
+        else
+            S.updateNotice:SetVisibility(VIS_COLLAPSED)
+        end
+    end
 end
 
 local function openModsFolder()
@@ -1216,6 +1264,13 @@ local function commitEdits()
     end
 end
 
+local function cachedPlayerController()
+    if S and valid(S.gpc) then return S.gpc end
+    local gpc = FindFirstOf("PlayerController")
+    if S and valid(gpc) then S.gpc = gpc end
+    return gpc
+end
+
 -- A mouse press on a text box must focus it (the title's UINav layer would otherwise swallow the keys).
 setMenuInput = function(allow)
     if not S or S.menuInput == allow then return end
@@ -1223,7 +1278,7 @@ setMenuInput = function(allow)
     if valid(pc) and pcall(function() pc:SetAllowAllMenuInput(allow) end) then
         -- the game also has plain key shortcuts (e.g. a letter that opens its Settings screen); while typing,
         -- the PlayerController must not see keys at all. Native key binds do not depend on it.
-        local gpc = FindFirstOf("PlayerController")
+        local gpc = cachedPlayerController()
         if valid(gpc) then
             pcall(function() if allow then gpc:EnableInput(gpc) else gpc:DisableInput(gpc) end end)
         end
@@ -1243,7 +1298,7 @@ local function focusClickedEdit()
         end
     end
     setMenuInput(not typing)
-    local pc = FindFirstOf("PlayerController")
+    local pc = cachedPlayerController()
     if not valid(pc) then return end
     local okd, down = pcall(function() return pc:IsInputKeyDown({ KeyName = FName("LeftMouseButton") }) end)
     if not okd or not down then S.mouseWasDown = false return end
@@ -1370,10 +1425,19 @@ local mirrorToken = 0
 local function startMirror(ref, mine)
     mirrorToken = mirrorToken + 1
     local token = mirrorToken
-    local lastO, lastV
+    local lastO, lastV, lastX
     local function step()
         if token ~= mirrorToken or not S then return true end
         if not valid(S.title) or not valid(ref) or not valid(mine) then return true end
+        -- Mirror horizontal inset if another mod (e.g. Ultrawide) shifts the left column inward.
+        local okX, refX = pcall(function() return ref.Slot:GetPosition().X end)
+        if okX and type(refX) == "number" and (lastX == nil or math.abs(refX - lastX) > 0.01) then
+            lastX = refX
+            pcall(function()
+                local pos = mine.Slot:GetPosition()
+                mine.Slot:SetPosition({ X = -refX, Y = pos.Y })
+            end)
+        end
         -- the title animates the social buttons themselves (children of the column), not the column
         local okO, o = pcall(function()
             local v = ref.RenderOpacity
@@ -1431,7 +1495,7 @@ local function inject(title)
         if valid(c) and c:GetFName():ToString() == "VerticalBox_1" then vb = c end
     end
 
-    S = { title = title, tree = tree, root = root, tpl = tpl, edits = {}, open = false,
+    S = { title = title, tree = tree, root = root, tpl = tpl, edits = {}, open = false, menuInput = true,
           selected = nil, disableList = {}, mainStyle = title.Button_NewGame['Button Style'],
           btns = {}, staticBtns = {}, rows = {}, rowSig = {} }
     static = {}
@@ -1574,8 +1638,11 @@ local function inject(title)
     local fl = mk("VerticalBox", tree)
     S.notice = makeText("Restart the game to apply changes", 20, AMBER, { wrap = true })
     S.count = makeText("", 20, GREY)
+    S.updateNotice = makeText("", 18, AMBER, { wrap = true })
+    S.updateNotice:SetVisibility(VIS_COLLAPSED)
     addV(fl, S.notice, 2)
-    addV(fl, S.count, 0)
+    addV(fl, S.count, 2)
+    addV(fl, S.updateNotice, 0)
     addH(foot, fl, 20, true)
     local openFolder = makeBtn("Open Mods folder", 320, 62, {
         keepText = true, hoverLook = true, static = true, handler = openModsFolder,
