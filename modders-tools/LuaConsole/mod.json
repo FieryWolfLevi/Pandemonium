@@ -1,0 +1,47 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "LuaConsole",
+  "name": "Lua Console",
+  "version": "0.1.0",
+  "api": "^1.4.0",
+  "game": "1.0.1",
+  "author": "FieryWolfLevi",
+  "authors": ["FieryWolfLevi"],
+  "license": "MIT",
+  "description": "Developer in-process Lua REPL, watched eval.lua runner, and debug overlay.",
+  "lua": "main.lua",
+  "settings": [
+    {
+      "key": "runKey",
+      "label": "Run eval.lua Key",
+      "description": "Hotkey to execute Mods/LuaConsole/eval.lua on the game thread.",
+      "type": "key",
+      "default": "F12"
+    },
+    {
+      "key": "panelKey",
+      "label": "Toggle Panel Key",
+      "description": "Hotkey to show or hide the Lua Console overlay panel.",
+      "type": "key",
+      "default": "F11"
+    },
+    {
+      "key": "autoWatch",
+      "label": "Auto-Watch eval.lua",
+      "description": "Automatically execute eval.lua when its contents change on disk.",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "watchIntervalMs",
+      "label": "Watch Poll Interval (ms)",
+      "description": "Polling interval in milliseconds when Auto-Watch is enabled.",
+      "type": "number",
+      "default": 500,
+      "min": 100,
+      "max": 5000,
+      "step": 100
+    }
+  ]
+}
