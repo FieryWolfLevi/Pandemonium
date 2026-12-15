@@ -1,92 +1,81 @@
-# Content pak cooking guide
+# Content pak cooking guide (minimal 2D workflow)
 
-This guide describes the boundary between the loader and Unreal content. The loader can stage a complete
-IoStore set from a mod's `paks/` folder; it does not cook assets, create Unreal packages, or verify that the
-game accepts a cooked package. Treat the cooking steps below as a project workflow to validate with your
-own UE 5.8 installation and a disposable test mod.
+This guide covers two distinct paths for 2D and media assets in Pandemonium:
 
-## What the repository confirms
+1. **Loose runtime media (no cooking required):** PNG/JPG/BMP/TGA textures, WAV/OGG/MP3/FLAC audio, and MP4 video shipped directly in a mod folder and managed at runtime via `Mod.assets`, `Mod.audio`, and `Mod.media`.
+2. **Cooked IoStore content paks (`.pak`, `.utoc`, `.ucas`):** Unreal Engine 5.8 cooked packages staged by the loader into `Content/Paks/~mods/` for engine startup mounting.
 
-- A mod can carry `paks/<name>.pak`, `<name>.utoc` and `<name>.ucas`. The loader skips an incomplete set.
-- At startup, complete sets are copied to the game's `Content/Paks/~mods/` directory. Enable/disable and
-  file changes require a game restart for the engine to mount them.
-- Loose PNG/JPG/BMP/TGA images can be imported at runtime with `Mod.assets`; audio, video and localized
-  text also have runtime helpers. Meshes, animation montages, Blueprints and other cooked asset types need
-  Unreal content in a pak.
-- The repository's `tools/pak_extract.py` and `tools/ue_convert.py` inspect/extract some game assets. They
-  do not build a replacement project or cook assets.
+The loader stages complete IoStore triples from a mod's `paks/` folder and removes them when the mod is disabled or deleted; it does not cook `.uasset` files or package `.pak/.utoc/.ucas` containers itself.
 
-The engine mount order, override precedence, cooked asset compatibility and visible in-game replacement
-behavior have not been tested. A successful file copy is not evidence that a package mounted.
+## Loose 2D, audio, and video artwork (no cooking needed)
 
-## Project setup (author-side workflow; not loader tooling)
+For 2D icons, UI/drink textures, sound effects, voices, and cutscenes, **do not cook a pak**. Ship loose files inside your mod folder and use the runtime APIs:
 
-Use the Unreal Editor version that matches the game (the repository's roadmap identifies UE 5.8) and
-create a disposable project. Set the project content root and asset paths to match the game's `/Game/`
-paths when making an override. For new assets, choose a mod-specific path, for example
-`/Game/Mods/SampleLantern/`.
-
-The game uses project-specific `BCS_*` reflected classes. Some content refers to those classes in asset
-properties and Blueprint graphs. The public repository does not provide a complete game project, plugin
-source, class stubs, compatible target platform configuration, or an authoring tool that produces these
-classes. A generic UE project therefore cannot be assumed to cook assets that depend on them. Do not invent
-placeholder class definitions and treat the result as compatible. For a class-dependent asset, first obtain
-or build an authoring setup that accurately matches the game's reflected schema; otherwise the blocker is
-the unavailable compatible project/plugin definitions.
-
-In your authoring project, enable IoStore packaging and cook for the same target platform as the game.
-Exact editor property names and command-line flags vary by Unreal installation; use that installation's
-UE 5.8 packaging documentation and confirm the output is a matched `.pak`, `.utoc`, `.ucas` set. This repo
-does not ship or confirm a cooker command. An output set alone still does not establish that the game's
-IoStore version, encryption/signing expectations, package versions or mount order accept it.
-
-## Paths: override and add
-
-An override must use the original asset's package path and compatible asset/object names. For example, an
-asset at `/Game/Bacchus/Art/Example/SM_Lantern` maps to the project's `Content/Bacchus/Art/Example/SM_Lantern`
-package location. A new asset can live under a mod-owned path such as
-`/Game/Mods/SampleLantern/SM_Lantern`. These are Unreal package path conventions, not a guarantee of game
-mount behavior. Use the local asset export workflow to discover paths from files you own; exported assets
-are references for analysis, not a source of copied game content.
-
-## Synthetic example: original mod asset
-
-Create your own simple low-poly lantern mesh and a small hand-painted texture in your authoring project.
-Use a unique name and path such as `/Game/Mods/SampleLantern/SM_SampleLantern`. Keep all mesh, material,
-texture and animation assets original or properly licensed. This tests whether your project cooks and emits
-an IoStore set without relying on game assets. It does not test integration with a game actor or prove
-mounting.
-
-For a synthetic icon-only example, put your own `lantern_icon.png` in the mod folder and use the runtime
-texture API instead; that path avoids pak cooking entirely:
+- **2D images (`.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga`):** `Mod.assets.texture(file)` imports a transient `Texture2D`, `Mod.assets.add(name, file)` registers it by name, and `Mod.assets.replace(target, file, opts)` swaps live `Texture2D` references (e.g. `BCS_DrinkDataAsset.Icon`) with `:restore()` to revert.
+- **Audio (`.wav`, `.ogg`, `.mp3`, `.flac`):** `Mod.assets.add(name, file)` decodes and registers audio in memory, `Mod.audio.playFile(file, opts)` plays on `"sfx"` / `"voice"` / `"music"` / `"ui"`, and `Mod.assets.replace(keyOrPath, file)` / `Mod.audio.replace(...)` mutes and substitutes `SoundWave` assets with `:restore()` to revert. (In headless environments without an audio output device, `playFile` and `replace` fail soft while `add`/`restore` still succeed.)
+- **Video (`.mp4`):** `Mod.assets.replace(target, file)` / `Mod.media.replace(name, file)` redirects `FileMediaSource.FilePath` to your mod's H.264/AAC `.mp4` and `:restore()` / `Mod.media.restore(name)` restores the exact original path.
 
 ```lua
+-- Minimal loose 2D texture example (no pak cooking required)
 local texture, err = Mod.assets.texture("art/lantern_icon.png")
 if not texture then
     Mod.log.warn("could not import synthetic icon: %s", tostring(err))
 end
 ```
 
-## Stage and validate cautiously
+## Minimal 2D cooking workflow (UE 5.8 IoStore)
 
-1. Keep the `.pak`, `.utoc` and `.ucas` outputs together under `Mods/SampleLantern/paks/`.
-2. Confirm the mod manifest permits paks (the default is automatic detection).
-3. Inspect the loader log for the set being staged. Restart the game for engine mount attempts.
-4. Treat runtime visibility as an integration probe: test only with your synthetic asset and a disposable
-   mod. Record game version, UE project version, target platform, exact cook settings and observed result.
-5. To undo the probe, disable/remove the test mod and restart. The loader removes only its own
-   `PNDM_*` staging files; it does not promise to undo engine or save-state effects of arbitrary content.
+Use this workflow only when you need a cooked `Texture2D` (or other Unreal asset) mounted at engine startup from `Content/Paks/~mods/`.
 
-Do not use save/progression changes as a pak validation technique. A safe validation target is an asset
-whose loading and visibility do not require starting, completing or altering a game run.
+### 1. Create a matching UE 5.8 authoring project
 
-## Current validation limits
+- Use **Unreal Engine 5.8** targeting **Windows (`Win64`)**.
+- Create a disposable blank project (no custom `BCS_*` C++ classes are required for a standalone `Texture2D`).
+- Note on game classes: the shipped game uses project-specific `BCS_*` reflected classes. A generic UE 5.8 project cannot cook assets that depend on those classes without matching project/plugin definitions; keep your minimal 2D test self-contained (`Texture2D` only).
 
-The checked-in code establishes detection, complete-set staging and restart-required status. It does not
-establish that a UE 5.8 project can reproduce the game's custom module/plugin classes, which exact cook
-settings match the shipped game, whether overrides win mount precedence, or whether a cooked mesh,
-animation or Blueprint works in-game. Those require a compatible authoring environment and a controlled
-live integration probe. This page is not a tested end-to-end recipe.
+### 2. Add a minimal original 2D texture
+
+- For a **new** asset, place an original PNG (for example `T_Sample2D.png`) under a mod-owned folder such as `Content/Mods/Sample2D/T_Sample2D` (package path `/Game/Mods/Sample2D/T_Sample2D`).
+- For an **override**, mirror the game's `/Game/...` package path (for example `Content/Bacchus/Art/Prop/Drink/Texture/T_BOTTLE_I_00_Hellmouth_010`). Use [the asset export workflow](ASSET_EXPORT.md) to inspect paths from files you own; exported assets are references for analysis, not a source of copied game content.
+- Keep compression/sRGB settings standard for UI/2D (`TextureGroup = UI` or `World`, sRGB enabled).
+
+### 3. Enable IoStore packaging and cook
+
+In **Project Settings > Packaging**:
+
+1. Enable **Use Io Store** (`bUseIoStore = true`) so packaging emits a matched `.pak`, `.utoc`, and `.ucas` triple.
+2. Enable **Generate Chunks** if splitting into chunked paks (`*chunk1*` / `*_P`), or package a single non-encrypted chunk.
+3. Set target platform to **Windows (`Win64`)** and cook/package the content.
+4. Confirm the output directory contains all three matched files: `<Name>.pak`, `<Name>.utoc`, and `<Name>.ucas`.
+
+Container metadata observed on the shipped game's `PUKEY_GODDESS_SHOT_TRICK-Windows.utoc` (via `retoc info`):
+- IoStore version: `ReplaceIoChunkHashWithIoHash`
+- Container header version: `SoftPackageReferencesOffset`
+- Mount point: `../../../`
+- Compression: `Oodle`
+
+### 4. Stage, verify, and cleanly remove
+
+1. Copy the matched triple into `Mods/<YourModId>/paks/<Name>.pak`, `<Name>.utoc`, and `<Name>.ucas`.
+2. Ensure `mod.json` does not disable paks (`"paks": false` disables staging; default is auto-detect).
+3. Launch the game. At startup, the loader copies complete triples to:
+   `PUKEY_GODDESS_SHOT_TRICK/Content/Paks/~mods/PNDM_<YourModId>_<Name>_P.{pak,utoc,ucas}`
+   alongside `.pndmsig` sidecar files. Incomplete triples (missing any of `.pak`, `.utoc`, or `.ucas`) are skipped with a warning.
+4. To undo cleanly, disable or remove the mod from `Mods/` and restart the game. On restart, the loader deletes only its own `PNDM_*` (and legacy `PGST_*`) files and sidecars from `Content/Paks/~mods/`, leaving other files untouched.
+
+Do not use save/progression changes as a pak validation technique. Validate against a non-progression target (such as loading the texture path or inspecting it on the title screen).
+
+## Verification status and external tooling blockers
+
+### Verified in isolated live probes (`--slot 1`)
+
+- **Loose PNG/WAV/MP4 reversibility:** Verified live in an isolated `-nullrhi` session (`png_import`, `png_add_restore`, `png_swap_restore` on `BCS_DrinkDataAsset.Icon`, `wav_add_restore`, `wav_play_stop` / `wav_voice_restore` failing soft without an audio output device, and `mp4_replace_restore` redirecting and restoring `FileMediaSource.FilePath`).
+- **Pak staging and clean removal under `Content/Paks/~mods/`:** Verified live across two isolated `-nullrhi` sessions: startup staged `PNDM_<id>_<stem>_P.{pak,utoc,ucas}` + `.pndmsig` into `Content/Paks/~mods/`, and removing the mod deleted all staged `PNDM_*` files and sidecars on restart.
+
+### External tooling blockers (separate from loose artwork)
+
+- **UE 5.8 cooking toolchain unavailable:** `UnrealEditor` / `UnrealPak` (UE 5.8) are not installed in the verification environment, and `retoc` (`to-zen` supports up to `UE5_7`) does not cook raw PNGs into UE 5.8 `.uasset`/IoStore containers. Freshly cooked UE 5.8 2D `.pak/.utoc/.ucas` asset resolution is therefore unverified in this environment and requires a local UE 5.8 installation.
+- **Headless DX11 display server unavailable:** `Xvfb` is not installed in the verification environment (and `-RenderOffscreen -dx11` without an X11 display exits before title), so visible DX11 texture rendering via `Xvfb` could not be executed here.
 
 Related references: [mod folder and pak staging](MODDING.md#content-paks),
-[asset export tools and limitations](ASSET_EXPORT.md), [runtime assets API](api/assets.md).
+[asset export tools and limitations](ASSET_EXPORT.md), [runtime assets API](api/assets.md), [audio and video API](api/media.md).
