@@ -107,6 +107,6 @@
 ---@field skipConsumption fun(optsOrWho?: Pndm.BattleWho|Pndm.SkipOptions|fun(ctx: Pndm.SkipContext): boolean): fun()
 ---@field addTempCard fun(cardIdOrAsset: integer|userdata, opts?: Pndm.TempCardOptions): Pndm.TempCardToken|nil, string|nil
 ---@field removeTempCard fun(token: Pndm.TempCardToken): boolean
----@field endsCardPhase fun(guardOrId: boolean|integer|Pndm.CardPhaseGuardOptions|fun(ctx: Pndm.CardPhaseContext): boolean|nil, maybeBool?: boolean): fun()
+---@field endsCardPhase fun(guardOrId: boolean|integer|Pndm.CardPhaseGuardOptions|(fun(ctx: Pndm.CardPhaseContext): boolean?), maybeBool?: boolean): fun()
 ---@field excludeFromChaosTrick fun(spec: boolean|integer|integer[]|{ ids?: integer[], allCustom?: boolean }): Pndm.ChaosExclusionToken|nil, string|nil
 ---@field setMaxIntox fun(value: number, opts?: Pndm.MaxIntoxOptions): Pndm.MaxIntoxToken|nil, string|nil

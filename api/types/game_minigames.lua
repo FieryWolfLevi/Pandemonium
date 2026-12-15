@@ -41,7 +41,7 @@
 ---@field setOutcome fun(outcome: Pndm.CoinFlipOutcome|fun(ctx: table): Pndm.CoinFlipOutcome|nil): Pndm.MinigameOutcomeToken|nil, string|nil
 ---@field outcome fun(outcome: Pndm.CoinFlipOutcome|fun(ctx: table): Pndm.CoinFlipOutcome|nil): Pndm.MinigameOutcomeToken|nil, string|nil
 ---@field onCoinFlip fun(fn: fun(ev: Pndm.CoinFlipEvent)): fun()
----@field onGlassPick fun(kindOrFn: Pndm.GlassPickKind|fun(glass: any, ctx: { kind: string, ability: any }): any, maybeFn?: fun(glass: any, ctx: { kind: string, ability: any }): any): fun()
+---@field onGlassPick fun(kindOrFn: Pndm.GlassPickKind|(fun(glass: any, ctx: { kind: string, ability: any }): any), maybeFn?: fun(glass: any, ctx: { kind: string, ability: any }): any): fun()
 ---@field state fun(): Pndm.MinigameState
 
 ---@class Pndm.GameMinigames : Pndm.HeavenOrHellController
