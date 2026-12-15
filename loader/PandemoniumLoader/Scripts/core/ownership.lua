@@ -38,6 +38,12 @@ function M.failed(mod, label, err)
     log.modError(mod.id, "cleanup failed: %s: %s", label, tostring(err))
 end
 
+-- Marks a mod as holding state that cannot be reversed at runtime (requires restart on reload).
+function M.markIrreversible(mod, reason)
+    if type(mod) ~= "table" then return end
+    mod.reloadBlocked = tostring(reason or "irreversible runtime state")
+end
+
 -- An unsubscribe that has already run is a completed cleanup.
 function M.subscription(mod, label, off)
     local active = true

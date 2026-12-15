@@ -114,3 +114,32 @@ then call `ReplaceReferences(oldObject, newObject, opts)` and retain its returne
 change set. Restore that exact set with `RestoreReferences(changeSet)` during
 cleanup. The native operation and its game-specific results still require an
 in-game probe; do not use it to mutate save or progression objects.
+
+## Event logger (`Mod.debug.eventLog`)
+
+Opt-in bounded ring-buffer logger for `Mod.game` and `Mod.events` emissions plus
+loader lifecycle events. Disabled by default with zero overhead when off, and
+never retains raw `UObject` / `userdata` references.
+
+- `Mod.debug.eventLog.enable(opts?)` — enable logging (`maxEntries`, `mirror`, `filter`, `clearFilter`)
+- `Mod.debug.eventLog.disable()` — disable logging
+- `Mod.debug.eventLog.isEnabled()` — returns whether logging is active
+- `Mod.debug.eventLog.entries(limit?)` — return recent `{ seq, time, source, event, summary }` entries
+- `Mod.debug.eventLog.clear()` — clear buffered entries and return the cleared count
+- `Mod.debug.eventLog.record(source, event, ...)` — record a custom event when enabled
+- `Mod.debug.eventLog.stats()` — return `{ enabled, count, dropped, maxEntries, seq }`
+- `Mod.debug.eventLog.onEvent(fn)` — subscribe to live entries (auto-cleaned on mod unload/reload)
+
+## Isolated scenario controls (`Mod.debug.scenario`) & `Ctrl+R` hot reload
+
+Developer controls for running isolated test scenarios and triggering safe
+`Ctrl+R` Lua/data hot reloads (active when `"debug": true` is set in
+`config/state.json`):
+
+- `Mod.debug.scenario.begin(name, opts?)` — start an isolated scenario
+- `Mod.debug.scenario.finish()` — drain scenario cleanups in reverse order and return a summary
+- `Mod.debug.scenario.status()` — return `{ active, name, durationMs, cleanups }`
+- `Mod.debug.scenario.defer(label, fn)` — register a scenario-scoped cleanup callback
+- `Mod.debug.scenario.reload()` — validate on disk, run A5 reverse cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart
+- `Mod.debug.scenario.resetState()` — clear scenario, lifecycle detector, and event log state
+- `Mod.debug.scenario.run(name, fn, opts?)` — run `fn` inside `begin`/`finish` and return `ok, result, summary`

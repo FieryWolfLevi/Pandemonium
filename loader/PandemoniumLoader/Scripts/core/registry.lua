@@ -20,6 +20,8 @@ local conflictsMod = require("core.conflicts")
 local savebackup = require("core.savebackup")
 local loaderPaths = require("core.paths")
 local errortoast = require("core.errortoast")
+local reloadMod = require("core.reload")
+local eventLogger = require("core.event_logger")
 
 local DEFAULT_MODS_ROOT = loaderPaths.get("mods")
 local DEFAULT_PAK_DIR = loaderPaths.get("pak")
@@ -43,6 +45,9 @@ local function new(opts)
     local booted = false
     local earlyScanned = false
     local currentStage = "ready"
+    local initialBootPaks = nil -- captured at first scan so Ctrl+R compares against boot-mounted paks
+    local reloading = false
+    local lastReloadResult = nil
     local steamManifest = gameversion.STEAM_MANIFEST
     local game = {}          -- { version, build, source } of the running game
     local saveBackupOpts = {}
@@ -119,7 +124,7 @@ local function new(opts)
 
     local function needsRestart(m)
         if m.manifestError then return false end
-        if m.cleanupFailed or m.cleanedLua then return true end
+        if m.cleanupFailed or m.cleanedLua or m.reloadPendingRestart then return true end
         if m.hasLua and m.luaRan and not m.enabled then return true end
         if #m.pakEntries > 0 or next(m.bootPaks) then
             return not setsEqual(m.bootPaks, desiredSet(m))
@@ -262,6 +267,7 @@ local function new(opts)
             m.error = m.manifestError
             return m
         end
+        m.manifestText = text
         local mf, err = manifestMod.parse(text, id)
         if not mf then
             m.manifestError = err
@@ -360,6 +366,21 @@ local function new(opts)
             for _, w in ipairs(mods[id].compatWarnings) do log.modWarn(id, "compat: %s", w) end
         end
         log.info("found %d mod(s) in %s", #orderIds, modsRoot)
+        if not initialBootPaks then
+            initialBootPaks = {}
+            for _, id in ipairs(orderIds) do
+                local m = mods[id]
+                local copy = {}
+                for k, v in pairs(m.bootPaks or {}) do copy[k] = v end
+                -- Also record expected pak sizes at boot
+                for _, e in ipairs(m.pakEntries or {}) do
+                    if m.enabled and not m.manifestError and copy[e.dst] then
+                        copy[e.dst] = e.size or true
+                    end
+                end
+                initialBootPaks[id] = copy
+            end
+        end
         return #orderIds
     end
 
@@ -392,6 +413,7 @@ local function new(opts)
             log.modError(m.id, "%s", m.error)
             return false
         end
+        m.luaText = src
         local api = {
             fs = fs,
             getSetting = function(mm, key) return mm.values[key] end,
@@ -716,6 +738,188 @@ local function new(opts)
 
     -- Number of times the registry finished booting; mostly for diagnostics.
     function R.isBooted() return booted end
+
+    function R.isDebug() return state ~= nil and state.debug == true end
+
+    function R.lastReload() return lastReloadResult end
+
+    local function notifyToast(message, seconds)
+        local okT, toast = pcall(require, "api.ui_toast")
+        if okT and type(toast) == "table" and type(toast.toast) == "function" then
+            pcall(toast.toast, message, seconds or 4)
+        end
+    end
+
+    -- Safe Ctrl+R Lua/data hot reload:
+    --   1. Validates manifests, dependencies, Lua syntax, and JSON data before teardown.
+    --   2. Guards against irreversible changes (paks, early-stage mods, failed cleanups, marked state).
+    --   3. Runs A5 reverse cleanup on ready-stage mods, re-scans, and re-activates.
+    function R.reload(_opts)
+        if reloading then
+            return { ok = false, status = "busy", restartRequired = false, reason = "reload already in progress", errors = {} }
+        end
+        reloading = true
+        local started = os.clock()
+        if fs.setLiveListing then fs.setLiveListing(true) end
+        local okCall, res = xpcall(function()
+            local latestState = stateMod.load(fs, loaderPaths.state, log)
+            local validation = reloadMod.validate({
+                fs = fs,
+                modsRoot = modsRoot,
+                pakDir = pakDir,
+                state = latestState,
+                currentMods = mods,
+                bootPaks = initialBootPaks or {},
+                apiVersion = apiVersion,
+            })
+            if not validation.ok then
+                if validation.restartRequired then
+                    for _, item in ipairs(validation.errors or {}) do
+                        if item.id and mods[item.id] then
+                            mods[item.id].reloadPendingRestart = true
+                        end
+                    end
+                    syncAllInfo()
+                    notify()
+                    log.warn("hot reload requires restart: %s", tostring(validation.reason))
+                    notifyToast("Reload requires restart: " .. tostring(validation.reason), 5)
+                    eventLogger.record("loader", "reloadBlocked", validation.reason)
+                else
+                    log.error("hot reload rejected: %s", tostring(validation.reason))
+                    errortoast.report("Pandemonium", "Reload rejected: " .. tostring(validation.reason))
+                    eventLogger.record("loader", "reloadRejected", validation.reason)
+                end
+                lastReloadResult = {
+                    ok = false,
+                    status = validation.status,
+                    restartRequired = validation.restartRequired,
+                    reason = validation.reason,
+                    errors = validation.errors,
+                    elapsedMs = (os.clock() - started) * 1000,
+                }
+                return lastReloadResult
+            end
+
+            -- Preserve unchanged early-stage mods; tear down ready-stage mods in reverse load order.
+            local preservedEarly = {}
+            local cleanupErrors = {}
+            for i = #orderIds, 1, -1 do
+                local id = orderIds[i]
+                local m = mods[id]
+                if m then
+                    if m.enabled and not m.manifestError and (m.loadStage or "ready") == "early" and m.loadDone then
+                        preservedEarly[id] = m
+                    else
+                        m.handlers.config = {}
+                        m.handlers.title = {}
+                        if m.cleanups and #m.cleanups > 0 then
+                            local okDrain, drainErr = ownership.drain(m.cleanups)
+                            if not okDrain then
+                                m.cleanupFailed = true
+                                m.reloadPendingRestart = true
+                                log.modError(m.id, "reload cleanup failed (restart required): %s", tostring(drainErr))
+                                cleanupErrors[#cleanupErrors + 1] = {
+                                    id = m.id,
+                                    kind = "cleanup_failed",
+                                    message = m.id .. ": " .. tostring(drainErr),
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+
+            if #cleanupErrors > 0 then
+                local msgs = {}
+                for _, item in ipairs(cleanupErrors) do msgs[#msgs + 1] = item.message end
+                local reason = table.concat(msgs, "; ")
+                syncAllInfo()
+                notify()
+                notifyToast("Reload cleanup failed (restart required): " .. reason, 5)
+                eventLogger.record("loader", "reloadCleanupFailed", reason)
+                lastReloadResult = {
+                    ok = false,
+                    status = "cleanup_failed",
+                    restartRequired = true,
+                    reason = reason,
+                    errors = cleanupErrors,
+                    elapsedMs = (os.clock() - started) * 1000,
+                }
+                return lastReloadResult
+            end
+
+            local okL, lifecycle = pcall(require, "api.lifecycle")
+            if okL and type(lifecycle) == "table" and type(lifecycle.reset) == "function" then
+                pcall(lifecycle.reset)
+            end
+
+            R.scan()
+            for id, earlyMod in pairs(preservedEarly) do
+                if mods[id] then
+                    mods[id] = earlyMod
+                end
+            end
+            for id, bp in pairs(initialBootPaks or {}) do
+                if mods[id] then
+                    local copy = {}
+                    for k, v in pairs(bp) do copy[k] = v end
+                    mods[id].bootPaks = copy
+                end
+            end
+
+            R.loadAll()
+
+            local okW, worldMod = pcall(require, "api.world")
+            if okW and type(worldMod) == "table" and type(worldMod.flushDeferred) == "function" then
+                pcall(worldMod.flushDeferred)
+            end
+
+            local reloadedIds = {}
+            for _, id in ipairs(orderIds) do
+                local m = mods[id]
+                if m and m.enabled and m.loadDone and not m.manifestError and not preservedEarly[id] then
+                    reloadedIds[#reloadedIds + 1] = id
+                    if lastTitle and #m.handlers.title > 0 and widgetValid(lastTitle) then
+                        for _, fn in ipairs(m.handlers.title) do safe(m, "onTitleScreen", fn, lastTitle) end
+                    end
+                end
+            end
+
+            syncAllInfo()
+            notify()
+
+            local elapsedMs = (os.clock() - started) * 1000
+            log.info("hot reload: reloaded %d mod(s) in %.1f ms", #reloadedIds, elapsedMs)
+            notifyToast(string.format("Reloaded %d mod(s) in %.0f ms", #reloadedIds, elapsedMs), 3)
+            eventLogger.record("loader", "reloadComplete", #reloadedIds, elapsedMs)
+
+            lastReloadResult = {
+                ok = true,
+                status = "reloaded",
+                restartRequired = false,
+                reloaded = #reloadedIds,
+                mods = reloadedIds,
+                errors = {},
+                elapsedMs = elapsedMs,
+            }
+            return lastReloadResult
+        end, debug.traceback)
+        if fs.setLiveListing then fs.setLiveListing(false) end
+        reloading = false
+        if not okCall then
+            log.error("hot reload crashed: %s", tostring(res))
+            lastReloadResult = {
+                ok = false,
+                status = "error",
+                restartRequired = true,
+                reason = tostring(res),
+                errors = { { kind = "internal", message = tostring(res) } },
+                elapsedMs = (os.clock() - started) * 1000,
+            }
+            return lastReloadResult
+        end
+        return res
+    end
 
     -- Shared data-conflict registry (also handed to mods as api.shared.conflicts).
     function R.conflicts() return conflicts end

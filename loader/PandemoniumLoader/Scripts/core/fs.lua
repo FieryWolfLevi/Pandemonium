@@ -530,9 +530,17 @@ local function list(path, wantDirs)
     return popenLines(cmd)
 end
 
+local liveListing = false
+
+function fs.setLiveListing(v)
+    liveListing = v == true
+end
+
 local function listIndexed(path, wantDirs)
-    local names = indexList(path, wantDirs)
-    if names then return names end
+    if not liveListing then
+        local names = indexList(path, wantDirs)
+        if names then return names end
+    end
     return list(path, wantDirs)
 end
 

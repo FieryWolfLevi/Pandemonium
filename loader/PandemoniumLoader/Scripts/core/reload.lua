@@ -1,0 +1,336 @@
+-- core.reload: pre-activation validation and irreversible-change detection for Ctrl+R hot reload.
+local json = require("core.json")
+local manifestMod = require("core.manifest")
+local paksMod = require("core.paks")
+local semver = require("core.semver")
+
+local M = {}
+
+local MAX_JSON_DEPTH = 4
+local MAX_JSON_FILES = 200
+
+local function setsEqual(a, b)
+    for k in pairs(a or {}) do if not (b and b[k]) then return false end end
+    for k in pairs(b or {}) do if not (a and a[k]) then return false end end
+    return true
+end
+
+local function desiredPakSet(enabled, manifestError, pakEntries)
+    local set = {}
+    if enabled and not manifestError then
+        for _, e in ipairs(pakEntries or {}) do
+            set[e.dst] = e.size or true
+        end
+    end
+    return set
+end
+
+local function pakSetsMatch(a, b)
+    if not setsEqual(a, b) then return false end
+    for k, v in pairs(a or {}) do
+        if b[k] ~= v then return false end
+    end
+    return true
+end
+
+local function validateJsonTree(fs, dir, depth, state, errors, id)
+    if depth > MAX_JSON_DEPTH or state.count >= MAX_JSON_FILES then return end
+    local files = fs.listFiles and fs.listFiles(dir)
+    if type(files) == "table" then
+        for _, name in ipairs(files) do
+            state.count = state.count + 1
+            if state.count > MAX_JSON_FILES then return end
+            local lower = name:lower()
+            if lower:sub(-5) == ".json" and not (depth == 0 and (name == "config.json" or name == "data.json" or name == "mod.json")) then
+                local path = dir .. name
+                local text, rerr = fs.read(path)
+                if not text then
+                    errors[#errors + 1] = { id = id, kind = "json", message = "cannot read " .. name .. ": " .. tostring(rerr) }
+                else
+                    local data, jerr = json.decode(text)
+                    if data == nil then
+                        errors[#errors + 1] = { id = id, kind = "json", message = name .. ": " .. tostring(jerr or "invalid JSON") }
+                    end
+                end
+            end
+        end
+    end
+    local dirs = fs.listDirs and fs.listDirs(dir)
+    if type(dirs) == "table" then
+        for _, sub in ipairs(dirs) do
+            if sub:sub(1, 1) ~= "." and sub:sub(1, 1) ~= "_" then
+                validateJsonTree(fs, dir .. sub .. "/", depth + 1, state, errors, id)
+            end
+        end
+    end
+end
+
+-- Validates candidate mods on disk before any live teardown occurs.
+-- Returns { ok = bool, status = "ok"|"validation_failed"|"restart_required",
+--           restartRequired = bool, reason = string|nil, errors = {}, irreversible = {}, candidates = {} }
+function M.validate(opts)
+    local fs = opts.fs
+    local modsRoot = opts.modsRoot
+    local pakDir = opts.pakDir
+    local state = opts.state
+    local currentMods = opts.currentMods or {}
+    local bootPaks = opts.bootPaks or {}
+    local apiVersion = opts.apiVersion
+
+    local validationErrors = {}
+    local irreversible = {}
+    local candidates = {}
+
+    local dirs = fs.listDirs and fs.listDirs(modsRoot)
+    local ids = {}
+    if type(dirs) == "table" then
+        for _, d in ipairs(dirs) do
+            if d:sub(1, 1) ~= "_" and d:sub(1, 1) ~= "." then ids[#ids + 1] = d end
+        end
+    elseif state and type(state.order) == "table" then
+        for _, id in ipairs(state.order) do
+            if fs.exists(modsRoot .. id .. "/mod.json") then ids[#ids + 1] = id end
+        end
+    end
+    table.sort(ids)
+
+    local idSet = {}
+    for _, id in ipairs(ids) do
+        idSet[id] = true
+        local dir = modsRoot .. id .. "/"
+        local prev = currentMods[id]
+        local enabled = true
+        if state and state.enabled and state.enabled[id] ~= nil then
+            enabled = state.enabled[id]
+        elseif prev then
+            enabled = prev.enabled ~= false
+        end
+
+        local c = { id = id, dir = dir, enabled = enabled }
+        local text, rerr = fs.read(dir .. "mod.json")
+        if not text then
+            c.manifestError = "mod.json not found"
+            if enabled or (prev and not prev.manifestError) then
+                validationErrors[#validationErrors + 1] = {
+                    id = id, kind = "manifest",
+                    message = "mod '" .. id .. "': mod.json not found (" .. tostring(rerr or "missing") .. ")",
+                }
+            end
+        else
+            c.manifestText = text
+            local mf, merr = manifestMod.parse(text, id)
+            if not mf then
+                c.manifestError = merr
+                if enabled or (prev and not prev.manifestError) then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "manifest",
+                        message = "mod '" .. id .. "' invalid mod.json: " .. tostring(merr),
+                    }
+                end
+            else
+                c.manifest = mf
+                c.loadStage = mf.loadStage or "ready"
+                c.dependencies = mf.dependencies or {}
+                c.api = mf.api
+                c.luaFile = mf.lua
+                if not c.luaFile and fs.exists(dir .. "main.lua") then c.luaFile = "main.lua" end
+                if c.luaFile and not fs.exists(dir .. c.luaFile) then
+                    if enabled then
+                        validationErrors[#validationErrors + 1] = {
+                            id = id, kind = "missing_lua",
+                            message = "mod '" .. id .. "': lua file '" .. tostring(c.luaFile) .. "' not found",
+                        }
+                    end
+                    c.luaFile = nil
+                end
+                if mf.paks ~= false then
+                    c.pakEntries = paksMod.expected(fs, dir, id)
+                else
+                    c.pakEntries = {}
+                end
+            end
+        end
+
+        -- Check irreversible conditions on existing mod state
+        if prev then
+            if prev.cleanupFailed then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "cleanup_failed",
+                    message = "mod '" .. id .. "' had a previous cleanup failure; restart required",
+                }
+            end
+            if prev.reloadBlocked then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "irreversible_state",
+                    message = "mod '" .. id .. "' registered irreversible state: " .. tostring(prev.reloadBlocked),
+                }
+            end
+        end
+
+        -- Pak changes cannot be hot-reloaded
+        local prevPaks = bootPaks[id] or {}
+        local nextPaks = desiredPakSet(enabled, c.manifestError, c.pakEntries)
+        if not pakSetsMatch(prevPaks, nextPaks) then
+            irreversible[#irreversible + 1] = {
+                id = id, kind = "pak_changed",
+                message = "mod '" .. id .. "' pak files changed; restart required",
+            }
+        end
+
+        -- Early-stage mod changes cannot be hot-reloaded
+        local prevEarly = prev and prev.enabled and not prev.manifestError and (prev.loadStage or "ready") == "early"
+        local nextEarly = enabled and not c.manifestError and (c.loadStage or "ready") == "early"
+        if prevEarly ~= nextEarly then
+            irreversible[#irreversible + 1] = {
+                id = id, kind = "early_stage",
+                message = "early-stage mod '" .. id .. "' was added, removed, or toggled; restart required",
+            }
+        elseif prevEarly and nextEarly then
+            local luaText = c.luaFile and fs.read(dir .. c.luaFile) or nil
+            if c.manifestText ~= prev.manifestText or luaText ~= prev.luaText or c.luaFile ~= prev.luaFile then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "early_stage",
+                    message = "early-stage mod '" .. id .. "' changed on disk; restart required",
+                }
+            end
+        end
+
+        -- Lua syntax + JSON data validation for enabled ready-stage mods
+        if enabled and not c.manifestError then
+            if apiVersion and c.api and not semver.satisfies(apiVersion, c.api) then
+                validationErrors[#validationErrors + 1] = {
+                    id = id, kind = "compat",
+                    message = string.format("mod '%s' needs mod API %s, loader has %s", id, tostring(c.api), tostring(apiVersion)),
+                }
+            end
+            if c.luaFile then
+                local src, lerr = fs.read(dir .. c.luaFile)
+                if not src then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "read_error",
+                        message = "mod '" .. id .. "': cannot read " .. c.luaFile .. ": " .. tostring(lerr),
+                    }
+                else
+                    c.luaText = src
+                    local chunk, cerr = load(src, "@" .. dir .. c.luaFile, "t", {})
+                    if not chunk then
+                        validationErrors[#validationErrors + 1] = {
+                            id = id, kind = "syntax",
+                            message = "mod '" .. id .. "' syntax error: " .. tostring(cerr),
+                        }
+                    end
+                end
+            end
+            validateJsonTree(fs, dir, 0, { count = 0 }, validationErrors, id)
+        end
+
+        candidates[id] = c
+    end
+
+    -- Removed mods that were early-stage, had boot paks, or had failed cleanup
+    for id, prev in pairs(currentMods) do
+        if not idSet[id] then
+            if prev.cleanupFailed then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "cleanup_failed",
+                    message = "removed mod '" .. id .. "' had a cleanup failure; restart required",
+                }
+            end
+            if prev.enabled and (prev.loadStage or "ready") == "early" then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "early_stage",
+                    message = "early-stage mod '" .. id .. "' was removed; restart required",
+                }
+            end
+            if next(bootPaks[id] or {}) ~= nil then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "pak_changed",
+                    message = "mod '" .. id .. "' with mounted paks was removed; restart required",
+                }
+            end
+        end
+    end
+
+    -- Dependency validation (missing, disabled, stage mismatch, cycles)
+    local visitState = {}
+    local function checkDeps(id)
+        local st = visitState[id]
+        if st == "visiting" then
+            validationErrors[#validationErrors + 1] = {
+                id = id, kind = "dependency",
+                message = "mod '" .. id .. "': circular dependency",
+            }
+            return
+        elseif st == "done" then
+            return
+        end
+        visitState[id] = "visiting"
+        local c = candidates[id]
+        if c and c.enabled and not c.manifestError then
+            for _, depId in ipairs(c.dependencies or {}) do
+                local d = candidates[depId]
+                if not d then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "dependency",
+                        message = "mod '" .. id .. "': missing dependency '" .. depId .. "'",
+                    }
+                elseif d.manifestError then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "dependency",
+                        message = "mod '" .. id .. "': dependency '" .. depId .. "' has invalid mod.json",
+                    }
+                elseif not d.enabled then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "dependency",
+                        message = "mod '" .. id .. "': dependency '" .. depId .. "' is disabled",
+                    }
+                elseif (c.loadStage or "ready") == "early" and (d.loadStage or "ready") ~= "early" then
+                    validationErrors[#validationErrors + 1] = {
+                        id = id, kind = "dependency",
+                        message = "early-stage mod '" .. id .. "' cannot depend on ready-stage mod '" .. depId .. "'",
+                    }
+                else
+                    checkDeps(depId)
+                end
+            end
+        end
+        visitState[id] = "done"
+    end
+    for _, id in ipairs(ids) do checkDeps(id) end
+
+    if #irreversible > 0 then
+        local msgs = {}
+        for _, item in ipairs(irreversible) do msgs[#msgs + 1] = item.message end
+        return {
+            ok = false,
+            status = "restart_required",
+            restartRequired = true,
+            reason = table.concat(msgs, "; "),
+            errors = irreversible,
+            candidates = candidates,
+        }
+    end
+
+    if #validationErrors > 0 then
+        local msgs = {}
+        for _, item in ipairs(validationErrors) do msgs[#msgs + 1] = item.message end
+        return {
+            ok = false,
+            status = "validation_failed",
+            restartRequired = false,
+            reason = table.concat(msgs, "; "),
+            errors = validationErrors,
+            candidates = candidates,
+        }
+    end
+
+    return {
+        ok = true,
+        status = "ok",
+        restartRequired = false,
+        errors = {},
+        candidates = candidates,
+    }
+end
+
+return M
