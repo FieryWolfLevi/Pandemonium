@@ -29,6 +29,9 @@ local PATHS = {
     -- untested field names on the BCS_DialogueRequest parameter. The first readable string wins.
     requestKeyFields = { "TextKey", "DialogueTextKey", "TextID", "TextId", "DialogueId", "Key" },
     barTalkPrefix = "BAR_TALK", -- untested key prefix used by the game's bar-talk lines
+    choiceSetChoices = "/Script/Bacchus.BCS_ChoiceListWidget:SetChoices",
+    waitChoiceSelected = "/Script/Bacchus.BCS_ChobiCommand_WaitChoice:HandleChoiceSelected",
+    menuChoiceResult = "/Script/Bacchus.BCS_MenuRootWidget:HandleChoiceDialogResult",
 }
 
 -- Runtime audio files (PndmAudio). A voice given as one of these is a mod file, not a cooked asset.
@@ -58,6 +61,11 @@ local S = {
     warned = {},
     queueLimit = 64,
     voiceHandle = nil, -- PndmAudio handle of the last mod voice file played by this module
+    injectedChoices = {},
+    choiceSessions = {},
+    lastChoiceSession = nil,
+    choiceHooked = nil,
+    nextChoiceSeq = 0,
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -1049,6 +1057,198 @@ function M.forMod(modInfo, api, Mod)
         return dispatch(event, ctx)
     end
 
+    local function choiceSessionKey(w)
+        if w == nil then return nil end
+        local ok, addr = pcall(function() return w:GetAddress() end)
+        return (ok and addr) or w
+    end
+
+    local function readChoiceText(v)
+        if type(v) == "string" then return v end
+        if v == nil then return "" end
+        local ok, s = pcall(function() return v:ToString() end)
+        return ok and type(s) == "string" and s or tostring(v)
+    end
+
+    local function makeFText(str)
+        local ft = rawget(_G, "FText")
+        if type(ft) == "function" then
+            local ok, res = pcall(ft, str)
+            if ok and res ~= nil then return res end
+        end
+        return str
+    end
+
+    local function ensureChoiceHooks()
+        if S.choiceHooked ~= nil then return S.choiceHooked end
+        local reg = rawget(_G, "RegisterHook")
+        if type(reg) ~= "function" then
+            S.choiceHooked = false
+            return false
+        end
+        local okSet = pcall(reg, PATHS.choiceSetChoices, function(self, choicesParam)
+            local widget = (type(self) == "userdata" or type(self) == "table") and self.get and self:get() or self
+            local arr = (type(choicesParam) == "userdata" or type(choicesParam) == "table") and choicesParam.get and choicesParam:get() or choicesParam
+            if not arr then return end
+            local origTexts = {}
+            local origCount = 0
+            pcall(function()
+                if type(arr.GetArrayNum) == "function" then
+                    origCount = arr:GetArrayNum()
+                    for i = 1, origCount do
+                        origTexts[i] = readChoiceText(arr[i])
+                    end
+                elseif type(arr) == "table" then
+                    origCount = #arr
+                    for i = 1, origCount do
+                        origTexts[i] = readChoiceText(arr[i])
+                    end
+                end
+            end)
+
+            local ctx = { choices = origTexts, count = origCount, widget = widget }
+            local active = {}
+            for _, rec in ipairs(S.injectedChoices) do
+                if rec.active and rec.alive() then
+                    local okWhen = true
+                    if rec.when then
+                        local okW, resW = pcall(rec.when, ctx)
+                        okWhen = okW and resW == true
+                    end
+                    if okWhen then active[#active + 1] = rec end
+                end
+            end
+            if #active == 0 then return end
+            table.sort(active, function(a, b)
+                if a.order ~= b.order then return a.order < b.order end
+                return a.seq < b.seq
+            end)
+
+            local mapped = {}
+            for i, rec in ipairs(active) do
+                local idx0 = origCount + i - 1
+                local label = textGet(rec.Mod, rec.text, currentLang(rec.Mod)) or rec.text
+                local ftxt = makeFText(label)
+                local appended = pcall(function()
+                    if type(arr.Set) == "function" then
+                        -- UE4SS TArray 1-based indexing or Add
+                        if type(arr.Add) == "function" then
+                            arr:Add(ftxt)
+                        else
+                            arr[origCount + i] = ftxt
+                        end
+                    else
+                        arr[#arr + 1] = ftxt
+                    end
+                end)
+                if appended then
+                    mapped[idx0] = rec
+                end
+            end
+            local session = { baseCount = origCount, entries = mapped, widget = widget }
+            local key = choiceSessionKey(widget)
+            if key then S.choiceSessions[key] = session end
+            S.lastChoiceSession = session
+        end)
+
+        local function onChoiceIndex(self, indexParam, hookCtx)
+            local host = (type(self) == "userdata" or type(self) == "table") and self.get and self:get() or self
+            local idx = (type(indexParam) == "userdata" or type(indexParam) == "table") and indexParam.get and indexParam:get() or indexParam
+            idx = tonumber(idx)
+            if not idx then return end
+            local activeWidget = nil
+            pcall(function() activeWidget = host and host.ActiveWidget end)
+            local key = choiceSessionKey(activeWidget) or choiceSessionKey(host)
+            local session = (key and S.choiceSessions[key]) or S.lastChoiceSession
+            if not session or idx < session.baseCount then return end
+            local rec = session.entries[idx]
+            if not rec or not rec.active or not rec.alive() then return end
+
+            local okPick, fwd = pcall(rec.onPick, {
+                index = idx,
+                baseCount = session.baseCount,
+                widget = session.widget,
+                host = host,
+            })
+            if not okPick then
+                log.modError(rec.modId, "[dialogue] injectChoice onPick failed: %s", tostring(fwd))
+            end
+            local targetIdx = tonumber(fwd) or rec.forwardIndex
+            if targetIdx and targetIdx >= 0 and targetIdx < session.baseCount
+                and (type(indexParam) == "userdata" or type(indexParam) == "table")
+                and type(indexParam.set) == "function" then
+                pcall(function() indexParam:set(math.floor(targetIdx)) end)
+            else
+                if (type(hookCtx) == "userdata" or type(hookCtx) == "table") and type(hookCtx.skip) == "function" then
+                    pcall(function() hookCtx:skip() end)
+                end
+                if session.widget then
+                    pcall(function() session.widget:RemoveFromParent() end)
+                end
+                if host and type(host.FinishExecute) == "function" then
+                    pcall(function() host:FinishExecute() end)
+                end
+            end
+            if key then S.choiceSessions[key] = nil end
+            if S.lastChoiceSession == session then S.lastChoiceSession = nil end
+        end
+
+        pcall(reg, PATHS.waitChoiceSelected, onChoiceIndex)
+        pcall(reg, PATHS.menuChoiceResult, onChoiceIndex)
+        S.choiceHooked = okSet == true
+        return S.choiceHooked
+    end
+
+    -- injectChoice{ text, when?, onPick, order?, forwardIndex? } -> handle | nil, err
+    function d.injectChoice(def)
+        if not alive() then return nil, "mod is disabled" end
+        if type(def) ~= "table" then return nil, "injectChoice expects a table" end
+        if type(def.text) ~= "string" or def.text == "" then
+            return nil, "injectChoice.text must be a non-empty string or text key"
+        end
+        if def.when ~= nil and type(def.when) ~= "function" then
+            return nil, "injectChoice.when must be a function"
+        end
+        if type(def.onPick) ~= "function" then
+            return nil, "injectChoice.onPick must be a function"
+        end
+        local order = tonumber(def.order) or 0
+        if order ~= order or order == math.huge or order == -math.huge then order = 0 end
+        local fwd = def.forwardIndex ~= nil and tonumber(def.forwardIndex) or nil
+
+        S.nextChoiceSeq = S.nextChoiceSeq + 1
+        local rec = {
+            seq = S.nextChoiceSeq,
+            text = def.text,
+            when = def.when,
+            onPick = def.onPick,
+            order = order,
+            forwardIndex = fwd,
+            modId = id,
+            Mod = Mod,
+            alive = alive,
+            active = true,
+        }
+        S.injectedChoices[#S.injectedChoices + 1] = rec
+        ensureChoiceHooks()
+
+        local handle = { active = true }
+        function handle:off()
+            if not self.active then return false end
+            self.active, rec.active = false, false
+            for i = #S.injectedChoices, 1, -1 do
+                if S.injectedChoices[i] == rec then table.remove(S.injectedChoices, i); break end
+            end
+            return true
+        end
+        function handle:isActive() return self.active end
+
+        ownership.defer(modInfo, "dialogue injected choice", function()
+            if handle.active then return handle:off() end
+        end)
+        return handle
+    end
+
     -- Convenience alias requested for mod messages (D9): Mod.ui.subtitle(text, seconds).
     if type(Mod.ui) == "table" and Mod.ui.subtitle == nil then Mod.ui.subtitle = d.subtitle end
 
@@ -1064,6 +1264,7 @@ function M._reset()
     S.lines, S.lineEdits, S.overrides, S.reactions, S.queue = {}, {}, {}, {}, {}
     S.active, S.textGen, S.requestHooked = nil, 0, nil
     S.source, S.warned = {}, {}
+    S.injectedChoices, S.choiceSessions, S.lastChoiceSession, S.choiceHooked = {}, {}, nil, nil
 end
 
 return M

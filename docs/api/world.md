@@ -133,6 +133,20 @@ Mod.console("r.ScreenPercentage 80")
 Shipping builds may ignore some (or all) console commands. The call returns `true` when the
 engine accepted it; a refused command is a game-side limitation, not a Lua error.
 
+## Room entry events
+
+`Mod.world.onEnterRoom(fn)` (or `Mod.world.on("enterRoom", fn)`) fires whenever the active room/zone changes:
+
+```lua
+local off = Mod.world.onEnterRoom(function(room, info)
+    Mod.log("Entered room %s (zone=%s, source=%s)", room, info.zone, info.source)
+end)
+```
+
+`room` is the resolved zone or level name (`"bar"`, `"restroom"`, `"femmeRoom"`, `"battle"`, or the UE level name).
+`info` contains `{ room, zone, level, previous, source }`. The returned function unsubscribes (and is automatically
+cleaned up when the mod is disabled).
+
 ## Restore and life cycle
 
 - Disabling a mod restores its time scale, walk speed, HUD visibility, free camera and FX changes.

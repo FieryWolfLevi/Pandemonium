@@ -20,6 +20,8 @@ local M = {}
 -- optional lets Mod.ui.title registration remain safe when the optional UI module is absent.
 local titleAdapter = nil
 local titleRegistrations = {}
+local titleCustomizations = {}
+local currentTitleWidget = nil
 
 local function activeTitleEntries()
     local entries = {}
@@ -46,9 +48,44 @@ local function removeTitleRecord(record)
     end
 end
 
+local function applyTitleCustomizations(widget)
+    if widget == nil then return end
+    for _, rec in ipairs(titleCustomizations) do
+        if rec.active and rec.mod.enabled ~= false and type(rec.apply) == "function" then
+            pcall(rec.apply, widget)
+        end
+    end
+end
+
 function M.setTitleAdapter(adapter)
     titleAdapter = type(adapter) == "table" and adapter or nil
+    if adapter == nil then
+        currentTitleWidget = nil
+    elseif type(adapter) == "table" and adapter.widget ~= nil then
+        currentTitleWidget = adapter.widget
+        applyTitleCustomizations(currentTitleWidget)
+    end
     refreshTitleAdapter()
+end
+
+function M.getTitleWidget()
+    if currentTitleWidget ~= nil then
+        local ok, v = pcall(function() return currentTitleWidget:IsValid() end)
+        if ok and v == true then return currentTitleWidget end
+    end
+    local f = rawget(_G, "FindFirstOf")
+    if type(f) == "function" then
+        local ok, w = pcall(f, "WB_Title_C")
+        if ok and w ~= nil then
+            local okV, v = pcall(function() return w:IsValid() end)
+            local okN, n = pcall(function() return w:GetName() end)
+            if okV and v == true and (not okN or n ~= "Default__WB_Title_C") then
+                currentTitleWidget = w
+                return w
+            end
+        end
+    end
+    return nil
 end
 
 function M.normalizeTitleEntry(kind, opts)
@@ -1313,6 +1350,192 @@ function M.forMod(m, api, Mod)
     end
     function U.title.addButton(opts) return addTitleEntry("button", opts) end
     function U.title.addScreen(opts) return addTitleEntry("screen", opts) end
+    function U.title.getWidget() return enabled() and M.getTitleWidget() or nil end
+
+    function U.title.customize(opts)
+        if not enabled() then return false, "mod disabled" end
+        if type(opts) ~= "table" then return false, "customize expects an options table" end
+        if opts.overlay ~= nil and type(opts.overlay) ~= "function" then
+            return false, "overlay must be a function"
+        end
+        if opts.onShow ~= nil and type(opts.onShow) ~= "function" then
+            return false, "onShow must be a function"
+        end
+        if opts.onHide ~= nil and type(opts.onHide) ~= "function" then
+            return false, "onHide must be a function"
+        end
+        if opts.hideButtons ~= nil and type(opts.hideButtons) ~= "table" then
+            return false, "hideButtons must be an array of button property names"
+        end
+
+        local rec = { active = true, mod = m, opts = opts, undo = {} }
+        local handle = { active = true }
+
+        local function cleanupCustom()
+            local errors = {}
+            for i = #rec.undo, 1, -1 do
+                local fn = rec.undo[i]
+                rec.undo[i] = nil
+                local ok, err = ownership.run(fn)
+                if not ok then errors[#errors + 1] = err end
+            end
+            if opts.onHide then pcall(opts.onHide) end
+            if #errors > 0 then return false, table.concat(errors, "; ") end
+            return true
+        end
+
+        function rec.apply(widget)
+            if not rec.active or not enabled() or not valid(widget) then return end
+            if rec.appliedWidget == widget then return end
+            cleanupCustom()
+            rec.appliedWidget = widget
+
+            if type(opts.background) == "string" and opts.background ~= "" then
+                local bg = opts.background
+                local lower = bg:lower()
+                local isVideo = lower:match("%.mp4$") or lower:match("%.wmv$") or lower:match("%.mov$")
+                    or lower:match("%.webm$") or lower:match("%.mkv$")
+                if isVideo and inst.Mod and inst.Mod.media and type(inst.Mod.media.replace) == "function" then
+                    local ok, _, err = pcall(inst.Mod.media.replace, "Title", bg)
+                    if ok then
+                        rec.undo[#rec.undo + 1] = function()
+                            pcall(inst.Mod.media.restore, "Title")
+                        end
+                    else
+                        inst:warn("title_custom_bg", "title background video failed: %s", tostring(err))
+                    end
+                elseif inst.Mod and inst.Mod.assets and type(inst.Mod.assets.texture) == "function" then
+                    local tex, terr = inst.Mod.assets.texture(bg)
+                    if valid(tex) then
+                        local okTree, tree = pcall(function() return widget.WidgetTree end)
+                        local okRoot, root = pcall(function() return tree and tree.RootWidget end)
+                        if okTree and okRoot and valid(tree) and valid(root) then
+                            local imgClass = StaticFindObject and StaticFindObject("/Script/UMG.Image")
+                            if imgClass and type(tree.ConstructWidget) == "function" then
+                                local okImg, img = pcall(function() return tree:ConstructWidget(imgClass, "PNDM_CustomTitleBG") end)
+                                if okImg and valid(img) then
+                                    pcall(function() img:SetBrushFromTexture(tex, false) end)
+                                    local okSlot, slot = pcall(function() return root:AddChildToCanvas(img) end)
+                                    if okSlot and valid(slot) then
+                                        pcall(function()
+                                            slot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+                                            slot:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
+                                            slot:SetZOrder(0)
+                                        end)
+                                    end
+                                    rec.undo[#rec.undo + 1] = function()
+                                        if valid(img) then pcall(function() img:RemoveFromParent() end) end
+                                    end
+                                end
+                            end
+                        end
+                    else
+                        inst:warn("title_custom_bg", "title background image failed: %s", tostring(terr))
+                    end
+                end
+            end
+
+            if type(opts.music) == "string" and opts.music ~= ""
+                and inst.Mod and inst.Mod.audio and type(inst.Mod.audio.playFile) == "function" then
+                local okAud, snd = pcall(inst.Mod.audio.playFile, opts.music, { bus = "music", loop = true })
+                if okAud and snd then
+                    rec.undo[#rec.undo + 1] = function()
+                        if valid(snd) and type(snd.Stop) == "function" then pcall(function() snd:Stop() end) end
+                    end
+                end
+            end
+
+            if type(opts.versionText) == "string" then
+                local okVer, verWidget = pcall(function() return widget.Version end)
+                if okVer and valid(verWidget) then
+                    local okOld, oldText = pcall(function() return verWidget:GetText():ToString() end)
+                    local FText = rawget(_G, "FText")
+                    local txt = (type(FText) == "function") and FText(opts.versionText) or opts.versionText
+                    pcall(function() verWidget:SetText(txt) end)
+                    if okOld and type(oldText) == "string" then
+                        rec.undo[#rec.undo + 1] = function()
+                            if valid(verWidget) then
+                                local t = (type(FText) == "function") and FText(oldText) or oldText
+                                pcall(function() verWidget:SetText(t) end)
+                            end
+                        end
+                    end
+                end
+            end
+
+            if type(opts.hideButtons) == "table" then
+                for _, propName in ipairs(opts.hideButtons) do
+                    if type(propName) == "string" and propName ~= "" then
+                        local okBtn, btn = pcall(function() return widget[propName] end)
+                        if okBtn and valid(btn) then
+                            local okVis, prevVis = pcall(function() return btn:GetVisibility() end)
+                            pcall(function() btn:SetVisibility(2) end) -- ESlateVisibility::Collapsed
+                            rec.undo[#rec.undo + 1] = function()
+                                if valid(btn) then
+                                    pcall(function() btn:SetVisibility(okVis and prevVis or 0) end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            if opts.overlay then
+                local panel = U.panel({ title = opts.title or (inst.mod.name or inst.id), z = opts.z or 55 })
+                rec.undo[#rec.undo + 1] = function()
+                    if panel and not panel:isDestroyed() then panel:destroy() end
+                end
+                local okOv, ovErr = pcall(opts.overlay, panel, widget)
+                if not okOv then
+                    inst:warn("title_custom_overlay", "title overlay failed: %s", tostring(ovErr))
+                end
+            end
+
+            if opts.onShow then
+                local okSh, shErr = pcall(opts.onShow, widget)
+                if not okSh then
+                    inst:warn("title_custom_onShow", "title onShow failed: %s", tostring(shErr))
+                end
+            end
+        end
+
+        function handle:off()
+            if not self.active then return false end
+            self.active, rec.active = false, false
+            for i = #titleCustomizations, 1, -1 do
+                if titleCustomizations[i] == rec then table.remove(titleCustomizations, i) end
+            end
+            for i = #(inst.titleCustomizations or {}), 1, -1 do
+                if inst.titleCustomizations[i] == rec then table.remove(inst.titleCustomizations, i) end
+            end
+            local ok, err = cleanupCustom()
+            if not ok then ownership.failed(inst.mod, "title customization", err); return false, err end
+            return true
+        end
+
+        function handle:isActive() return self.active end
+        rec.handle = handle
+        inst.titleCustomizations = inst.titleCustomizations or {}
+        inst.titleCustomizations[#inst.titleCustomizations + 1] = rec
+        titleCustomizations[#titleCustomizations + 1] = rec
+
+        ownership.defer(m, "title customization", function()
+            if handle.active then return handle:off() end
+        end)
+
+        local w = M.getTitleWidget()
+        if w then rec.apply(w) end
+        return true, handle
+    end
+
+    function U.title.restore()
+        local count = 0
+        for i = #(inst.titleCustomizations or {}), 1, -1 do
+            local h = inst.titleCustomizations[i].handle
+            if h.active and h:off() then count = count + 1 end
+        end
+        return true, count
+    end
 
     -- Mod.ui.subtitle(text, seconds=4): bottom-centre subtitle, replaced by the next call.
     function U.subtitle(text, seconds)

@@ -129,6 +129,17 @@
 ---@field getCoins fun(): integer|nil current coin balance when available
 ---@field addCoins fun(n: integer): boolean, string|nil alias of Mod.game.addCoins
 ---@field setCoins fun(n: integer): boolean, string|nil alias of Mod.game.setCoins
+---@field getLevel fun(): integer|nil current character level
+---@field setLevel fun(level: integer): boolean, string|nil set character level (supports > 20 when extended)
+---@field addLevel fun(delta: integer): boolean, string|nil add/subtract character levels
+---@field getMaxLevel fun(): integer|nil effective max character level
+---@field getXP fun(): integer|nil current total XP
+---@field setXP fun(xp: integer): boolean, string|nil set total XP (respects extended XP cap)
+---@field addXP fun(delta: integer): boolean, string|nil add/subtract XP
+---@field getXPCap fun(): integer|nil extended XP cap if set
+---@field getStoryLevel fun(): integer|nil current story level
+---@field setStoryLevel fun(level: integer): boolean, string|nil set story level (supports extended story levels)
+---@field getMaxStoryLevel fun(): integer|nil effective max story level
 
 ---@class Pndm.GameKeys
 ---@field has fun(name: "Silver"|"Gold"|"GoddessFragment"|string): boolean|nil, string|nil

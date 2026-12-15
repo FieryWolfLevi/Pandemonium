@@ -151,3 +151,30 @@ end
   cached values on the progress subsystem and the current battle are unaffected.
 * Token duration and per-glass amount depend on the cloned effect class. `tokens()` reports whether a
   turn property was found.
+
+## Extending Level 20, XP Caps & Story Levels
+
+`Mod.game.levels.extend(opts)` and `Mod.game.levels.extendStory(opts)` extend character level progression beyond level 20,
+raise or customize XP caps, and extend story levels (`GameLevel`):
+
+```lua
+local ok, h1 = Mod.game.levels.extend({
+    maxLevel = 30,
+    xpCap = 50000,
+    curve = function(lv)
+        return { xp = 10000 + (lv - 20) * 2000, alcoholMax = 100 + (lv - 20) * 5 }
+    end,
+})
+
+local ok2, h2 = Mod.game.levels.extendStory({ maxStoryLevel = 5 })
+```
+
+Convenience helpers on `Mod.game.levels` and `Mod.game.player`:
+
+- `Mod.game.levels.setMaxLevel(maxLevel, curveOrTable?)`, `Mod.game.levels.setXPCap(cap)`, `Mod.game.levels.getExtended(lv)`
+- `Mod.game.levels.getStoryLevel()`, `Mod.game.levels.setStoryLevel(lv)`, `Mod.game.levels.getMaxStoryLevel()`
+- `Mod.game.player.getLevel()`, `Mod.game.player.setLevel(lv)`, `Mod.game.player.addLevel(delta)`, `Mod.game.player.getMaxLevel()`
+- `Mod.game.player.getXP()`, `Mod.game.player.setXP(xp)`, `Mod.game.player.addXP(delta)`, `Mod.game.player.getXPCap()`
+- `Mod.game.player.getStoryLevel()`, `Mod.game.player.setStoryLevel(lv)`, `Mod.game.player.getMaxStoryLevel()`
+
+All extensions are ownership-tracked and automatically restored when the mod is disabled.
