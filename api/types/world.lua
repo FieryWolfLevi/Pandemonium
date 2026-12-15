@@ -15,6 +15,13 @@
 ---@field motionBlur? number|false amount 0..1
 ---@field bloom? number|false intensity 0..50
 
+---@class Pndm.RoomInfo
+---@field room string resolved room name or level name
+---@field zone "bar"|"restroom"|"femmeRoom"|"battle"|"unknown"
+---@field level? string current UE level name
+---@field previous? string previous room name
+---@field source string transition source ("mainGame"|"searchMode"|"searchResume"|"chobiSearch"|"chobiResume"|"famRoom"|"subLevel"|"world"|"searchWidget"|"poll")
+
 ---@class Pndm.World
 ---@field light fun(component: userdata, values: Pndm.LightOptions): boolean|nil, string|nil apply intensity to the explicitly supplied light component
 ---@field fog fun(component: userdata, values: Pndm.FogOptions): boolean|nil, string|nil apply settings to the explicitly supplied exponential height fog component
@@ -26,7 +33,8 @@
 ---@field freeCamera fun(on: boolean): boolean|nil, string|nil best-effort spectator/debug camera
 ---@field hud fun(visible: boolean): boolean|nil, string|nil hide or restore the gameplay HUD widgets
 ---@field zone fun(): "bar"|"restroom"|"femmeRoom"|"battle"|"unknown"
----@field on fun(event: "interact", fn: fun(pointId: string|number): boolean|nil): fun() returns an unsubscribe function; return false to request cancellation
+---@field onEnterRoom fun(fn: fun(room: string, info: Pndm.RoomInfo)): fun() subscribe to room/zone entry transitions; returns an unsubscribe function
+---@field on fun(event: "interact"|"enterRoom", fn: fun(...): boolean|nil): fun() returns an unsubscribe function; return false on "interact" to request cancellation
 
 ---@class Pndm.LightOptions
 ---@field intensity? number light intensity, finite and >= 0

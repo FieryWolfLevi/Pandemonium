@@ -1593,7 +1593,7 @@ local function handleTitle(title)
     seenTitles[name] = true
     local okAdapter, adapter = pcall(require, "api.ui_widgets")
     if okAdapter and type(adapter.setTitleAdapter) == "function" then
-        adapter.setTitleAdapter({ replace = addTitleEntry })
+        adapter.setTitleAdapter({ replace = addTitleEntry, widget = title })
     end
     schedulePrebuild(S)
     local ok2, e2 = pcall(Registry.fireTitleScreen, title)

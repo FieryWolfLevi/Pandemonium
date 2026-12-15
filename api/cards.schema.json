@@ -20,11 +20,30 @@
       "required": ["id", "name"],
       "properties": {
         "id": { "type": "integer", "minimum": 1000, "maximum": 99999 },
-        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": {
+          "oneOf": [
+            { "type": "string", "minLength": 1, "maxLength": 64 },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+            }
+          ]
+        },
         "description": {
           "oneOf": [
             { "type": "string" },
-            { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string" } }
+            { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string" } },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "string" },
+                  { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string" } }
+                ]
+              }
+            }
           ]
         },
         "template": { "type": "integer" },
@@ -38,6 +57,47 @@
         "special": { "type": "boolean" },
         "unlock": { "type": "boolean" },
         "icon": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "art": {
+          "oneOf": [
+            { "type": "string", "minLength": 1, "maxLength": 260 },
+            { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 260 } },
+            {
+              "type": "object",
+              "properties": {
+                "ranks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 260 }
+                },
+                "background": { "type": "string", "minLength": 1, "maxLength": 260 },
+                "fallback": { "type": "string", "minLength": 1, "maxLength": 260 }
+              }
+            }
+          ]
+        },
+        "icons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "type": "string", "minLength": 1, "maxLength": 260 }
+        },
+        "background": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "fallback": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "ranks": {
+          "type": "object",
+          "propertyNames": { "enum": ["1", "2", "3", "4"] },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "requiredAlcohol": { "type": "integer" },
+              "description": { "type": "string" },
+              "art": { "type": "string", "minLength": 1, "maxLength": 260 },
+              "icon": { "type": "string", "minLength": 1, "maxLength": 260 },
+              "params": { "$ref": "#/definitions/effectParams" }
+            }
+          }
+        },
         "params": { "$ref": "#/definitions/effectParams" },
         "rankParams": {
           "type": "object",

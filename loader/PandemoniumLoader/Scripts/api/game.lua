@@ -223,6 +223,46 @@ local function eachRank(obj, fn)
     end)
 end
 
+local function resolveModPath(modDir, path)
+    if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then return modDir .. path end
+    return path
+end
+
+local function loadTrickTexture(path, fallback, modDir)
+    local cache = {}
+    local function tryLoad(p)
+        if type(p) ~= "string" or p == "" then return nil end
+        local full = resolveModPath(modDir, p)
+        if cache[full] ~= nil then return cache[full] or nil end
+        local tex, err = M.assets.texture(full)
+        cache[full] = tex or false
+        if not tex then warn("trick art (%s): %s", tostring(p), tostring(err)) end
+        return tex
+    end
+    return tryLoad(path) or tryLoad(fallback)
+end
+
+local function setRankIconArray(sd, rankTextures, set)
+    local arr = sd.Icons
+    if arr == nil then return end
+    local n = arr:GetArrayNum()
+    local fallbackTex = rankTextures[1] or rankTextures[2] or rankTextures[3] or rankTextures[4]
+    for r = 1, 4 do
+        local tex = rankTextures[r] or fallbackTex
+        if tex then
+            if r <= n then
+                set(arr, r, tex, "rank icon " .. r)
+            else
+                while arr:GetArrayNum() < r - 1 do
+                    arr[arr:GetArrayNum() + 1] = fallbackTex or tex
+                end
+                arr[arr:GetArrayNum() + 1] = tex
+                n = arr:GetArrayNum()
+            end
+        end
+    end
+end
+
 local function applyTrickFields(obj, f, modDir, set)
     set = set or assign
     if f.name then
@@ -234,17 +274,47 @@ local function applyTrickFields(obj, f, modDir, set)
     if f.requiredAlcohol ~= nil then
         local base = defs.requiredAlcoholForRank(f.requiredAlcohol, 1)
         if base then set(obj, "RequiredAlcohol", base) end
-        local n = obj.RankRequiredAlcohol:GetArrayNum()
-        for i = 1, n do
+        local arr = obj.RankRequiredAlcohol
+        local n = arr:GetArrayNum()
+        local targetCount = type(f.requiredAlcohol) == "table" and math.max(n, 4) or n
+        for i = 1, targetCount do
             local v = defs.requiredAlcoholForRank(f.requiredAlcohol, i)
-            if v then set(obj.RankRequiredAlcohol, i, v, "rank alcohol") end
+            if v then
+                if i <= n then
+                    set(arr, i, v, "rank alcohol")
+                else
+                    arr[arr:GetArrayNum() + 1] = v
+                    n = arr:GetArrayNum()
+                end
+            end
         end
     end
-    if f.icon then
-        local path = f.icon
-        if modDir and not path:match("^[A-Za-z]:") and not path:match("^/") then path = modDir .. path end
-        local tex, err = M.assets.texture(path)
-        if tex then set(obj, "Icon", tex) else warn("trick icon: %s", tostring(err)) end
+    if f.rankArt or f.icon or f.fallback then
+        local rankTextures = {}
+        if type(f.rankArt) == "table" then
+            for r = 1, 4 do
+                local p = f.rankArt[r] or f.rankArt[tostring(r)] or f.icon
+                if p or f.fallback then
+                    rankTextures[r] = loadTrickTexture(p, f.fallback, modDir)
+                end
+            end
+        elseif f.icon or f.fallback then
+            local tex = loadTrickTexture(f.icon, f.fallback, modDir)
+            if tex then
+                for r = 1, 4 do rankTextures[r] = tex end
+            end
+        end
+        local primary = rankTextures[1] or rankTextures[2] or rankTextures[3] or rankTextures[4]
+        if primary then
+            set(obj, "Icon", primary)
+            obj.SkillDataMap:ForEach(function(_, v)
+                setRankIconArray(v:get(), rankTextures, set)
+            end)
+        end
+    end
+    if f.background then
+        local bgTex = loadTrickTexture(f.background, nil, modDir)
+        if bgTex then pcall(function() obj.DescriptionImage = bgTex end) end
     end
     if f.description or f.params or f.rankParams then
         eachRank(obj, function(rank, rd, _, skill)

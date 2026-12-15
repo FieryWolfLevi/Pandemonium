@@ -224,6 +224,24 @@ Mod.game.drinks.add{
 The keys must be added with `Mod.dialogue.add` (or exist in the game's text tables). This shortcut is wired by
 the loader's drink integration; no extra call is needed from the mod.
 
+## Injecting choices into game dialogs
+
+`Mod.dialogue.injectChoice(def)` appends a custom choice option to game-owned choice dialogs (`BCS_ChoiceListWidget` / `BCS_ChobiCommand_WaitChoice`):
+
+```lua
+local handle = Mod.dialogue.injectChoice({
+    text = "Ask about the secret menu",
+    when = function(ctx) return ctx.count >= 1 end,
+    onPick = function(pickCtx)
+        Mod.dialogue.subtitle("She smiles knowingly.", 3)
+    end,
+})
+```
+
+If `onPick` returns a 0-based original choice index (or `forwardIndex` is set), the selection forwards to that game choice;
+otherwise the injected choice is handled cleanly without triggering an out-of-bounds game choice. Call `handle:off()` to remove
+it (also removed automatically when the mod is disabled).
+
 ## Limitations
 
 - Voice files need the loader's native audio (`PndmAudio`). Without it the subtitle still shows and a warning is

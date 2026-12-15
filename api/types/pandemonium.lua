@@ -330,6 +330,7 @@
 ---@field lang Pndm.Lang
 ---@field game Pndm.Game
 ---@field addDrink fun(def: Pndm.DrinkDef|Pndm.DrinkExt): boolean|nil, string|nil
+---@field addCard fun(def: Pndm.CardDef|Pndm.TrickDef): boolean|nil, string|nil
 ---@field addSoul fun(def: Pndm.SoulDef): boolean|nil, string|nil
 ---@field nextDrinkModifier fun(opts: Pndm.DrinkModifierOpts): Pndm.DrinkModifierHandle|nil, string|nil
 ---@field assets Pndm.Assets
@@ -344,6 +345,7 @@
 ---@field world Pndm.World time scale, teleport, camera, HUD, zone (experimental)
 ---@field fx Pndm.FX drunk / post-process effects (experimental)
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
+---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements

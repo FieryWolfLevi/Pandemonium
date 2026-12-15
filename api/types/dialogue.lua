@@ -49,6 +49,29 @@
 ---@field when? fun(): boolean include this option only when true; errors exclude it and are logged
 ---@field onPick? fun() called once when this option is selected
 
+---@class Pndm.DialogueInjectChoiceContext
+---@field choices string[] original choice labels
+---@field count integer number of original choices
+---@field widget userdata BCS_ChoiceListWidget instance
+
+---@class Pndm.DialogueInjectChoicePickContext
+---@field index integer 0-based index of the selected choice
+---@field baseCount integer number of original choices
+---@field widget userdata|nil BCS_ChoiceListWidget instance
+---@field host userdata|nil WaitChoice or MenuRootWidget host
+
+---@class Pndm.DialogueInjectChoiceDef
+---@field text string localized Mod.text key or literal button label
+---@field when? fun(ctx: Pndm.DialogueInjectChoiceContext): boolean include only when true
+---@field onPick fun(ctx: Pndm.DialogueInjectChoicePickContext): integer|nil called when selected; optionally return a 0-based original index to forward
+---@field order? number sort order among injected choices (default 0)
+---@field forwardIndex? integer optional fallback 0-based original index to forward
+
+---@class Pndm.DialogueInjectChoiceHandle
+---@field active boolean
+---@field off fun(self: Pndm.DialogueInjectChoiceHandle): boolean
+---@field isActive fun(self: Pndm.DialogueInjectChoiceHandle): boolean
+
 ---@class Pndm.DialogueChoiceDef
 ---@field prompt string existing game or Mod.text key used as the modal title
 ---@field options Pndm.DialogueChoiceOption[] options for this standalone prompt
@@ -71,6 +94,7 @@
 ---@field pool fun(entries: (Pndm.DialoguePoolEntry|string)[]): Pndm.DialoguePicker|nil, string|nil
 ---@field subtitle fun(text: string, seconds?: number): Pndm.DialogueHandle|nil, string|nil
 ---@field choice fun(def: Pndm.DialogueChoiceDef): table|nil, string|nil show a standalone mod-owned choice modal using Mod.ui.message; does not inject into game-owned choices
+---@field injectChoice fun(def: Pndm.DialogueInjectChoiceDef): Pndm.DialogueInjectChoiceHandle|nil, string|nil inject a custom choice option into game-owned choice dialogs
 ---@field emit fun(event: Pndm.DialogueReactionEvent, ctx?: table): integer advanced: feed a reaction from a custom integration
 
 ---@class Pndm.DrinkDef
