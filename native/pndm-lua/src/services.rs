@@ -59,6 +59,14 @@ pub trait Services: 'static {
     fn audio(&self) -> Option<Arc<dyn crate::audio::Audio>> {
         None
     }
+
+    /// Native Steamworks networking bridge exposed as the `PndmNet` global.
+    ///
+    /// Hosts without Steamworks support keep the default (`None`); the Lua
+    /// global is still installed and fails soft through `available()`.
+    fn net(&self) -> Option<Arc<dyn crate::net::Net>> {
+        None
+    }
 }
 
 type MockHook = (String, Option<u64>, Option<u64>);
@@ -75,6 +83,7 @@ pub struct MockServices {
     pub loops: std::sync::Mutex<Vec<(u64, u64)>>,
     pub jobs: std::sync::Mutex<Vec<u64>>,
     audio: std::sync::Mutex<Option<Arc<dyn crate::audio::Audio>>>,
+    net: std::sync::Mutex<Option<Arc<dyn crate::net::Net>>>,
     next: std::sync::atomic::AtomicU64,
 }
 
@@ -92,6 +101,18 @@ impl MockServices {
     pub fn with_audio(audio: Arc<dyn crate::audio::Audio>) -> Arc<Self> {
         let services = Self::new();
         services.set_audio(audio);
+        services
+    }
+
+    /// Install the fake/real networking bridge used by `PndmNet`.
+    pub fn set_net(&self, net: Arc<dyn crate::net::Net>) {
+        *self.net.lock().unwrap() = Some(net);
+    }
+
+    /// Create services with a networking bridge already installed.
+    pub fn with_net(net: Arc<dyn crate::net::Net>) -> Arc<Self> {
+        let services = Self::new();
+        services.set_net(net);
         services
     }
 
@@ -171,5 +192,9 @@ impl Services for MockServices {
 
     fn audio(&self) -> Option<Arc<dyn crate::audio::Audio>> {
         self.audio.lock().unwrap().clone()
+    }
+
+    fn net(&self) -> Option<Arc<dyn crate::net::Net>> {
+        self.net.lock().unwrap().clone()
     }
 }

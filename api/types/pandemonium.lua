@@ -355,6 +355,7 @@
 ---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
 ---@field anim Pndm.Animation montage playback, chaining, safe interruption, and post-match transitions
 ---@field battle Pndm.Battle battle phase/cadence hooks, glass manipulation, and turn/card-phase guards
+---@field net Pndm.Net Steamworks lobbies and P2P packet transport over Valve SDR relay
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements

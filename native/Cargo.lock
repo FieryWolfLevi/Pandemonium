@@ -956,6 +956,7 @@ dependencies = [
  "pndm-common",
  "pndm-hook",
  "pndm-lua",
+ "pndm-net",
  "pndm-scan",
  "pndm-ue",
  "pndm-update",
@@ -972,6 +973,13 @@ dependencies = [
  "mlua",
  "pndm-common",
  "pndm-hook",
+]
+
+[[package]]
+name = "pndm-net"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

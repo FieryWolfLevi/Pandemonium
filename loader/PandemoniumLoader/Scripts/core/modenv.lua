@@ -215,6 +215,7 @@ function modenv.create(m, api)
     attach(Mod, m, "api.cutscene", api, function(f) Mod.cutscene = f end)
     attach(Mod, m, "api.anim", api, function(f) Mod.anim = f end)
     attach(Mod, m, "api.battle", api, function(f) Mod.battle = f end)
+    attach(Mod, m, "api.net", api, function(f) Mod.net = f end)
 
     ownership.trackDelegates(m)
 

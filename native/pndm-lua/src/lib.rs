@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod backend;
 pub mod mods;
+pub mod net;
 pub mod services;
 
 mod watchdog;
@@ -20,6 +21,10 @@ mod mods_folder;
 pub mod startup;
 
 pub use audio::{Bus, MockAudio, PlayOptions, UnavailableAudio};
+pub use net::{
+    CreateLobbyOptions, LobbyMember, LobbyType, MockNet, Net, NetEvent, NetMessage, NetStatus,
+    PollResult, SendOptions, UnavailableNet,
+};
 /// A backend-owned identity resolver. Only its successful result may be
 /// passed to a synchronous backend operation.
 pub type Handle = Rc<dyn Fn() -> Result<Obj, String>>;
@@ -171,6 +176,11 @@ struct Core {
     key_callbacks: RefCell<HashMap<u64, u64>>,
     /// Delegate binding handle -> Lua callback registry id.
     delegate_callbacks: RefCell<HashMap<u64, u64>>,
+    /// Native networking bridge behind `PndmNet`.
+    net: std::sync::Arc<dyn net::Net>,
+    /// Optional Lua pump callback called on the game thread when `pump_net()`
+    /// observes pending events or messages.
+    net_pump: RefCell<Option<Rc<RegistryKey>>>,
 }
 
 impl Core {
@@ -358,6 +368,9 @@ impl LuaHost {
         let lua = unsafe {
             Lua::unsafe_new_with(StdLib::ALL_SAFE | StdLib::DEBUG, LuaOptions::default())
         };
+        let native_net: std::sync::Arc<dyn net::Net> = services
+            .net()
+            .unwrap_or_else(|| std::sync::Arc::new(net::UnavailableNet::default()));
         let core = Rc::new(Core {
             backend,
             services,
@@ -370,6 +383,8 @@ impl LuaHost {
             notify_callbacks: RefCell::new(HashMap::new()),
             key_callbacks: RefCell::new(HashMap::new()),
             delegate_callbacks: RefCell::new(HashMap::new()),
+            net: native_net,
+            net_pump: RefCell::new(None),
         });
         let host = Self { lua, core };
         host.install_globals().map_err(|err| err.to_string())?;
@@ -1373,6 +1388,7 @@ impl LuaHost {
             .audio()
             .unwrap_or_else(|| std::sync::Arc::new(audio::UnavailableAudio::default()));
         install_audio_globals(lua, &globals, native_audio)?;
+        install_net_globals(lua, &globals, core.clone())?;
 
         Ok(())
     }
@@ -1680,6 +1696,618 @@ fn parse_play_options(options: Option<Value>) -> Result<audio::PlayOptions, Stri
         parsed.looped = looped;
     }
     Ok(parsed)
+}
+
+// ---------------------------------------------------------------------------
+// PndmNet global
+// ---------------------------------------------------------------------------
+
+/// Install the `PndmNet` table backed by `core.net`.
+///
+/// Every failure is returned as `false, reason` or `nil, reason` so mods cannot
+/// crash the game on bad arguments or when Steam is offline/uninitialized.
+fn install_net_globals(lua: &Lua, globals: &Table, core: Rc<Core>) -> mlua::Result<()> {
+    let table = lua.create_table()?;
+    let net = core.net.clone();
+
+    let avail = net.clone();
+    table.set(
+        "available",
+        lua.create_function(move |lua, ()| match avail.available() {
+            Ok(()) => Ok(MultiValue::from_vec(vec![Value::Boolean(true), Value::Nil])),
+            Err(reason) => Ok(MultiValue::from_vec(vec![
+                Value::Boolean(false),
+                Value::String(lua.create_string(&reason)?),
+            ])),
+        })?,
+    )?;
+
+    let status = net.clone();
+    table.set(
+        "status",
+        lua.create_function(move |lua, ()| net_status_to_lua(lua, &status.status()))?,
+    )?;
+
+    let local_id = net.clone();
+    table.set(
+        "localId",
+        lua.create_function(move |lua, ()| match local_id.local_id() {
+            Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+            None => Ok(Value::Nil),
+        })?,
+    )?;
+
+    let persona = net.clone();
+    table.set(
+        "personaName",
+        lua.create_function(move |lua, steam_id: Option<Value>| {
+            let parsed = match steam_id {
+                None | Some(Value::Nil) => None,
+                Some(v) => match net_steam_id(&v) {
+                    Some(id) => Some(id),
+                    None => return Ok(Value::Nil),
+                },
+            };
+            match persona.persona_name(parsed) {
+                Some(name) => Ok(Value::String(lua.create_string(&name)?)),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+
+    let create_lobby = net.clone();
+    table.set(
+        "createLobby",
+        lua.create_function(move |lua, opts: Option<Value>| {
+            let options = match parse_create_lobby_options(opts) {
+                Ok(o) => o,
+                Err(err) => return net_bool_err(lua, &format!("createLobby: {err}")),
+            };
+            match create_lobby.create_lobby(options) {
+                Ok(()) => Ok(net_bool_ok()),
+                Err(err) => net_bool_err(lua, &err),
+            }
+        })?,
+    )?;
+
+    let join_lobby = net.clone();
+    table.set(
+        "joinLobby",
+        lua.create_function(move |lua, lobby_id: Value| {
+            let Some(lobby_id) = net_steam_id(&lobby_id) else {
+                return net_bool_err(lua, "joinLobby: lobbyId must be a valid SteamID64");
+            };
+            match join_lobby.join_lobby(lobby_id) {
+                Ok(()) => Ok(net_bool_ok()),
+                Err(err) => net_bool_err(lua, &err),
+            }
+        })?,
+    )?;
+
+    let leave_lobby = net.clone();
+    table.set(
+        "leaveLobby",
+        lua.create_function(move |lua, ()| match leave_lobby.leave_lobby() {
+            Ok(()) => Ok(net_bool_ok()),
+            Err(err) => net_bool_err(lua, &err),
+        })?,
+    )?;
+
+    let current_lobby = net.clone();
+    table.set(
+        "currentLobby",
+        lua.create_function(move |lua, ()| match current_lobby.current_lobby() {
+            Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+            None => Ok(Value::Nil),
+        })?,
+    )?;
+
+    let invite = net.clone();
+    table.set(
+        "inviteOverlay",
+        lua.create_function(move |lua, lobby_id: Option<Value>| {
+            let target = match lobby_id {
+                None | Some(Value::Nil) => None,
+                Some(v) => match net_steam_id(&v) {
+                    Some(id) => Some(id),
+                    None => {
+                        return net_bool_err(lua, "inviteOverlay: lobbyId must be a valid SteamID64")
+                    }
+                },
+            };
+            match invite.invite_overlay(target) {
+                Ok(()) => Ok(net_bool_ok()),
+                Err(err) => net_bool_err(lua, &err),
+            }
+        })?,
+    )?;
+
+    let members = net.clone();
+    table.set(
+        "getLobbyMembers",
+        lua.create_function(move |lua, lobby_id: Option<Value>| {
+            let target = match lobby_id {
+                None | Some(Value::Nil) => None,
+                Some(v) => match net_steam_id(&v) {
+                    Some(id) => Some(id),
+                    None => {
+                        return net_nil_err(
+                            lua,
+                            "getLobbyMembers: lobbyId must be a valid SteamID64",
+                        )
+                    }
+                },
+            };
+            match members.get_lobby_members(target) {
+                Ok(list) => {
+                    let out = lua.create_table()?;
+                    for (index, member) in list.iter().enumerate() {
+                        let row = lua.create_table()?;
+                        row.set("id", member.id.to_string())?;
+                        row.set("name", member.name.as_str())?;
+                        row.set("isOwner", member.is_owner)?;
+                        row.set("isLocal", member.is_local)?;
+                        out.set(index + 1, row)?;
+                    }
+                    Ok(MultiValue::from_vec(vec![Value::Table(out), Value::Nil]))
+                }
+                Err(err) => net_nil_err(lua, &err),
+            }
+        })?,
+    )?;
+
+    let owner = net.clone();
+    table.set(
+        "getLobbyOwner",
+        lua.create_function(move |lua, lobby_id: Option<Value>| {
+            let target = match lobby_id {
+                None | Some(Value::Nil) => None,
+                Some(v) => match net_steam_id(&v) {
+                    Some(id) => Some(id),
+                    None => return Ok(Value::Nil),
+                },
+            };
+            match owner.get_lobby_owner(target) {
+                Some(id) => Ok(Value::String(lua.create_string(&id.to_string())?)),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+
+    let set_data = net.clone();
+    table.set(
+        "setLobbyData",
+        lua.create_function(move |lua, (key, value): (Value, Option<Value>)| {
+            let Some(key) = audio_string(&key) else {
+                return net_bool_err(lua, "setLobbyData: key must be a string");
+            };
+            let value = match value {
+                None | Some(Value::Nil) => None,
+                Some(Value::String(s)) => Some(s.to_string_lossy()),
+                Some(Value::Integer(n)) => Some(n.to_string()),
+                Some(Value::Number(n)) if n.is_finite() => Some(n.to_string()),
+                Some(Value::Boolean(b)) => Some(if b { "true" } else { "false" }.to_string()),
+                Some(other) => {
+                    return net_bool_err(
+                        lua,
+                        &format!(
+                            "setLobbyData: value must be string/number/boolean/nil, got {}",
+                            other.type_name()
+                        ),
+                    );
+                }
+            };
+            match set_data.set_lobby_data(&key, value.as_deref()) {
+                Ok(()) => Ok(net_bool_ok()),
+                Err(err) => net_bool_err(lua, &err),
+            }
+        })?,
+    )?;
+
+    let get_data = net.clone();
+    table.set(
+        "getLobbyData",
+        lua.create_function(move |lua, (key, lobby_id): (Value, Option<Value>)| {
+            let Some(key) = audio_string(&key) else {
+                return Ok(Value::Nil);
+            };
+            let target = match lobby_id {
+                None | Some(Value::Nil) => None,
+                Some(v) => match net_steam_id(&v) {
+                    Some(id) => Some(id),
+                    None => return Ok(Value::Nil),
+                },
+            };
+            match get_data.get_lobby_data(&key, target) {
+                Some(val) => Ok(Value::String(lua.create_string(&val)?)),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+
+    let send = net.clone();
+    table.set(
+        "send",
+        lua.create_function(
+            move |lua, (peer_id, channel, payload, opts): (Value, Value, Value, Option<Value>)| {
+                let Some(peer_id) = net_steam_id(&peer_id) else {
+                    return net_bool_err(lua, "send: peerId must be a valid SteamID64");
+                };
+                let Some(channel) = net_channel(&channel) else {
+                    return net_bool_err(lua, "send: channel must be an integer in 0..=65535");
+                };
+                let payload_bytes = match payload {
+                    Value::String(s) => s.as_bytes().to_vec(),
+                    other => {
+                        return net_bool_err(
+                            lua,
+                            &format!("send: payload must be a string, got {}", other.type_name()),
+                        )
+                    }
+                };
+                let options = match parse_send_options(opts) {
+                    Ok(o) => o,
+                    Err(err) => return net_bool_err(lua, &format!("send: {err}")),
+                };
+                match send.send(peer_id, channel, &payload_bytes, options) {
+                    Ok(()) => Ok(net_bool_ok()),
+                    Err(err) => net_bool_err(lua, &err),
+                }
+            },
+        )?,
+    )?;
+
+    let close = net.clone();
+    table.set(
+        "closeSession",
+        lua.create_function(move |_, peer_id: Value| match net_steam_id(&peer_id) {
+            Some(id) => Ok(close.close_session(id)),
+            None => Ok(false),
+        })?,
+    )?;
+
+    let poll = net.clone();
+    table.set(
+        "poll",
+        lua.create_function(move |lua, channels: Option<Value>| {
+            let list = parse_channels_list(channels);
+            let res = poll.poll(&list);
+            poll_result_to_lua(lua, &res)
+        })?,
+    )?;
+
+    let accept = net.clone();
+    table.set(
+        "setAcceptSessions",
+        lua.create_function(move |_, enabled: bool| {
+            accept.set_accept_sessions(enabled);
+            Ok(true)
+        })?,
+    )?;
+
+    let pump_core = core.clone();
+    table.set(
+        "setPumpCallback",
+        lua.create_function(move |lua, cb: Option<Value>| {
+            let previous = pump_core.net_pump.borrow_mut().take();
+            if let Some(prev) = previous {
+                if let Ok(key) = Rc::try_unwrap(prev) {
+                    let _ = lua.remove_registry_value(key);
+                }
+            }
+            match cb {
+                None | Some(Value::Nil) => Ok(true),
+                Some(Value::Function(func)) => {
+                    let key = lua.create_registry_value(func)?;
+                    *pump_core.net_pump.borrow_mut() = Some(Rc::new(key));
+                    Ok(true)
+                }
+                Some(_) => Ok(false),
+            }
+        })?,
+    )?;
+
+    table.set("maxWirePayloadBytes", net::MAX_WIRE_PAYLOAD_BYTES as i64)?;
+
+    globals.set("PndmNet", table)?;
+    Ok(())
+}
+
+/// Game-thread tick pump for `PndmNet`.
+///
+/// Called from `pndm-loader`'s tick observer.  Does zero Lua work when no lobby,
+/// pending call, or P2P channel is active or when `poll()` yields nothing.
+pub fn pump_net() {
+    if in_lua() {
+        return;
+    }
+    let Some(host) = current_host() else {
+        return;
+    };
+    if !host.core.net.has_active_work() {
+        return;
+    }
+    let pump_key = host.core.net_pump.borrow().clone();
+    let Some(pump_key) = pump_key else {
+        return;
+    };
+    let polled = host.core.net.poll(&[0]);
+    if polled.is_empty() {
+        return;
+    }
+    let Ok(func) = host.lua.registry_value::<Function>(pump_key.as_ref()) else {
+        return;
+    };
+    let Ok(table) = poll_result_to_lua(&host.lua, &polled) else {
+        return;
+    };
+    if let Err(err) = host.call_lua(func, vec![Value::Table(table)]) {
+        host.core.log(format!("PndmNet pump failed: {err}"));
+    }
+}
+
+fn net_bool_ok() -> MultiValue {
+    MultiValue::from_vec(vec![Value::Boolean(true), Value::Nil])
+}
+
+fn net_bool_err(lua: &Lua, reason: &str) -> mlua::Result<MultiValue> {
+    Ok(MultiValue::from_vec(vec![
+        Value::Boolean(false),
+        Value::String(lua.create_string(reason)?),
+    ]))
+}
+
+fn net_nil_err(lua: &Lua, reason: &str) -> mlua::Result<MultiValue> {
+    Ok(MultiValue::from_vec(vec![
+        Value::Nil,
+        Value::String(lua.create_string(reason)?),
+    ]))
+}
+
+fn net_steam_id(value: &Value) -> Option<u64> {
+    let parsed = match value {
+        Value::String(s) => s.to_string_lossy().trim().parse::<u64>().ok(),
+        Value::Integer(n) if *n > 0 => Some(*n as u64),
+        Value::Number(n) if n.is_finite() && n.fract() == 0.0 && *n >= 1.0 => Some(*n as u64),
+        _ => None,
+    }?;
+    (parsed != 0).then_some(parsed)
+}
+
+fn net_channel(value: &Value) -> Option<i32> {
+    let n = match value {
+        Value::Integer(n) => Some(*n),
+        Value::Number(n) if n.is_finite() && n.fract() == 0.0 => Some(*n as i64),
+        _ => None,
+    }?;
+    if (0..=65_535).contains(&n) {
+        Some(n as i32)
+    } else {
+        None
+    }
+}
+
+fn parse_channels_list(value: Option<Value>) -> Vec<i32> {
+    let Some(Value::Table(table)) = value else {
+        return vec![0];
+    };
+    let mut out = Vec::new();
+    for pair in table.sequence_values::<Value>() {
+        if let Ok(v) = pair {
+            if let Some(ch) = net_channel(&v) {
+                if !out.contains(&ch) {
+                    out.push(ch);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(0);
+    }
+    out
+}
+
+fn parse_create_lobby_options(options: Option<Value>) -> Result<net::CreateLobbyOptions, String> {
+    let mut parsed = net::CreateLobbyOptions::default();
+    let table = match options {
+        None | Some(Value::Nil) => return Ok(parsed),
+        Some(Value::Table(t)) => t,
+        Some(other) => {
+            return Err(format!(
+                "options must be a table, got {}",
+                other.type_name()
+            ))
+        }
+    };
+    if let Some(kind) = table
+        .get::<Option<String>>("type")
+        .map_err(|err| err.to_string())?
+    {
+        parsed.lobby_type = net::LobbyType::parse(&kind)
+            .ok_or_else(|| "type must be private, friends, public or invisible".to_string())?;
+    }
+    if let Some(max) = table
+        .get::<Option<i64>>("maxMembers")
+        .map_err(|err| err.to_string())?
+    {
+        if max < i64::from(net::MIN_LOBBY_MEMBERS) || max > i64::from(net::MAX_LOBBY_MEMBERS) {
+            return Err(format!(
+                "maxMembers must be between {} and {}",
+                net::MIN_LOBBY_MEMBERS,
+                net::MAX_LOBBY_MEMBERS
+            ));
+        }
+        parsed.max_members = max as u32;
+    }
+    Ok(parsed)
+}
+
+fn parse_send_options(options: Option<Value>) -> Result<net::SendOptions, String> {
+    let mut parsed = net::SendOptions::default();
+    let table = match options {
+        None | Some(Value::Nil) => return Ok(parsed),
+        Some(Value::Table(t)) => t,
+        Some(other) => {
+            return Err(format!(
+                "options must be a table, got {}",
+                other.type_name()
+            ))
+        }
+    };
+    if let Some(reliable) = table
+        .get::<Option<bool>>("reliable")
+        .map_err(|err| err.to_string())?
+    {
+        parsed.reliable = reliable;
+    }
+    if let Some(no_nagle) = table
+        .get::<Option<bool>>("noNagle")
+        .map_err(|err| err.to_string())?
+    {
+        parsed.no_nagle = no_nagle;
+    }
+    if let Some(no_delay) = table
+        .get::<Option<bool>>("noDelay")
+        .map_err(|err| err.to_string())?
+    {
+        parsed.no_delay = no_delay;
+    }
+    Ok(parsed)
+}
+
+fn net_status_to_lua(lua: &Lua, status: &net::NetStatus) -> mlua::Result<Table> {
+    let tbl = lua.create_table()?;
+    tbl.set("available", status.available)?;
+    if let Some(reason) = &status.reason {
+        tbl.set("reason", reason.as_str())?;
+    }
+    tbl.set("dllLoaded", status.dll_loaded)?;
+    tbl.set("pipeActive", status.pipe_active)?;
+    tbl.set("loggedOn", status.logged_on)?;
+    if let Some(id) = status.steam_id {
+        tbl.set("steamId", id.to_string())?;
+    }
+    if let Some(name) = &status.persona_name {
+        tbl.set("personaName", name.as_str())?;
+    }
+    if let Some(app_id) = status.app_id {
+        tbl.set("appId", i64::from(app_id))?;
+    }
+    if let Some(lobby) = status.lobby_id {
+        tbl.set("lobbyId", lobby.to_string())?;
+    }
+    tbl.set("overlayEnabled", status.overlay_enabled)?;
+    if let Some(relay) = status.relay_status {
+        tbl.set("relayStatus", i64::from(relay))?;
+    }
+    Ok(tbl)
+}
+
+fn poll_result_to_lua(lua: &Lua, res: &net::PollResult) -> mlua::Result<Table> {
+    let root = lua.create_table()?;
+    let events = lua.create_table()?;
+    for (idx, ev) in res.events.iter().enumerate() {
+        let row = lua.create_table()?;
+        match ev {
+            net::NetEvent::LobbyCreated {
+                ok,
+                lobby_id,
+                owner_id,
+                result,
+                reason,
+            } => {
+                row.set("type", "lobbyCreated")?;
+                row.set("ok", *ok)?;
+                if let Some(id) = lobby_id {
+                    row.set("lobbyId", id.to_string())?;
+                }
+                if let Some(id) = owner_id {
+                    row.set("ownerId", id.to_string())?;
+                }
+                row.set("result", i64::from(*result))?;
+                if let Some(r) = reason {
+                    row.set("reason", r.as_str())?;
+                }
+            }
+            net::NetEvent::LobbyJoined {
+                ok,
+                lobby_id,
+                owner_id,
+                locked,
+                response,
+                reason,
+            } => {
+                row.set("type", "lobbyJoined")?;
+                row.set("ok", *ok)?;
+                if let Some(id) = lobby_id {
+                    row.set("lobbyId", id.to_string())?;
+                }
+                if let Some(id) = owner_id {
+                    row.set("ownerId", id.to_string())?;
+                }
+                row.set("locked", *locked)?;
+                row.set("response", i64::from(*response))?;
+                if let Some(r) = reason {
+                    row.set("reason", r.as_str())?;
+                }
+            }
+            net::NetEvent::MemberJoined {
+                lobby_id,
+                member_id,
+                name,
+            } => {
+                row.set("type", "memberJoined")?;
+                row.set("lobbyId", lobby_id.to_string())?;
+                row.set("memberId", member_id.to_string())?;
+                row.set("name", name.as_str())?;
+            }
+            net::NetEvent::MemberLeft {
+                lobby_id,
+                member_id,
+                name,
+            } => {
+                row.set("type", "memberLeft")?;
+                row.set("lobbyId", lobby_id.to_string())?;
+                row.set("memberId", member_id.to_string())?;
+                row.set("name", name.as_str())?;
+            }
+            net::NetEvent::LobbyDataUpdated {
+                lobby_id,
+                key,
+                value,
+            } => {
+                row.set("type", "lobbyDataUpdated")?;
+                row.set("lobbyId", lobby_id.to_string())?;
+                if let Some(k) = key {
+                    row.set("key", k.as_str())?;
+                }
+                if let Some(v) = value {
+                    row.set("value", v.as_str())?;
+                }
+            }
+            net::NetEvent::SessionFailed { peer_id, reason } => {
+                row.set("type", "sessionFailed")?;
+                row.set("peerId", peer_id.to_string())?;
+                row.set("reason", reason.as_str())?;
+            }
+        }
+        events.set(idx + 1, row)?;
+    }
+
+    let messages = lua.create_table()?;
+    for (idx, msg) in res.messages.iter().enumerate() {
+        let row = lua.create_table()?;
+        row.set("peerId", msg.peer_id.to_string())?;
+        row.set("channel", i64::from(msg.channel))?;
+        row.set("payload", lua.create_string(&msg.payload)?)?;
+        row.set("reliable", msg.reliable)?;
+        row.set("receivedUsec", msg.received_usec)?;
+        messages.set(idx + 1, row)?;
+    }
+
+    root.set("events", events)?;
+    root.set("messages", messages)?;
+    Ok(root)
 }
 
 // ---------------------------------------------------------------------------
