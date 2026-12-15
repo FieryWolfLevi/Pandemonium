@@ -1,4 +1,4 @@
--- wip_mods/LuaConsole/main.lua
+-- modders-tools/LuaConsole/main.lua
 -- Developer in-process Lua REPL, watched eval.lua runner, and debug overlay.
 
 local baseEnv = _ENV
