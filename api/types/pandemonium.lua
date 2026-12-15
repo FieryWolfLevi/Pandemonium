@@ -344,6 +344,7 @@
 ---@field world Pndm.World time scale, teleport, camera, HUD, zone (experimental)
 ---@field fx Pndm.FX drunk / post-process effects (experimental)
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
+---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements

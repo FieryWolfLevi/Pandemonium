@@ -39,11 +39,21 @@ local PATHS = {
     pointIdProps = { "InteractPointID", "InteractPointId", "PointID", "PointId",
         "SearchModeInteractPointID", "InteractPoint", "Id", "ID" },
 
-    zoneObjects = { "BCS_MainGameSubsystem", "BCS_SearchSubsystem", "BCS_PlayerController" },
+    zoneObjects = { "BCS_MainGameSubsystem", "BCS_SearchModeSubsystem", "BCS_SearchSubsystem", "BCS_PlayerController" },
     zoneProps = { "CurrentInteractPoint", "CurrentInteractPointID", "InteractPoint",
         "CurrentZone", "CurrentArea", "ZoneName" },
     zoneActorClasses = { "BP_InteractPoint_C", "BP_InteractPoint", "BCS_InteractPoint",
         "BCS_InteractPointActor", "InteractPoint" },
+
+    roomHooks = {
+        { path = "/Script/Bacchus.BCS_MainGameSubsystem:Start", room = "battle", source = "mainGame" },
+        { path = "/Script/Bacchus.BCS_SearchModeSubsystem:Start", source = "searchMode" },
+        { path = "/Script/Bacchus.BCS_SearchModeSubsystem:ResumeFromSave", source = "searchResume" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_StartSearchMode:Execute", source = "chobiSearch" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_ResumeSearchMode:Execute", source = "chobiResume" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_SetPlayerInFamRoom:Execute", room = "femmeRoom", source = "famRoom" },
+        { path = "/Script/Bacchus.BCS_ChobiCommand_ShowSubLevel:Execute", source = "subLevel" },
+    },
 
     hudPrefixes = { "WB_MainGame", "WB_HUD", "WB_Battle", "WB_Status", "WB_Game" },
 
@@ -99,6 +109,96 @@ function P.zoneFromStrings(list)
         if zone then return zone end
     end
     return "unknown"
+end
+
+local function currentLevelName()
+    local w, gs = worldContext(), gameplayStatics()
+    if gs and w then
+        local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
+        if ok and type(level) == "string" and level ~= "" then return level end
+    end
+    if valid(w) then
+        local n = fullName(w) or ""
+        local short = n:match("([^./:]+)$")
+        if short and short ~= "" then return short end
+    end
+    return nil
+end
+
+local function emitRoomChange(source, explicitRoom)
+    if not S.bus then return end
+    local zone = zoneNow()
+    local level = currentLevelName()
+    local room = explicitRoom
+    if type(room) ~= "string" or room == "" then
+        room = (zone ~= "unknown" and zone) or level or "unknown"
+    end
+    if room == "unknown" then return end
+    if S.lastRoom == room then return end
+    local prev = S.lastRoom
+    S.lastRoom = room
+    local info = {
+        room = room,
+        zone = zone,
+        level = level,
+        previous = prev,
+        source = source or "poll",
+    }
+    S.bus.emit("enterRoom", room, info)
+end
+
+local function ensureRoomHooks()
+    local any = false
+    local register = G("RegisterHook")
+    if type(register) == "function" then
+        for _, spec in ipairs(PATHS.roomHooks) do
+            if S.hookPaths[spec.path] == nil then
+                local ok = pcall(register, spec.path, function(self)
+                    local explicit = spec.room
+                    if not explicit and spec.source == "subLevel" then
+                        local lv = read(self and self.get and self:get() or self, "Level")
+                        if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
+                    end
+                    emitRoomChange(spec.source, explicit)
+                end)
+                S.hookPaths[spec.path] = ok and true or false
+            end
+            if S.hookPaths[spec.path] then any = true end
+        end
+    end
+    local notify = G("NotifyOnNewObject")
+    if type(notify) == "function" and not S.roomWorldNotify then
+        S.roomWorldNotify = true
+        pcall(notify, "/Script/Engine.World", function()
+            emitRoomChange("world")
+        end)
+        pcall(notify, "/Game/Bacchus/Art/UI/SeachMode/WB_SearchMode.WB_SearchMode_C", function()
+            emitRoomChange("searchWidget")
+        end)
+    end
+    if not S.roomPolling and type(G("ExecuteWithDelay")) == "function" then
+        S.roomPolling = true
+        local inTick = false
+        local function tick()
+            if inTick then return end
+            if not S.bus or S.bus.count("enterRoom") == 0 then
+                S.roomPolling = false
+                return
+            end
+            inTick = true
+            pcall(emitRoomChange, "poll")
+            local sched = G("ExecuteWithDelay")
+            if type(sched) == "function" then
+                sched(500, tick)
+            else
+                S.roomPolling = false
+            end
+            inTick = false
+        end
+        G("ExecuteWithDelay")(500, tick)
+    end
+    S.roomReady = any or S.roomWorldNotify or S.roomPolling
+    return S.roomReady
 end
 
 -- "DA_InteractPoint_BackRoomDoor", "CS_Search_DoorToBar.x" -> "BackRoomDoor" / "DoorToBar".
@@ -930,6 +1030,96 @@ local function zoneNow()
     return "unknown"
 end
 
+local function currentLevelName()
+    local w, gs = worldContext(), gameplayStatics()
+    if gs and w then
+        local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
+        if ok and type(level) == "string" and level ~= "" then return level end
+    end
+    if valid(w) then
+        local n = fullName(w) or ""
+        local short = n:match("([^./:]+)$")
+        if short and short ~= "" then return short end
+    end
+    return nil
+end
+
+local function emitRoomChange(source, explicitRoom)
+    if not S.bus then return end
+    local zone = zoneNow()
+    local level = currentLevelName()
+    local room = explicitRoom
+    if type(room) ~= "string" or room == "" then
+        room = (zone ~= "unknown" and zone) or level or "unknown"
+    end
+    if room == "unknown" then return end
+    if S.lastRoom == room then return end
+    local prev = S.lastRoom
+    S.lastRoom = room
+    local info = {
+        room = room,
+        zone = zone,
+        level = level,
+        previous = prev,
+        source = source or "poll",
+    }
+    S.bus.emit("enterRoom", room, info)
+end
+
+local function ensureRoomHooks()
+    local any = false
+    local register = G("RegisterHook")
+    if type(register) == "function" then
+        for _, spec in ipairs(PATHS.roomHooks) do
+            if S.hookPaths[spec.path] == nil then
+                local ok = pcall(register, spec.path, function(self)
+                    local explicit = spec.room
+                    if not explicit and spec.source == "subLevel" then
+                        local lv = read(self and self.get and self:get() or self, "Level")
+                        if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
+                    end
+                    emitRoomChange(spec.source, explicit)
+                end)
+                S.hookPaths[spec.path] = ok and true or false
+            end
+            if S.hookPaths[spec.path] then any = true end
+        end
+    end
+    local notify = G("NotifyOnNewObject")
+    if type(notify) == "function" and not S.roomWorldNotify then
+        S.roomWorldNotify = true
+        pcall(notify, "/Script/Engine.World", function()
+            emitRoomChange("world")
+        end)
+        pcall(notify, "/Game/Bacchus/Art/UI/SeachMode/WB_SearchMode.WB_SearchMode_C", function()
+            emitRoomChange("searchWidget")
+        end)
+    end
+    if not S.roomPolling and type(G("ExecuteWithDelay")) == "function" then
+        S.roomPolling = true
+        local inTick = false
+        local function tick()
+            if inTick then return end
+            if not S.bus or S.bus.count("enterRoom") == 0 then
+                S.roomPolling = false
+                return
+            end
+            inTick = true
+            pcall(emitRoomChange, "poll")
+            local sched = G("ExecuteWithDelay")
+            if type(sched) == "function" then
+                sched(500, tick)
+            else
+                S.roomPolling = false
+            end
+            inTick = false
+        end
+        G("ExecuteWithDelay")(500, tick)
+    end
+    S.roomReady = any or S.roomWorldNotify or S.roomPolling
+    return S.roomReady
+end
+
 ---------------------------------------------------------------------------------------------------
 -- per-mod facade
 ---------------------------------------------------------------------------------------------------
@@ -1088,10 +1278,13 @@ function M.forMod(m, api, Mod)
         return zoneNow()
     end
 
-    -- on("interact", fn(pointId) -> false cancels) -> unsubscribe
+    -- on("interact", fn(pointId) -> false cancels) | on("enterRoom", fn(room, info)) -> unsubscribe
     function world.on(name, fn)
+        if name == "enterRoom" then
+            return world.onEnterRoom(fn)
+        end
         if name ~= "interact" then
-            error("Mod.world.on: unknown event '" .. tostring(name) .. "' (known: interact)", 2)
+            error("Mod.world.on: unknown event '" .. tostring(name) .. "' (known: interact, enterRoom)", 2)
         end
         local off = bus.on(name, function(pointId)
             if not alive() then return nil end
@@ -1099,6 +1292,20 @@ function M.forMod(m, api, Mod)
         end, id)
         ensureInteractHooks()
         return ownership.subscription(m, "world interact event", off)
+    end
+
+    function world.onEnterRoom(fn)
+        if type(fn) ~= "function" then
+            error("Mod.world.onEnterRoom expects a function", 2)
+        end
+        if not alive() then return function() return false end end
+        if isEarlyStage() then return rejectEarly("Mod.world.onEnterRoom", true) end
+        local off = bus.on("enterRoom", function(room, info)
+            if not alive() then return nil end
+            return fn(room, info)
+        end, id)
+        ensureRoomHooks()
+        return ownership.subscription(m, "world enterRoom event", off)
     end
 
     function fx.drunk(level)
@@ -1181,6 +1388,14 @@ function M.flushDeferred()
         end
     end
     return ran, failed
+end
+
+function M._reset()
+    S.hookPaths = {}
+    S.roomReady = false
+    S.roomWorldNotify = false
+    S.roomPolling = false
+    S.lastRoom = nil
 end
 
 return M

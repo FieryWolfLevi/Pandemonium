@@ -152,6 +152,23 @@ keys. A screen entry opens a `Mod.ui.panel` titled with `title`; `build(panel)` 
 a Back button closes it. These entries use the Mods menu's existing native navigation buttons and shared
 click dispatch. Controller navigation has not been tested in the game.
 
+For full custom title screens, `Mod.ui.title.customize(opts)` customizes the `WB_Title_C` screen itself:
+
+```lua
+local ok, handle = Mod.ui.title.customize({
+    background = "title_bg.png", -- or .mp4 video
+    music = "title_theme.ogg",
+    versionText = "My Mod v1.0",
+    hideButtons = { "Button_Discord", "Button_Twitter" },
+    overlay = function(panel, widget)
+        panel:text("Welcome to my overhaul!")
+    end,
+})
+```
+
+`Mod.ui.title.restore()` removes this mod's customizations (they are also restored automatically on mod disable).
+`Mod.ui.title.getWidget()` returns the active `WB_Title_C` widget when available.
+
 ## Click detection
 
 UMG Button `OnClicked` delegates cannot be bound from Lua yet. Buttons therefore use the game's native

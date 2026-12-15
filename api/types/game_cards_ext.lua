@@ -151,11 +151,33 @@
 ---@field firstRowValues? table canonical fields of the first row
 ---@field error? string
 
+---@class Pndm.LevelExtendOptions
+---@field maxLevel? integer new max character level (>= 20)
+---@field xpCap? integer custom XP cap (>= 0)
+---@field levels? table<integer, Pndm.LevelPatch> explicit row definitions for levels > 20
+---@field curve? fun(level: integer): Pndm.LevelPatch generator for levels > 20
+
+---@class Pndm.StoryExtendOptions
+---@field maxStoryLevel integer new max story level (>= 3)
+---@field levels? table<integer, table> optional per-story-level overrides
+
+---@class Pndm.ExtensionHandle
+---@field active boolean
+---@field off fun(self: Pndm.ExtensionHandle): boolean
+---@field isActive fun(self: Pndm.ExtensionHandle): boolean
+
 ---@class Pndm.GameLevels
----Character Level table only; this API does not author Story Levels or extend the table's row count.
 ---@field get fun(level: integer): Pndm.LevelRow|nil, string|nil
 ---@field modify fun(level: integer, patch: Pndm.LevelPatch): boolean|nil, string|nil
 ---@field count fun(): integer, string|nil
 ---@field probe fun(): Pndm.LevelProbe
+---@field extend fun(opts: Pndm.LevelExtendOptions): boolean, Pndm.ExtensionHandle|string|nil
+---@field setMaxLevel fun(maxLevel: integer, curveOrTable?: (fun(level: integer): table)|table): boolean, Pndm.ExtensionHandle|string|nil
+---@field setXPCap fun(cap: integer): boolean, Pndm.ExtensionHandle|string|nil
+---@field getExtended fun(level: integer): table|nil
+---@field extendStory fun(opts: Pndm.StoryExtendOptions): boolean, Pndm.ExtensionHandle|string|nil
+---@field getStoryLevel fun(): integer|nil
+---@field setStoryLevel fun(level: integer): boolean, string|nil
+---@field getMaxStoryLevel fun(): integer|nil
 
 ---Extended `Mod.game` fields (merged into Pndm.Game).

@@ -160,6 +160,12 @@ function modenv.create(m, api)
         end)
         -- Bunny / soul-purchase interaction hooks: adds Mod.game.on("bunny" | "soulAcquired") and the coin tags.
         attach(Mod, m, "api.coin_sources", api, function(_ext) end)
+        attach(Mod, m, "api.game_levels_ext", api, function(ext)
+            Mod.game.levels = Mod.game.levels or {}
+            for k, v in pairs(ext.levels or {}) do Mod.game.levels[k] = v end
+            Mod.game.player = Mod.game.player or {}
+            for k, v in pairs(ext.player or {}) do Mod.game.player[k] = v end
+        end)
     end
 
     -- Mod.ui: toast (api.ui_toast) plus panel/subtitle/message (api.ui_widgets)
@@ -194,6 +200,7 @@ function modenv.create(m, api)
     -- ReplaceReferences / RestoreReferences globals at call time, so it attaches after them)
     attach(Mod, m, "api.assets", api, function(f) Mod.assets = f end)
     attach(Mod, m, "api.world", api, function(f) Mod.world, Mod.fx, Mod.console = f.world, f.fx, f.console end)
+    attach(Mod, m, "api.cutscene", api, function(f) Mod.cutscene = f end)
 
     ownership.trackDelegates(m)
 
