@@ -1133,7 +1133,7 @@ function M.forMod(modInfo, api, Mod)
                 local ftxt = makeFText(label)
                 local appended = pcall(function()
                     if type(arr.Set) == "function" then
-                        -- UE4SS TArray 1-based indexing or Add
+                        -- Native TArray 1-based indexing or Add
                         if type(arr.Add) == "function" then
                             arr:Add(ftxt)
                         else
