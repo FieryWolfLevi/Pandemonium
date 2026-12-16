@@ -290,6 +290,43 @@ test("cards-ext: levels get/modify/count/probe on a fake DataTable", function()
     dt._alive = false
 end)
 
+test("cards-ext: levels read a native row snapshot when RowMap is not reflected", function()
+    local snapshot = {}
+    for i = 1, 20 do
+        snapshot["Lv" .. i] = {
+            XP = (i - 1) * 100, XPHard = (i - 1) * 50, AlcoholMax = 14 + i,
+            InitialHand = (i >= 15 and 2) or (i >= 6 and 1) or 0, HandLimit = 1 + i,
+            LP = (i >= 10 and 3) or (i >= 6 and 2) or (i >= 3 and 1) or 0,
+            TrickCount = 2 + i, SoulCapacity = 6 + i,
+        }
+    end
+    local dt = fakeObj({}) -- deliberately no Lua `RowMap`
+    local g = fakeGame()
+    local ext = cards.forMod({ id = "NativeLevels", dir = "Mods/NativeLevels/" }, {}, { game = g, timer = {} })
+    local calls = 0
+    withGlobals({
+        StaticFindObject = function(path) if path == cards.PATHS.levelTable then return dt end end,
+        GetDataTableRows = function(obj)
+            calls = calls + 1
+            eq(obj, dt)
+            return snapshot
+        end,
+    }, function()
+        eq(ext.levels.count(), 20)
+        eq(calls, 1)
+        local row = assert(ext.levels.get(3))
+        eq(row.level, 3); eq(row.xp, 200); eq(row.xpHard, 100); eq(row.alcoholMax, 17)
+        eq(row.initialHand, 0); eq(row.handLimit, 4); eq(row.lives, 1); eq(row.lp, 1)
+        eq(row.trickCount, 5); eq(row.soulCapacity, 9); eq(#row.missing, 0)
+        local p = ext.levels.probe()
+        T.truthy(p.found); eq(p.rows, 20); eq(p.mapping.lives, "LP"); eq(#p.unresolved, 0)
+        -- Live snapshots are read-only; modify must not pretend it wrote the engine.
+        local ok, err = ext.levels.modify(3, { lives = 2 })
+        T.falsy(ok); T.contains(err, "read-only")
+    end)
+    dt._alive = false
+end)
+
 test("cards-ext: levels fail soft without a game", function()
     local g = fakeGame()
     local ext = cards.forMod({ id = "NoGame", dir = "Mods/NoGame/" }, {}, { game = g, timer = {} })

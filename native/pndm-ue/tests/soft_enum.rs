@@ -397,3 +397,23 @@ fn finds_and_reads_enum_entries() {
         .enum_entries(ObjPtr::from_raw(fixture.instance))
         .is_empty());
 }
+
+#[test]
+fn enum_reader_rejects_implausible_name_indices_before_decoding() {
+    let mut fixture = fixture();
+    // Replace the real `Names` header with an array whose only entry points at
+    // an index outside the name table.  The old reader decoded it, which in a
+    // live process hands garbage to `FName::ToString`; the guarded reader must
+    // reject the candidate and report "no entries".
+    let bad = fixture.world.alloc(16, 8);
+    fixture.world.u32(bad, 0x7fff_ff00);
+    fixture.world.u32(bad + 4, 0);
+    fixture.world.i64(bad + 8, 7);
+    fixture.world.u64(fixture.enum_object + 0x30, bad as u64);
+    fixture.world.u32(fixture.enum_object + 0x38, 1);
+    fixture.world.u32(fixture.enum_object + 0x3c, 1);
+
+    let mut reflection = reflection(&fixture);
+    let enum_object = reflection.find_enum("EBCS_Test").expect("short name");
+    assert!(reflection.enum_entries(enum_object).is_empty());
+}

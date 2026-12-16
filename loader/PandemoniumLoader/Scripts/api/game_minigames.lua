@@ -172,6 +172,16 @@ function M.new(opts)
         return latest
     end
 
+    -- Human-readable view of the active forced outcome.  Boolean specs are
+    -- rendered with the same vocabulary the setter accepts; callback specs are
+    -- returned as-is because their result depends on the flip context.
+    local function currentOutcome()
+        local spec = currentOutcomeSpec()
+        if spec == nil then return nil end
+        if type(spec) == "boolean" then return spec and "water" or "hell" end
+        return spec
+    end
+
     local function emitCoinFlip(ev)
         state.lastFlip = ev
         for _, l in ipairs(state.coinFlipListeners) do
@@ -418,6 +428,7 @@ function M.new(opts)
     function ctrl.state()
         return {
             speed = currentSpeed(),
+            outcome = currentOutcome(),
             outcomeForced = currentOutcomeSpec() ~= nil,
             lastFlip = state.lastFlip,
         }
@@ -475,13 +486,25 @@ function M.forMod(m, _api, Mod)
 
     function mg.heavenOrHell(hopts)
         local h = {}
-        function h.setSpeed(percent) return mg.setSpeed(percent) end
+        local tokens = {}
+        local function remember(tok)
+            if tok then tokens[#tokens + 1] = tok end
+            return tok
+        end
+        function h.setSpeed(percent) return remember(mg.setSpeed(percent)) end
         h.speed = h.setSpeed
-        function h.setOutcome(outcome) return mg.setOutcome(outcome) end
+        function h.setOutcome(outcome) return remember(mg.setOutcome(outcome)) end
         h.outcome = h.setOutcome
         function h.onCoinFlip(fn) return mg.onCoinFlip(fn) end
         function h.onGlassPick(kindOrFn, maybeFn) return mg.onGlassPick(kindOrFn, maybeFn) end
         function h.state() return mg.state() end
+        -- Clear the speed/outcome rules created through this helper (including
+        -- the ones applied by the options table below).
+        function h.clear()
+            for i = #tokens, 1, -1 do pcall(tokens[i].clear, tokens[i]) end
+            tokens = {}
+            return true
+        end
         if type(hopts) == "table" then
             if hopts.speed ~= nil then h.setSpeed(hopts.speed) end
             if hopts.outcome ~= nil then h.setOutcome(hopts.outcome) end

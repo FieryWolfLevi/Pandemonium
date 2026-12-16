@@ -21,6 +21,12 @@ end)
 
 You can also call `Mod.game.minigames.setSpeed`, `Mod.game.minigames.speed`, `Mod.game.minigames.setOutcome`, `Mod.game.minigames.outcome`, `Mod.game.minigames.onCoinFlip`, `Mod.game.minigames.onGlassPick`, and `Mod.game.minigames.state` directly on `Mod.game.minigames`, or pass `{ speed = ..., outcome = ..., onCoinFlip = ..., onGlassPick = ... }` to `Mod.game.minigames.heavenOrHell(opts)`.
 
+`state()` returns `{ speed, outcome, outcomeForced, lastFlip }`. `outcome` is
+`"water"`/`"hell"` for a forced boolean result, the callback itself for a
+function rule, and `nil` when nothing is forced. The handle returned by
+`heavenOrHell(opts)` also has `clear()`, which removes the speed/outcome rules
+that helper created.
+
 ## Glass-Selection AI Hooks (`onGlassPick`)
 
 - `Mod.game.minigames.onGlassPick(kindOrFn, [fn])` — intercepts `OnSelected` / `OnSelectedGlass` on trick glass-selection abilities (`"coinflip"`, `"checkAlcohol"`, `"removeGlass"`, `"multiplyAlcohol"`, or `"all"`). Return a replacement glass object to override the selection, or `nil` to keep the original.

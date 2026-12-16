@@ -62,7 +62,7 @@ pub use layout::{
     FPropertyLayout, Layouts, PropertyClass, UFieldLayout, UFunctionLayout, UStructLayout,
 };
 pub use maps::{
-    allocated_slots, allocated_slots_with_header, append_slot, hash_name, hash_pointer, hash_u64,
+    allocated_slots, allocated_slots_with_header, append_slot, clear_allocation_bit, hash_combine_fast, hash_name, hash_pointer, hash_u64,
     key_hash_memory, read_header, slot_address, verify_hash_chain, write_hash_entry, AppendedSlot,
     MapPropertyLayout, MapSetHeader, ScriptMapLayout, ScriptSetLayout, SetPropertyLayout,
     MAP_SET_HEADER_SIZE,
@@ -80,7 +80,7 @@ pub use references::{
     import_texture, ReferenceChange, ReferenceMatch, ReferenceOptions, ReplaceReport,
     DEFAULT_MAX_REFERENCERS, MAX_CONTAINER_ELEMENTS, MAX_REFERENCERS, MAX_REFERENCE_DEPTH,
 };
-pub use reflect::{EnumEntry, FunctionInfo, Reflection};
+pub use reflect::{DataTableRow, EnumEntry, FunctionInfo, Reflection};
 pub use retry::{retry_until, RetryFailure, RetryLog, RetryPolicy};
 pub use soft::{
     format as format_soft_object_path, parse as parse_soft_object_path, SOFT_OBJECT_SIZE,

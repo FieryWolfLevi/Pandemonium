@@ -360,6 +360,30 @@ test("assets: replacing the same image twice supersedes the previous handle", fu
     end)
 end)
 
+test("assets: image restore reports every restored reference, not a hardcoded one", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "icon.png", "png")
+    local props = { "Icon", "Image", "HoveredImage", "PressedImage", "DisabledImage" }
+    env.replaceCount = #props
+    env.changes = {}
+    for i, prop in ipairs(props) do
+        env.changes[i] = { object = env.makeObj("Holder" .. i, "BCS_DrinkDataAsset"), property = prop, old = env.oldTex }
+    end
+    withEnv(env, function()
+        local mod = newMod(env, "M", dir, newConflicts())
+        local h = mod.assets.replace("/Game/Bacchus/Art/UI/T_Drink", "icon.png")
+        eq(h.count, #props)
+        eq(#h.changes, #props)
+        local ok, restored = h:restore()
+        eq(ok, true)
+        eq(restored, #props)
+        eq(#env.restoreCalls[1], #props)
+        eq(env.restoreCalls[1][1].property, props[#props], "rollback is applied in reverse order")
+        eq(h:isActive(), false)
+    end)
+end)
+
 test("assets: image restore works without RestoreReferences", function()
     local env = makeEnv()
     local dir = T.tmpdir()

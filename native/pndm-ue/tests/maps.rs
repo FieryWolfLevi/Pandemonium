@@ -370,7 +370,8 @@ fn append_slot_grows_the_allocation_bits_past_128() {
 #[test]
 fn hash_functions_match_the_engine_formulas() {
     assert_eq!(hash_u64(0x1_0000_0002), 2 + 23);
-    assert_eq!(hash_name(7, 3), 10);
+    assert_eq!(hash_name(7, 0), 2_654_436_230);
+    assert_eq!(hash_name(7, 3), 2_654_436_233);
     assert_eq!(hash_pointer(0x1234_5670), hash_u64(0x0123_4567));
     assert_eq!(
         key_hash_memory(
@@ -382,7 +383,10 @@ fn hash_functions_match_the_engine_formulas() {
         Ok(0xffff_fffe)
     );
     let name = Mem([7, 0, 0, 0, 3, 0, 0, 0]);
-    assert_eq!(key_hash_memory(&PropertyKind::Name, 8, &name, 0), Ok(10));
+    assert_eq!(
+        key_hash_memory(&PropertyKind::Name, 8, &name, 0),
+        Ok(2_654_436_233)
+    );
 }
 
 #[test]

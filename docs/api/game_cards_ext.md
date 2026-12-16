@@ -113,11 +113,13 @@ lifetime; `tokens()` reports `turnsSet = false` in that case.
 
 ## Levels
 
-`Mod.game.levels` is the **Character Level** table API. It reads and writes existing rows of
+`Mod.game.levels` is the **Character Level** table API. It reads existing rows of
 `/Game/Bacchus/Gameplay/MainGame/DT_PlayerLevelStatus`; offline extraction found 20 rows. These
 rows describe character progression rewards and stats.
 The column order is known (XP, XP hard, alcohol max, initial hand, hand limit, LP, trick count, soul
 capacity) but the struct field names are discovered at runtime by probing the row struct.
+Live tables are read through the native `RowMap`/`RowStruct` bridge because `RowMap` is not a
+reflected property; `count()`, `get()` and `probe()` work against the live 20 rows.
 
 ```lua
 local n, err = Mod.game.levels.count()
@@ -133,7 +135,7 @@ Mod.game.levels.modify(3, { alcoholMax = 20, lives = 2, initialHand = 1 })
 |---|---|
 | `levels.count()` | number of rows (also reports the row count when only the row names are readable) |
 | `levels.get(level)` | `Pndm.LevelRow` with `xp`, `xpHard`, `alcoholMax`, `initialHand`, `handLimit`, `lives`/`lp`, `trickCount`, `soulCapacity` |
-| `levels.modify(level, patch)` | writes `xp`, `alcoholMax`, `initialHand`, `handLimit`, `lives`; returns `true` or `false, reason` |
+| `levels.modify(level, patch)` | writes `xp`, `alcoholMax`, `initialHand`, `handLimit`, `lives` when the table exposes writable row fields; live native snapshots are read-only and return `false, reason` |
 | `levels.probe()` | diagnostics: row keys, resolved field names, unresolved columns, first-row values |
 
 This API does not add rows, change the maximum Character Level, or override an XP cap. Those
@@ -149,7 +151,8 @@ from either table.
 
 `get` returns `nil, err` for an unknown level or when the row cannot be read. Fields that could not
 be resolved are listed in `row.missing`; `row.names` shows which runtime struct field each column
-maps to. `modify` verifies every write by reading the value back.
+maps to. `modify` verifies every write by reading the value back; on a live native snapshot it
+returns `false, err` instead of pretending to change engine memory.
 
 ### Field discovery
 

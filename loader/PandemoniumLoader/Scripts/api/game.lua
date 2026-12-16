@@ -17,6 +17,9 @@ local TRICK_CLASS = "/Script/Bacchus.BCS_SkillItemDataAsset"
 local RF_PUBLIC_STANDALONE = 3 -- keeps created assets from being garbage collected
 local MAX_PENDING_DRINK_CALLS = 16
 
+local ensureCardHeaderHook
+local ensureMenuHook
+
 local S = {
     drinks = {},   -- id -> { def, obj }   (custom drinks)
     tricks = {},   -- id -> { def, obj }
@@ -157,7 +160,11 @@ local function allDrinks()
     local out = {}
     local list = FindAllOf("BCS_DrinkDataAsset") or {}
     for _, d in ipairs(list) do
-        if valid(d) then out[#out + 1] = d end
+        if valid(d) then
+            local enabled = true
+            pcall(function() if d.bIsEnabled == false then enabled = false end end)
+            if enabled then out[#out + 1] = d end
+        end
     end
     return out
 end
@@ -228,6 +235,7 @@ local function realizeDrink(id, entry)
     end
     local ok, err = pcall(function()
         if not mapHas(pp.DrinkCache, id) then pp.DrinkCache:Add(id, entry.obj) end
+        if not mapHas(pp.DrinkCache, id) then error("custom drink is missing from DrinkCache") end
     end)
     if not ok then return false, tostring(err) end
     return true
@@ -312,6 +320,93 @@ local function setRankIconArray(sd, rankTextures, set)
     end
 end
 
+local NEUTRAL_EFFECT_CLASSES = {
+    -- An active trick effect whose only parameter is a signed alcohol delta; Value=0 is a no-op.
+    "/Game/Bacchus/Gameplay/MainGame/SkillItem/Skill/BP_SkillEffect_AddAlcoholToPlayer.BP_SkillEffect_AddAlcoholToPlayer_C",
+    -- Fallback active effect: an empty card-draw list draws nothing.
+    "/Game/Bacchus/Gameplay/MainGame/SkillItem/Skill/BP_SkillEffect_AddDrawCard.BP_SkillEffect_AddDrawCard_C",
+}
+local function findNeutralSourceEffect()
+    local source, sourceClass
+    for _, card in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
+        if valid(card) then
+            local fn = fullName(card) or ""
+            if not fn:find("Default__", 1, true) and fn:find("DA_SkillItemV2_", 1, true) then
+                pcall(function()
+                    card.SkillDataMap:ForEach(function(_, v)
+                        if source then return end
+                        local sd = v:get()
+                        sd.RankDataMap:ForEach(function(_, rv)
+                            if source then return end
+                            local arr = rv:get().SkillEffects
+                            for i = 1, arr:GetArrayNum() do
+                                local e = arr[i]
+                                if valid(e) then
+                                    local cn = e:GetClass():GetFName():ToString()
+                                    if cn == "BP_SkillEffect_AddAlcoholToPlayer_C" then
+                                        source = e
+                                        pcall(function() sourceClass = e:GetClass() end)
+                                        return
+                                    end
+                                end
+                            end
+                        end)
+                    end)
+                end)
+            end
+            if source then break end
+        end
+    end
+    return source, sourceClass
+end
+local function neutralEffectObject(obj, rank)
+    local source, sourceClass = findNeutralSourceEffect()
+    local cls = sourceClass
+    if not valid(cls) then
+        for _, classPath in ipairs(NEUTRAL_EFFECT_CLASSES) do
+            local found = StaticFindObject(classPath)
+            if not valid(found) then
+                local loader = rawget(_G, "LoadAsset")
+                if type(loader) == "function" then
+                    local okLoad, loaded = pcall(loader, classPath)
+                    if okLoad and valid(loaded) then found = loaded end
+                end
+            end
+            if valid(found) then cls = found; break end
+        end
+    end
+    if not valid(cls) then return nil end
+    local outer = nil
+    pcall(function() outer = obj:GetOuter() end)
+    local template = valid(source) and source or nil
+    local ok, eff = pcall(StaticConstructObject, cls, outer,
+        FName("PNDM_NeutralEffect_" .. tostring(obj.SkillItemID or "x") .. "_" .. tostring(rank)),
+        RF_PUBLIC_STANDALONE, 0, false, false, template)
+    if not ok or not valid(eff) then return nil end
+    pcall(function() eff.Value = 0 end)
+    pcall(function() eff.RandomPercent = 0 end)
+    pcall(function() eff.OwnerSkillItem = obj end)
+    return eff
+end
+
+local function clearSkillEffects(arr)
+    local guard = 0
+    while guard < 256 do
+        local n = 0
+        pcall(function() n = arr:GetArrayNum() end)
+        if type(n) ~= "number" or n <= 0 then break end
+        local ok = pcall(function()
+            if type(arr.RemoveAt) == "function" then arr:RemoveAt(0)
+            else arr[1] = nil end
+        end)
+        if not ok then break end
+        local n2 = 0
+        pcall(function() n2 = arr:GetArrayNum() end)
+        if type(n2) ~= "number" or n2 >= n then break end
+        guard = guard + 1
+    end
+end
+
 local function applyTrickFields(obj, f, modDir, set)
     set = set or assign
     if f.name then
@@ -365,19 +460,39 @@ local function applyTrickFields(obj, f, modDir, set)
         local bgTex = loadTrickTexture(f.background, nil, modDir)
         if bgTex then pcall(function() obj.DescriptionImage = bgTex end) end
     end
-    if f.description or f.params or f.rankParams then
-        eachRank(obj, function(rank, rd, _, skill)
+    if f.description or f.params or f.rankParams or f.neutralize then
+        eachRank(obj, function(rank, rd, sd, skill)
             if f.description then
                 local d = defs.descriptionForRank(f.description, rank)
                 if d then set(rd, "SkillDescriptionMain", FText(d), skill .. ":rank:" .. rank) end
             end
-            local n = rd.SkillEffects:GetArrayNum()
-            for i = 1, n do
-                local e = rd.SkillEffects[i]
-                if valid(e) then
-                    for k, v in pairs(f.params or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
-                    local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
-                    for k, v in pairs(rp or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+            if f.neutralize then
+                pcall(function() sd.bForceMoveToSelectGlass = false end)
+                pcall(function() sd.SkillScript = nil end)
+                pcall(function() sd.ReactionScript = nil end)
+                pcall(function() sd.AfterCheerScript = nil end)
+                local arr = rd.SkillEffects
+                if arr then
+                    local harm = neutralEffectObject(obj, rank)
+                    if harm then
+                        clearSkillEffects(arr)
+                        local okAdd = pcall(function() arr:Add(harm) end)
+                        if not okAdd then
+                            pcall(function() arr[arr:GetArrayNum() + 1] = harm end)
+                        end
+                    else
+                        clearSkillEffects(arr)
+                    end
+                end
+            else
+                local n = rd.SkillEffects:GetArrayNum()
+                for i = 1, n do
+                    local e = rd.SkillEffects[i]
+                    if valid(e) then
+                        for k, v in pairs(f.params or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+                        local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
+                        for k, v in pairs(rp or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+                    end
                 end
             end
         end)
@@ -406,8 +521,11 @@ local function realizeTrick(id, entry)
     end
     local ok, err = pcall(function()
         if not mapHas(pp.SkillItemCache, id) then pp.SkillItemCache:Add(id, entry.obj) end
+        if not mapHas(pp.SkillItemCache, id) then error("custom card is missing from SkillItemCache") end
     end)
     if not ok then return false, tostring(err) end
+    ensureCardHeaderHook()
+    ensureMenuHook()
     return true
 end
 
@@ -685,6 +803,218 @@ function M.showDialogueText(str)
     end
 end
 
+-- Custom card header: the shared dialogue widget keeps its category label in Text_Type;
+-- for a registered custom card that header should show the card's own name instead.
+local cardHeaderFallbacks = {}
+local function readBlockText(block)
+    if not valid(block) then return nil end
+    local ok, t = pcall(function() return block:GetText() end)
+    if ok and t ~= nil then
+        local ok2, s = pcall(function() return t:ToString() end)
+        if ok2 and type(s) == "string" then return s end
+    end
+    local ok3, s3 = pcall(function() return text(block.Text) end)
+    if ok3 and type(s3) == "string" and s3 ~= "" then return s3 end
+    return nil
+end
+local function writeBlockText(block, value)
+    if not valid(block) then return false end
+    local ok = pcall(function() block:SetText(FText(value)) end)
+    if ok then return true end
+    return pcall(function() block.Text = FText(value) end)
+end
+local function cardHeaderName(obj)
+    if not valid(obj) then return nil end
+    local id
+    pcall(function() id = obj.SkillItemID end)
+    local entry = id and S.tricks[id]
+    if not entry then return nil end
+    -- A custom card may be an instance rebuilt from the registration; accept any live object
+    -- carrying the registered id rather than requiring identity with entry.obj.
+    local fn = fullName(obj) or ""
+    if entry.obj ~= nil and valid(entry.obj) and obj:GetAddress() ~= entry.obj:GetAddress() then
+        if not fn:find("PNDM_Trick_" .. tostring(id), 1, true) then return nil end
+    end
+    local name = text(obj.ItemName)
+    if name == nil or name == "" then name = entry.def.name end
+    return name, id
+end
+local function syncCardHeader(selfParam, obj)
+    local self = selfParam
+    if not valid(self) then self = objParam(selfParam) end
+    if not valid(self) then return end
+    local block
+    pcall(function() block = self.Text_Type end)
+    if not valid(block) then return end
+    local addr
+    pcall(function() addr = self:GetAddress() end)
+    local key = tostring(addr or self)
+    local name = cardHeaderName(obj)
+    local orig = readBlockText(block)
+    if cardHeaderFallbacks[key] == nil then
+        local original = orig
+        if original ~= nil then cardHeaderFallbacks[key] = original end
+    end
+    local target = name or cardHeaderFallbacks[key]
+    if target == nil then return end
+    writeBlockText(block, target)
+end
+
+local headerPollPending = false
+local headerPollActive = false
+ensureCardHeaderHook = function()
+    -- Install once a battle phase exists; installing on the title screen binds a UFunction on a
+    -- pre-level instance and becomes stale when the level loads.
+    local ph
+    if type(M.phase) == "function" then
+        local ok, value = pcall(M.phase)
+        if ok then ph = value end
+    end
+    if not ph then
+        if headerPollActive then return false end
+        if not headerPollPending and type(ExecuteWithDelay) == "function" then
+            headerPollPending = true
+            ExecuteWithDelay(500, function()
+                headerPollPending = false
+                headerPollActive = true
+                local ok = pcall(function()
+                    if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(ensureCardHeaderHook) else ensureCardHeaderHook() end
+                end)
+                headerPollActive = false
+                if not ok then warn("card header poll failed") end
+            end)
+        end
+        return false
+    end
+    return hookOnce("/Game/Bacchus/Art/UI/Common/WB_CommonDialogue.WB_CommonDialogue_C:Change By SkillItem",
+        function(self, item)
+            syncCardHeader(self, objParam(item))
+        end,
+        function(self, item)
+            syncCardHeader(self, objParam(item))
+        end)
+end
+
+local menuHookInstalled = false
+local menuPatchScheduled = false
+local function patchTrickListWidgets()
+    for _, lw in ipairs(FindAllOf("BCS_TrickListWidget") or {}) do
+        if valid(lw) and not isCDO(lw) then
+            local cards
+            pcall(function() cards = lw.Cards end)
+            if cards ~= nil then
+                local seen, existing = {}, {}
+                local n = 0
+                pcall(function() n = cards:GetArrayNum() end)
+                for i = 1, n do
+                    local cw, cwRaw
+                    pcall(function() cwRaw = cards[i]; cw = cwRaw end)
+                    if cwRaw ~= nil then
+                        pcall(function() if type(cwRaw.get) == "function" then cw = cwRaw:get() end end)
+                        if not valid(cw) then cw = cwRaw end
+                    end
+                    local item = nil
+                    if valid(cw) then
+                        pcall(function() item = cw.SkillItem end)
+                        if not valid(item) then pcall(function() item = cw:GetSkillItem() end) end
+                        local cf = fullName(cw) or ""
+                        local cid = cf:match("PNDM_MenuCard_(%d+)")
+                        if cid then existing[tonumber(cid)] = true end
+                    end
+                    if valid(item) then
+                        local sid
+                        pcall(function() sid = item.SkillItemID end)
+                        if sid then existing[sid] = true end
+                    end
+                end
+                local cardClass
+                pcall(function() cardClass = lw.CardClass end)
+                if not valid(cardClass) then
+                    local sf = rawget(_G, "StaticFindObject")
+                    if type(sf) == "function" then pcall(function() cardClass = sf("/Game/Bacchus/Art/UI/GameMenu/WB_TrickList_Card.WB_TrickList_Card_C") end) end
+                end
+                if valid(cardClass) then
+                    local tree
+                    pcall(function() tree = lw.WidgetTree end)
+                    local row
+                    pcall(function() row = lw.BottomRow end)
+                    if not valid(row) then pcall(function() row = lw.TopRow end) end
+                    for id, entry in pairs(S.tricks) do
+                        if valid(entry.obj) and not existing[id] then
+                            local card
+                            if valid(tree) and type(tree.ConstructWidget) == "function" then
+                                local ok, res = pcall(function()
+                                    return tree:ConstructWidget(cardClass, "PNDM_MenuCard_" .. tostring(id))
+                                end)
+                                if ok and valid(res) then card = res end
+                            end
+                            if not valid(card) then
+                                local ok, res = pcall(StaticConstructObject, cardClass, lw)
+                                if ok and valid(res) then card = res end
+                            end
+                            if valid(card) then
+                                local back
+                                pcall(function() back = lw.CardBackTexture end)
+                                if type(back) == "string" then
+                                    local sf = rawget(_G, "StaticFindObject")
+                                    if type(sf) == "function" then
+                                        local okb, objb = pcall(sf, back)
+                                        if okb and valid(objb) then back = objb end
+                                    end
+                                elseif back ~= nil and not valid(back) then
+                                    local getter
+                                    pcall(function() getter = back.Get end)
+                                    if type(getter) == "function" then pcall(function() back = back:Get() end) end
+                                end
+                                local okTrick = pcall(function() card:SetTrick(entry.obj, false, valid(back) and back or nil) end)
+                                if not okTrick then
+                                    pcall(function() card:SetTrick(entry.obj, false) end)
+                                end
+                                if valid(row) then
+                                    local rowClass = fullName(row) or ""
+                                    local added = false
+                                    if rowClass:find("HorizontalBox", 1, true) then
+                                        added = pcall(function() row:AddChildToHorizontalBox(card) end)
+                                    elseif rowClass:find("VerticalBox", 1, true) then
+                                        added = pcall(function() row:AddChildToVerticalBox(card) end)
+                                    end
+                                    if not added then pcall(function() row:AddChild(card) end) end
+                                end
+                                local addedArr = pcall(function() cards:Add(card) end)
+                                if not addedArr then
+                                    pcall(function() cards[cards:GetArrayNum() + 1] = card end)
+                                end
+                                existing[id] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+local function scheduleMenuPatch()
+    if menuPatchScheduled then return end
+    menuPatchScheduled = true
+    local function run()
+        menuPatchScheduled = false
+        local ok, err = pcall(patchTrickListWidgets)
+        if not ok then warn("menu patch failed: %s", tostring(err)) end
+    end
+    if type(ExecuteWithDelay) == "function" then
+        ExecuteWithDelay(50, function()
+            if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(run) else run() end
+        end)
+    else run() end
+end
+ensureMenuHook = function()
+    if menuHookInstalled then return end
+    local ok = hookOnce("/Script/Bacchus.BCS_GameMenuWidget:OpenTrickList", nil, function()
+        scheduleMenuPatch()
+    end)
+    if ok then menuHookInstalled = true end
+end
+
 HOOKS = {
     gameStart = function()
         hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", function(self)
@@ -763,13 +1093,27 @@ HOOKS = {
     end,
     trickUsed = function()
         -- object parameters are only readable in the PRE callback (post callbacks get nil)
-        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:NotifyTrickUsed", function(_, item)
+        local lastEmit = {}
+        local function emitTrick(item, source)
             local v = param(item)
             if v ~= nil and not valid(v) then pcall(function() v = v:get() end) end
             local info = trickInfo(v)
-            if not info then log.warn("[game] trickUsed: unreadable param (%s)", type(v)) end
+            if not info then log.warn("[game] trickUsed: unreadable param (%s)", type(v)) return end
+            local now = os.clock()
+            local prev = lastEmit[info.id]
+            if prev and (now - prev) < 0.25 then return end
+            lastEmit[info.id] = now
             bus.emit("trickUsed", info)
+        end
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:NotifyTrickUsed", function(_, item)
+            emitTrick(item, "notify")
         end)
+        -- Blueprint card selection path: GA_MainGameState_SelectTrickCard.OnSelected_Card(SkillItemData)
+        -- fires when the player actually plays a card in battle.
+        hookOnce("/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectTrickCard.GA_MainGameState_SelectTrickCard_C:OnSelected_Card",
+            function(_, item)
+                emitTrick(item, "selected")
+            end)
     end,
     lifeLost = function()
         hookOnce("/Script/Bacchus.BCS_PlayerProgressSubsystem:DecreaseLP", nil, function()
@@ -820,14 +1164,81 @@ function M.forMod(modInfo, api)
     end
 
 
+    local function removeArrayIdentity(arr, obj)
+        if not arr or not valid(obj) then return true end
+        local target
+        pcall(function() target = obj:GetAddress() end)
+        if target == nil then return true end
+        local n = 0
+        pcall(function() n = arr:GetArrayNum() end)
+        for i = n, 1, -1 do
+            local item
+            local same = false
+            pcall(function() item = arr[i] end)
+            pcall(function() same = valid(item) and item:GetAddress() == target end)
+            if same then
+                local removed = false
+                pcall(function()
+                    if type(arr.RemoveAt) == "function" then
+                        removed = arr:RemoveAt(i - 1) == true
+                    end
+                end)
+                if not removed then
+                    pcall(function() arr[i] = nil end)
+                end
+            end
+        end
+        local left = 0
+        pcall(function() left = arr:GetArrayNum() end)
+        for i = 1, left do
+            local item, same = nil, false
+            pcall(function() item = arr[i] end)
+            pcall(function() same = valid(item) and item:GetAddress() == target end)
+            if same then return false end
+        end
+        return true
+    end
+
     local function ownRegistration(kind, records, key, entry)
         records[key] = entry
         ownership.defer(modInfo, kind .. " " .. tostring(key), function()
             if records[key] == entry then records[key] = nil end
-            if valid(entry.obj) then
-                local ok, err = pcall(function() entry.obj.bIsEnabled = false end)
-                return false, ok and "a realized asset can remain in game caches or saves" or tostring(err)
-            end
+            local ok, err = pcall(function()
+                local obj = entry.obj
+                if not valid(obj) then return end
+                local disabled = pcall(function() obj.bIsEnabled = false end)
+                if not disabled then error("could not disable custom asset") end
+                local pp = progress()
+                if not pp then return end
+                local cache
+                if kind == "drink registration" then
+                    pcall(function() cache = pp.DrinkCache end)
+                else
+                    pcall(function() cache = pp.SkillItemCache end)
+                end
+                if cache ~= nil then
+                    local exists = false
+                    pcall(function() exists = cache:Find(key) ~= nil end)
+                    if exists then
+                        local rok, removed = pcall(function() return cache:Remove(key) end)
+                        if not rok or removed == false then error("could not remove asset from cache") end
+                        local still = false
+                        pcall(function() still = cache:Find(key) ~= nil end)
+                        if still then error("custom asset remains in cache after removal") end
+                    end
+                end
+                local arr
+                if kind == "drink registration" then
+                    pcall(function() arr = pp.UnlockedDrinks end)
+                else
+                    pcall(function() arr = pp.UnlockedSkillItems end)
+                end
+                if not removeArrayIdentity(arr, obj) then
+                    error("custom asset remains in unlocked list after removal")
+                end
+            end)
+            if not ok then return false, tostring(err) end
+            return true
         end)
     end
 
@@ -905,9 +1316,11 @@ function M.forMod(modInfo, api)
         if not d then return fail("drinks.add: %s", err) end
         claim("drink", d.id)
         if S.drinks[d.id] and S.drinks[d.id].modId ~= id then return fail("drinks.add: id %d is already used by mod %s", d.id, tostring(S.drinks[d.id].modId)) end
-        ownRegistration("drink registration", S.drinks, d.id,
-            { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} })
+        local entry = { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} }
+        ownRegistration("drink registration", S.drinks, d.id, entry)
         if d.onConsumed then HOOKS.drink() end
+        local okNow, realized = pcall(realizeDrink, d.id, entry)
+        if okNow and realized then pcall(unlockDrink, entry) end
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -933,11 +1346,22 @@ function M.forMod(modInfo, api)
     end
     function g.drinks.list()
         local out = {}
+        local seen = {}
         for _, d in ipairs(allDrinks()) do
             local n = fullName(d) or ""
             if n:find("/Gameplay/MainGame/Drink/", 1, true) then
                 local info = drinkInfo(d)
-                if info then info.custom = S.drinks[info.id] ~= nil; out[#out + 1] = info end
+                if info and not seen[info.id] then
+                    seen[info.id] = true
+                    info.custom = S.drinks[info.id] ~= nil
+                    out[#out + 1] = info
+                end
+            end
+        end
+        for id2, c in pairs(S.drinks) do
+            if not seen[id2] and valid(c.obj) then
+                local info = drinkInfo(c.obj)
+                if info then info.custom = true; seen[id2] = true; out[#out + 1] = info end
             end
         end
         table.sort(out, function(a, b) return a.id < b.id end)
@@ -960,7 +1384,12 @@ function M.forMod(modInfo, api)
         if not t then return fail("tricks.add: %s", err) end
         claim("card", t.id)
         if S.tricks[t.id] and S.tricks[t.id].modId ~= id then return fail("tricks.add: id %d is already used by mod %s", t.id, tostring(S.tricks[t.id].modId)) end
-        ownRegistration("card registration", S.tricks, t.id, { def = t, modId = id, modDir = dir })
+        local entry = { def = t, modId = id, modDir = dir }
+        ownRegistration("card registration", S.tricks, t.id, entry)
+        local okNow, realized = pcall(realizeTrick, t.id, entry)
+        if okNow and realized then pcall(unlockTrick, entry) end
+        ensureCardHeaderHook()
+        ensureMenuHook()
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -986,14 +1415,33 @@ function M.forMod(modInfo, api)
     end
     function g.tricks.list()
         local out = {}
-        for _, t in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
-            if valid(t) then
-                local n = fullName(t) or ""
-                local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
-                local custom = n:find("PNDM_Trick_", 1, true) ~= nil
-                if (pkg and pkg == nm) or custom then
-                    local info = trickInfo(t)
-                    if info then info.custom = custom; out[#out + 1] = info end
+        local seen = {}
+        for _, tObject in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
+            if valid(tObject) then
+                local enabled = true
+                pcall(function() if tObject.bIsEnabled == false then enabled = false end end)
+                if enabled then
+                    local n = fullName(tObject) or ""
+                    local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
+                    local custom = n:find("PNDM_Trick_", 1, true) ~= nil
+                    if (pkg and pkg == nm) or custom then
+                        local info = trickInfo(tObject)
+                        if info and not seen[info.id] then
+                            seen[info.id] = true
+                            info.custom = custom
+                            out[#out + 1] = info
+                        end
+                    end
+                end
+            end
+        end
+        for id2, c in pairs(S.tricks) do
+            if not seen[id2] and valid(c.obj) then
+                local info = trickInfo(c.obj)
+                if info then
+                    info.custom = true
+                    seen[id2] = true
+                    out[#out + 1] = info
                 end
             end
         end
