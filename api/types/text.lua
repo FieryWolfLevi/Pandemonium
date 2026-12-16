@@ -54,8 +54,8 @@
 ---@field group? Pndm.TextGroup default group for ungrouped `modText` (default `"System"`)
 ---@field fallback? string default fallback language (default `"en"`)
 ---@field modText? table<string, table<string, string>> mod-owned keys (`<MODID>_...`)
----@field overrides? table<string, table> vanilla key overrides (key-first or lang-first)
----@field files? table<string, string> `{ [lang] = "translations/<code>.json" }`
+---@field overrides? table<string, table> vanilla key overrides: key-first `{ [key] = { [lang] = text } }` or lang-first `{ [lang] = { [key] = text } | { [group] = { [key] = text } } }`
+---@field files? table<string, string> `{ [lang] = "translations/<code>.json" }`; JSON must be group-nested `{ [group] = { [key] = text } }` (matching exported `en.json`); non-group top-level keys are skipped
 
 ---@class Pndm.TextBundleHandle
 ---@field isActive fun(self: Pndm.TextBundleHandle): boolean
@@ -73,8 +73,8 @@
 ---@field version fun(): integer counter that changes when a row is added or a text table reloads (useful for caches)
 ---@field add fun(group: Pndm.TextGroup|string, key: string, texts: Pndm.TextRow): boolean|nil, string|nil queues a row for map-backed tables only; the key must start with `<MODID>_`
 ---@field addFromFile fun(rel: string): integer|nil, string|nil queues JSON rows for map-backed tables; returns the number queued
----@field registerBundle fun(spec: Pndm.TextBundleSpec): Pndm.TextBundleHandle|nil, string|nil registers selectable languages, mod text, and vanilla overrides
----@field setLanguage fun(code: string|nil): boolean, string switches runtime language (or `nil` to revert to game language)
+---@field registerBundle fun(spec: Pndm.TextBundleSpec): Pndm.TextBundleHandle|nil, string|nil registers selectable languages (also synced into the in-game Language Settings UI), mod text, and vanilla overrides; automatically reverts the active language on disable/unregister
+---@field setLanguage fun(code: string|nil): boolean, string switches runtime language (loader-side override preserved across startup; `nil` reverts to game language)
 ---@field languages fun(): Pndm.TextLanguageInfo[] lists built-in and registered custom languages
 ---@field onLanguageChanged fun(fn: fun(newLang: string, prevLang: string)): fun(): boolean registers a runtime language-change listener
 ---@field currentLanguage fun(): string current active language, `"en"` when unknown

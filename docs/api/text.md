@@ -117,6 +117,25 @@ A bare array of the same objects is accepted too, as is a grouped object:
 Invalid rows are logged and skipped; the remaining rows are still queued. The key-prefix rule applies
 to every row.
 
+## Custom languages & bundles (`registerBundle`)
+
+`Mod.text.registerBundle(spec)` registers selectable custom languages, mod-owned `modText`, and vanilla text `overrides` or `files` in one call, returning a handle with `:restore()` / `:unregister()`.
+
+- **Startup & disable lifecycle:** `Mod.text.setLanguage(code)` sets a loader-side override that takes precedence over the game's saved language setting, so startup does not overwrite it back to `"en"`. When a mod is disabled or its bundle is unregistered (and no other mod owns that language), the loader automatically clears the active override back to the base language and notifies `onLanguageChanged` listeners.
+- **In-game Language Settings UI:** Registering a `language` / `languages` entry automatically hooks and syncs the game's built-in Language Settings selector so the custom language is selectable in-game as well as via `Mod.text.languages()` / `Mod.text.setLanguage()`.
+- **Runtime refresh of cached text:** `registerBundle` hooks `BCS_LocalizeTextSubsystem` at runtime, so live lookups (UI, Battle, Dialogue, etc.) immediately use the active language. Widgets or DataAssets that already cached an `FText` before the switch update when rebuilt (changing screens, starting a battle, or restarting).
+- **JSON format for `files` vs `overrides`:**
+  - `files = { pirate = "translations/pirate.json" }` expects the **group-nested** JSON shape matching exported `en.json` (`{ "UI": { "UI_START": "..." }, "Battle": { ... } }`). Top-level keys that are not one of the 17 group names are skipped.
+  - `overrides` accepts **both** flat (`{ pirate = { KEY = "..." } }` or `{ KEY = { pirate = "..." } }`) and group-nested (`{ pirate = { UI = { KEY = "..." } } }`) Lua tables.
+
+```lua
+local bundle = Mod.text.registerBundle({
+    language = { code = "pirate", name = "Pirate", fallback = "en" },
+    files = { pirate = "translations/pirate.json" },
+})
+Mod.text.setLanguage("pirate")
+```
+
 ## Notes
 
 - Text tables are loaded on first use; `Mod.text.groups()` does not touch the game.
