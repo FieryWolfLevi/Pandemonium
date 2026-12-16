@@ -12,7 +12,7 @@
 
 ---Native file playback shared by every mod. Decodes WAV, Ogg/Vorbis, MP3 and FLAC.
 ---@class Pndm.AudioNative
----@field load fun(path: string): integer|nil, string|nil decode a file (absolute or relative to the game working directory); returns a cached id or nil, err
+---@field load fun(path: string): integer|nil, string|nil decode a file (absolute or relative to PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64; prefer Mod.dir .. "audio/..."); returns a cached id or nil, err
 ---@field play fun(id: integer, opts?: Pndm.AudioPlayOptions): integer|nil, string|nil start a voice; returns a handle or nil, err
 ---@field stop fun(handle: integer): boolean stop one voice; true when the handle was known
 ---@field stopAll fun(bus?: Pndm.AudioBus): boolean stop every voice, or every voice on one bus

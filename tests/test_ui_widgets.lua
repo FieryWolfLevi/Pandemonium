@@ -397,3 +397,273 @@ test("ui widgets: UE5 SetInputMode_GameAndUIEx, SetUserFocus, and pause restorat
     for _, name in ipairs(globals) do _G[name] = saved[name] end
     assert(ok, err)
 end)
+
+test("ui widgets: slider steppers and drag update in place; teardown removes delegated handlers", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf",
+        "RegisterHook", "ExecuteWithDelay", "BindDelegate", "FText", "FName" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+    local previousWidgets = package.loaded["api.ui_widgets"]
+    package.loaded["api.ui_widgets"] = nil
+    local Wd = require("api.ui_widgets")
+
+    local okTest, errTest = pcall(function()
+        local created = 0
+        local nextBind = 0
+        local ownedNames = {}
+        local function newSlot()
+            local s = { Padding = { Left = 0, Top = 0, Right = 0, Bottom = 0 },
+                VerticalAlignment = 2, HorizontalAlignment = 2 }
+            function s:SetPadding(m) self.Padding = m end
+            function s:SetSize(v) self.Size = v end
+            function s:SetHorizontalAlignment(v) self.HorizontalAlignment = v end
+            function s:SetVerticalAlignment(v) self.VerticalAlignment = v end
+            function s:SetAnchors(v) self.Anchors = v end
+            function s:SetAlignment(v) self.Alignment = v end
+            function s:SetPosition(v) self.Position = v end
+            function s:SetAutoSize(v) self.AutoSize = v end
+            function s:SetOffsets(v) self.Offsets = v end
+            function s:SetZOrder(v) self.ZOrder = v end
+            return s
+        end
+        local function newWidget(cls)
+            created = created + 1
+            local w = { _cls = cls, _name = cls .. "_" .. created, _id = created,
+                _children = {}, Font = { Size = 20 }, _text = "", _visibility = 0 }
+            function w:IsValid() return true end
+            function w:IsInViewport() return true end
+            function w:GetName() return self._name end
+            function w:GetFullName() return "Mock." .. self._name .. "_" .. self._id end
+            function w:GetClass() return { GetName = function() return self._cls end } end
+            function w:AddChild(c) self._children[#self._children + 1] = c; return newSlot() end
+            function w:AddChildToVerticalBox(c) self._children[#self._children + 1] = c; return newSlot() end
+            function w:AddChildToHorizontalBox(c) self._children[#self._children + 1] = c; return newSlot() end
+            function w:AddChildToOverlay(c) self._children[#self._children + 1] = c; return newSlot() end
+            function w:AddChildToCanvas(c) self._children[#self._children + 1] = c; return newSlot() end
+            function w:GetChildrenCount() return #self._children end
+            function w:GetChildAt(i) return self._children[i + 1] end
+            function w:ClearChildren()
+                self._children = {}
+                self._clearCount = (self._clearCount or 0) + 1
+            end
+            function w:SetContent(c) self._content = c end
+            function w:AddToViewport() self._inViewport = true end
+            function w:RemoveFromViewport() self._inViewport = false end
+            function w:RemoveFromParent() end
+            function w:SetVisibility(v) self._visibility = v end
+            function w:GetVisibility() return self._visibility end
+            function w:SetBrushColor(c) self._brush = c end
+            function w:SetPadding(m) self._padding = m end
+            function w:SetText(t)
+                self._text = type(t) == "table" and (t.text or "") or tostring(t or "")
+            end
+            function w:GetText() return { ToString = function() return self._text end } end
+            function w:SetColorAndOpacity(c) self._color = c end
+            function w:SetAutoWrapText() end
+            function w:SetJustification(v) self._justification = v end
+            function w:SetMinDesiredWidth(v) self._minWidth = v end
+            function w:SetShadowOffset() end
+            function w:SetShadowColorAndOpacity() end
+            function w:SetFont(f) self._font = f.Size end
+            function w:SetIsChecked(v) self._checked = v end
+            function w:SetMinValue(v) self._minValue = v end
+            function w:SetMaxValue(v) self._maxValue = v end
+            function w:SetValue(v)
+                self._value = v
+                self._setValueCalls = (self._setValueCalls or 0) + 1
+                for _, handle in ipairs(self._bindingsList or {}) do
+                    local entry = (self._bindings or {})[handle]
+                    if entry and not entry.removed then entry.cb({ get = function() return v end }) end
+                end
+            end
+            function w:GetValue() return self._value end
+            function w:SetUserFocus() self._focused = true end
+            function w:SetKeyboardFocus() self._keyboard = true end
+            function w:PreConstruct() self._preconstructed = true end
+            function w:SwitchTextColorToDefault() end
+            w.OnValueChanged = {
+                Remove = function(_, handle)
+                    local entry = (w._bindings or {})[handle]
+                    if not entry or entry.removed then return false end
+                    entry.removed = true
+                    w._removedHandles = w._removedHandles or {}
+                    w._removedHandles[#w._removedHandles + 1] = handle
+                    return true
+                end,
+            }
+            return w
+        end
+        local function classObject(path)
+            return { _path = path, IsValid = function() return true end }
+        end
+        local function makeNavButton()
+            local btn = newWidget("WB_UINavButton_Text_C")
+            local sizeBox = newWidget("SizeBox")
+            local nav = newWidget("UINavButtonBase")
+            local label = newWidget("TextBlock")
+            local slot = newSlot()
+            function nav:GetContentSlot() return slot end
+            sizeBox._children = { nav }
+            nav._children = { label }
+            btn.WidgetTree = { RootWidget = sizeBox }
+            btn.SizeBox_0 = sizeBox
+            btn._label = label
+            btn._navButton = nav
+            btn._contentSlot = slot
+            btn.SetText = function(self, t)
+                local s = type(t) == "table" and (t.text or "") or tostring(t or "")
+                self._text = s
+                label._text = s
+            end
+            btn.GetText = function() return { ToString = function() return label._text end } end
+            return btn
+        end
+        local library = { IsValid = function() return true end }
+        function library:Create(host, cls, pc)
+            if pc ~= nil then return newWidget("UserWidget") end
+            return makeNavButton()
+        end
+        function library:SetInputMode_GameAndUIEx() return true end
+        function library:SetInputMode_GameOnly() return true end
+        local pc = { IsValid = function() return true end, bShowMouseCursor = false }
+        function pc:SetShowMouseCursor(v) self.bShowMouseCursor = v end
+        local world = newWidget("World")
+        _G.StaticFindObject = function(path)
+            if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+            return classObject(path)
+        end
+        _G.StaticConstructObject = function(cls, outer, fname)
+            local clsName = "Widget"
+            if type(cls) == "table" and cls._path then
+                clsName = cls._path:match("([%w_]+)$") or cls._path
+            end
+            local w = newWidget(clsName)
+            if clsName == "WidgetTree" and fname then w._name = tostring(fname) end
+            return w
+        end
+        _G.FText = function(s) return { text = s, ToString = function(self) return self.text end } end
+        _G.FName = function(s) return s end
+        _G.FindFirstOf = function(cls)
+            if cls == "World" then return world end
+            if cls == "PlayerController" then return pc end
+        end
+        _G.FindAllOf = function() return {} end
+        _G.RegisterHook = function(path)
+            ownedNames[path] = true
+            return true
+        end
+        _G.ExecuteWithDelay = function(_, fn) fn() end
+        _G.BindDelegate = function(obj, property, cb)
+            eq(property, "OnValueChanged")
+            nextBind = nextBind + 1
+            obj._bindings = obj._bindings or {}
+            obj._bindings[nextBind] = { cb = cb, removed = false }
+            obj._bindingsList = obj._bindingsList or {}
+            obj._bindingsList[#obj._bindingsList + 1] = nextBind
+            return nextBind
+        end
+
+        local rec = { id = "UiInPlace", enabled = true, cleanups = {} }
+        local U = Wd.forMod(rec, {}, nil)
+        local changesA, changesB = {}, {}
+        local p = U.panel({ title = "QA Panel", x = 40, y = 40, width = 460, height = 360 })
+        p:text("QA Text")
+        p:button("QA Choice: A", function() end)
+        p:checkbox("QA Toggle", false, function() end)
+        p:slider("QA Slider", 0, 10, 5, function(v) changesA[#changesA + 1] = v end, 1)
+        p:slider("Other Slider", -1, 1, 0, function(v) changesB[#changesB + 1] = v end, 0.5)
+
+        local st = p._state
+        local sliderRow = st.rows[4]
+        local otherRow = st.rows[5]
+        local ref = p._rowRefs[sliderRow.id]
+        local otherRef = p._rowRefs[otherRow.id]
+        T.truthy(ref and otherRef)
+        local host, root, content, rows = p._host, p._root, p._content, p._rows
+        local slider, valueText, minus, plus = ref.slider, ref.valueText, ref.minus, ref.plus
+        local otherSlider, otherValue = otherRef.slider, otherRef.valueText
+        local contentClears, rowClears = content._clearCount, rows._clearCount
+        local map = rawget(_G, "__PNDM_UI_WIDGET_BUTTONS")
+        local minusKey, plusKey = minus:GetFullName(), plus:GetFullName()
+        eq(type(map[minusKey]), "function")
+        eq(type(map[plusKey]), "function")
+        local activeBindCount = #slider._bindingsList
+        eq(activeBindCount, 1, "one live delegate per slider")
+        local widgetsBefore = created
+
+        -- stepper minus / plus / repeated click update value and label in place
+        map[minusKey]()
+        eq(sliderRow.value, 4); eq(slider._value, 4); eq(valueText._text, "4")
+        eq(changesA[#changesA], 4)
+        map[plusKey]()
+        map[plusKey]()
+        eq(sliderRow.value, 6); eq(slider._value, 6); eq(valueText._text, "6")
+        eq(changesA[#changesA], 6)
+        eq(#changesA, 3)
+        -- drag through the bound OnValueChanged callback snaps to step and keeps identity
+        local entry = slider._bindings[slider._bindingsList[1]]
+        entry.cb({ get = function() return 8.4 end })
+        eq(sliderRow.value, 8); eq(slider._value, 8); eq(valueText._text, "8")
+        eq(changesA[#changesA], 8)
+        eq(#changesA, 4, "internal SetValue does not re-enter the drag callback")
+        -- independent second slider/state stays untouched
+        eq(otherRow.value, 0); eq(otherSlider._value, 0); eq(otherValue._text, "0")
+        eq(#changesB, 0)
+        eq(p._rowRefs[sliderRow.id], ref)
+        eq(p._rowRefs[otherRow.id], otherRef)
+        eq(ref.hb, ref.hb); eq(ref.slider, slider); eq(ref.valueText, valueText)
+        eq(p._host, host); eq(p._root, root); eq(p._content, content); eq(p._rows, rows)
+        eq(created, widgetsBefore, "no widgets rebuilt on in-place slider updates")
+        eq(content._clearCount, contentClears)
+        eq(rows._clearCount, rowClears)
+        eq(#slider._bindingsList, activeBindCount, "no duplicate delegate bindings")
+        eq(type(map[minusKey]), "function")
+
+        -- boundary values clamp and keep the label/slider synchronised
+        entry.cb({ get = function() return -5 end })
+        eq(sliderRow.value, 0); eq(valueText._text, "0"); eq(slider._value, 0)
+
+        -- an independent button row still performs a full redraw and replaces slider widgets/delegates
+        local rowRef = p._rowRefs[sliderRow.id]
+        local oldSlider = rowRef.slider
+        local oldHandle = oldSlider._bindingsList[1]
+        local beforeRedraw = content._clearCount
+        local choiceButton
+        for _, child in ipairs(rows._children) do
+            if child._cls == "WB_UINavButton_Text_C" and child._label._text == "QA Choice: A" then
+                choiceButton = child
+                break
+            end
+        end
+        T.truthy(choiceButton)
+        map[choiceButton:GetFullName()]()
+        eq(content._clearCount, beforeRedraw + 1, "button clicks still redraw the panel")
+        T.truthy(oldSlider._bindings[oldHandle].removed, "old slider delegate removed on redraw")
+        T.truthy(p._rowRefs[sliderRow.id].slider ~= oldSlider, "redraw builds fresh slider widget")
+        eq(p._rowRefs[sliderRow.id].slider._value, sliderRow.value)
+
+        -- explicit destroy tears down the new delegate and button registration
+        local newSlider = p._rowRefs[sliderRow.id].slider
+        local newHandle = newSlider._bindingsList[1]
+        local newMinusKey = p._rowRefs[sliderRow.id].minus:GetFullName()
+        eq(type(map[newMinusKey]), "function")
+        p:destroy()
+        T.truthy(newSlider._bindings[newHandle].removed)
+        eq(map[newMinusKey], nil)
+        eq(p._host, nil); eq(p._root, nil)
+        eq(#p._sliderBinds, 0)
+
+        -- automatic mod-disable cleanup destroys a reopened panel and its delegate
+        local p2 = U.panel({ title = "Cleanup Panel" })
+        p2:slider("Cleanup", 0, 5, 2, function() end, 1)
+        local cleanupSlider = p2._rowRefs[p2._state.rows[1].id].slider
+        local cleanupHandle = cleanupSlider._bindingsList[1]
+        rec.enabled = false
+        T.truthy(require("core.ownership").drain(rec.cleanups))
+        T.truthy(p2:isDestroyed())
+        T.truthy(cleanupSlider._bindings[cleanupHandle].removed)
+    end)
+    package.loaded["api.ui_widgets"] = previousWidgets
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    assert(okTest, errTest)
+end)

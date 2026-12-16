@@ -2109,20 +2109,35 @@ impl Backend for LiveBackend {
         let signature = capture(signature)?;
         let function = capture(target.function)?;
         capture(target.class)?;
-        // Root the helper so GC keeps it alive for as long as the entry exists.
-        let helper_object = self.construct_ex(
-            target.class,
-            None,
-            None,
-            Some(RF_MARK_AS_ROOT_SET as i64 | RF_TRANSIENT as i64),
-            None,
-            false,
-            false,
-        )?;
-        let helper = capture(helper_object)?;
-        owner
+        let owner_raw = owner
             .resolve(&array)
-            .ok_or("stale delegate owner UObject")?;
+            .ok_or("stale delegate owner UObject")?
+            .raw();
+        // Root the helper so GC keeps it alive for as long as the entry exists.  SpawnObject
+        // needs a non-null outer; use the owning UObject and fall back to the raw constructor
+        // (which honours the root flag) if the helper class cannot be spawned.
+        let helper_flags = Some(RF_MARK_AS_ROOT_SET as i64 | RF_TRANSIENT as i64);
+        let helper_object = match self.construct_ex(
+            target.class,
+            Some(owner_raw),
+            None,
+            helper_flags,
+            None,
+            false,
+            false,
+        ) {
+            Ok(object) => object,
+            Err(_) => self.construct_fallback(
+                target.class,
+                Some(owner_raw),
+                None,
+                helper_flags,
+                None,
+                false,
+                false,
+            )?,
+        };
+        let helper = capture(helper_object)?;
         let (helper_index, helper_serial) = {
             let reflection = self
                 .state

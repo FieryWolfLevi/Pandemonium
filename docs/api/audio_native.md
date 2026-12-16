@@ -9,7 +9,7 @@ It is a global table, not part of `Mod`, and it is shared by all mods. Loading a
 several mods reuses the decoded copy.
 
 ```lua
-local id, err = PndmAudio.load("Mods/MyMod/audio/ding.wav")
+local id, err = PndmAudio.load(Mod.dir .. "audio/ding.wav")
 if not id then
     Mod.log.warn("cannot load sound: %s", err)
     return
@@ -43,8 +43,10 @@ file when no device exists, but `play()` returns `nil, err`.
 | `PndmAudio.load(path)` | decodes a whole file and returns a numeric id, or `nil, err` |
 | `PndmAudio.duration(id)` | length in seconds, or `nil` for an unknown id |
 
-`path` is absolute or relative to the game's working directory (the `Win64` folder). Existing mods normally
-use a path under `Mods/<id>/...`.
+`path` is absolute or relative to the game's working directory, which is the
+`PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/` folder — not the game root. A literal
+`"Mods/MyMod/audio/ding.wav"` is resolved under `Binaries/Win64/` and fails with
+`Path not found`; use `Mod.dir .. "audio/ding.wav"` or an absolute path instead.
 
 The file is decoded completely into 32-bit float PCM and resampled to the output device rate when it is played.
 Decoded audio is cached by path *and* modification time, so replacing a file while the game runs is picked up on

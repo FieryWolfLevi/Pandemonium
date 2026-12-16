@@ -4,6 +4,12 @@
 `UAnimInstance:Montage_Stop`. It applies to skeletal animation montages, not the game's
 Femme/player `.mp4` animations (use `Mod.media` for those).
 
+> **Note:** this game's Bar and Battle scenes use pre-rendered `.mp4` `MediaPlayer`
+> movies rather than skeletal `AnimInstance` / `AnimMontage` instances. In those scenes
+> `FindAllOf("AnimInstance")` returns `0` (and there are no live montages to play) unless
+> a mod spawns a skeletal mesh first. Use `Mod.media` to replace or control the Bar/Battle
+> videos.
+
 ```lua
 local instance = Mod.find("AnimInstance") -- choose the intended live component explicitly
 local montage = Mod.findByName("AM_Example") -- or pass a full cooked object path
