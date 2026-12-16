@@ -381,8 +381,25 @@ local function newItem(Mod, alive, kind, fields)
     return {
         Mod = Mod, alive = alive, kind = kind, modId = fields.modId,
         key = fields.key, text = fields.text, opts = fields.opts or {},
-        seconds = fields.seconds, callbacks = {}, canceled = false, done = false,
+        seconds = fields.seconds, overlay = fields.overlay,
+        callbacks = {}, canceled = false, done = false,
     }
+end
+
+local function presentSubtitle(item, str, seconds)
+    local shown = showText(str)
+    if shown then return "widget" end
+    local overlay = item.overlay
+    if type(overlay) == "function" then
+        local ok, res = pcall(overlay, str, math.max(0.2, tonumber(seconds) or 4))
+        if ok and res ~= false and res ~= nil then return "overlay" end
+    end
+    local ui = item.Mod and item.Mod.ui
+    if type(ui) == "table" and type(ui.toast) == "function" then
+        pcall(ui.toast, str, seconds)
+        return "toast"
+    end
+    return nil
 end
 
 local function deliver(item)
@@ -403,10 +420,6 @@ local function deliver(item)
         end
         item.text = str
         if opts.native ~= false then pcall(nativeSay, str, opts) end
-        local shown = showText(str)
-        if not shown then
-            log.modDebug(item.modId, "[dialogue] no live dialogue widget for '%s'", tostring(item.key))
-        end
         local line = S.lines[finalKey]
         local edit = S.lineEdits[finalKey]
         local fileVoice = (edit and edit.voiceFile) or (line and line.voiceFile)
@@ -433,15 +446,16 @@ local function deliver(item)
                 item.seconds = tonumber(opts.seconds) or defs.estimateSeconds(str)
             end
         end
+        local surface = presentSubtitle(item, str, item.seconds)
+        if not surface or surface == "toast" then
+            log.modDebug(item.modId, "[dialogue] no live dialogue widget for '%s'", tostring(item.key))
+        end
         return true
     end
 
     -- subtitle-only mod message
     item.seconds = defs.clampSeconds(item.opts and item.opts.seconds)
-    local shown = showText(item.text)
-    if not shown and item.Mod and item.Mod.ui and type(item.Mod.ui.toast) == "function" then
-        pcall(item.Mod.ui.toast, item.text, item.seconds)
-    end
+    presentSubtitle(item, item.text, item.seconds)
     return true
 end
 
@@ -740,6 +754,8 @@ function M.forMod(modInfo, api, Mod)
         return true
     end
     local d = {}
+    local overlaySubtitle = type(Mod.ui) == "table" and type(Mod.ui.subtitle) == "function"
+        and Mod.ui.subtitle or nil
 
     -- add{ key, text = { en = "...", ja = "..." }, voice = "/Game/...", group = "Event" }
     function d.add(def)
@@ -808,7 +824,7 @@ function M.forMod(modInfo, api, Mod)
         opts = type(opts) == "table" and opts or {}
         local str = resolveLine(Mod, k, opts.lang)
         if not str then return nil, "no text for key '" .. k .. "'" end
-        local item = newItem(Mod, alive, "say", { modId = id, key = k, opts = opts })
+        local item = newItem(Mod, alive, "say", { modId = id, key = k, opts = opts, overlay = overlaySubtitle })
         local h, err = enqueue(item)
         if h then
             if type(opts.onFinished) == "function" then h:onFinished(opts.onFinished) end
@@ -1011,6 +1027,7 @@ function M.forMod(modInfo, api, Mod)
         if type(str) ~= "string" or str == "" then return nil, "subtitle expects a non-empty string" end
         local item = newItem(Mod, alive, "subtitle", {
             modId = id, text = str, opts = { seconds = defs.clampSeconds(seconds) },
+            overlay = overlaySubtitle,
         })
         return enqueue(item)
     end

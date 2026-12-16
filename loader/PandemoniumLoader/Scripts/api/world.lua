@@ -16,7 +16,11 @@ M.apiVersion = require("core.version")
 local PATHS = {
     gameplayStatics = "/Script/Engine.Default__GameplayStatics",          -- untested path, class is standard UE
     kismetLibrary = "/Script/Engine.Default__KismetSystemLibrary",        -- untested path, class is standard UE
-    playerControllers = { "BCS_PlayerController", "PlayerController" },
+    playerControllers = { "BCS_PlayerController", "PlayerController",
+        "BP_PlayerController_MainGame_C", "BP_PlayerController_Boot_C" },
+    cameraModifierClass = "/Script/Engine.CameraModifier",
+    cameraModifierPostProcess = "/Script/Engine.CameraModifier:BlueprintModifyPostProcess",
+    cameraActorClass = "/Script/Engine.CameraActor",
     worlds = { "World" },
     cameras = { "CameraComponent" },
     postProcessVolumes = { "PostProcessVolume" },
@@ -48,6 +52,7 @@ local PATHS = {
 
     roomHooks = {
         { path = "/Script/Bacchus.BCS_MainGameSubsystem:Start", room = "battle", source = "mainGame" },
+        { path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Start.GA_MainGameState_Start_C:K2_ActivateAbility", room = "battle", source = "battleStart" },
         { path = "/Script/Bacchus.BCS_SearchModeSubsystem:Start", source = "searchMode" },
         { path = "/Script/Bacchus.BCS_SearchModeSubsystem:ResumeFromSave", source = "searchResume" },
         { path = "/Script/Bacchus.BCS_ChobiCommand_StartSearchMode:Execute", source = "chobiSearch" },
@@ -57,6 +62,10 @@ local PATHS = {
     },
 
     hudPrefixes = { "WB_MainGame", "WB_HUD", "WB_Battle", "WB_Status", "WB_Game" },
+    interactKeyHooks = {
+        "/Game/Bacchus/Gameplay/System/BP_PlayerController_MainGame.BP_PlayerController_MainGame_C:InpActEvt_IA_Interact_K2Node_EnhancedInputActionEvent_0",
+        "/Game/Bacchus/Gameplay/Search/Player/BP_Player_Search.BP_Player_Search_C:InpActEvt_IA_Interact_K2Node_EnhancedInputActionEvent_0",
+    },
 
     drunkActors = { "BP_DrunkEffectPostProcess_C", "BP_DrunkEffectPostProcess" },
     drunkAbilities = { "GA_MainGame_UpdateDrunkEffect_C", "GA_MainGame_UpdateDrunkEffect" },
@@ -191,10 +200,17 @@ local function ensureRoomHooks()
             if S.hookPaths[spec.path] == nil then
                 local ok = pcall(register, spec.path, function(self)
                     local explicit = spec.room
+                    if spec.room == "battle" or spec.source == "mainGame" or spec.source == "battleStart" then
+                        S.battleActive = true
+                    elseif spec.source == "searchMode" or spec.source == "searchResume"
+                        or spec.source == "searchWidget" or spec.source == "famRoom" then
+                        S.battleActive = false
+                    end
                     if not explicit and spec.source == "subLevel" then
                         local lv = read(self and self.get and self:get() or self, "Level")
                         if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
                     end
+
                     emitRoomChange(spec.source, explicit)
                 end)
                 S.hookPaths[spec.path] = ok and true or false
@@ -327,6 +343,11 @@ local S = {
     interactReady = false,
     interactWarned = false,
     cancelWarned = false,
+    ppModifierByAddress = {}, -- camera-modifier address -> mod state
+    ppHookReady = nil,
+    promptHookReady = nil,
+    promptPolling = false,
+    battleActive = false,
 }
 
 local function G(name) return rawget(_G, name) end
@@ -441,6 +462,17 @@ local function isArray(x)
 end
 
 local function playerController()
+    -- GameplayStatics resolves the live BP_PlayerController_MainGame_C instance; the exact-class
+    -- FindFirstOf lookup misses Blueprint subclasses in the live index.
+    local gs = defaultObject(PATHS.gameplayStatics, { "GameplayStatics" })
+    if gs then
+        local ctx = firstOf(PATHS.worlds)
+        if not valid(ctx) then ctx = firstOf({ "GameInstance" }) end
+        if valid(ctx) then
+            local ok, pc = invoke(gs, "GetPlayerController", ctx, 0)
+            if ok and valid(pc) then return pc end
+        end
+    end
     return firstOf(PATHS.playerControllers)
 end
 
@@ -624,7 +656,7 @@ end
 ---------------------------------------------------------------------------------------------------
 local function newState(mod)
     local id = mod.id
-    local st = { id = id, mod = mod, fxUndo = {}, effectUpdates = {}, visuals = {}, warned = {} }
+    local st = { id = id, mod = mod, fxUndo = {}, effectUpdates = {}, visuals = {}, warned = {}, ppValues = {}, ppModifier = nil, ppModifierPcm = nil, ppCleanupDeferred = false }
     return st
 end
 
@@ -846,6 +878,109 @@ local function hudApply(st, visible)
     return ok, err
 end
 
+local function activePlayerCameraManager()
+    local pc = playerController()
+    if valid(pc) then
+        local pcm = read(pc, "PlayerCameraManager")
+        if valid(pcm) then return pcm, pc end
+    end
+    local gs = gameplayStatics()
+    local ctx = worldContext()
+    if gs and valid(ctx) then
+        local ok, pcm = invoke(gs, "GetPlayerCameraManager", ctx, 0)
+        if ok and valid(pcm) then return pcm, pc end
+    end
+    return firstOf({ "PlayerCameraManager" }), pc
+end
+
+local function clearRenderModifier(st)
+    local pcm = st.ppModifierPcm
+    local modifier = st.ppModifier
+    st.ppModifier, st.ppModifierPcm = nil, nil
+    if valid(modifier) and modifier ~= nil then
+        S.ppModifierByAddress[address(modifier) or modifier] = nil
+        if valid(pcm) then pcall(invoke, pcm, "RemoveCameraModifier", modifier) end
+    end
+    return true
+end
+
+local function ensurePpHook()
+    if S.ppHookReady ~= nil then return S.ppHookReady end
+    local reg = G("RegisterHook")
+    if type(reg) ~= "function" then S.ppHookReady = false; return false end
+    local function onModifierPostProcess(self, dt, weight, settings)
+        local obj = self
+        if obj ~= nil and type(obj) ~= "table" and type(obj) ~= "userdata" then obj = nil end
+        if obj ~= nil then
+            local okGet, inner = pcall(function() return obj:get() end)
+            if okGet and inner ~= nil then obj = inner end
+        end
+        local key = address(obj) or obj
+        local st = key ~= nil and S.ppModifierByAddress[key] or nil
+        if not st or not st.ppValues or next(st.ppValues) == nil then return end
+        if st.mod.enabled == false then return end
+        local writable = settings
+        if writable ~= nil and type(writable.get) == "function" then
+            local ok, value = pcall(function() return writable:get() end)
+            if not ok or not open(value) then return end
+            writable = value
+        end
+        if not open(writable) then return end
+        local changed = false
+        for field, value in pairs(st.ppValues) do
+            local spec = FX_SPEC[field]
+            if spec and value ~= false then
+                if spec.kind == "color" then
+                    local tint = read(writable, spec.prop)
+                    if open(tint) then
+                        write(tint, "R", value.R); write(tint, "G", value.G)
+                        write(tint, "B", value.B); write(tint, "A", value.A)
+                        write(writable, spec.prop, tint)
+                    else
+                        write(writable, spec.prop, { R = value.R, G = value.G, B = value.B, A = value.A })
+                    end
+                    write(writable, spec.override, true)
+                    changed = true
+                else
+                    write(writable, spec.prop, value)
+                    write(writable, spec.override, true)
+                    changed = true
+                end
+            end
+        end
+        if not changed then return end
+        if settings ~= nil and type(settings.set) == "function" then
+            pcall(function() settings:set(writable) end)
+        end
+        if weight ~= nil and type(weight.set) == "function" then
+            pcall(function() weight:set(1.0) end)
+        end
+    end
+    local ok = pcall(reg, PATHS.cameraModifierPostProcess, onModifierPostProcess)
+    S.ppHookReady = ok and true or false
+    return S.ppHookReady
+end
+
+local function ensureRenderModifier(st)
+    if valid(st.ppModifier) then return st.ppModifier end
+    local pcm = activePlayerCameraManager()
+    if not valid(pcm) then return nil end
+    local cls = defaultObject(PATHS.cameraModifierClass, { "CameraModifier" })
+    if not valid(cls) then return nil end
+    ensurePpHook()
+    local ok, modifier = invoke(pcm, "AddNewCameraModifier", cls)
+    if not ok or not valid(modifier) then return nil end
+    st.ppModifier, st.ppModifierPcm = modifier, pcm
+    S.ppModifierByAddress[address(modifier) or modifier] = st
+    if not st.ppCleanupDeferred then
+        st.ppCleanupDeferred = true
+        ownership.defer(st.mod, "fx camera modifier", function()
+            return clearRenderModifier(st)
+        end)
+    end
+    return modifier
+end
+
 local function applyPostProcess(st, opts)
     local targets = {}
     local cameras = allOf(PATHS.cameras)
@@ -951,65 +1086,91 @@ local function applyPostProcess(st, opts)
         if not ok then errors[#errors + 1] = err end
     end
     if #errors > 0 then return false, table.concat(errors, "; ") end
+    for key, value in pairs(opts) do
+        if FX_SPEC[key] then
+            st.ppValues[key] = (value == false) and nil or value
+        end
+    end
+    if next(st.ppValues) ~= nil then
+        ensureRenderModifier(st)
+    end
     return true
 end
 
-local function applyDrunkWeights(settings, level, st, count)
-    local wb = read(settings, "WeightedBlendables")
-    if wb == nil then return count end
-    local arr = read(wb, "Array")
-    if not isArray(arr) then arr = wb end
-    if not isArray(arr) then return count end
-
-    local okLen, n = invoke(arr, "GetArrayNum")
-    n = okLen and tonumber(n) or 0
-    for i = 1, n do
-        local entry = arr[i]
-        if open(entry) then
-            local material = read(entry, "Object") or read(entry, "WeightedBlendable")
-            local name = fullName(material) or ""
-            if name:find(PATHS.drunkMaterialToken, 1, true) then
-                local oldWeight = read(entry, "Weight")
-                if type(oldWeight) == "number" then
-                    local idx = tonumber(name:match("PostProcess_Drunk_(%d+)"))
-                    local weight = 0
-                    if idx ~= nil then
-                        weight = (idx == level) and 1 or 0
-                    elseif level > 0 then
-                        weight = 1
-                    end
-                    local group = address(settings) or settings
-                    local ok = applyEffect(st, group, "drunk:weight:" .. i, function() return oldWeight end,
-                        function(v) return write(entry, "Weight", v) end, weight)
-                    if ok then count = count + 1 end
-                end
-            end
-        end
-    end
-    return count
+local function drunkBlendableArray(actor)
+    local post = read(actor, "PostProcess")
+    local settings = post and read(post, "Settings")
+    local wb = settings and read(settings, "WeightedBlendables")
+    local arr = wb and (read(wb, "Array") or wb)
+    if isArray(arr) then return post, arr end
+    return post, nil
 end
 
-local function applyDrunkSettings(obj, level, st, count, seen, depth)
-    if depth > 2 or not open(obj) then return count end
-    local key = address(obj) or obj
-    if seen[key] then return count end
-    seen[key] = true
-
-    for _, prop in ipairs(PATHS.drunkLevelProps) do
-        local old = read(obj, prop)
-        if type(old) == "number" then
-            local ok = applyEffect(st, key, "drunk:" .. prop, function() return old end, function(v)
-                if type(read(obj, "IsValid")) == "function" and not valid(obj) then return true end
-                return write(obj, prop, v)
-            end, level)
-            if ok then count = count + 1 end
+-- The live game drives drunk distortion through BP_DrunkEffectPostProcess_C: its PostProcessComponent
+-- holds one WeightedBlendable pointing at MI_PostProcess_Drunk_00..04 and its own ChobiSetDrunkLevel
+-- selects the level material (MI_PostProcess_Drunk_0N) at weight 1. Rewriting the weight or scalar
+-- names guessed from the old code disabled the effect instead of changing its level.
+local function drunkActorSnapshot(actor)
+    local post, arr = drunkBlendableArray(actor)
+    local level
+    if arr then
+        local okLen, n = invoke(arr, "GetArrayNum")
+        n = okLen and tonumber(n) or 0
+        for i = 1, n do
+            local entry = arr[i]
+            local material = open(entry) and read(entry, "Object")
+            local name = fullName(material) or ""
+            local idx = name:match("PostProcess_Drunk_(%d+)")
+            if idx ~= nil then level = tonumber(idx) end
         end
     end
+    if level == nil then
+        for _, prop in ipairs(PATHS.drunkLevelProps) do
+            local v = read(actor, prop)
+            if type(v) == "number" then level = v; break end
+        end
+    end
+    local enabled
+    if valid(post) then
+        local b = read(post, "bEnabled")
+        if type(b) == "boolean" then enabled = b end
+    end
+    return post, level, enabled
+end
 
-    count = applyDrunkWeights(obj, level, st, count)
-    for _, prop in ipairs(PATHS.drunkSettingsProps) do
-        local child = read(obj, prop)
-        if open(child) then count = applyDrunkSettings(child, level, st, count, seen, depth + 1) end
+local function setDrunkEnabled(actor, post, enabled)
+    if invoke(actor, "ChobiSetDrunkEnabled", enabled) then return true end
+    if valid(post) then return write(post, "bEnabled", enabled) end
+    return false, "no drunk enable target"
+end
+
+local function setDrunkLevel(actor, level)
+    if invoke(actor, "ChobiSetDrunkLevel", level) then return true end
+    if not valid(actor) then return true end
+    for _, prop in ipairs(PATHS.drunkLevelProps) do
+        if type(read(actor, prop)) == "number" then return write(actor, prop, level) end
+    end
+    return false, "drunk actor has no level setter"
+end
+
+local function applyDrunk(st, level)
+    local count = 0
+    for _, actor in ipairs(allOf(PATHS.drunkActors)) do
+        local post, originalLevel, originalEnabled = drunkActorSnapshot(actor)
+        if originalLevel ~= nil then
+            local group = address(actor) or actor
+            local okLevel = applyEffect(st, group, "drunk:level",
+                function() return originalLevel end,
+                function(v) return setDrunkLevel(actor, v) end, level)
+            if okLevel then count = count + 1 end
+        end
+        if originalEnabled ~= nil then
+            local group = address(actor) or actor
+            local okEnabled = applyEffect(st, group, "drunk:enabled",
+                function() return originalEnabled end,
+                function(v) return setDrunkEnabled(actor, post, v) end, true)
+            if okEnabled then count = count + 1 end
+        end
     end
     return count
 end
@@ -1024,26 +1185,18 @@ local function applyDrunkMaterial(mat, level, st, count)
         if ok and type(old) == "number" then
             local setOk = applyEffect(st, address(mat) or mat, "drunk:param:" .. param, function() return old end, function(v)
                 if not valid(mat) then return true end
-                local ok = callSetter(mat, "SetScalarParameterValue", param, v)
-                if ok then return true end
-                return callSetter(mat, "K2_SetScalarParameterValue", param, v)
+                if callSetter(mat, "SetScalarParameterValue", param, v) then return true end
+                return false, "material has no scalar parameter setter"
             end, level)
             if setOk then count = count + 1 end
-            return count -- first matching parameter per material
+            return count
         end
     end
     return count
 end
 
-local function applyDrunk(st, level)
+local function applyDrunkFallback(st, level)
     local count = 0
-    local seen = {}
-    for _, actor in ipairs(allOf(PATHS.drunkActors)) do
-        count = applyDrunkSettings(actor, level, st, count, seen, 0)
-    end
-    for _, ability in ipairs(allOf(PATHS.drunkAbilities)) do
-        count = applyDrunkSettings(ability, level, st, count, seen, 0)
-    end
     for _, className in ipairs(PATHS.drunkMaterialClasses) do
         for _, mat in ipairs(allOf({ className })) do
             local name = fullName(mat) or ""
@@ -1059,6 +1212,11 @@ local function playerCameraManager()
     local pc = playerController()
     local pcm = read(pc, "PlayerCameraManager")
     if valid(pcm) then return pcm end
+    local gs, ctx = gameplayStatics(), worldContext()
+    if gs and valid(ctx) then
+        local ok, v = invoke(gs, "GetPlayerCameraManager", ctx, 0)
+        if ok and valid(v) then return v end
+    end
     return firstOf({ "PlayerCameraManager" })
 end
 
@@ -1253,43 +1411,189 @@ local function executeConsole(cmd)
     return true
 end
 
+local function freeCamKeyDown(pc, keyName)
+    local fn = G("FName")
+    local down = pc and read(pc, "IsInputKeyDown")
+    if type(down) ~= "function" or type(fn) ~= "function" then return false end
+    local ok, res = pcall(function() return pc:IsInputKeyDown({ KeyName = fn(keyName) }) end)
+    return ok and res == true
+end
+
+local function destroyFreeCamActor(actor)
+    if not valid(actor) then return true end
+    local ok = pcall(function() return actor:K2_DestroyActor() end)
+    if ok then return true end
+    return false
+end
+
+local function spawnFreeCamActor(loc, rot, fov)
+    local gs = gameplayStatics()
+    local world = worldContext()
+    local find = G("StaticFindObject")
+    local cls
+    if type(find) == "function" then
+        local ok, value = pcall(find, PATHS.cameraActorClass)
+        if ok and valid(value) then cls = value end
+    end
+    if not (gs and valid(world) and valid(cls)) then return nil, "CameraActor class or world unavailable" end
+    local d = math.pi / 360
+    local sp, cp = math.sin((rot.pitch or 0) * d), math.cos((rot.pitch or 0) * d)
+    local sy, cy = math.sin((rot.yaw or 0) * d), math.cos((rot.yaw or 0) * d)
+    local sr, cr = math.sin((rot.roll or 0) * d), math.cos((rot.roll or 0) * d)
+    local crcp, srsp = cr * cp, sr * sp
+    local xf = {
+        Translation = { X = loc.x, Y = loc.y, Z = loc.z },
+        Rotation = {
+            X = cr * sp * sy - sr * cp * cy,
+            Y = -cr * sp * cy - sr * cp * sy,
+            Z = crcp * sy - srsp * cy,
+            W = crcp * cy + srsp * sy,
+        },
+        Scale3D = { X = 1, Y = 1, Z = 1 },
+    }
+    local ok, actor = invoke(gs, "BeginDeferredActorSpawnFromClass", world, cls, xf, 1, nil, 0)
+    if not ok or not valid(actor) then return nil, "BeginDeferredActorSpawnFromClass failed: " .. tostring(actor) end
+    local fok, finished = invoke(gs, "FinishSpawningActor", actor, xf, 0)
+    if not fok or not valid(finished) then
+        pcall(destroyFreeCamActor, actor)
+        return nil, "FinishSpawningActor failed: " .. tostring(finished)
+    end
+    local cam = read(finished, "CameraComponent")
+    if valid(cam) and type(fov) == "number" and fov > 0 then
+        if not invoke(cam, "SetFieldOfView", fov) then write(cam, "FieldOfView", fov) end
+    end
+    return finished
+end
+
+local function scheduleFreeCamTick(st, generation)
+    local sched = G("ExecuteWithDelay")
+    if type(sched) ~= "function" then return end
+    sched(50, function()
+        local fc = st.freeCam
+        if not fc or not fc.active or fc.gen ~= generation or fc.inTick then return end
+        fc.inTick = true
+        local pc, actor = fc.controller, fc.cameraActor
+        if not valid(actor) or not valid(pc) then fc.inTick = false; return end
+        local now = os.clock()
+        local dt = now - (fc.lastClock or now)
+        fc.lastClock = now
+        if dt < 0 then dt = 0 end
+        if dt > 0.2 then dt = 0.2 end
+        local okL, locObj = invoke(actor, "K2_GetActorLocation")
+        local okR, rotObj = invoke(actor, "K2_GetActorRotation")
+        local loc, rot = nil, nil
+        if okL and locObj ~= nil then
+            loc = vectorFrom(locObj)
+        end
+        if okR and rotObj ~= nil then
+            local p, y, r = read(rotObj, "Pitch"), read(rotObj, "Yaw")
+            if type(p) == "number" and type(y) == "number" then
+                rot = { pitch = p, yaw = y, roll = type(r) == "number" and r or 0 }
+            end
+        end
+        if loc and rot then
+            local yaw = math.rad(rot.yaw)
+            local pitch = math.rad(rot.pitch)
+            local speed = 700
+            if freeCamKeyDown(pc, "LeftShift") then speed = speed * 3 end
+            local fwd = (freeCamKeyDown(pc, "W") and 1 or 0) - (freeCamKeyDown(pc, "S") and 1 or 0)
+            local strafe = (freeCamKeyDown(pc, "D") and 1 or 0) - (freeCamKeyDown(pc, "A") and 1 or 0)
+            local vertical = (freeCamKeyDown(pc, "SpaceBar") and 1 or 0) - (freeCamKeyDown(pc, "LeftControl") and 1 or 0)
+            local dx = math.cos(pitch) * math.cos(yaw) * fwd + (-math.sin(yaw)) * strafe
+            local dy = math.cos(pitch) * math.sin(yaw) * fwd + (math.cos(yaw)) * strafe
+            local dz = math.sin(pitch) * fwd + vertical
+            local turn = (freeCamKeyDown(pc, "Right") and 1 or 0) - (freeCamKeyDown(pc, "Left") and 1 or 0)
+            local look = (freeCamKeyDown(pc, "Up") and 1 or 0) - (freeCamKeyDown(pc, "Down") and 1 or 0)
+            local moved = false
+            if dx ~= 0 or dy ~= 0 or dz ~= 0 then
+                local nx = loc.x + dx * speed * dt
+                local ny = loc.y + dy * speed * dt
+                local nz = loc.z + dz * speed * dt
+                invoke(actor, "K2_SetActorLocation", { X = nx, Y = ny, Z = nz }, false, {}, true)
+                moved = true
+            end
+            if turn ~= 0 or look ~= 0 then
+                local nyaw = rot.yaw + turn * 90 * dt
+                local npitch = math.max(-89, math.min(89, rot.pitch + look * 90 * dt))
+                invoke(actor, "K2_SetActorRotation", { Pitch = npitch, Yaw = nyaw, Roll = 0 }, true)
+                moved = true
+            end
+            if moved then fc.wasMoved = true end
+        end
+        if fc.active and fc.gen == generation then scheduleFreeCamTick(st, generation) end
+        fc.inTick = false
+    end)
+end
+
 local function freeCamera(st, on)
     if on then
         local pc = playerController()
         if not valid(pc) then return false, "no player controller" end
         if st.freeCam and st.freeCam.active then return true end
-        local spectator = read(pc, "SpectatorPawn")
-        if not valid(spectator) then spectator = firstOf({ "SpectatorPawn" }) end
-        local original = read(pc, "Pawn")
-        if valid(spectator) then
-            local ok = invoke(pc, "Possess", spectator)
-            if ok then
-                st.freeCam = { active = true, mode = "spectator", controller = pc,
-                    original = original, spectator = spectator }
-                return true
+        local pawn = playerPawn() or read(pc, "Pawn")
+        local gc = valid(pawn) and read(pawn, "GameplayCamera") or nil
+        local pcm = activePlayerCameraManager()
+        local loc, rot, fov
+        if valid(pcm) then
+            local okL, L = invoke(pcm, "GetCameraLocation")
+            if okL and L ~= nil then loc = vectorFrom(L) end
+            local okR, R = invoke(pcm, "GetCameraRotation")
+            if okR and R ~= nil then
+                local p, y, r = read(R, "Pitch"), read(R, "Yaw"), read(R, "Roll")
+                if type(p) == "number" and type(y) == "number" then
+                    rot = { pitch = p, yaw = y, roll = type(r) == "number" and r or 0 }
+                end
             end
+            local okF, F = invoke(pcm, "GetFOVAngle")
+            if okF and type(F) == "number" then fov = F end
         end
-        local ok = invoke(pc, "ConsoleCommand", "ToggleDebugCamera", true)
-        if not ok then ok = executeConsole("ToggleDebugCamera") end
-        if not ok then return false, "free camera unavailable (no spectator pawn / debug camera)" end
-        st.freeCam = { active = true, mode = "console", controller = pc }
+        if not loc and valid(pawn) then
+            local okL, L = invoke(pawn, "K2_GetActorLocation")
+            if okL and L ~= nil then loc = vectorFrom(L) end
+        end
+        if not loc then loc = { x = 0, y = 0, z = 0 } end
+        rot = rot or { pitch = 0, yaw = 0, roll = 0 }
+        local actor, spawnErr = spawnFreeCamActor(loc, rot, fov)
+        if not valid(actor) then return false, spawnErr end
+        if valid(gc) then pcall(invoke, gc, "DeactivateCamera", true) end
+        local okV = invoke(pc, "SetViewTargetWithBlend", actor, 0, 0, 0, false)
+        if not okV then
+            pcall(destroyFreeCamActor, actor)
+            if valid(gc) then pcall(invoke, gc, "ActivateCameraForPlayerController", pc, true) end
+            return false, "view target override failed"
+        end
+        pcall(invoke, pc, "SetIgnoreMoveInput", true)
+        pcall(invoke, pc, "SetIgnoreLookInput", true)
+        local generation = (st.freeCamGen or 0) + 1
+        st.freeCamGen = generation
+        st.freeCam = { active = true, controller = pc, original = pawn, gameplayCamera = gc,
+            cameraActor = actor, gen = generation, lastClock = os.clock() }
+        scheduleFreeCamTick(st, generation)
         return true
     end
 
     local fc = st.freeCam
     if not fc then return true end
-    local ok, err
-    if fc.mode == "spectator" then
-        if not valid(fc.controller) or not valid(fc.original) then
-            return false, "original player possession is unavailable"
+    fc.active = false
+    st.freeCamGen = (st.freeCamGen or 0) + 1
+    local pc = fc.controller
+    local err
+    if valid(pc) then
+        local ok1, e1 = invoke(pc, "SetViewTargetWithBlend", fc.original, 0, 0, 0, false)
+        if not ok1 then err = e1 end
+        if valid(fc.gameplayCamera) then
+            local ok2, e2 = invoke(fc.gameplayCamera, "ActivateCameraForPlayerController", pc, true)
+            if not ok2 and not err then err = e2 end
         end
-        ok, err = callSetter(fc.controller, "Possess", fc.original)
+        pcall(invoke, pc, "SetIgnoreMoveInput", false)
+        pcall(invoke, pc, "SetIgnoreLookInput", false)
     else
-        ok, err = callSetter(fc.controller, "ConsoleCommand", "ToggleDebugCamera", true)
-        if not ok then ok, err = executeConsole("ToggleDebugCamera") end
+        err = "player controller is unavailable"
     end
-    if ok then st.freeCam = nil end
-    return ok, err
+    if valid(fc.cameraActor) then pcall(destroyFreeCamActor, fc.cameraActor) end
+    st.freeCam = nil
+    if err then return false, err end
+    return true
 end
 
 local function zoneNow()
@@ -1356,9 +1660,14 @@ local function emitRoomChange(source, explicitRoom)
     if not S.bus then return end
     local zone = zoneNow()
     local level = currentLevelName()
-    local room = explicitRoom
-    if type(room) ~= "string" or room == "" then
-        room = (zone ~= "unknown" and zone) or level or "unknown"
+    local room
+    if S.battleActive then
+        room = "battle"
+    else
+        room = explicitRoom
+        if type(room) ~= "string" or room == "" then
+            room = (zone ~= "unknown" and zone) or level or "unknown"
+        end
     end
     if room == "unknown" then return end
     if S.lastRoom == room then return end
@@ -1382,10 +1691,17 @@ local function ensureRoomHooks()
             if S.hookPaths[spec.path] == nil then
                 local ok = pcall(register, spec.path, function(self)
                     local explicit = spec.room
+                    if spec.room == "battle" or spec.source == "mainGame" or spec.source == "battleStart" then
+                        S.battleActive = true
+                    elseif spec.source == "searchMode" or spec.source == "searchResume"
+                        or spec.source == "searchWidget" or spec.source == "famRoom" then
+                        S.battleActive = false
+                    end
                     if not explicit and spec.source == "subLevel" then
                         local lv = read(self and self.get and self:get() or self, "Level")
                         if lv ~= nil then explicit = P.zoneFromText(tostring(lv)) end
                     end
+
                     emitRoomChange(spec.source, explicit)
                 end)
                 S.hookPaths[spec.path] = ok and true or false
@@ -1426,6 +1742,125 @@ local function ensureRoomHooks()
     end
     S.roomReady = any or S.roomWorldNotify or S.roomPolling
     return S.roomReady
+end
+
+local function interactRange2(entry, pos)
+    if not pos then return nil end
+    local dx = (pos.x or 0) - (entry.location.x or 0)
+    local dy = (pos.y or 0) - (entry.location.y or 0)
+    local dz = (pos.z or 0) - (entry.location.z or 0)
+    return dx * dx + dy * dy + dz * dz
+end
+
+local function hideInteractPrompt(entry)
+    local h = entry and entry.promptHandle
+    if entry then entry.promptHandle = nil end
+    if h ~= nil then
+        if type(h.close) == "function" then pcall(h.close, h) end
+        if type(h.hide) == "function" then pcall(h.hide, h) end
+    end
+end
+
+local function nearestPromptEntry(includeZone)
+    local pawn = playerPawn()
+    if not valid(pawn) then return nil end
+    local okL, loc = invoke(pawn, "K2_GetActorLocation")
+    local pos = okL and vectorFrom(loc) or nil
+    if not pos then return nil end
+    local currentZone
+    if includeZone then currentZone = zoneNow() end
+    local best, bestDist
+    for _, entry in pairs(S.interactables or {}) do
+        if not entry.removed and entry.enabled and entry.alive and entry.alive() then
+            local zoneOk = true
+            if entry.room ~= nil or entry.zone ~= nil then
+                if currentZone == nil then currentZone = zoneNow() end
+                if entry.room ~= nil and entry.room ~= currentZone then zoneOk = false end
+                if entry.zone ~= nil and entry.zone ~= currentZone then zoneOk = false end
+            end
+            if zoneOk then
+                local dist = interactRange2(entry, pos)
+                if dist and dist <= entry.radius * entry.radius then
+                    if not bestDist or dist < bestDist then best, bestDist = entry, dist end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function updateInteractPrompts()
+    local best = nearestPromptEntry(true)
+    for _, entry in pairs(S.interactables or {}) do
+        if entry ~= best then hideInteractPrompt(entry) end
+    end
+    if best and best.promptHandle == nil then
+        local ui = best.Mod and best.Mod.ui
+        if type(ui) == "table" and type(ui.banner) == "function" then
+            local label = best.label ~= "" and best.label or best.id
+            local ok, h = pcall(ui.banner, {
+                title = tostring(label),
+                text = "Press Interact",
+                seconds = 3600,
+                zOrder = 9996,
+            })
+            if ok and h then best.promptHandle = h end
+        end
+    end
+end
+
+local function ensurePromptLoop()
+    if S.promptPolling then return end
+    local sched = G("ExecuteWithDelay")
+    if type(sched) ~= "function" then return end
+    S.promptPolling = true
+    local inTick = false
+    local function tick()
+        if inTick or not S.promptPolling then return end
+        inTick = true
+        local any = false
+        for _, e in pairs(S.interactables or {}) do
+            if not e.removed then any = true; break end
+        end
+        if not any then
+            for _, e in pairs(S.interactables or {}) do
+                if e.promptHandle then hideInteractPrompt(e) end
+            end
+            S.promptPolling = false
+            inTick = false
+            return
+        end
+        pcall(updateInteractPrompts)
+        local again = G("ExecuteWithDelay")
+        if type(again) == "function" then again(100, tick) else S.promptPolling = false end
+        inTick = false
+    end
+    sched(100, tick)
+end
+
+local function triggerPromptInteraction()
+    local best = nearestPromptEntry(true)
+    if not best then return false end
+    if type(best.trigger) == "function" then
+        local ok, res = pcall(best.trigger, { id = best.id, room = best.room, zone = best.zone })
+        return ok and res or false
+    end
+    return false
+end
+
+local function ensurePromptHooks()
+    if S.promptHookReady ~= nil then return S.promptHookReady end
+    local reg = G("RegisterHook")
+    if type(reg) ~= "function" then S.promptHookReady = false; return false end
+    local any = false
+    for _, path in ipairs(PATHS.interactKeyHooks) do
+        local ok = pcall(reg, path, function()
+            pcall(triggerPromptInteraction)
+        end)
+        if ok then any = true end
+    end
+    S.promptHookReady = any
+    return any
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1812,13 +2247,19 @@ function M.forMod(m, api, Mod)
             when = def.when,
             actor = spawnedHandle,
             removed = false,
+            alive = alive,
+            Mod = Mod,
         }
+        entry.trigger = function(ctx) return world.triggerInteractable(iid, ctx) end
         S.interactables[iid] = entry
         modInteractables[iid] = entry
+        ensurePromptHooks()
+        ensurePromptLoop()
 
         local function removeEntry()
             if entry.removed then return false end
             entry.removed = true
+            hideInteractPrompt(entry)
             if S.interactables[iid] == entry then S.interactables[iid] = nil end
             modInteractables[iid] = nil
             if entry.actor then pcall(entry.actor.destroy) end
@@ -1836,6 +2277,8 @@ function M.forMod(m, api, Mod)
         end
         function handle.setEnabled(v)
             entry.enabled = v == true
+            if not entry.enabled then hideInteractPrompt(entry) end
+            if entry.enabled then ensurePromptLoop() end
             return entry.enabled
         end
         function handle.isEnabled()
@@ -1852,6 +2295,7 @@ function M.forMod(m, api, Mod)
         local entry = modInteractables[iid]
         if not entry or entry.removed then return false, "unknown interactable" end
         entry.removed = true
+        hideInteractPrompt(entry)
         if S.interactables[iid] == entry then S.interactables[iid] = nil end
         modInteractables[iid] = nil
         if entry.actor then pcall(entry.actor.destroy) end
@@ -1906,6 +2350,9 @@ function M.forMod(m, api, Mod)
             return ok, restoreErr
         end
         local count = applyDrunk(st, n)
+        if count == 0 then
+            count = applyDrunkFallback(st, n)
+        end
         if count == 0 then
             warnOnce(st, "drunk", "no drunk-effect actor/material readable (untested names)")
             return false, "no drunk effect target found"
@@ -1999,6 +2446,7 @@ function M.forMod(m, api, Mod)
             return fail(id, "stop: unknown effect '" .. tostring(name) .. "'")
         end
         local ok, err = restoreFx(st, nil, canonical)
+        if ok then st.ppValues[canonical] = nil end
         if not ok then ownership.failed(m, "effect " .. canonical, err) end
         return ok, err
     end
@@ -2008,6 +2456,7 @@ function M.forMod(m, api, Mod)
         if isEarlyStage() then return rejectEarly("Mod.fx.reset") end
         local errors = {}
         local ok, err = restoreFx(st)
+        if ok then st.ppValues = {} end
         if not ok then errors[#errors + 1] = err end
         local shakeOk, shakeErr = stopCameraShake(st, true)
         if not shakeOk then errors[#errors + 1] = shakeErr end
@@ -2065,6 +2514,11 @@ function M._reset()
     S.roomPolling = false
     S.lastRoom = nil
     S.interactables = {}
+    S.battleActive = false
+    S.ppModifierByAddress = {}
+    S.ppHookReady = nil
+    S.promptHookReady = nil
+    S.promptPolling = false
 end
 
 return M
