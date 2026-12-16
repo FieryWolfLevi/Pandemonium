@@ -976,6 +976,83 @@ do
         end)
     end)
 
+    test("d06-d07: soul realized before the subsystem retries SoulCache registration and cleans it on disable", function()
+        soulsMod._clear()
+        local assets = {}
+        local template = soulAsset("DA_Soul_Common_Late_01", {
+            SoulID = { ToString = function() return "SOULS_COMMON_LATE01" end },
+            SoulName = "Late",
+            RequiredCoin = 50,
+            FixedSpotCandidates = makeArray(),
+            bIsEnabled = true,
+        })
+        assets[1] = template
+        local soulCache = makeMap()
+        local acquiredCounts = makeMap()
+        local state = { ss = nil }
+        local pp = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {})
+        local hooks = {}
+        local class = mkObj("/Script/Bacchus.BCS_SoulDataAsset", {})
+        withGlobals({
+            FindAllOf = function(cls) if cls == "BCS_SoulDataAsset" then return assets end end,
+            FindFirstOf = function(cls)
+                if cls == "BCS_SoulSubsystem" and state.ss then return state.ss end
+                if cls == "BCS_PlayerProgressSubsystem" then return pp end
+                return nil
+            end,
+            StaticFindObject = function(path) if path == "/Script/Bacchus.BCS_SoulDataAsset" then return class end end,
+            StaticConstructObject = function(_, _, nameF)
+                local sname = type(nameF) == "table" and nameF.ToString and nameF:ToString() or tostring(nameF)
+                local o = mkObj("/Game/Bacchus/Gameplay/MainGame/Soul/" .. sname .. "." .. sname, {
+                    SoulID = { ToString = function() return sname end },
+                    SoulName = "Late",
+                    RequiredCoin = 50,
+                    FixedSpotCandidates = makeArray(),
+                    bIsEnabled = true,
+                })
+                assets[#assets + 1] = o
+                return o
+            end,
+            RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+            GetEnum = function() return fakeEnum() end,
+            FText = function(s) return { ToString = function() return s end } end,
+            FName = function(s) return { ToString = function() return s end } end,
+            ExecuteInGameThread = function(fn) fn() end,
+        }, function()
+            local m = { id = "D08Mod", dir = "Mods/D08Mod/", enabled = true, cleanups = {} }
+            local ext = soulsMod.forMod(m, {}, {})
+            local beforeWarns = #T.logs
+            T.truthy(ext.addSoul({ id = 2104, name = "Late Soul" }))
+            local clone = assets[2]
+            T.truthy(clone)
+            eq(clone.bIsEnabled, true)
+            eq(ext.souls.get(2104).loaded, true)
+            eq(soulCache._store["PNDM_Soul_2104"], nil, "not cached before the subsystem exists")
+            for i = beforeWarns + 1, #T.logs do
+                T.falsy(T.logs[i]:find("no soul cache", 1, true))
+            end
+            -- subsystem appears later; the start hook retries realization registration
+            state.ss = mkObj("/Script/Bacchus.BCS_SoulSubsystem", {
+                SoulCache = soulCache,
+                AcquiredSoulCounts = acquiredCounts,
+                FindSoulByID = function(_, sid)
+                    local key = type(sid) == "table" and sid.ToString and sid:ToString() or sid
+                    return soulCache._store[key]
+                end,
+            })
+            local start = hooks["/Script/Bacchus.BCS_MainGameSubsystem:Start"]
+            T.truthy(start and start.post, "start hook registered for delayed registration")
+            start.post()
+            eq(soulCache._store["PNDM_Soul_2104"], clone, "registered in SoulCache after retry")
+            acquiredCounts:Add({ ToString = function() return "PNDM_Soul_2104" end }, 1)
+            local clean, cerr = ownership.drain(m.cleanups)
+            T.truthy(clean, tostring(cerr))
+            eq(soulCache._store["PNDM_Soul_2104"], nil, "SoulCache entry removed on disable")
+            eq(acquiredCounts._store["PNDM_Soul_2104"], nil, "AcquiredSoulCounts entry removed on disable")
+            eq(clone.bIsEnabled, false)
+        end)
+    end)
+
     test("d06-d07: acquisition, permanent vs nextRound grants, save persistence, expiration, and drink unlock", function()
         soulsMod._clear()
         local drinksExt = require("api.game_drinks_ext")

@@ -248,6 +248,39 @@ pub fn write_hash_entry(
         .ok_or_else(|| "cannot write the map hash bucket head".to_string())
 }
 
+/// Clear one allocation bit after removing a sparse slot.
+pub fn clear_allocation_bit(
+    memory: &dyn Memory,
+    map_address: usize,
+    header: &MapSetHeader,
+    index: u32,
+) -> Result<(), String> {
+    if index >= header.num_bits {
+        return Err(format!("allocation bit {index} is outside NumBits {}", header.num_bits));
+    }
+    let word_index = (index / 32) as usize;
+    let byte_offset = word_index.checked_mul(4).ok_or("allocation word offset overflows")?;
+    let mask = 1u32 << (index % 32);
+    let address = if header.allocation_data != 0 {
+        header
+            .allocation_data
+            .checked_add(byte_offset)
+            .ok_or("allocation bit address overflows")?
+    } else {
+        map_address
+            .checked_add(ALLOCATION_INLINE)
+            .and_then(|base| base.checked_add(byte_offset))
+            .ok_or("inline allocation bit address overflows")?
+    };
+    let current = read_u32(memory, address)
+        .ok_or_else(|| format!("allocation bit word at {address:#x} is unreadable"))?;
+    let value = current & !mask;
+    memory
+        .write_into(address, &value.to_le_bytes())
+        .then_some(())
+        .ok_or_else(|| format!("cannot clear allocation bit at {address:#x}"))
+}
+
 /// Read the shared header at `map_address`.
 pub fn read_header(memory: &dyn Memory, map_address: usize) -> Result<MapSetHeader, String> {
     let read = |offset: usize| {
@@ -692,4 +725,82 @@ pub fn verify_hash_chain(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct FakeMemory(RefCell<Vec<u8>>);
+
+    impl Memory for FakeMemory {
+        fn read_into(&self, addr: usize, buf: &mut [u8]) -> bool {
+            let bytes = self.0.borrow();
+            let Some(bytes) = bytes.get(addr..addr.saturating_add(buf.len())) else {
+                return false;
+            };
+            buf.copy_from_slice(bytes);
+            true
+        }
+
+        fn write_into(&self, addr: usize, buf: &[u8]) -> bool {
+            let mut bytes = self.0.borrow_mut();
+            let Some(bytes) = bytes.get_mut(addr..addr.saturating_add(buf.len())) else {
+                return false;
+            };
+            bytes.copy_from_slice(buf);
+            true
+        }
+    }
+
+    #[test]
+    fn clear_allocation_bit_clears_inline_words() {
+        let memory = FakeMemory(RefCell::new(vec![0u8; 0x100]));
+        memory.write_into(0x10 + ALLOCATION_INLINE, &0xffff_ffffu32.to_le_bytes());
+        memory.write_into(0x10 + ALLOCATION_INLINE + 4, &0x0000_0003u32.to_le_bytes());
+        let header = MapSetHeader {
+            data: 0,
+            num: 0,
+            max: 0,
+            allocation_inline: [0xffff_ffff, 3, 0, 0],
+            allocation_data: 0,
+            num_bits: 128,
+            max_bits: 128,
+            first_free_index: -1,
+            num_free_indices: 0,
+            hash_inline: 0,
+            hash_data: 0,
+            hash_size: 0,
+        };
+        clear_allocation_bit(&memory, 0x10, &header, 5).unwrap();
+        clear_allocation_bit(&memory, 0x10, &header, 33).unwrap();
+        assert_eq!(read_u32(&memory, 0x10 + ALLOCATION_INLINE), Some(0xffff_ffdf));
+        assert_eq!(read_u32(&memory, 0x10 + ALLOCATION_INLINE + 4), Some(0x1));
+        assert!(clear_allocation_bit(&memory, 0x10, &header, 128).is_err());
+    }
+
+    #[test]
+    fn clear_allocation_bit_clears_secondary_words() {
+        let memory = FakeMemory(RefCell::new(vec![0u8; 0x100]));
+        memory.write_into(0x80, &0x0000_0101u32.to_le_bytes());
+        let header = MapSetHeader {
+            data: 0,
+            num: 0,
+            max: 0,
+            allocation_inline: [0; 4],
+            allocation_data: 0x80,
+            num_bits: 64,
+            max_bits: 64,
+            first_free_index: -1,
+            num_free_indices: 0,
+            hash_inline: 0,
+            hash_data: 0,
+            hash_size: 0,
+        };
+        clear_allocation_bit(&memory, 0x10, &header, 0).unwrap();
+        assert_eq!(read_u32(&memory, 0x80), Some(0x0000_0100));
+        clear_allocation_bit(&memory, 0x10, &header, 8).unwrap();
+        assert_eq!(read_u32(&memory, 0x80), Some(0));
+    }
 }

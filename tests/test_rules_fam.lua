@@ -46,6 +46,13 @@ local function fakeArray(items)
                 return function(_, fn) for i = 1, #store do fn(i, store[i]) end end
             end
             if k == "Add" then return function(_, v) store[#store + 1] = v end end
+            if k == "RemoveAt" then
+                return function(_, idx)
+                    if type(idx) ~= "number" or idx < 0 or idx >= #store then return false end
+                    table.remove(store, idx + 1)
+                    return true
+                end
+            end
             return nil -- Find / Contains are deliberately absent
         end,
         __newindex = function(_, k, v) if type(k) == "number" then store[k] = v end end,
@@ -319,6 +326,42 @@ test("famRules add clones a template, sets text and joins the pools", function()
     local other = mod.forMod({ id = "Other", dir = "/tmp/other/", enabled = true }, {}, ctx.Mod)
     local bad, berr = other.famRules.add({ id = 1001, name = "Clash" })
     T.falsy(bad); T.contains(berr, "already used")
+end)
+
+test("famRules struct pools: add writes struct fields, preserves existing entries, cleanup removes via RemoveAt", function()
+    local ctx = setup()
+    local structs = {
+        { SkillItem = ctx.rules[1], Weight = 5.5, WeightScaling = 2, ChangeCost = 3 },
+        { SkillItem = ctx.rules[3], Weight = 7, WeightScaling = 1, ChangeCost = 4 },
+    }
+    local array = fakeArray(structs)
+    ctx.levels[1]._data.FamSkillItems = array
+    local _, api = apiFor(ctx)
+    eq(table.concat(api.famRules.pool(1), ","), "1,3")
+    local ok, err = api.famRules.add({
+        id = 1001, name = "Struct Rule", description = "desc", levels = { 1 }, template = 1,
+    })
+    T.truthy(ok, tostring(err))
+    T.truthy(ctx.created)
+    eq(table.concat(api.famRules.pool(1), ","), "1,3,1001")
+    local store = array._s
+    if not store then
+        -- fakeArray keeps its backing store private; inspect through indexing
+        store = { array[1], array[2], array[3] }
+    end
+    eq(store[1], structs[1])
+    eq(store[2], structs[2])
+    eq(store[1].Weight, 5.5); eq(store[2].Weight, 7)
+    local added = store[3] or array[3]
+    T.truthy(added and type(added) == "table", "appended entry is a struct table")
+    eq(added.SkillItem, ctx.created)
+    eq(added.Weight, 1); eq(added.WeightScaling, 0); eq(added.ChangeCost, 0)
+    local clean, cerr = require("core.ownership").drain(ctx.modInfo.cleanups)
+    T.truthy(clean, tostring(cerr))
+    eq(table.concat(api.famRules.pool(1), ","), "1,3")
+    eq(array:GetArrayNum(), 2)
+    eq(array[1], structs[1]); eq(array[2], structs[2])
+    eq(ctx.created._data.bIsEnabled, false)
 end)
 
 test("famRules callbacks and ruleChanged fire from the Start/turn hooks", function()

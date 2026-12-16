@@ -500,7 +500,11 @@ local function allSouls()
     local filtered = {}
     for _, o in ipairs(out) do
         local n = fullName(o) or ""
-        if n:find("DA_Soul_", 1, true) or n:find("PNDM_Soul_", 1, true) then filtered[#filtered + 1] = o end
+        if n:find("DA_Soul_", 1, true) or n:find("PNDM_Soul_",1, true) then
+            local enabled = true
+            pcall(function() if o.bIsEnabled == false then enabled = false end end)
+            if enabled or n:find("DA_Soul_", 1, true) then filtered[#filtered + 1] = o end
+        end
     end
     return filtered
 end
@@ -891,7 +895,13 @@ local function registerSoulInProgress(entry, obj)
 end
 
 local function realizeSoul(id, entry)
-    if valid(entry.obj) then return true end
+    if valid(entry.obj) then
+        if not entry.registered then
+            local okR, registered = pcall(registerSoulInProgress, entry, entry.obj)
+            if okR and registered then entry.registered = true end
+        end
+        return true
+    end
     local ss = soulSubsystem()
     local pp = progress()
     if not ss and not pp then return false, "game not ready" end
@@ -924,8 +934,14 @@ local function realizeSoul(id, entry)
         S.registeringSoul = true
         local okRegister, registered = pcall(registerSoulInProgress, entry, obj)
         S.registeringSoul = false
+        entry.registered = okRegister and registered or false
         if not okRegister or not registered then
-            warnOnce("soul-cache", "no soul cache found on %s; the custom soul exists but may not be offered", PATHS.soulSubsystemClass)
+            if ss then
+                local okC, cache = pcall(function() return ss.SoulCache end)
+                if okC and cache ~= nil then
+                    warnOnce("soul-cache", "no soul cache found on %s; the custom soul exists but may not be offered", PATHS.soulSubsystemClass)
+                end
+            end
         end
     end)
     if not ok then return false, tostring(err) end
@@ -2083,14 +2099,24 @@ function M.forMod(m, api, Mod)
             if S.souls[d.id] == registered then S.souls[d.id] = nil end
             S.activeGrants[registered.soulId] = nil
             local ss = soulSubsystem()
-            if ss and ss.SoulCache and type(ss.SoulCache.Remove) == "function" then
-                pcall(function() ss.SoulCache:Remove(fname(registered.soulId)) end)
+            if ss then
+                local cache = nil
+                pcall(function() cache = ss.SoulCache end)
+                if cache ~= nil and type(cache.Remove) == "function" then
+                    pcall(function() cache:Remove(fname(registered.soulId)) end)
+                end
+                local counts = nil
+                pcall(function() counts = ss.AcquiredSoulCounts end)
+                if counts ~= nil and type(counts.Remove) == "function" then
+                    pcall(function() counts:Remove(fname(registered.soulId)) end)
+
+                end
             end
             if valid(registered.obj) then
                 local _, field = fieldOf(registered.obj, F_ENABLED)
-                if field then registered.obj[field] = false end
-                return false, "a realized soul can remain in game caches or saves"
+                if field then pcall(function() registered.obj[field] = false end) end
             end
+            return true
         end)
         S.soulLinks[d.id], links[d.id] = nil, nil
         local drinks = Mod.game and Mod.game.drinks
@@ -2100,7 +2126,8 @@ function M.forMod(m, api, Mod)
             watchDrinkLinks()
         end
         ensureStartHook()
-        scheduleRealize()
+        local okNow, realized = pcall(realizeSoul, d.id, registered)
+        if not okNow or not realized then scheduleRealize() end
         if d.onSwallow then addSwallowListener(m, alive, d.onSwallow, d.id) end
         return true
     end

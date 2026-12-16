@@ -537,6 +537,21 @@ impl Backend for Mock {
         Err("not an array".to_string())
     }
 
+    fn array_remove(&self, reference: &ValueRef, index: u32) -> Result<bool, String> {
+        let mut containers = self.containers.borrow_mut();
+        if let Some((_, Container::Array(items))) = containers
+            .iter_mut()
+            .find(|(candidate, _)| candidate == reference)
+        {
+            if (index as usize) < items.len() {
+                items.remove(index as usize);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        Err("not an array".to_string())
+    }
+
     fn map_len(&self, reference: &ValueRef) -> Result<u32, String> {
         match self.container_value(reference) {
             Some(Container::Map(entries)) => Ok(entries.len() as u32),
@@ -578,6 +593,19 @@ impl Backend for Mock {
                 entries.push((key.clone(), value.clone()));
             }
             return Ok(());
+        }
+        Err("not a map".to_string())
+    }
+
+    fn map_remove(&self, reference: &ValueRef, key: &BValue) -> Result<bool, String> {
+        let mut containers = self.containers.borrow_mut();
+        if let Some((_, Container::Map(entries))) = containers
+            .iter_mut()
+            .find(|(candidate, _)| candidate == reference)
+        {
+            let before = entries.len();
+            entries.retain(|(candidate, _)| candidate != key);
+            return Ok(entries.len() != before);
         }
         Err("not a map".to_string())
     }
@@ -1189,8 +1217,17 @@ fn arrays_are_one_based_and_support_foreach_add_get_and_assignment() {
         assert(a[4] == 11)
         assert(#a == 4)
 
+        assert(a:RemoveAt(1) == true)
+        assert(a:GetArrayNum() == 3)
+        assert(a[1]:GetAddress() == 0x20)
+        assert(a[2] == 7)
+        assert(a[3] == 11)
+        assert(a:RemoveAt(9) == false)
+        local neg = pcall(function() a:RemoveAt(-1) end)
+        assert(not neg)
+
         local copy = a:get()
-        assert(copy:GetArrayNum() == 4)
+        assert(copy:GetArrayNum() == 3)
         assert(a[0] == nil)
         "#,
     );
@@ -1236,6 +1273,12 @@ fn maps_iterate_find_and_add_entries() {
         m:Add("two", 42)
         assert(m:GetArrayNum() == 2)
         assert(m:Find("two"):get() == 42)
+
+        assert(m:Remove("one") == true)
+        assert(m:GetArrayNum() == 1)
+        assert(m:Find("one") == nil)
+        assert(m:Find("two"):get() == 42)
+        assert(m:Remove("missing") == false)
         "#,
     );
 }

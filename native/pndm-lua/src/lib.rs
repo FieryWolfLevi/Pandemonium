@@ -4021,6 +4021,28 @@ impl UserData for ArrayUserdata {
             let value = lua_to_bvalue(&value).map_err(runtime)?;
             this.push(&value).map_err(runtime)
         });
+        methods.add_method("RemoveAt", |_, this, index: i64| {
+            if index < 0 {
+                return Err(runtime("array RemoveAt index must be >= 0"));
+            }
+            let index = index as u32;
+            match &this.store {
+                ArrayStore::Live(reference) => this
+                    .core
+                    .backend
+                    .array_remove(&reference.resolve().map_err(runtime)?, index)
+                    .map_err(runtime),
+                ArrayStore::Detached(items) => {
+                    let mut items = items.borrow_mut();
+                    if (index as usize) < items.len() {
+                        items.remove(index as usize);
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                }
+            }
+        });
         methods.add_meta_method(MetaMethod::Index, |lua, this, key: Value| {
             let Some(index) = array_index(&key) else {
                 return Ok(Value::Nil);
@@ -4339,6 +4361,25 @@ impl UserData for MapUserdata {
                         value.retain(&this.core).map_err(runtime)?,
                     ));
                     Ok(())
+                }
+            }
+        });
+        methods.add_method("Remove", |_, this, wanted: Value| {
+            let wanted = lua_to_bvalue(&wanted).map_err(runtime)?;
+            match &this.store {
+                MapStore::Live(reference) => this
+                    .core
+                    .backend
+                    .map_remove(&reference.resolve().map_err(runtime)?, &wanted)
+                    .map_err(runtime),
+                MapStore::Detached(entries) => {
+                    let mut entries = entries.borrow_mut();
+                    let before = entries.len();
+                    entries.retain(|(k, _)| {
+                        let key = k.resolve().unwrap_or(BValue::Nil);
+                        !(key == wanted || value_equals(&key, &wanted))
+                    });
+                    Ok(entries.len() != before)
                 }
             }
         });

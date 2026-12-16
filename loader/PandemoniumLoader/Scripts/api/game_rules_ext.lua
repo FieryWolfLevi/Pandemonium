@@ -519,19 +519,31 @@ local function structItemId(raw)
     return nil
 end
 
+local function structFields(raw)
+    local fields = {}
+    pcall(function()
+        local si = raw.SkillItem
+        if si ~= nil then fields.SkillItem = tostring(si) end
+    end)
+    pcall(function() local v = raw.Weight; if v ~= nil then fields.Weight = v end end)
+    pcall(function() local v = raw.WeightScaling; if v ~= nil then fields.WeightScaling = v end end)
+    pcall(function() local v = raw.ChangeCost; if v ~= nil then fields.ChangeCost = v end end)
+    return fields
+end
+
 local function collectContainer(c, kind)
-    local out, seen, keys = {}, {}, {}
+    local out, seen, keys, details = {}, {}, {}, {}
     local function add(raw, key)
         local v = deref(raw)
-        local isObj = valid(v)
-        if not isObj and not isInt(v) and type(v) ~= "string" then
-            local sid, sval = structItemId(v)
-            if sid then
-                out[#out + 1] = sid
-                if key ~= nil then keys[sid] = key end
-            end
+        local sid = structItemId(v)
+        if sid then
+            out[#out + 1] = sid
+            details[#details + 1] = { struct = true, fields = structFields(raw) }
+            if key ~= nil then keys[sid] = key end
             return
         end
+        local isObj = valid(v)
+        if not isObj and not isInt(v) and type(v) ~= "string" then return end
         if isObj then
             local addr
             local ok, a = pcall(function() return v:GetAddress() end)
@@ -541,6 +553,7 @@ local function collectContainer(c, kind)
         end
         local id = valueId(v)
         out[#out + 1] = v
+        details[#details + 1] = {}
         if key ~= nil and id ~= nil then keys[id] = key end
     end
     local ok = pcall(function()
@@ -557,17 +570,21 @@ local function collectContainer(c, kind)
         pcall(function() n = c:GetArrayNum() end)
         for i = 1, n do add(c[i]) end
     end
-    return out, keys
+    return out, keys, details
 end
 
 local function readContainerIds(c, kind)
-    local items, keys = collectContainer(c, kind)
-    local ids, entryKind, seen = {}, nil, {}
-    for _, item in ipairs(items) do
+    local items, keys, details = collectContainer(c, kind)
+    local ids, entryKind, seen, entries = {}, nil, {}, {}
+    for index, item in ipairs(items) do
         local id = valueId(item)
         if id then
             if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
-            if entryKind == nil then
+            local detail = details[index]
+            if detail and detail.struct then
+                entries[id] = detail.fields
+                if entryKind == nil then entryKind = "struct" end
+            elseif entryKind == nil then
                 local v = deref(item)
                 if type(v) == "string" then entryKind = "name"
                 elseif isInt(v) then entryKind = "number"
@@ -575,7 +592,7 @@ local function readContainerIds(c, kind)
             end
         end
     end
-    return ids, { kind = kind, keys = keys, entryKind = entryKind, container = c }
+    return ids, { kind = kind, keys = keys, entryKind = entryKind, container = c, entries = entries }
 end
 
 local function getClassOf(obj)
@@ -778,6 +795,36 @@ local function writePool(meta, ids)
         values[i] = v
     end
     if kind == "array" then
+        if meta.entryKind == "struct" then
+            local n = 0
+            pcall(function() n = container:GetArrayNum() end)
+            for i = 1, #ids do
+                local id = ids[i]
+                local curId = nil
+                pcall(function() curId = structItemId(container[i]) end)
+                if curId ~= id then
+                    local fields = meta.entries and meta.entries[id]
+                    local tbl = {}
+                    local src = fields or { Weight = 1, WeightScaling = 0, ChangeCost = 0 }
+                    for k, fv in pairs(src) do tbl[k] = fv end
+                    tbl.SkillItem = values[i]
+                    local ok = pcall(function() container[i] = tbl end)
+                    if not ok then return false, "cannot write pool array entry " .. i end
+                end
+            end
+            for i = n, #ids + 1, -1 do
+                local ok, rm = pcall(function() return container.RemoveAt end)
+                local done = ok and type(rm) == "function"
+                if done then
+                    done = pcall(function() container:RemoveAt(i - 1) end)
+                end
+                if not done then
+                    local ok2, err2 = pcall(function() container[i] = nil end)
+                    if not ok2 then return false, "cannot clear pool array entry " .. i .. ": " .. tostring(err2) end
+                end
+            end
+            return true
+        end
         for i, v in ipairs(values) do
             local ok = pcall(function() container[i] = v end)
             if not ok then return false, "cannot write pool array entry " .. i end
@@ -785,7 +832,6 @@ local function writePool(meta, ids)
         local n = 0
         pcall(function() n = container:GetArrayNum() end)
         for i = #values + 1, n do
-            -- Null refs are the only portable way to shrink an object array through reflection.
             local ok, err = pcall(function() container[i] = nil end)
             if not ok then return false, "cannot clear pool array entry " .. i .. ": " .. tostring(err) end
         end
@@ -1759,8 +1805,11 @@ function M.forMod(modInfo, api, Mod)
                 syncChallengeMultipliers(S.activeIds)
                 if valid(entry.obj) then
                     undo[#undo + 1] = function()
-                        entry.obj.bIsEnabled = false
-                        return false, "a realized rule can remain in engine state"
+                        if valid(entry.obj) then
+                            local ok = pcall(function() entry.obj.bIsEnabled = false end)
+                            if not ok then return false, "could not disable custom rule" end
+                        end
+                        return true
                     end
                 end
                 return ownership.drain(undo)

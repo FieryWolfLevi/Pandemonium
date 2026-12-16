@@ -157,7 +157,11 @@ local function allDrinks()
     local out = {}
     local list = FindAllOf("BCS_DrinkDataAsset") or {}
     for _, d in ipairs(list) do
-        if valid(d) then out[#out + 1] = d end
+        if valid(d) then
+            local enabled = true
+            pcall(function() if d.bIsEnabled == false then enabled = false end end)
+            if enabled then out[#out + 1] = d end
+        end
     end
     return out
 end
@@ -365,19 +369,41 @@ local function applyTrickFields(obj, f, modDir, set)
         local bgTex = loadTrickTexture(f.background, nil, modDir)
         if bgTex then pcall(function() obj.DescriptionImage = bgTex end) end
     end
-    if f.description or f.params or f.rankParams then
-        eachRank(obj, function(rank, rd, _, skill)
+    if f.description or f.params or f.rankParams or f.neutralize then
+        eachRank(obj, function(rank, rd, sd, skill)
             if f.description then
                 local d = defs.descriptionForRank(f.description, rank)
                 if d then set(rd, "SkillDescriptionMain", FText(d), skill .. ":rank:" .. rank) end
             end
-            local n = rd.SkillEffects:GetArrayNum()
-            for i = 1, n do
-                local e = rd.SkillEffects[i]
-                if valid(e) then
-                    for k, v in pairs(f.params or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
-                    local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
-                    for k, v in pairs(rp or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+            if f.neutralize then
+                pcall(function() sd.bForceMoveToSelectGlass = false end)
+                local arr = rd.SkillEffects
+                if arr then
+                    local guard = 0
+                    while guard < 256 do
+                        local n = 0
+                        pcall(function() n = arr:GetArrayNum() end)
+                        if type(n) ~= "number" or n <= 0 then break end
+                        local ok = pcall(function()
+                            if type(arr.RemoveAt) == "function" then arr:RemoveAt(0)
+                            else arr[1] = nil end
+                        end)
+                        if not ok then break end
+                        local n2 = 0
+                        pcall(function() n2 = arr:GetArrayNum() end)
+                        if type(n2) ~= "number" or n2 >= n then break end
+                        guard = guard + 1
+                    end
+                end
+            else
+                local n = rd.SkillEffects:GetArrayNum()
+                for i = 1, n do
+                    local e = rd.SkillEffects[i]
+                    if valid(e) then
+                        for k, v in pairs(f.params or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+                        local rp = f.rankParams and (f.rankParams[rank] or f.rankParams[tostring(rank)])
+                        for k, v in pairs(rp or {}) do pcall(function() set(e, k, v, skill .. ":rank:" .. rank .. ":effect:" .. i) end) end
+                    end
                 end
             end
         end)
@@ -820,14 +846,81 @@ function M.forMod(modInfo, api)
     end
 
 
+    local function removeArrayIdentity(arr, obj)
+        if not arr or not valid(obj) then return true end
+        local target
+        pcall(function() target = obj:GetAddress() end)
+        if target == nil then return true end
+        local n = 0
+        pcall(function() n = arr:GetArrayNum() end)
+        for i = n, 1, -1 do
+            local item
+            local same = false
+            pcall(function() item = arr[i] end)
+            pcall(function() same = valid(item) and item:GetAddress() == target end)
+            if same then
+                local removed = false
+                pcall(function()
+                    if type(arr.RemoveAt) == "function" then
+                        removed = arr:RemoveAt(i - 1) == true
+                    end
+                end)
+                if not removed then
+                    pcall(function() arr[i] = nil end)
+                end
+            end
+        end
+        local left = 0
+        pcall(function() left = arr:GetArrayNum() end)
+        for i = 1, left do
+            local item, same = nil, false
+            pcall(function() item = arr[i] end)
+            pcall(function() same = valid(item) and item:GetAddress() == target end)
+            if same then return false end
+        end
+        return true
+    end
+
     local function ownRegistration(kind, records, key, entry)
         records[key] = entry
         ownership.defer(modInfo, kind .. " " .. tostring(key), function()
             if records[key] == entry then records[key] = nil end
-            if valid(entry.obj) then
-                local ok, err = pcall(function() entry.obj.bIsEnabled = false end)
-                return false, ok and "a realized asset can remain in game caches or saves" or tostring(err)
-            end
+            local ok, err = pcall(function()
+                local obj = entry.obj
+                if not valid(obj) then return end
+                local disabled = pcall(function() obj.bIsEnabled = false end)
+                if not disabled then error("could not disable custom asset") end
+                local pp = progress()
+                if not pp then return end
+                local cache
+                if kind == "drink registration" then
+                    pcall(function() cache = pp.DrinkCache end)
+                else
+                    pcall(function() cache = pp.SkillItemCache end)
+                end
+                if cache ~= nil then
+                    local exists = false
+                    pcall(function() exists = cache:Find(key) ~= nil end)
+                    if exists then
+                        local rok, removed = pcall(function() return cache:Remove(key) end)
+                        if not rok or removed == false then error("could not remove asset from cache") end
+                        local still = false
+                        pcall(function() still = cache:Find(key) ~= nil end)
+                        if still then error("custom asset remains in cache after removal") end
+                    end
+                end
+                local arr
+                if kind == "drink registration" then
+                    pcall(function() arr = pp.UnlockedDrinks end)
+                else
+                    pcall(function() arr = pp.UnlockedSkillItems end)
+                end
+                if not removeArrayIdentity(arr, obj) then
+                    error("custom asset remains in unlocked list after removal")
+                end
+            end)
+            if not ok then return false, tostring(err) end
+            return true
         end)
     end
 
@@ -905,9 +998,11 @@ function M.forMod(modInfo, api)
         if not d then return fail("drinks.add: %s", err) end
         claim("drink", d.id)
         if S.drinks[d.id] and S.drinks[d.id].modId ~= id then return fail("drinks.add: id %d is already used by mod %s", d.id, tostring(S.drinks[d.id].modId)) end
-        ownRegistration("drink registration", S.drinks, d.id,
-            { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} })
+        local entry = { def = d, modId = id, modDir = dir, mod = modInfo, consumedToken = d.onConsumed and {} }
+        ownRegistration("drink registration", S.drinks, d.id, entry)
         if d.onConsumed then HOOKS.drink() end
+        local okNow, realized = pcall(realizeDrink, d.id, entry)
+        if okNow and realized then pcall(unlockDrink, entry) end
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -933,11 +1028,22 @@ function M.forMod(modInfo, api)
     end
     function g.drinks.list()
         local out = {}
+        local seen = {}
         for _, d in ipairs(allDrinks()) do
             local n = fullName(d) or ""
             if n:find("/Gameplay/MainGame/Drink/", 1, true) then
                 local info = drinkInfo(d)
-                if info then info.custom = S.drinks[info.id] ~= nil; out[#out + 1] = info end
+                if info and not seen[info.id] then
+                    seen[info.id] = true
+                    info.custom = S.drinks[info.id] ~= nil
+                    out[#out + 1] = info
+                end
+            end
+        end
+        for id2, c in pairs(S.drinks) do
+            if not seen[id2] and valid(c.obj) then
+                local info = drinkInfo(c.obj)
+                if info then info.custom = true; seen[id2] = true; out[#out + 1] = info end
             end
         end
         table.sort(out, function(a, b) return a.id < b.id end)
@@ -960,7 +1066,10 @@ function M.forMod(modInfo, api)
         if not t then return fail("tricks.add: %s", err) end
         claim("card", t.id)
         if S.tricks[t.id] and S.tricks[t.id].modId ~= id then return fail("tricks.add: id %d is already used by mod %s", t.id, tostring(S.tricks[t.id].modId)) end
-        ownRegistration("card registration", S.tricks, t.id, { def = t, modId = id, modDir = dir })
+        local entry = { def = t, modId = id, modDir = dir }
+        ownRegistration("card registration", S.tricks, t.id, entry)
+        local okNow, realized = pcall(realizeTrick, t.id, entry)
+        if okNow and realized then pcall(unlockTrick, entry) end
         scheduleRealize()
         if bus.count("gameStart") == 0 then HOOKS.gameStart() end
         return true
@@ -986,14 +1095,33 @@ function M.forMod(modInfo, api)
     end
     function g.tricks.list()
         local out = {}
-        for _, t in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
-            if valid(t) then
-                local n = fullName(t) or ""
-                local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
-                local custom = n:find("PNDM_Trick_", 1, true) ~= nil
-                if (pkg and pkg == nm) or custom then
-                    local info = trickInfo(t)
-                    if info then info.custom = custom; out[#out + 1] = info end
+        local seen = {}
+        for _, tObject in ipairs(FindAllOf("BCS_SkillItemDataAsset") or {}) do
+            if valid(tObject) then
+                local enabled = true
+                pcall(function() if tObject.bIsEnabled == false then enabled = false end end)
+                if enabled then
+                    local n = fullName(tObject) or ""
+                    local pkg, nm = n:match("/(DA_SkillItem%w*_%d+)%.(DA_SkillItem%w*_%d+)$")
+                    local custom = n:find("PNDM_Trick_", 1, true) ~= nil
+                    if (pkg and pkg == nm) or custom then
+                        local info = trickInfo(tObject)
+                        if info and not seen[info.id] then
+                            seen[info.id] = true
+                            info.custom = custom
+                            out[#out + 1] = info
+                        end
+                    end
+                end
+            end
+        end
+        for id2, c in pairs(S.tricks) do
+            if not seen[id2] and valid(c.obj) then
+                local info = trickInfo(c.obj)
+                if info then
+                    info.custom = true
+                    seen[id2] = true
+                    out[#out + 1] = info
                 end
             end
         end
