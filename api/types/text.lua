@@ -73,7 +73,7 @@
 ---@field version fun(): integer counter that changes when a row is added or a text table reloads (useful for caches)
 ---@field add fun(group: Pndm.TextGroup|string, key: string, texts: Pndm.TextRow): boolean|nil, string|nil queues a row for map-backed tables only; the key must start with `<MODID>_`
 ---@field addFromFile fun(rel: string): integer|nil, string|nil queues JSON rows for map-backed tables; returns the number queued
----@field registerBundle fun(spec: Pndm.TextBundleSpec): Pndm.TextBundleHandle|nil, string|nil registers selectable languages (also synced into the in-game Language Settings UI), mod text, and vanilla overrides; automatically reverts the active language on disable/unregister
+---@field registerBundle fun(spec: Pndm.TextBundleSpec): Pndm.TextBundleHandle|nil, string|nil registers custom languages, mod text and vanilla overrides; overrides are applied to live widgets, base-language switches change the engine culture, and everything is restored on unregister/disable
 ---@field setLanguage fun(code: string|nil): boolean, string switches runtime language (loader-side override preserved across startup; `nil` reverts to game language)
 ---@field languages fun(): Pndm.TextLanguageInfo[] lists built-in and registered custom languages
 ---@field onLanguageChanged fun(fn: fun(newLang: string, prevLang: string)): fun(): boolean registers a runtime language-change listener
