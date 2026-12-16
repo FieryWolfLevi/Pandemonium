@@ -1030,6 +1030,9 @@ function M.applyWidgetOverrides()
                             -- which row it belongs to, so leave it unchanged instead of picking a
                             -- translation by Lua table iteration order.
                             map[source] = false
+                        elseif previous.key > key then
+                            -- Same translation from multiple keys: keep a stable binding owner.
+                            map[source] = entry
                         end
                     end
                 end
