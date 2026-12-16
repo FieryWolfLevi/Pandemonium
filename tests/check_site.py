@@ -1,5 +1,7 @@
 """Check rendered links, heading anchors, version placeholders and the starter mod."""
 from html.parser import HTMLParser
+from html import unescape
+from zipfile import ZipFile
 import json
 from pathlib import Path
 import re
@@ -12,6 +14,7 @@ from jsonschema import validate
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
+        self.path = path
         self.links = []
         self.ids = set()
         self.source = path.read_text()
@@ -22,12 +25,14 @@ class Page(HTMLParser):
             if name in ("src", "href"):
                 self.links.append(value)
             if name == "id":
+                if value in self.ids:
+                    errors.append(f"{self.path}: duplicate id {value}")
                 self.ids.add(value)
 
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "_site").resolve()
-pages = {p: Page(p) for p in root.rglob("*.html")}
 errors = []
+pages = {p: Page(p) for p in root.rglob("*.html")}
 for path, page in pages.items():
     if "not affiliated" not in page.source or re.search(r"@[A-Z_]+@", page.source):
         errors.append(f"{path}: missing disclaimer or unexpanded placeholder")
@@ -50,6 +55,13 @@ for source in Path("docs/api").glob("*.md"):
 guide = pages[root / "modding.html"].source
 manifest = re.search(r"<pre><code>(\{.*?\})</code></pre>", guide, re.S)
 validate(json.loads(manifest[1]), json.loads(Path("api/mod.schema.json").read_text()))
+with ZipFile(root / "MyMod.zip") as archive:
+    for filename in ("mod.json", "main.lua"):
+        code = archive.read(f"MyMod/{filename}").decode().strip()
+        if code not in unescape(guide) or code not in Path("docs/MODDING.md").read_text():
+            errors.append(f"Starter {filename} differs from tutorial")
+if ">Mod.ui.toast</code>" not in pages[root / "reference/index.html"].source:
+    errors.append("Starter toast function missing from API search")
 if errors:
     sys.exit("\n".join(errors))
 print(f"Verified {len(pages)} pages, internal links, API index and starter manifest")

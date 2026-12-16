@@ -8,7 +8,7 @@ elif command -v python >/dev/null 2>&1; then
     PYTHON=python
 else
     echo "Python 3 was not found on PATH." >&2
-    echo "Install Python 3.9 or newer from https://www.python.org/downloads/ and run this script again." >&2
+    echo "Install Python 3.10 or newer from https://www.python.org/downloads/ and run this script again." >&2
     exit 1
 fi
 exec "$PYTHON" "$ROOT/cli.py" setup "$@"

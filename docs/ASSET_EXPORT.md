@@ -4,7 +4,9 @@ These tools inspect cooked game assets for mod development. They are local analy
 
 ## Requirements
 
-- Python 3.9 or newer (the source uses `str.removeprefix`, introduced in Python 3.9).
+- Python 3.10 or newer. Run commands from the folder containing `modders-tools/` in the
+  [tools ZIP](https://github.com/FieryWolfLevi/Pandemonium/releases/latest/download/PandemoniumModdersTools.zip)
+  or a source checkout. On Windows, use `py -3` instead of `python3`.
 - `numpy` and Pillow (`PIL`) for `ue_convert.py`: `python3 -m pip install numpy Pillow`. `setup-workspace` offers to install them; if they are absent, texture conversion is skipped with one note and texture assets are kept as raw `.uasset`/`.uexp` files while other conversion continues.
 - For `.pak` entries compressed with Oodle, the matching Oodle shared library is required. Public source checkouts do not include it. Put `oo2core_*_win64.dll` (Windows) or `liboo2core*.so*` (Linux) in `modders-tools/oodle/` and `pak_extract.py` finds it automatically; otherwise pass `--oodle /path/to/library` or set `OODLE_LIB`. The script also checks `third_party/retoc/bin/liboo2corelinux64.so.9` if present. About 1,600 of the Pandemonium pak entries use Oodle; without a library they are skipped and the rest still extract.
 - For IoStore `.utoc/.ucas` conversion, install/build `retoc`; public source checkouts do not include its binary. The game's main content (including `Text`/localization and most assets) lives in those containers, so `retoc` is required for a complete export. Put `retoc.exe` (Windows) or `retoc` (Linux) in `modders-tools/retoc/` and `pak_extract.py` finds it automatically; otherwise pass `--retoc /path/to/retoc` or set `PANDEMONIUM_RETOC`. Without it, only loose `.pak` entries are extracted.
@@ -39,7 +41,7 @@ end)
 
 For dialogue, search the exported `Bacchus/Audio/Voice/` directory for the line key. For example, `BATTLE_WIN_PHASE000_010.wav` corresponds to the key `BATTLE_WIN_PHASE000_010`. See [voice replacement](api/assets.md#replace-a-voice-line) for the call. Keep the original export outside the mod.
 
-## Generate blank card backgrounds
+## Generate blank card backgrounds (source checkout only)
 
 After exporting card textures, run the following from the repository root. The script requires Pillow.
 
@@ -54,11 +56,11 @@ Keep generated game artwork local unless you have permission to redistribute it.
 
 ## Extract pak files
 
-Run these commands from the public checkout root (the directory containing `tools/`, `docs/`, and `api/`):
+From the folder containing `modders-tools/`, choose a game directory or a single archive:
 
 ```sh
-python3 tools/pak_extract.py /path/to/game
-python3 tools/pak_extract.py /path/to/game/PUKEY_GODDESS_SHOT_TRICK/Content/Paks/PUKEY_GODDESS_SHOT_TRICK-Windows.pak -o assets_export
+python3 modders-tools/cli.py assets pak-extract /path/to/game -o ../assets_export
+python3 modders-tools/cli.py assets pak-extract /path/to/game/PUKEY_GODDESS_SHOT_TRICK/Content/Paks/PUKEY_GODDESS_SHOT_TRICK-Windows.pak -o ../assets_export
 ```
 
 Positional inputs are one or more `.pak` files and/or directories. Directories are searched recursively. Matching pak files are processed by basename order; later archives can overwrite earlier output files. The default destination is `assets_export/` relative to the current working directory (ignored by the repo's `.gitignore`). `-o DIR` or `--out DIR` selects another destination.
@@ -99,7 +101,7 @@ The `replace/` directory mirrors the exported project-relative path, including t
 To extract paks and convert `.utoc/.ucas` containers found under a game directory:
 
 ```sh
-python3 tools/pak_extract.py /path/to/game --iostore \
+python3 modders-tools/cli.py assets pak-extract /path/to/game --iostore \
   --retoc /path/to/retoc --oodle /path/to/liboo2corelinux64.so.9 \
   -o assets_export
 ```
@@ -113,8 +115,8 @@ Oodle is only needed for pak entries that use Oodle compression. `--oodle PATH` 
 `ue_convert.py` can also be run directly on a tree of `.uasset/.uexp/.ubulk` files, such as a staged tree produced by `retoc to-legacy`:
 
 ```sh
-python3 tools/ue_convert.py /path/to/legacy -o /path/to/converted
-python3 tools/ue_convert.py /path/to/legacy -o /path/to/converted --keep-raw -j 2
+python3 modders-tools/cli.py assets ue-convert /path/to/legacy -o /path/to/converted
+python3 modders-tools/cli.py assets ue-convert /path/to/legacy -o /path/to/converted --keep-raw -j 2
 ```
 
 `-o/--out` is required. `-j/--workers` sets worker count (default 4; internally capped at four). **Use a disposable staging copy as the source:** whenever source and destination differ, raw package sidecars are moved from source into output, including with `--keep-raw`. With `--keep-raw`, raw packages for converted assets are also retained in output; without it, their raw sidecars are removed after successful conversion. Unsupported or failed packages keep their raw sidecars in output either way. Source and destination may be the same for in-place conversion, but back up important data first.

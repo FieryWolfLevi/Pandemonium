@@ -8,7 +8,7 @@ if not defined PY (
 )
 if not defined PY (
     echo Python 3 was not found on PATH.
-    echo Install Python 3.9 or newer from https://www.python.org/downloads/ and tick
+    echo Install Python 3.10 or newer from https://www.python.org/downloads/ and tick
     echo Add python.exe to PATH, or install it from the Microsoft Store.
     pause
     exit /b 1

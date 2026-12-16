@@ -20,18 +20,23 @@
 > Unofficial fan project. Not affiliated with or endorsed by the game's developer or publisher. No game files are
 > included. **Mods are code:** only install mods from people you trust.
 
-## Quick start
+## Play with mods
 
 1. Download the installer from the [latest release](https://github.com/FieryWolfLevi/Pandemonium/releases/latest)
    (`PandemoniumInstaller-windows-x86_64.exe` on Windows, `PandemoniumInstaller-linux-x86_64` on Linux / Steam Deck).
 2. Close the game, run the installer, and click **Install** (or **Update**).
 3. Click **Open Mods folder** to add mods, or **Launch game** to open the **Mods** menu on the title screen.
 
-Full guides live on the website:
-- **Playing with mods:** [How to add mods, turn mods off, troubleshoot, and uninstall](https://fierywolflevi.github.io/Pandemonium/mods.html)
-- **Making mods:** [One-click workspace, starter mod, examples, and API reference](https://fierywolflevi.github.io/Pandemonium/modding.html)
-- **AI coding assistants:** [modders-tools/AGENTS.md](modders-tools/AGENTS.md)
-- **Release history:** [CHANGELOG.md](CHANGELOG.md)
+See [adding mods and troubleshooting](https://fierywolflevi.github.io/Pandemonium/mods.html) or the [release history](CHANGELOG.md).
+
+## Make your first mod
+
+1. [Download the starter ZIP](https://fierywolflevi.github.io/Pandemonium/MyMod.zip) or copy [examples/MyMod](examples/MyMod) from a checkout.
+2. Put the **MyMod** folder in the game's **Mods** folder. Check for `Mods/MyMod/mod.json` and `Mods/MyMod/main.lua`.
+3. Start the game, check **My Mod** is enabled, close the menu and press **F6**. You should see **Cheers!**
+4. Change the message in `main.lua`, save and restart. You only need a text editor.
+
+[Step-by-step tutorial](docs/MODDING.md#your-first-mod) · [Editor & wizard](modders-tools/README.md) · [Guide index](docs/README.md) · [API search](https://fierywolflevi.github.io/Pandemonium/reference/index.html) · [AI assistant guide](modders-tools/AGENTS.md)
 
 <details>
 <summary><b>Example mods</b></summary>
@@ -40,11 +45,22 @@ Copy any folder from `examples/` into your `Mods/` folder:
 
 | Mod | What it does |
 |---|---|
+| [MyMod](examples/MyMod) | Shows a greeting with a configurable hotkey |
 | [NewDrinks](examples/NewDrinks/README.md) | Adds Sinoff Ice (random strength, freezing screen effect, sound) and Sinoff Classic |
 | [SkipIntro](examples/SkipIntro) | Skips the startup notice and opening movie; configurable in settings |
 | [Ultrawide](examples/Ultrawide) | Removes letterboxing and fits menus/videos on non-16:9 displays |
 
 </details>
+
+## Repository map
+
+| If you want to… | Start here |
+|---|---|
+| Write a mod | [docs/](docs/README.md) for tutorials, [examples/](examples/) for runnable mods |
+| Get autocomplete or validate a manifest | [api/](api/README.md) for editor types and JSON schemas |
+| Create a workspace or export local references | [modders-tools/](modders-tools/README.md) |
+| Understand the loader | [Lua scripts](loader/PandemoniumLoader/Scripts/) and [Rust runtime](native/README.md) |
+| Contribute | [CONTRIBUTING.md](CONTRIBUTING.md), [installer/](installer/README.md), [tests/](tests/), [build tools](tools/), [website](site/) and [branding](brand/README.md) |
 
 <a id="compatibility-and-known-issues"></a>
 <details>
@@ -80,7 +96,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for dependencies and checks.
 
 ```bash
 lua5.4 tests/run.lua             # Lua unit tests
-cargo test --workspace           # Native Rust runtime tests (from native/)
+cargo test --manifest-path native/Cargo.toml --workspace --locked
 bash tools/build_native.sh       # dist/native/: version.dll + PandemoniumLoader.dll
 bash tools/build_release.sh      # dist/: standalone loader zip, SDK, SHA256SUMS
 bash tools/build_site.sh         # _site/: rendered website and API docs

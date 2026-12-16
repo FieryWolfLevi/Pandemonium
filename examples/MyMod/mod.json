@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "MyMod",
+  "name": "My Mod",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "lua": "main.lua",
+  "settings": [
+    { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }
+  ]
+}

@@ -54,6 +54,23 @@ def setup_workspace(workspace: Path, *extra: str) -> subprocess.CompletedProcess
     )
 
 
+class PortableWorkspaceTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX launcher")
+    def test_create_from_outside_moved_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = setup_workspace(root / "original")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            workspace = (root / "original").rename(root / "My Workspace")
+            (workspace / ".pandemonium-workspace.json").write_text('{"moddersTools":"missing"}')
+            subprocess.run([workspace / "create-mod.sh", "--yes", "--id", "Greeting"],
+                           cwd=root, check=True, capture_output=True, timeout=15)
+            manifest = json.loads((workspace / "mods/Greeting/mod.json").read_text())
+            self.assertEqual(manifest["api"], create_mod.api_range())
+            self.assertNotIn("game", manifest)
+            self.assertFalse((root / "mods").exists())
+
+
 class SlugTests(unittest.TestCase):
     def test_slugify_uses_schema_safe_ids(self) -> None:
         self.assertEqual(create_mod.slugify("My Cool Mod"), "My_Cool_Mod")
@@ -864,7 +881,7 @@ class ReferenceExportTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Checking external tools", output.getvalue())
 
-    def test_setup_main_runs_external_tool_check_before_reference_export(self) -> None:
+    def test_declining_reference_export_skips_external_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game = self._fake_game(root)
@@ -880,7 +897,7 @@ class ReferenceExportTests(unittest.TestCase):
                 code = setup_module.main([str(workspace), "--game", str(game)])
 
             self.assertEqual(code, 0)
-            self.assertEqual(events[0], "check")
+            self.assertNotIn("check", events)
             self.assertIn("confirm", events)
 
 

@@ -63,6 +63,7 @@ jobs:
           PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 90 lua5.4 tests/run.lua
           timeout 30 python3 tests/check_docs.py --lua lua5.4 --luac luac5.4
           timeout 30 python3 tests/check_schemas.py
+          timeout 60 python3 tests/test_mod_quickstart.py
           timeout 30 python3 -B tests/check_api_surface.py --lua lua5.4
           timeout 30 python3 tools/make_release_json.py --self-test
       - name: Check LuaLS annotations and examples

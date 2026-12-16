@@ -32,7 +32,8 @@ No new `Mod.*` function is required to use them.
 
 The loader validates `update` metadata. Per-mod update checks, badges and automatic installation are still pending. Restart the game after replacing a mod manually.
 
-Unknown top-level fields are ignored, so a manifest written for a newer API version still loads.
+The loader ignores unknown top-level fields, but the editor schema flags them to catch typos.
+An incompatible `api` range still prevents loading.
 Invalid values for the fields above are reported as "Invalid mod.json" and the mod is not loaded.
 
 `permissions` names are lowercase and may contain letters, digits, `_`, `.` and `-`; the first

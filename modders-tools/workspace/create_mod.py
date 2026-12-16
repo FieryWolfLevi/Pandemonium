@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MOD_ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
-DEFAULT_GAME_VERSION = "1.0.0"
+DEFAULT_GAME_VERSION = ""  # Only declare a game build the author actually tested.
 TEMPLATES = ("basic", "language")
 TEMPLATE_ALIASES = {
     "basic": "basic",
@@ -39,7 +39,8 @@ def api_range(repo_root: Path = REPO_ROOT) -> str:
             return f"^{match.group(1)}.{match.group(2)}"
     except OSError:
         pass
-    return "^1.0"
+    # The standalone tools ZIP and generated workspaces have no loader source.
+    return "^1.4"
 
 
 def slugify(value: str, fallback: str = "MyMod") -> str:
@@ -107,7 +108,6 @@ def manifest(
         "name": name,
         "version": "1.0.0",
         "api": api_range(),
-        "game": game_version,
         "author": author,
         "description": description,
         "lua": "main.lua",
@@ -121,6 +121,8 @@ def manifest(
             }
         ],
     }
+    if game_version:
+        data["game"] = game_version
     if template == "language":
         data["license"] = "MIT"
     return data
@@ -207,7 +209,7 @@ def run_interactive(root: Path, *, force: bool = False) -> Path:
             break
         print("  Use only letters, digits and underscores (the loader and schema require it).")
     author = _ask("Author name", _default_author())
-    game_version = _ask("Target game version", DEFAULT_GAME_VERSION)
+    game_version = _ask("Game version tested (Enter to skip)", DEFAULT_GAME_VERSION)
     description = _ask("Description", "A new mod for Pandemonium.")
     template = "basic"
     while True:
@@ -230,7 +232,7 @@ def run_interactive(root: Path, *, force: bool = False) -> Path:
     print(f"\nCreated {mod_dir}")
     print(f"  {mod_dir / 'mod.json'}")
     print(f"  {mod_dir / 'main.lua'}")
-    print("Copy the folder into <game>/Mods/ and restart the game.")
+    print(f"Copy {mod_dir.name} into <game>/Mods/. Restart, enable {name} in Mods, and press F6.")
     return mod_dir
 
 
@@ -265,6 +267,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if sys.version_info < (3, 10):
+        print("Creating a mod requires Python 3.10 or newer.", file=sys.stderr)
+        return 1
     args = build_parser().parse_args(argv)
     root = args.root.expanduser().resolve()
     try:

@@ -91,7 +91,7 @@ Before authoring a mesh or montage replacement, inspect the target asset's struc
 
 ## Verification status and external tooling blockers
 
-### Verified in isolated live probes (`--slot 1`)
+### Verified in isolated game sessions
 
 - **Loose PNG/WAV/MP4 reversibility:** Verified live in an isolated `-nullrhi` session (`png_import`, `png_add_restore`, `png_swap_restore` on `BCS_DrinkDataAsset.Icon`, `wav_add_restore`, `wav_play_stop` / `wav_voice_restore` failing soft without an audio output device, and `mp4_replace_restore` redirecting and restoring `FileMediaSource.FilePath`).
 - **Pak staging and clean removal under `Content/Paks/~mods/`:** Verified live across two isolated `-nullrhi` sessions: startup staged `PNDM_<id>_<stem>_P.{pak,utoc,ucas}` + `.pndmsig` into `Content/Paks/~mods/`, and removing the mod deleted all staged `PNDM_*` files and sidecars on restart.

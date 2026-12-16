@@ -24,9 +24,9 @@ change. Inspect an already-found object and list its reflected functions:
 
 ## Local reflection workflow and editor SDK
 
-From the repository root, the unified tooling can turn your local dump into a versioned snapshot, inspect
+From the folder containing `modders-tools/`, the unified tooling can turn your local dump into a versioned snapshot, inspect
 the `.usmap`, index symbols, compare builds, and generate LuaLS annotations. Keep all extracted data,
-indexes, and generated SDK files outside `repo/`.
+indexes, and generated SDK files outside your source checkout. Skip the `diff` command until you have two builds.
 
 ```sh
 python3 modders-tools/cli.py snapshot --input /path/to/dump --out ../local-reflection --version local
@@ -41,7 +41,7 @@ python3 modders-tools/cli.py sdk --input ../local-reflection/snapshot.json --out
 with the compressed file or the SQLite index. The optional `--filter` selects packages by case-insensitive
 substring, such as `/Script/Bacchus` or `/Game/Bacchus`. The generator emits package-grouped EmmyLua
 annotations for reflected classes, structs, properties, functions, and enums. Add the generated directory
-to the existing `workspace.library` list in `repo/.luarc.json`; `api/types` remains the maintained runtime
+to the existing `workspace.library` list in your project's `.luarc.json`; `api/types` remains the maintained runtime
 API stub directory. The checked-in configuration includes the conventional sibling path `../local-sdk`.
 See [asset export instructions](ASSET_EXPORT.md) for asset extraction and conversion, and the locale
 workflow in the [modding guide](MODDING.md) for translations and voice catalogs.

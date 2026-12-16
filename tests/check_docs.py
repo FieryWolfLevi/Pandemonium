@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import re
 import subprocess
@@ -33,6 +34,15 @@ def main():
     args = parser.parse_args()
 
     errors = 0
+    for path in DOCS.rglob("*.md"):
+        text = path.read_text(encoding="utf-8")
+        for block in re.finditer(r"^```json[ \t]*\n(.*?)^```[ \t]*$", text, re.M | re.S):
+            try:
+                json.loads(block[1])
+            except json.JSONDecodeError as exc:
+                line = text.count("\n", 0, block.start(1)) + exc.lineno
+                print(f"{path.relative_to(ROOT)}:{line}: {exc.msg}", file=sys.stderr)
+                errors += 1
     count = 0
     run_count = 0
     for path, line, code, should_run in examples():

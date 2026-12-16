@@ -3,7 +3,7 @@ local ownership = require("core.ownership")
 -- api.endings: Mod.endings. The 11 vanilla ending ids/titles/headings are pure data and work
 -- offline. The "ending" observer watches newly created ending state objects; its engine paths are
 -- untested (see PATHS below), so it fails soft and costs nothing when it cannot find them.
--- Mod.endings.add() is an experimental stub: there is no verified way to trigger a custom ending.
+-- Custom endings are local to the mod and do not launch the game's vanilla ending flow.
 local log = require("core.log")
 
 local M = {}
@@ -400,8 +400,7 @@ function M.forMod(m, api, Mod, opts)
         end)
     end
 
-    -- Definitions are safe local data; triggering remains disabled until the engine flow and save
-    -- behavior are verified. No definition callback or progression mutation runs here.
+    -- Registration stores a definition. Only trigger() runs its condition and unlock logic.
     function e.add(def)
         if m.enabled == false then return nil, "mod is disabled" end
         if type(def) ~= "table" then return nil, "add: a definition table is required" end

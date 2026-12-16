@@ -11,6 +11,61 @@ A mod is a folder in `Mods/` next to the game's `PUKEY_GODDESS_SHOT_TRICK` folde
 It can contain Lua scripts, Unreal content paks, or both. Mods appear in the **Mods** menu on the title screen,
 where players can enable/disable them and edit their settings.
 
+## Your first mod
+
+With the loader installed, open **Mods → Open Mods folder** on the title screen, then close the game.
+[Download the starter ZIP](https://fierywolflevi.github.io/Pandemonium/MyMod.zip) and extract the
+`MyMod` folder there, or create the two files below in a plain text editor. On Windows, show file
+extensions so the files don't end in `.txt`. You don't need a separate Lua installation.
+
+**`Mods/MyMod/mod.json`** identifies the mod and gives the player a key setting.
+
+```json
+{
+  "format": 1,
+  "id": "MyMod",
+  "name": "My Mod",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "lua": "main.lua",
+  "settings": [
+    { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }
+  ]
+}
+```
+
+**`Mods/MyMod/main.lua`** runs when the loader starts the mod. The function inside
+`Mod.keys.bind` runs later, each time the player presses the chosen key.
+
+```lua
+Mod.log("Ready")
+
+Mod.keys.bind("hotkey", function()
+    Mod.ui.toast("Cheers!")
+end)
+```
+
+Start the game. Check that **My Mod** is on in **Mods**, restart if prompted, close the menu and press
+**F6**. A **Cheers!** notification should appear. Change the message inside the quotes, save, restart
+and try again. The two occurrences of `hotkey` connect the setting to the Lua callback.
+
+Want autocomplete? See the [editor setup](../api/README.md). For more ideas, browse the
+[API guides](api/README.md) or go straight to [testing and sharing](#test-and-share).
+
+## Test and share
+
+- **Missing from Mods?** Check for `Mods/MyMod/mod.json`, not `Mods/MyMod/MyMod/mod.json`.
+  The folder name and `id` must match, including case. Use double quotes in JSON and no trailing commas.
+- **Listed but nothing happens?** Search `PandemoniumLoader.log` (path below) for `[MyMod]`, `Ready`,
+  `WARN` and `ERROR`. Check the greeting key in settings; restart after rebinding. If using a workspace,
+  copy your latest files into the game again. The loader reads the installed copy.
+- **Faster edits:** with the game closed, set `"debug": true` in the loader's existing `config/state.json`
+  and restart. Look for `hot reload: Ctrl+R keybind active`. Use **Ctrl+R** for ordinary Lua/data edits.
+  Restart for early-loading scripts, pak changes or a restart prompt.
+- **Before sharing:** choose a unique folder name and matching `id`, set the display name and version,
+  and test your ZIP in a clean folder. Zip the **mod folder** with its scripts, manifest and original
+  assets. Leave out `config.json`, `data.json`, logs, editor files and private game exports.
+
 ## Folder layout
 
 ```
@@ -49,22 +104,9 @@ The folder name must equal the `id` in `mod.json`. Mods may also keep `data.json
 
 ## mod.json
 
-```json
-{
-  "format": 1,
-  "id": "MyMod",
-  "name": "My Mod",
-  "version": "1.0.0",
-  "api": "^1.0",
-  "game": "1.0.1",
-  "author": "You",
-  "description": "Shown in the Mods menu.",
-  "lua": "main.lua",
-  "paks": true,
-  "dependencies": ["OtherMod"],
-  "settings": [ ... ]
-}
-```
+Start with the [working manifest](#your-first-mod). `version` is your mod's version.
+`api` is the minimum compatible **mod API** range, independent of the loader release number.
+For example, loader 1.3.1 supplies API 1.4.0, which satisfies `^1.4`.
 
 | Field | Required | Notes |
 |---|---|---|
@@ -78,6 +120,10 @@ The folder name must equal the `id` in `mod.json`. Mods may also keep `data.json
 | `lua` | no | relative path of the entry script. If omitted, `main.lua` is used when it exists |
 | `paks` | no | `false` ignores the `paks/` folder; otherwise paks are detected automatically |
 | `dependencies` | no | mod ids that must be enabled and load without error; they run first |
+| `loadAfter` | no | optional mod ids that should load first when present and enabled |
+| `loadStage` | no | `"ready"` by default; `"early"` runs during startup and requires a restart for edits |
+| `saveNamespace` | no | namespace for [persistent storage](api/storage.md); defaults to the mod id |
+| `settings` | no | array of [settings](#settings) shown in the Mods menu |
 | `update` | no | `{ "github": "owner/repo", "asset": "Mod-*.zip" }` or `{ "url": "https://..." }`; exactly one of the two forms |
 | `homepage`, `issues` | no | `https://` project / issue-tracker URLs |
 | `license` | no | SPDX id or short name, e.g. `MIT` |
@@ -272,13 +318,13 @@ Mod.events.on("MyLibMod:ready", function() Mod.log("lib is ready") end)
 
 ## API areas
 
-Each area has a short guide under `docs/api/`; the [API reference](api/README.md) lists every function. The status
+Browse the [topic guides](api/README.md) or [search the API reference](https://fierywolflevi.github.io/Pandemonium/reference/index.html). The status
 column says how far a feature has been checked in the running game:
 
 - **Tested in game**: observed working in the game.
 - **Partly tested**: only the operations named have been observed in the game.
-- **Experimental**: implemented and unit-tested, but not yet confirmed in the game. Experimental features fail soft: they
-  log once and return `nil, err` or `false, err`, and never throw into the game. Check the log when you use them.
+- **Experimental**: not yet confirmed in the game. Check return values and logs. A native engine call can
+  still fail or crash even if the Lua code passes its tests.
 - **Unavailable**: present in the API, but always returns "not supported yet".
 
 Every module is loaded lazily and isolated: if one fails, the others (and your mod) keep working.
@@ -288,7 +334,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | Hooks | `Mod.hook`, `unhook()`, `ctx:skip()`, `ctx:setReturn()`, `Mod.hook(path, {block=})` | Partly tested: `Mod.hook` and `unhook`. Hook context and blocking are experimental | [hooks](api/hooks.md) |
 | Object lookup and reflection | `Mod.find/findAll/findByName/isValid`, `Mod.onObject`, `Mod.findWhenReady`, `Mod.reflect.get/set` | Partly tested: `Mod.onObject`, `Mod.find`. The rest is experimental | [objects and reflection](api/objects.md) |
 | Engine delegates | `BindDelegate(obj, "Prop", fn)`, `obj.Prop:Add/Remove/Clear` | Experimental | [delegates](api/delegates.md) |
-| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Experimental | [enums](api/enums.md) |
+| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Avoid live lookups on loader 1.3.1: crash reported | [enums](api/enums.md) |
 | Soft object properties | `Pndm.SoftObject` userdata (`:ToString()`, `:Get()`, `:Load()`) | Experimental | [soft objects](api/soft_objects.md) |
 | Reflection dump | `Mod.debug.dump/inspect/classOf/functions` (developer tool) | Experimental | [debug](api/debug.md) |
 | Battle phases and events | `Mod.game.phase()`, events `phase`, `alcoholChanged`, `cardTierChanged`, `ruleChanged`, `battleEnd`, `coinsChanged` source | Experimental | [game phases](api/game_phases.md) |
@@ -306,7 +352,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | World, FX, console | `Mod.world.*`, `Mod.world.light`, `Mod.world.fog`, `Mod.fx.motionBlur`, `Mod.console(cmd)` | Experimental | [world and motion blur](api/world.md) |
 | UI widgets | `Mod.ui.toast/panel/subtitle/message/confirmSpend/overlay`, `Mod.ui.title.addButton/addScreen` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
 | Trophies and routes | `Mod.trophies.*`, `Mod.route.*` | Tested (pure Lua, no game access) | [trophies](api/trophies.md), [route](api/route.md) |
-| Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | `Mod.modes.launch` runs isolated with save-write guards and `Mod.storage` persistence; `Mod.endings.trigger` is unavailable | [endings](api/endings.md), [modes](api/modes.md) |
+| Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | `Mod.endings.trigger` handles custom definitions only; vanilla ending detection is experimental | [endings](api/endings.md), [modes](api/modes.md) |
 | Persistent storage | `Mod.storage.open/namespace/list/delete` | Tested: versioned JSON stores, `saveNamespace` isolation, schema migrations | [storage](api/storage.md) |
 | Loader metadata | extra `mod.json` fields, data-conflict report, save backup | Tested (loader only) | [loader](api/loader.md) |
 

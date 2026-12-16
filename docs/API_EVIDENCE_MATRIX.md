@@ -1,10 +1,13 @@
-# API Evidence Matrix
+# Historical API evidence matrix
+
+This is a past development snapshot. Its counts and tooling blockers do not describe the
+current release. Use the [feature status table](MODDING.md#api-areas) for current guidance.
 
 This matrix separates **implementation status** from **mock/unit**, **integration**, **live**, and **regression** evidence by build and platform. Source presence or unit tests alone do not prove live gameplay support.
 
 ## Audit Baseline
 
-- **Branch**: `work/c01-c02-c09-audit`
+- **Scope**: initial API documentation audit, before the 1.4 API expansion.
 - **Runtime Surface (`tests/check_api_surface.py`)**: 214 callable paths, 43 non-callable tables, 11 scalar/other fields, 143 LuaLS classes, 22 aliases, 32 events, 8 returned handles.
 - **Missing LuaLS / Reference Evidence**: 0 missing LuaLS, 0 missing reference docs.
 
@@ -22,6 +25,6 @@ This matrix separates **implementation status** from **mock/unit**, **integratio
 
 ## Cross-Check & Blockers
 
-- **LuaLS Type Check (`tests/check_luals.sh`)**: Blocked in current environment (`LuaLS not found: set LUALS_BIN to the LuaLS 3.19.2 executable`, exit code 127).
+- **LuaLS Type Check (`tests/check_luals.sh`)**: LuaLS was unavailable during this audit.
 - **Docs & Examples (`tests/check_docs.py`)**: 137 Lua examples checked (3 executed), all syntax valid (exit code 0).
 - **CHANGELOG.md**: 0 `Mod.*` paths referenced directly; API surface is documented in `docs/MODDING.md` and `docs/api/*.md`.

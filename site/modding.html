@@ -1,17 +1,44 @@
-<img class="api-logo" src="brand/wordmark-api.svg" alt="PandemoniumAPI">
-<h1>Make your own mods</h1>
+<p class="eyebrow">PandemoniumAPI @API@</p>
+<h1>Make your first mod</h1>
+<p>Press <strong>F6</strong> to show a greeting, then change what it says. You’ll need
+  <a href="mods.html">PandemoniumLoader installed</a> and a plain text editor. Lua is built in.</p>
+<div class="actions">
+  <a class="btn" href="MyMod.zip" download>Download starter mod (.zip)</a>
+</div>
+<p class="jump"><a href="#mod-json">Write it by hand</a> · <a href="#one-click-workspace">Set up an editor</a> · <a href="#next">Explore examples</a></p>
 
-<p>
-  <strong>Haven’t installed PandemoniumLoader yet?</strong> <a href="index.html">Download and run the installer</a> first
-  so the game loads mods from your <code>Mods/</code> folder.
-</p>
+<h2 id="install">1. Put the folder in Mods</h2>
+<p>Open <strong>Mods → Open Mods folder</strong> on the title screen, then close the game.
+  Extract the ZIP and copy the <strong>MyMod</strong> folder into <strong>Mods</strong>. Check the two paths below.
+  If you see <code>MyMod/MyMod/</code>, move the inner folder up one level.</p>
 
-<p>
-  A mod is a folder with a <code>mod.json</code> and a Lua script. Use the one-click workspace for instant editor
-  autocomplete and a mod wizard, or create the two files by hand below.
-</p>
+<h2 id="mod-json">2. See how it works</h2>
+<p>These are the complete files in the download. To start from scratch, create both in
+  <code>Mods/MyMod/</code>. Show file extensions so neither file ends in <code>.txt</code>.</p>
+<h3><code>Mods/MyMod/mod.json</code></h3>
+<p>The <code>id</code> matches the folder name. The <code>hotkey</code> setting lets players change the key in the Mods menu.</p>
+<pre><code>@STARTER_JSON@</code></pre>
+<h3 id="main-lua"><code>Mods/MyMod/main.lua</code></h3>
+<p>The first line writes to the log when the mod loads. The function runs each time you press the greeting key.</p>
+<pre><code>@STARTER_LUA@</code></pre>
 
-<h2 id="one-click-workspace">1. One-click modding workspace (recommended)</h2>
+<h2 id="test">3. Try it, then change it</h2>
+<ol>
+  <li>Start the game. Check <strong>My Mod</strong> is enabled in <strong>Mods</strong>. Restart if prompted.</li>
+  <li>Close the menu and press <strong>F6</strong>. Look for <strong>Cheers!</strong> in the top right.</li>
+  <li>Change <code>"Cheers!"</code> in <code>main.lua</code> to <code>"Hello, world!"</code>. Save, restart and press the key again.</li>
+</ol>
+<details>
+  <summary>No greeting?</summary>
+  <p>Check the folder name and the key in the mod’s settings. Search for <code>[MyMod]</code>, <code>Ready</code> and
+    <code>ERROR</code> in <code>PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log</code>.
+    <a href="mods.html#troubleshooting">Missing the Mods button?</a></p>
+</details>
+<p>Learn how to <a href="docs/MODDING.html#test-and-share">reload edits with Ctrl+R and package your mod</a>.</p>
+
+<h2 id="one-click-workspace">Optional: editor and mod wizard</h2>
+<p>For larger projects, use the workspace to get VS Code autocomplete, manifest validation and templates.
+  This is an alternative to creating the files by hand.</p>
 <div class="actions">
   <a class="btn" href="@REPO@/releases/latest/download/PandemoniumModdersTools.zip">Download Modders Tools (.zip)</a>
 </div>
@@ -20,19 +47,21 @@
 </p>
 
 <ol>
-  <li>Install <a href="https://www.python.org/downloads/"><strong>Python 3.9 or newer</strong></a> if you don’t have it yet
+  <li>Install <a href="https://www.python.org/downloads/"><strong>Python 3.10 or newer</strong></a> if you don’t have it yet
     (on Windows, check <strong>“Add python.exe to PATH”</strong> during setup).</li>
-  <li>Unzip <code>PandemoniumModdersTools.zip</code> anywhere and run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux / macOS).</li>
-  <li>Follow the prompts to create your workspace (includes VS Code Lua autocomplete, the SDK, <code>create-mod</code>, and <code>AGENTS.md</code> for AI coding agents).</li>
-  <li>Create a new mod from the workspace root:
-    <pre><code>./create-mod.sh          # Windows: create-mod.bat</code></pre>
-  </li>
+  <li>Extract the entire ZIP. Keep <code>api/</code> beside <code>modders-tools/</code>.
+    Inside <code>modders-tools/</code>, run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux or macOS).</li>
+  <li>Choose a new folder outside the extracted tools. Skip reference exports for now.
+    Say yes to creating a template, choose <strong>basic</strong> and give it a unique ID.</li>
+  <li>Open the new workspace folder in VS Code and install the recommended <strong>Lua</strong> extension.
+    Copy <code>mods/&lt;id&gt;</code> into the game’s <code>Mods/</code> folder to test. Copy changes again after editing.</li>
+  <li>For another mod, run <code>create-mod.bat</code> or <code>./create-mod.sh</code> from the workspace.</li>
 </ol>
 
 <details>
   <summary>Optional: tools for exporting game assets, text &amp; voices</summary>
   <p>
-    Workspace setup works with just Python 3.9+. Add any of these optional tools only if you want
+    Add these tools only if you want
     <code>setup-workspace</code> to export private reference assets, localization tables, or voice audio from your own game install:
   </p>
   <table>
@@ -68,38 +97,9 @@
   </table>
 </details>
 
-<h2 id="mod-json">2. Or create a mod by hand</h2>
-<p>
-  Open your <code>Mods/</code> folder via <strong>Open Mods folder</strong> in the installer or <strong>Mods → Open Mods folder</strong>
-  on the title screen (it lives in the game’s root folder next to <code>PUKEY_GODDESS_SHOT_TRICK/</code>, <em>not</em>
-  inside <code>Binaries/Win64/</code>). Create <code>Mods/MyMod/</code> with these two files (the folder name must match <code>id</code>):
-</p>
-
-<p><code>Mods/MyMod/mod.json</code></p>
-<pre><code>{
-  "format": 1,
-  "id": "MyMod",
-  "name": "My Mod",
-  "version": "1.0.0",
-  "api": "^@API@",
-  "author": "You",
-  "description": "Show a greeting with a hotkey.",
-  "lua": "main.lua",
-  "settings": [
-    {"key":"hotkey", "label":"Hotkey", "type":"key", "default":"F6"}
-  ]
-}</code></pre>
-
-<p id="main-lua"><code>Mods/MyMod/main.lua</code></p>
-<pre><code>Mod.keys.bind("hotkey", function()
-    Mod.ui.toast("Cheers!")
-end)</code></pre>
-
-<p>
-  Restart the game, switch <strong>My Mod</strong> on in <strong>Mods</strong>, and press <strong>F6</strong>.
-</p>
-
-<h2>Guides &amp; workflows</h2>
+<h2 id="next">What do you want to make?</h2>
+<p><a href="docs/README.html">Choose a guide by project</a> or <a href="reference/index.html">look up an API call</a>.
+  Run the advanced commands below from the folder containing <code>modders-tools/</code>. On Windows, use <code>py -3</code> instead of <code>python3</code>.</p>
 
 <details>
   <summary>Example mods</summary>
@@ -125,7 +125,8 @@ python3 modders-tools/cli.py locale export-locales ../assets_export -o ../transl
 python3 modders-tools/cli.py locale pack init ../translation-workspace uk --reference en
 python3 modders-tools/cli.py locale pack check ../translation-workspace translations/uk.json --reference en
 python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLanguage --translation translations/uk.json --reference en</code></pre>
-  <p>See the <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> and <a href="docs/api/text.html">text &amp; localization API</a> for details.</p>
+  <p>Edit <code>translations/uk.json</code> inside the translation workspace after <code>init</code> and before <code>check</code>.
+    See the <a href="docs/ASSET_EXPORT.html#extract-pak-files">asset extraction guide</a> and <a href="docs/api/text.html">text &amp; localization API</a>.</p>
 </details>
 
 <details id="custom-dubs">
@@ -138,7 +139,7 @@ python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyLang
   <pre><code>python3 modders-tools/cli.py locale export-voices catalog ../assets_export ../translation-workspace --copy-reference
 python3 modders-tools/cli.py locale export-voices check ../translation-workspace ../my-dubs
 python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyDub --dubs ../my-dubs</code></pre>
-  <p>Or replace a single line in Lua with <code>Mod.audio.replace("VOICE_KEY", "voice/line.ogg")</code> (auto-restored when the mod is disabled).</p>
+  <p>See <a href="docs/api/media.html">audio and voice replacements</a> for individual lines.</p>
 </details>
 
 <details id="local-sdk">
@@ -147,7 +148,7 @@ python3 modders-tools/cli.py locale build-mod ../translation-workspace ../MyDub 
     Generate LuaLS stubs matching your exact game build using the local <code>snapshot</code>, <code>usmap</code>,
     <code>index</code>, <code>diff</code>, and <code>sdk</code> commands. The workspace installer wires <code>.sdk/</code>
     into <code>.luarc.json</code> automatically (pass <code>--snapshot</code> during setup). See the
-    <a href="@REPO@/blob/main/docs/LOW_LEVEL_MODDING.md#local-reflection-workflow-and-editor-sdk">low-level modding guide</a>.
+    <a href="docs/LOW_LEVEL_MODDING.html#local-reflection-workflow-and-editor-sdk">low-level modding guide</a>.
   </p>
 </details>
 
