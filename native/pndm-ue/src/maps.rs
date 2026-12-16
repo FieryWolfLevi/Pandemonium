@@ -612,9 +612,18 @@ pub fn hash_u64(value: u64) -> u32 {
     (value as u32).wrapping_add(((value >> 32) as u32).wrapping_mul(23))
 }
 
-/// `GetTypeHash(FName)`: `ComparisonIndex + Number`.
+/// UE 5.8 `HashCombineFast`: `A ^ (B + 0x9e3779b9 + (A << 6) + (A >> 2))`.
+pub fn hash_combine_fast(a: u32, b: u32) -> u32 {
+    a ^ b
+        .wrapping_add(0x9e37_79b9)
+        .wrapping_add(a << 6)
+        .wrapping_add(a >> 2)
+}
+
+/// `GetTypeHash(FName)`: UE 5.8 hashes the `FNameEntryId` with `HashCombineFast(id, id)`
+/// and adds the instance number (`GetTypeHash(FNameEntryId) + Number`).
 pub fn hash_name(comparison_index: u32, number: u32) -> u32 {
-    comparison_index.wrapping_add(number)
+    hash_combine_fast(comparison_index, comparison_index).wrapping_add(number)
 }
 
 /// UE5 `PointerHash`: shift off the alignment bits, then fold high * 23.

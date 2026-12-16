@@ -387,6 +387,10 @@ test("game: mid-session drink and card realization, header fields, onUse, list v
     eq(listedCard.name, "My Card"); eq(listedCard.custom, true)
     local notifyHook = hooks["/Script/Bacchus.BCS_MainGameSubsystem:NotifyTrickUsed"]
     T.truthy(notifyHook and notifyHook.pre, "NotifyTrickUsed hook installed for onUse")
+    local selectedHook = hooks["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectTrickCard.GA_MainGameState_SelectTrickCard_C:OnSelected_Card"]
+    T.truthy(selectedHook and selectedHook.pre, "SelectTrickCard OnSelected_Card hook installed for onUse")
+    local menuHook = hooks["/Script/Bacchus.BCS_GameMenuWidget:OpenTrickList"]
+    T.truthy(menuHook and menuHook.post, "Drunken Deception menu hook installed")
     notifyHook.pre(nil, { get = function() return trickClone end })
     eq(useCount, 1, "onUse fired through the real trickUsed hook path")
     T.truthy(usedCtx and usedCtx.id == 3101)

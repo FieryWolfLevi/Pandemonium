@@ -42,6 +42,7 @@ local PATHS = {
         "/Game/Bacchus/Data/MainGame/GameLevel/",
     },
     ruleDirs = {
+        "/Game/Bacchus/Gameplay/MainGame/SkillItem/FamSkill/",
         "/Game/Bacchus/Gameplay/MainGame/FamSkill/",
         "/Game/Bacchus/Gameplay/MainGame/FamSkillItem/",
         "/Game/Bacchus/Gameplay/MainGame/FamRule/",
@@ -130,6 +131,7 @@ local S = {
     levelMap = nil,    -- level number -> asset
     levelTried = {},   -- level -> true after a load attempt
     ruleLoadTried = {},-- rule id -> true after a load attempt
+    loadedRules = {},  -- rule id -> live asset loaded by findRuleObj
     activeKnown = false,
     activeIds = {},
     activeKey = "",
@@ -410,7 +412,20 @@ local function prop(obj, name)
     return ok and v or nil
 end
 
-local function mainGame() return findFirst("BCS_MainGameSubsystem") end
+local function mainGame()
+    for _, obj in ipairs(findAll("BCS_MainGameSubsystem")) do
+        if valid(obj) then
+            local fn = fullName(obj) or ""
+            if not fn:find("Default__", 1, true) then
+                local ok, active = pcall(function()
+                    return valid(obj.MainGameRule) or valid(obj.Player) or valid(obj.Bartender)
+                end)
+                if ok and active then return obj end
+            end
+        end
+    end
+    return findFirst("BCS_MainGameSubsystem")
+end
 local function progress() return findFirst("BCS_PlayerProgressSubsystem") end
 local function famDrinker() return findFirst("BCS_Drinker_Bartender") end
 
@@ -656,16 +671,19 @@ end
 local function findRuleObj(id)
     local entry = S.custom[id]
     if entry and valid(entry.obj) then return entry.obj end
+    if valid(S.loadedRules[id]) then return S.loadedRules[id] end
     local objs = discoverRuleObjects()
     if objs[id] then return objs[id] end
     if S.ruleLoadTried[id] then return nil end
-    S.ruleLoadTried[id] = true
     local load = rawget(_G, "LoadAsset")
     if type(load) ~= "function" then return nil end
     local name = string.format("DA_FamSkillItem_%04d", id)
     for _, dir in ipairs(PATHS.ruleDirs) do
-        local ok, obj = pcall(load, dir .. name)
-        if ok and valid(obj) then return obj end
+        local dotted = dir .. name .. "." .. name
+        local ok, obj = pcall(load, dotted)
+        if ok and valid(obj) then S.ruleLoadTried[id] = true; S.loadedRules[id] = obj; return obj end
+        ok, obj = pcall(load, dir .. name)
+        if ok and valid(obj) then S.ruleLoadTried[id] = true; S.loadedRules[id] = obj; return obj end
     end
     return nil
 end
@@ -710,6 +728,8 @@ end
 ---------------------------------------------------------------------------------------------------
 
 local function parseLevel(obj)
+    local full = fullName(obj) or ""
+    if full:find("Default__", 1, true) then return nil end
     local n = shortName(obj):match("DA_GameLevel_0*(%d+)")
     if n then
         local lv = tonumber(n)
@@ -790,9 +810,16 @@ local function writePool(meta, ids)
     if kind == "set" then return false, "pool is a TSet; writing it is not supported yet" end
     local values = {}
     for i, id in ipairs(ids) do
-        local v, err = resolvePoolValue(id, meta.entryKind)
-        if v == nil then return false, err end
-        values[i] = v
+        local existing = meta.entries and meta.entries[id]
+        if meta.entryKind == "struct" and existing and existing.SkillItem ~= nil then
+            -- Preserve the exact soft-object path of already-present entries; resolving the
+            -- built-in asset object is unnecessary (and can fail for unloaded assets).
+            values[i] = existing.SkillItem
+        else
+            local v, err = resolvePoolValue(id, meta.entryKind)
+            if v == nil then return false, err end
+            values[i] = v
+        end
     end
     if kind == "array" then
         if meta.entryKind == "struct" then
@@ -1319,7 +1346,8 @@ local function realizeOne(id, entry, quiet)
         if valid(base.obj) then tmpl = base.obj else return true end -- wait for the template rule
     end
     if not tmpl then
-        if next(objs) == nil then return true end -- game not loaded yet: keep it pending
+        -- Built-in FamSkillItem assets are soft-loaded; once the main game exists, load the template asset.
+        if next(objs) == nil and not mainGame() and not progress() then return true end -- game not loaded yet: keep it pending
         tmpl = findRuleObj(entry.def.template)
     end
     if not tmpl then

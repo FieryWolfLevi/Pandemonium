@@ -857,14 +857,19 @@ local function publishCustomText(entry, textKeys)
 end
 
 local function registerSoulInProgress(entry, obj)
-    local registered = false
+    local registered, addError = false, nil
     local ss = soulSubsystem()
     if ss then
         local okC, cache = pcall(function() return ss.SoulCache end)
         if okC and cache ~= nil then
             local key = fname(entry.soulId or ("PNDM_Soul_" .. entry.def.id))
-            local okAdd = pcall(function() cache:Add(key, obj) end)
-            if okAdd then registered = true end
+            local okAdd, err = pcall(function() cache:Add(key, obj) end)
+            if okAdd then
+                local okFind, found = pcall(function() return cache:Find(key) end)
+                if okFind and found ~= nil then registered = true else addError = "SoulCache did not keep the entry" end
+            else
+                addError = tostring(err)
+            end
         end
     end
     local pp = progress()
@@ -891,14 +896,14 @@ local function registerSoulInProgress(entry, obj)
             end
         end
     end
-    return registered
+    return registered, addError
 end
 
 local function realizeSoul(id, entry)
     if valid(entry.obj) then
         if not entry.registered then
-            local okR, registered = pcall(registerSoulInProgress, entry, entry.obj)
-            if okR and registered then entry.registered = true end
+                local okR, registered = pcall(registerSoulInProgress, entry, entry.obj)
+            if okR and registered then entry.registered = true else entry.registerError = not okR and tostring(registered) or nil end
         end
         return true
     end
@@ -932,14 +937,17 @@ local function realizeSoul(id, entry)
         end
         publishCustomText(entry, textKeys)
         S.registeringSoul = true
-        local okRegister, registered = pcall(registerSoulInProgress, entry, obj)
+        local okRegister, registered, addError = pcall(registerSoulInProgress, entry, obj)
         S.registeringSoul = false
         entry.registered = okRegister and registered or false
         if not okRegister or not registered then
+            local detail = not okRegister and tostring(registered) or tostring(addError)
             if ss then
                 local okC, cache = pcall(function() return ss.SoulCache end)
-                if okC and cache ~= nil then
+                if not okC or cache == nil then
                     warnOnce("soul-cache", "no soul cache found on %s; the custom soul exists but may not be offered", PATHS.soulSubsystemClass)
+                else
+                    warnOnce("soul-cache-add", "could not register custom soul in %s.SoulCache: %s", PATHS.soulSubsystemClass, detail ~= "nil" and detail or "unknown error")
                 end
             end
         end
@@ -2102,14 +2110,31 @@ function M.forMod(m, api, Mod)
             if ss then
                 local cache = nil
                 pcall(function() cache = ss.SoulCache end)
-                if cache ~= nil and type(cache.Remove) == "function" then
-                    pcall(function() cache:Remove(fname(registered.soulId)) end)
+                if cache ~= nil then
+                    local key = fname(registered.soulId)
+                    local exists = false
+                    pcall(function() exists = cache:Find(key) ~= nil end)
+                    if exists and type(cache.Remove) == "function" then
+                        local okRm, removed = pcall(function() return cache:Remove(key) end)
+                        if not okRm or removed == false then error("could not remove custom soul from SoulCache") end
+                        local still = false
+                        pcall(function() still = cache:Find(key) ~= nil end)
+                        if still then error("custom soul remains in SoulCache after removal") end
+                    end
                 end
                 local counts = nil
                 pcall(function() counts = ss.AcquiredSoulCounts end)
-                if counts ~= nil and type(counts.Remove) == "function" then
-                    pcall(function() counts:Remove(fname(registered.soulId)) end)
-
+                if counts ~= nil then
+                    local key = fname(registered.soulId)
+                    local exists = false
+                    pcall(function() exists = counts:Find(key) ~= nil end)
+                    if exists and type(counts.Remove) == "function" then
+                        local okRm, removed = pcall(function() return counts:Remove(key) end)
+                        if not okRm or removed == false then error("could not remove custom soul from AcquiredSoulCounts") end
+                        local still = false
+                        pcall(function() still = counts:Find(key) ~= nil end)
+                        if still then error("custom soul remains in AcquiredSoulCounts after removal") end
+                    end
                 end
             end
             if valid(registered.obj) then

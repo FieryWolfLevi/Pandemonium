@@ -626,10 +626,15 @@ local function replaceImage(id, dir, fs, Mod, target, file, opts, conflicts)
     local claimed, cerr = claimTarget(conflicts, label, id)
     if not claimed then return nil, cerr end
 
-    local tex, ierr = importTexture(abs, id)
-    if not tex then
-        releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
-        return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+    local tex = S.textures[abs]
+    if not valid(tex) then
+        local ierr
+        tex, ierr = importTexture(abs, id)
+        if not tex then
+            releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
+            return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+        end
+        S.textures[abs] = tex
     end
 
     local replace = globalFn("ReplaceReferences")

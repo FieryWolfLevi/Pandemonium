@@ -62,7 +62,7 @@ pub use layout::{
     FPropertyLayout, Layouts, PropertyClass, UFieldLayout, UFunctionLayout, UStructLayout,
 };
 pub use maps::{
-    allocated_slots, allocated_slots_with_header, append_slot, clear_allocation_bit, hash_name, hash_pointer, hash_u64,
+    allocated_slots, allocated_slots_with_header, append_slot, clear_allocation_bit, hash_combine_fast, hash_name, hash_pointer, hash_u64,
     key_hash_memory, read_header, slot_address, verify_hash_chain, write_hash_entry, AppendedSlot,
     MapPropertyLayout, MapSetHeader, ScriptMapLayout, ScriptSetLayout, SetPropertyLayout,
     MAP_SET_HEADER_SIZE,
