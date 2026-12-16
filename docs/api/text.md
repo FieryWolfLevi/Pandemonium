@@ -145,3 +145,7 @@ Mod.text.setLanguage("pirate")
   and queued writes may stay unapplied. Invalid input to `add` returns `false, err`.
 - Only add rows to a table that the game actually reads for the feature you are using. For example,
   use `System` for generic messages and `UI` for menu text.
+- The live widget layer matches exact vanilla strings. If two overridden keys share one source
+  string with different translations, the widget is left unchanged instead of picking one by table
+  order. If a translated widget's text is replaced independently (for example a new dialogue line),
+  restoring the bundle keeps the new text and releases that binding.

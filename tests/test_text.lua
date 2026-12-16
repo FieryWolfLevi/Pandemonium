@@ -783,3 +783,109 @@ test("text: base-language setLanguage switches the engine culture and restores i
         h:restore()
     end)
 end)
+
+test("text: independently changed widget text is preserved on restore", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Start")
+
+        -- The game replaces the widget content independently (e.g. a new dialogue line).
+        widget.text = "Unrelated new dialogue"
+        truthy(h:restore())
+        eq(widget.text, "Unrelated new dialogue")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+
+        -- A later apply pass must not clobber the independently changed content either.
+        truthy(t.setLanguage(nil))
+        eq(widget.text, "Unrelated new dialogue")
+    end)
+end)
+
+test("text: ambiguous duplicate source strings are left unchanged deterministically", function()
+    local text = newText()
+    local shared = fakeTextBlock("Shared")
+    local same = fakeTextBlock("Same")
+    local rows = fakeArray({
+        arrayTextRow("KEY_A", "Shared"),
+        arrayTextRow("KEY_B", "Shared"),
+        arrayTextRow("KEY_C", "Same"),
+        arrayTextRow("KEY_D", "Same"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { shared, same },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = {
+                KEY_A = { fr = "A-fr" },
+                KEY_B = { fr = "B-fr" },
+                KEY_C = { fr = "SAME" },
+                KEY_D = { fr = "SAME" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        -- Different targets for one source string: no key can claim the widget.
+        eq(shared.text, "Shared")
+        -- Identical targets are unambiguous and still apply.
+        eq(same.text, "SAME")
+        h:restore()
+    end)
+end)
+
+test("text: a restored widget still follows a later base-language switch", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local lib = {
+        culture = "en",
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code) self.culture = code; return true end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game", { fr = "Nouvelle partie" }),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local custom = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Start")
+        truthy(custom:restore())
+        eq(widget.text, "New Game")
+
+        local base = assert(t.registerBundle({
+            overrides = { SYS_05BTN_TTL_000 = { fr = "H12 FR" } },
+        }))
+        truthy(t.setLanguage("fr"))
+        eq(lib.culture, "fr")
+        eq(widget.text, "H12 FR")
+        truthy(t.setLanguage(nil))
+        eq(widget.text, "New Game")
+        base:restore()
+    end)
+end)

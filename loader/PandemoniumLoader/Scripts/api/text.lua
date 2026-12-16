@@ -90,7 +90,6 @@ local S = {
     languageListeners = {},  -- array of { fn, alive, modId }
     localizedTextHooked = nil,
     engineCulture = nil,     -- engine culture before the first setLanguage switch
-    widgetTexts = {},        -- widget full name -> { widget, applied }
     widgetBinds = {},        -- widget full name -> { widget, key, group }
     widgetApplyPending = false,
     widgetHook = false,
@@ -980,23 +979,29 @@ end
 -- Replaces live TextBlock text whose current string equals the vanilla row for an overridden key.
 -- Bound widgets are returned to their vanilla text first so a culture switch or restore cannot
 -- leave the previous replacement behind.
+-- Restores only widgets whose current text is still the text this layer applied. A widget whose
+-- content changed independently (a new dialogue line, another UI update) is left alone and its
+-- stale binding is released instead of being overwritten.
 function M.restoreWidgetOverrides()
     local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
     local restored = 0
     for name, bind in pairs(S.widgetBinds) do
         local widget = bind.widget
-        if not isObject(widget) then
-            S.widgetBinds[name] = nil
-        else
+        local current = isObject(widget) and widgetText(widget) or nil
+        if current and bind.applied and current == bind.applied then
             local source = vanillaText(bind.group, bind.key, gameLang)
-            if type(source) == "string" and source ~= "" then
-                local current = widgetText(widget)
-                if current ~= source and pcall(function() widget:SetText(ftext(source)) end) then
+            if type(source) == "string" and source ~= "" and source ~= current then
+                if pcall(function() widget:SetText(ftext(source)) end) then
                     restored = restored + 1
+                    bind.applied = source
                 end
             end
+            -- Keep the binding for a widget this layer still owns: a later culture switch has to
+            -- update the now-literal FText even when no override is active.
+        else
+            -- The game replaced the content independently; never overwrite it and drop the binding.
+            S.widgetBinds[name] = nil
         end
-        S.widgetTexts[name] = nil
     end
     return restored
 end
@@ -1016,7 +1021,16 @@ function M.applyWidgetOverrides()
                 if group then
                     local source = vanillaText(group, key, gameLang)
                     if type(source) == "string" and source ~= "" and source ~= target then
-                        map[source] = { target = target, key = key, group = group }
+                        local entry = { target = target, key = key, group = group }
+                        local previous = map[source]
+                        if previous == nil then
+                            map[source] = entry
+                        elseif previous and previous.target ~= target then
+                            -- Two different keys share this source string; the widget cannot tell
+                            -- which row it belongs to, so leave it unchanged instead of picking a
+                            -- translation by Lua table iteration order.
+                            map[source] = false
+                        end
                     end
                 end
             end
@@ -1032,8 +1046,9 @@ function M.applyWidgetOverrides()
                 local name = widgetName(widget)
                 local shaped = M.shape(entry.target, lang)
                 if name and pcall(function() widget:SetText(ftext(shaped)) end) then
-                    S.widgetBinds[name] = { widget = widget, key = entry.key, group = entry.group }
-                    S.widgetTexts[name] = { widget = widget, applied = entry.target }
+                    S.widgetBinds[name] = {
+                        widget = widget, key = entry.key, group = entry.group, applied = entry.target,
+                    }
                     applied = applied + 1
                 end
             end
