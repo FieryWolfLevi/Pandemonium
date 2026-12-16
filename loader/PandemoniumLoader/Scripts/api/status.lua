@@ -333,7 +333,7 @@ function M.forMod(m, api, Mod)
         for i = #entries, 1, -1 do
             local rec = entries[i]
             if rec.id == statusId and rec.target == t then
-                if removeRecord(rec, reason or "manual", false) then removed = true end
+                if removeRecord(rec, reason or "removed", true) then removed = true end
             end
         end
         return removed

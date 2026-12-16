@@ -386,6 +386,8 @@ fn get_enum_returns_forward_and_reverse_tables() {
         assert(e[0] == "None")
         assert(e._MAX == 4)
         assert(e[4] == "_MAX")
-        assert(GetEnum("EBCS_Missing") == nil)
+        local missing, err = GetEnum("EBCS_Missing")
+        assert(missing == nil)
+        assert(type(err) == "string" and err:find("unknown enum") ~= nil)
         "#);
 }

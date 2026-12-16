@@ -35,6 +35,15 @@ pub trait NameSource {
     fn find_name(&self, _name: &str) -> Option<(u32, u32)> {
         None
     }
+
+    /// Is `comparison_index` inside the caller's known name-pool range?
+    ///
+    /// Readers that scan an unvalidated array (notably `UEnum::Names`) call
+    /// this before handing an index to the engine.  Implementations without a
+    /// pool bound keep the permissive default.
+    fn index_is_valid(&self, _comparison_index: u32) -> bool {
+        true
+    }
 }
 
 /// `(ComparisonIndex, Number)` cache in front of a [`NameSource`].
