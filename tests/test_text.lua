@@ -731,12 +731,14 @@ test("text: custom language overrides rewrite live widget text and restore on bu
         local ok, active = t.setLanguage("h12")
         truthy(ok); eq(active, "h12")
         eq(widget.text, "Custom Start")
-        -- A custom language keeps the game's own engine culture and writes no asset column.
+        -- A custom language keeps the game's own engine culture; its override is written into
+        -- the current game-language (en) column so game paths see it, and restored later.
         eq(lib.culture, "en")
-        eq(rows.values[1].fields.Texts.values[2], "New Game")
+        eq(rows.values[1].fields.Texts.values[2], "Custom Start")
         -- The bundle owns the custom language: restoring it clears the active language and text.
         truthy(h:restore())
         eq(widget.text, "New Game")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
         eq(t.currentLanguage(), "en")
     end)
 end)

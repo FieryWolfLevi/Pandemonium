@@ -698,9 +698,9 @@ end
 -- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
 -- rows that no longer have a matching override. Returns the number of rows changed.
 function M.syncLiveOverrides()
-    local lang, custom = M.effectiveLanguage()
+    local lang = M.effectiveLanguage()
     local desiredGroups = {}
-    if lang and not custom then
+    if lang then
         for key, stack in pairs(S.overrides) do
             if #stack > 0 then
                 local group = S.overrideGroups[key] or stack[#stack].group
@@ -834,7 +834,7 @@ end
 applyLiveGroup = function(group, meta)
     local lang, custom = M.effectiveLanguage()
     local desired = {}
-    if lang and not custom then
+    if lang then
         for key, stack in pairs(S.overrides) do
             if #stack > 0 then
                 local entryGroup = S.overrideGroups[key]
@@ -849,7 +849,13 @@ applyLiveGroup = function(group, meta)
                 end
                 if entryGroup == group then
                     local value = overrideValue(key, lang)
-                    if value then desired[key] = value end
+                    if value then
+                        local column = lang
+                        if custom or not meta.index[lang] then
+                            column = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+                        end
+                        desired[key] = { value = value, column = column }
+                    end
                 end
             end
         end
@@ -864,13 +870,13 @@ applyLiveGroup = function(group, meta)
             end
         end
     end
-    for key, value in pairs(desired) do
+    for key, entry in pairs(desired) do
         local rec = S.liveRows[group] and S.liveRows[group][key]
-        if not rec or rec.lang ~= lang or rec.value ~= value then
+        if not rec or rec.lang ~= entry.column or rec.value ~= entry.value then
             -- Restore the previous language column first so switching languages cannot leave a
             -- stale override behind in the old column.
             if rec then restoreLiveRow(group, key) end
-            if writeLiveRow(meta, key, lang, value) then
+            if writeLiveRow(meta, key, entry.column, entry.value) then
                 changed = changed + 1
             end
         end
