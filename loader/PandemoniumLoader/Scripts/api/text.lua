@@ -84,10 +84,11 @@ local S = {
     customLanguageOrder = {},
     activeLanguage = nil,    -- runtime locale override (string or nil)
     overrides = {},          -- key -> { { langs = {}, group = string|nil, modId = id }, ... }
+    overrideGroups = {},     -- key -> canonical group used for live row writes
+    liveRows = {},           -- group -> key -> { lang, original } live LocalizeTextData writes
     modEntries = {},         -- key -> { langs = {}, group = string, modId = id }
     languageListeners = {},  -- array of { fn, alive, modId }
     localizedTextHooked = nil,
-    languageWidgetHooked = nil,
     injectedButtons = {},    -- array of { widget, button, code }
 }
 
@@ -579,6 +580,9 @@ local function loadGroup(group, debug)
     return meta
 end
 
+-- Forward declaration: ensureGroup reapplies active overrides after a lazy asset load.
+local applyLiveGroup
+
 -- Returns cached metadata, reloading when the asset object went away.
 local function ensureGroup(group, debug, warnOnce)
     local meta = S.assets[group]
@@ -590,7 +594,50 @@ local function ensureGroup(group, debug, warnOnce)
         return nil, err
     end
     S.assets[group] = fresh
+    -- The asset can be loaded lazily after the bundle was registered; apply any
+    -- active override for this group now so the first read already sees it.
+    if S.activeLanguage then pcall(applyLiveGroup, group, fresh) end
     return fresh
+end
+
+-- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
+-- rows that no longer have a matching override. Returns the number of rows changed.
+function M.syncLiveOverrides()
+    local lang = S.activeLanguage
+    local desiredGroups = {}
+    if lang then
+        for key, stack in pairs(S.overrides) do
+            if #stack > 0 then
+                local group = S.overrideGroups[key] or stack[#stack].group
+                if not group then
+                    group = M.locateOverrideGroup(key)
+                end
+                if group then desiredGroups[group] = true end
+            end
+        end
+    end
+    for group in pairs(S.liveRows) do desiredGroups[group] = true end
+    local changed = 0
+    for group in pairs(desiredGroups) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta then changed = changed + (applyLiveGroup(group, meta) or 0) end
+    end
+    return changed
+end
+
+-- Finds the canonical group for an override key the bundle did not name. The search is cached in
+-- S.overrideGroups so it runs at most once per key.
+function M.locateOverrideGroup(key)
+    local cached = S.overrideGroups[key]
+    if cached then return cached end
+    for _, group in ipairs(M.GROUPS) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta and mapFind(meta, key) ~= nil then
+            S.overrideGroups[key] = group
+            return group
+        end
+    end
+    return nil
 end
 
 -- Private UI shortcut. Never return another line if a game update moves a row.
@@ -664,6 +711,159 @@ local function mapFind(meta, key)
         end
     end
     return nil
+end
+
+--------------------------------------------------------------------------------------------------
+-- live LocalizeTextData row overrides
+--
+-- The shipped assets store LocalizeTexts as TArray<FLocalizeText>, not a TMap. Every row has a
+-- Key and one FString per entry in the asset's Languages array, so an override for a language the
+-- asset already carries can be written into the live array and restored byte-for-byte.
+--------------------------------------------------------------------------------------------------
+local function chainFor(lang)
+    local chain, seen = {}, {}
+    local function push(c)
+        if type(c) == "string" and c ~= "" and not seen[c] then
+            seen[c] = true
+            chain[#chain + 1] = c
+        end
+    end
+    push(lang)
+    local base = type(lang) == "string" and lang:match("^(%a+)%-") or nil
+    if base then push(base) end
+    local custom = S.customLanguages[lang] or (base and S.customLanguages[base])
+    if custom and custom.fallback then push(custom.fallback) end
+    push("en")
+    return chain
+end
+
+local function langsValue(langs, lang)
+    for _, code in ipairs(chainFor(lang)) do
+        local v = langs[code]
+        if type(v) == "string" and v ~= "" then return v end
+    end
+    return nil
+end
+
+-- Effective override string for a key (top of the per-mod stack wins).
+local function overrideValue(key, lang)
+    local stack = S.overrides[key]
+    if not stack then return nil end
+    for _, code in ipairs(chainFor(lang)) do
+        for i = #stack, 1, -1 do
+            local v = stack[i].langs[code]
+            if type(v) == "string" and v ~= "" then return v end
+        end
+    end
+    return nil
+end
+
+local function modEntryValue(key, lang)
+    local entry = S.modEntries[key]
+    if not entry then return nil end
+    return langsValue(entry.langs, lang)
+end
+
+local function arrayTexts(meta, key)
+    local found = mapFind(meta, key)
+    if not found then return nil, "localization row is missing" end
+    local row = unwrap(found)
+    local texts = field(row, "Texts")
+    if kindOf(texts) ~= "array" then
+        for _, name in ipairs(PATHS.rowArray) do
+            local candidate = field(row, name)
+            if kindOf(candidate) == "array" then texts = candidate; break end
+        end
+    end
+    if kindOf(texts) ~= "array" then return nil, "row has no Texts array" end
+    return texts
+end
+
+local function writeLiveRow(meta, key, lang, value)
+    if not meta or not meta.array then return false, "live row writes need an array-backed asset" end
+    local idx = meta.index[lang]
+    if not idx then
+        return false, "language '" .. tostring(lang) .. "' is not a column of this LocalizeTextData"
+    end
+    local texts, terr = arrayTexts(meta, key)
+    if not texts then return false, terr end
+    local original = textOf(field(texts, idx))
+    local ok, werr = pcall(function() texts[idx] = value end)
+    if not ok then return false, tostring(werr) end
+    if textOf(field(texts, idx)) ~= value then return false, "row value did not stick" end
+    local group = meta.group
+    S.liveRows[group] = S.liveRows[group] or {}
+    S.liveRows[group][key] = { lang = lang, original = original, value = value }
+    return true
+end
+
+local function restoreLiveRow(group, key)
+    local rows = S.liveRows[group]
+    local rec = rows and rows[key]
+    if not rec then return true end
+    local meta = S.assets[group]
+    if meta and validMeta(meta) then
+        local texts = arrayTexts(meta, key)
+        local idx = meta.index[rec.lang]
+        if texts and idx then
+            local target = rec.original or ""
+            pcall(function() texts[idx] = target end)
+        end
+    end
+    rows[key] = nil
+    if next(rows) == nil then S.liveRows[group] = nil end
+    return true
+end
+
+-- Writes the desired overrides for one group and restores rows this group no longer needs.
+applyLiveGroup = function(group, meta)
+    local lang = S.activeLanguage
+    local desired = {}
+    if lang then
+        for key, stack in pairs(S.overrides) do
+            if #stack > 0 then
+                local entryGroup = S.overrideGroups[key]
+                if entryGroup == nil then
+                    if stack[#stack].group then
+                        entryGroup = stack[#stack].group
+                    elseif mapFind(meta, key) ~= nil then
+                        -- The bundle did not name a group; this asset owns the key.
+                        entryGroup = group
+                    end
+                    if entryGroup then S.overrideGroups[key] = entryGroup end
+                end
+                if entryGroup == group then
+                    local value = overrideValue(key, lang)
+                    if value then desired[key] = value end
+                end
+            end
+        end
+    end
+    local changed = 0
+    local rows = S.liveRows[group]
+    if rows then
+        for key in pairs(rows) do
+            if desired[key] == nil then
+                restoreLiveRow(group, key)
+                changed = changed + 1
+            end
+        end
+    end
+    for key, value in pairs(desired) do
+        local rec = S.liveRows[group] and S.liveRows[group][key]
+        if not rec or rec.lang ~= lang or rec.value ~= value then
+            -- Restore the previous language column first so switching languages cannot leave a
+            -- stale override behind in the old column.
+            if rec then restoreLiveRow(group, key) end
+            if writeLiveRow(meta, key, lang, value) then
+                changed = changed + 1
+            end
+        end
+    end
+    if changed > 0 then
+        S.version = S.version + 1
+    end
+    return changed
 end
 
 local function valuesFor(meta, langs, shape, wrapText)
@@ -842,12 +1042,20 @@ function M.forMod(m, api, Mod)
         local function onNew(obj)
             if not isObject(obj) then return end
             local group = groupOfObject(obj)
-            if not group or not added[group] then return end
+            if not group then return end
             S.assets[group] = nil
             indexCache = nil
             S.version = S.version + 1
             local meta = ensureGroup(group, debugApi, warnOnce)
-            if meta then applyGroup(group, meta) end
+            if not meta then return end
+            if added[group] then applyGroup(group, meta) end
+            if S.activeLanguage then
+                local changed = applyLiveGroup(group, meta)
+                if changed and changed > 0 then
+                    indexCache = nil
+                    S.version = S.version + 1
+                end
+            end
         end
         if Mod and type(Mod.onObject) == "function" then
             local handle = Mod.onObject(PATHS.class, onNew)
@@ -940,6 +1148,7 @@ function M.forMod(m, api, Mod)
         if code == nil then
             S.activeLanguage = nil
             S.version = S.version + 1
+            M.syncLiveOverrides()
             local now = t.currentLanguage()
             if now ~= prev then notifyLanguageChanged(now, prev) end
             return true, now
@@ -954,6 +1163,7 @@ function M.forMod(m, api, Mod)
         end
         S.activeLanguage = norm
         S.version = S.version + 1
+        M.syncLiveOverrides()
         if norm ~= prev then notifyLanguageChanged(norm, prev) end
         return true, norm
     end
@@ -1289,60 +1499,32 @@ function M.forMod(m, api, Mod)
             S.localizedTextHooked = false
             return false
         end
-        local ok = pcall(reg, "/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText", function(_, keyParam, third)
+        -- Registered as a post hook: BCS_LocalizedTextSubsystem:GetLocalizedText returns its text
+        -- through the FText ReturnValue out-parameter, so `ctx:setReturn(FText(...))` replaces the
+        -- value the caller receives. The parameter list excludes the return slot (the runtime
+        -- filters it out), hence the callback signature is (self, Key, ctx).
+        local function onGetLocalizedText(_, keyParam, ctx)
             local key = textOf(unwrap(keyParam))
             if not key or key == "" then return end
             local hasOverride = S.overrides[key] ~= nil or S.modEntries[key] ~= nil
             if not S.activeLanguage and not hasOverride then return end
             local lang = S.activeLanguage or M.normalizeAnyLanguage(M.detectGameLanguage()) or "en"
-            local val = resolveKey(key, lang)
+            local val = overrideValue(key, lang)
+            if val == nil then val = modEntryValue(key, lang) end
             if val == nil then return end
             local shaped = M.shape(val, lang)
             local ft = rawget(_G, "FText")
             local out = type(ft) == "function" and ft(shaped) or shaped
-            if third and type(third.setReturn) == "function" then
-                pcall(function() third:setReturn(out) end)
-            elseif third and type(third.set) == "function" then
-                pcall(function() third:set(out) end)
+            if type(ctx) == "table" or type(ctx) == "userdata" then
+                if type(ctx.setReturn) == "function" then
+                    pcall(function() ctx:setReturn(out) end)
+                end
             end
-        end)
+        end
+        local ok = pcall(reg, "/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText",
+            nil, onGetLocalizedText)
         S.localizedTextHooked = ok == true
         return S.localizedTextHooked
-    end
-
-    local function syncLanguageWidgets()
-        -- Best-effort: record custom language availability on live language-selection widgets.
-        local fao = rawget(_G, "FindAllOf")
-        if type(fao) ~= "function" then return end
-        for _, cls in ipairs({ "BCS_LanguageSelectWidget", "BCS_SettingMenuWidget" }) do
-            pcall(function()
-                local list = fao(cls)
-                if type(list) == "table" then
-                    for _, w in ipairs(list) do
-                        if isObject(w) then
-                            w._pndmCustomLanguages = S.customLanguageOrder
-                        end
-                    end
-                end
-            end)
-        end
-    end
-
-    local function ensureLanguageWidgetHook()
-        if S.languageWidgetHooked ~= nil then return S.languageWidgetHooked end
-        local reg = rawget(_G, "RegisterHook")
-        if type(reg) ~= "function" then
-            S.languageWidgetHooked = false
-            return false
-        end
-        local ok = pcall(reg, "/Script/Bacchus.BCS_LanguageSelectWidget:Construct", function()
-            syncLanguageWidgets()
-        end)
-        pcall(reg, "/Script/Bacchus.BCS_SettingMenuWidget:Construct", function()
-            syncLanguageWidgets()
-        end)
-        S.languageWidgetHooked = ok == true
-        return S.languageWidgetHooked
     end
 
     local function normalizeBundleLangMap(raw, requireEn)
@@ -1594,6 +1776,8 @@ function M.forMod(m, api, Mod)
             local stack = S.overrides[key]
             local entry = { group = ov.group, langs = ov.langs, modId = id }
             stack[#stack + 1] = entry
+            local group = ov.group or keyGroup[key] or ownGroup(key)
+            if group then S.overrideGroups[key] = group end
             bundleUndo[#bundleUndo + 1] = function()
                 for i = #stack, 1, -1 do
                     if stack[i] == entry then
@@ -1601,7 +1785,10 @@ function M.forMod(m, api, Mod)
                         break
                     end
                 end
-                if #stack == 0 then S.overrides[key] = nil end
+                if #stack == 0 then
+                    S.overrides[key] = nil
+                    S.overrideGroups[key] = nil
+                end
                 return true
             end
         end
@@ -1610,10 +1797,8 @@ function M.forMod(m, api, Mod)
         entryCache = {}
         S.version = S.version + 1
         ensureLocalizedTextHook()
-        if langCount > 0 then
-            ensureLanguageWidgetHook()
-            syncLanguageWidgets()
-        end
+        if overrideCount > 0 then installObjectHook() end
+        M.syncLiveOverrides()
 
         local active = true
         local handle = {}
@@ -1630,7 +1815,7 @@ function M.forMod(m, api, Mod)
             indexCache = nil
             entryCache = {}
             S.version = S.version + 1
-            syncLanguageWidgets()
+            M.syncLiveOverrides()
             return true
         end
         handle.unregister = handle.restore

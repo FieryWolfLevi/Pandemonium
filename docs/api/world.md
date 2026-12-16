@@ -211,7 +211,7 @@ lines.
 
 ## Spawning Actors and Custom Interactables
 
-- `Mod.world.spawnActor(classOrPath, location?, rotation?, opts?)`: Spawns an actor in the active `UWorld` and returns a handle (`actor`, `isValid()`, `destroy()`). Destroyed automatically on mod disable/reload unless `opts.destroyOnCleanup = false`.
+- `Mod.world.spawnActor(classOrPath, location?, rotation?, opts?)`: Spawns an actor in the active `UWorld` and returns a handle (`actor`, `isValid()`, `destroy()`). Uses the reflected `GameplayStatics.BeginDeferredActorSpawnFromClass` + `FinishSpawningActor` pair with a full `FTransform` (`Translation` from `{x,y,z}`, `Rotation` quaternion from `{pitch,yaw,roll}` in degrees, unit `Scale3D`), and falls back to `UWorld:SpawnActor` only when that pair is unavailable (mocks/older runtimes). Destroyed automatically on mod disable/reload unless `opts.destroyOnCleanup = false`; `handle.destroy()` calls `K2_DestroyActor`.
 - `Mod.world.addInteractable(def)`: Registers a custom interactable (`id`, `label`, `room`, `zone`, `location`, `radius`, `actorClass`, `when`, `onInteract`). Returns a handle (`id`, `actor`, `remove()`, `setEnabled(bool)`, `isEnabled()`, `trigger(ctx)`). Cleaned up automatically on mod disable/reload.
 - `Mod.world.removeInteractable(id)`: Removes a custom interactable registered by this mod.
 - `Mod.world.interactables(roomFilter?)`: Lists active custom interactables, optionally filtered by `room` or `zone`.

@@ -50,6 +50,9 @@ local function fakeArray(values)
             if type(key) == "number" then return self.values[key] end
             return methods[key]
         end,
+        __newindex = function(self, key, value)
+            if type(key) == "number" then self.values[key] = value else rawset(self, key, value) end
+        end,
         __len = function(self) return #self.values end,
         __tostring = function(self) return "TArray(" .. #self.values .. ")" end,
     })
@@ -129,6 +132,11 @@ end
 
 local function structRow(en, field, overrides)
     return fakeStruct({ [field or "Texts"] = arrayRow(en, overrides) })
+end
+
+-- Shipped LocalizeTextData assets store LocalizeTexts as TArray<FLocalizeText>.
+local function arrayTextRow(key, en, overrides)
+    return fakeStruct({ Key = key, Texts = arrayRow(en, overrides) })
 end
 
 local function withEngine(engine, fn)
@@ -570,8 +578,8 @@ end)
 test("text: live GetLocalizedText hook overrides vanilla keys and restores cleanly", function()
     local text = newText()
     local hooks = {}
-    local function fakeRegisterHook(path, fn)
-        hooks[path] = fn
+    local function fakeRegisterHook(path, pre, post)
+        hooks[path] = post or pre
         return 1, 1
     end
     local prevReg = rawget(_G, "RegisterHook")
@@ -610,4 +618,69 @@ test("text: live GetLocalizedText hook overrides vanilla keys and restores clean
     rawset(_G, "RegisterHook", prevReg)
     rawset(_G, "FText", prevFText)
     if not ok then error(err, 0) end
+end)
+
+test("text: bundle overrides write the active language into live LocalizeTextData rows and restore", function()
+    local text = newText()
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_CHO_000", "Challenge Femme", { fr = "Défier la Femme" }),
+        arrayTextRow("SYS_05BTN_CHO_010", "Continue Exploring"),
+    })
+    local obj = textObject("UI", rows)
+    withEngine({ assets = { DA_LocalizeTextData_UI = obj } }, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        eq(t.get("SYS_05BTN_CHO_000"), "Challenge Femme")
+
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Défier la patronne" } },
+        }))
+        truthy(h)
+        local ok, active = t.setLanguage("fr")
+        truthy(ok)
+        eq(active, "fr")
+        eq(t.get("SYS_05BTN_CHO_000"), "Défier la patronne")
+        -- fr is column 6 in the shipped Languages order (ja, en, zh-hans, zh-hant, ko, fr).
+        eq(rows.values[1].fields.Texts.values[6], "Défier la patronne")
+        -- Other rows and languages are untouched.
+        eq(rows.values[2].fields.Texts.values[6], "Continue Exploring[fr]")
+
+        h:restore()
+        eq(t.get("SYS_05BTN_CHO_000", "fr"), "Défier la Femme")
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+
+        -- Switching to a language without an override restores the previous column.
+        local h2 = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Encore" } },
+        }))
+        truthy(h2)
+        t.setLanguage("fr")
+        eq(rows.values[1].fields.Texts.values[6], "Encore")
+        t.setLanguage("de")
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+        h2:restore()
+    end)
+end)
+
+test("text: overrides re-apply when a LocalizeTextData asset loads after registration", function()
+    local text = newText()
+    local engine = { assets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Chargé plus tard" } },
+        }))
+        truthy(h)
+        t.setLanguage("fr")
+        -- Asset is not loaded yet; the first read loads it and applies the override.
+        engine.assets.DA_LocalizeTextData_UI = textObject("UI", fakeArray({
+            arrayTextRow("SYS_05BTN_CHO_000", "Challenge Femme", { fr = "Défier la Femme" }),
+        }))
+        eq(t.get("SYS_05BTN_CHO_000"), "Chargé plus tard")
+        -- An English lookup forces the lazy asset load (an active override alone does not).
+        eq(t.get("SYS_05BTN_CHO_000", "en"), "Challenge Femme")
+        local rows = engine.assets.DA_LocalizeTextData_UI.LocalizeTexts
+        eq(rows.values[1].fields.Texts.values[6], "Chargé plus tard")
+        h:restore()
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+    end)
 end)

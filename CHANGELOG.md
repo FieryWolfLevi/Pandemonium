@@ -1,5 +1,10 @@
 # PandemoniumLoader changelog
 
+## Unreleased
+
+- **`Mod.text` live overrides:** `registerBundle` overrides for a base language are now written into the live `LocalizeTextData` `Texts` rows and restored on `bundle:restore()` / `unregister()` / `Mod.text.setLanguage(nil)` / mod disable. `BCS_LocalizedTextSubsystem:GetLocalizedText` is replaced with a post-hook that writes the `FText` return value through the hook context, so lookups return the active language's override. Docs now state that custom languages are selected with `Mod.text.setLanguage` and are not added to the game's own language picker.
+- **`Mod.world.spawnActor`:** spawning now uses the reflected `GameplayStatics.BeginDeferredActorSpawnFromClass` + `FinishSpawningActor` pair with a proper `FTransform` (translation, quaternion rotation from `pitch/yaw/roll`, unit scale). `UWorld:SpawnActor` remains only as a mock/legacy fallback, fixing `"/Script/Engine.StaticMeshActor"` spawns that always returned `UWorld:SpawnActor returned invalid actor`.
+
 ## 1.3.1
 
 - **Startup reliability (Windows):** Ignore threads that exit between snapshot and suspension (`ERROR_INVALID_PARAMETER` / non-`STILL_ACTIVE` exit code), log Win32 `GetLastError()` codes for failed threads, and retry detour thread suspension up to 4 times before aborting.

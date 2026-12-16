@@ -54,8 +54,9 @@ The language argument accepts the game's culture names too (`"ja-JP"`, `"zh-Hans
 
 > **Limitation.** The game stores rows in the `LocalizeTexts` array. The loader reads
 > each row by `Key` and uses `Languages` to select the matching entry in `Texts`. Array-backed
-> tables are read-only. Use `Mod.lang` for your own messages. The write examples below require a
-> map-backed table. Successful queueing does not confirm that the engine accepted a row.
+> tables are read-only for **new** rows. Use `Mod.lang` for your own messages, or register vanilla
+> `overrides` (see below) to replace existing strings in place. Successful queueing does not confirm
+> that the engine accepted a row.
 
 `Mod.text.add(group, key, texts)` queues a row for insertion or replacement. It returns `true`, or `false, err`.
 
@@ -122,8 +123,8 @@ to every row.
 `Mod.text.registerBundle(spec)` registers selectable custom languages, mod-owned `modText`, and vanilla text `overrides` or `files` in one call, returning a handle with `:restore()` / `:unregister()`.
 
 - **Startup & disable lifecycle:** `Mod.text.setLanguage(code)` sets a loader-side override that takes precedence over the game's saved language setting, so startup does not overwrite it back to `"en"`. When a mod is disabled or its bundle is unregistered (and no other mod owns that language), the loader automatically clears the active override back to the base language and notifies `onLanguageChanged` listeners.
-- **In-game Language Settings UI:** Registering a `language` / `languages` entry automatically hooks and syncs the game's built-in Language Settings selector so the custom language is selectable in-game as well as via `Mod.text.languages()` / `Mod.text.setLanguage()`.
-- **Runtime refresh of cached text:** `registerBundle` hooks `BCS_LocalizeTextSubsystem` at runtime, so live lookups (UI, Battle, Dialogue, etc.) immediately use the active language. Widgets or DataAssets that already cached an `FText` before the switch update when rebuilt (changing screens, starting a battle, or restarting).
+- **Live overrides:** an override for a language the shipped `LocalizeTextData` asset already carries (any of the 15 base languages) is written into the live row's `Texts` array as soon as the bundle is registered and the language becomes active (also when the asset is loaded lazily later). `BCS_LocalizedTextSubsystem:GetLocalizedText` is post-hooked, so lookups made after the switch return the override even before a widget or DataAsset is rebuilt. `bundle:restore()`, `bundle:unregister()`, `Mod.text.setLanguage(nil)` and mod disable write the original strings back.
+- **Custom-language scope:** the shipped assets have a fixed 15-entry `Languages` array. A registered custom language (for example `"pirate"`) is served by `Mod.text.get` / `Mod.text.format` and by the `GetLocalizedText` post-hook; it is **not** appended as a 16th asset column, and the game's own Language Settings picker is not extended. Widgets or DataAssets that already cached an `FText` before the switch update when rebuilt (changing screens, starting a battle, or restarting).
 - **JSON format for `files` vs `overrides`:**
   - `files = { pirate = "translations/pirate.json" }` expects the **group-nested** JSON shape matching exported `en.json` (`{ "UI": { "UI_START": "..." }, "Battle": { ... } }`). Top-level keys that are not one of the 17 group names are skipped.
   - `overrides` accepts **both** flat (`{ pirate = { KEY = "..." } }` or `{ KEY = { pirate = "..." } }`) and group-nested (`{ pirate = { UI = { KEY = "..." } } }`) Lua tables.
