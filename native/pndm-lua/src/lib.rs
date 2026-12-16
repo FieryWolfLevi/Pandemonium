@@ -1014,15 +1014,20 @@ impl LuaHost {
         // GetEnum("EBCS_...") -> { Entry = value, [value] = "Entry", ... }
         //
         // Forward and reverse lookup live in the same table: string keys name
-        // entries, integer keys name values.  Unknown enums return nil instead
-        // of throwing, so a mod can probe an enum that a later game patch added.
+        // entries, integer keys name values.  Unknown enums return nil plus a
+        // short error instead of throwing, and the lookup is bounded by the
+        // calibrated reflection code so a missing name cannot stall the game.
         let enums = core.clone();
         globals.set(
             "GetEnum",
             lua.create_function(move |lua, name: String| {
                 let Some(entries) = timed("GetEnum", &name, || enums.backend.enum_entries(&name))
                 else {
-                    return Ok(Value::Nil);
+                    let err = format!("unknown enum '{name}'");
+                    return Ok(MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string(&err)?),
+                    ]));
                 };
                 let table = lua.create_table()?;
                 for (entry, value) in entries {
@@ -1031,7 +1036,46 @@ impl LuaHost {
                         table.set(value, entry.as_str())?;
                     }
                 }
-                Ok(Value::Table(table))
+                Ok(MultiValue::from_vec(vec![Value::Table(table)]))
+            })?,
+        )?;
+
+        // GetDataTableRows(dt) -> { [rowKey] = { Field = value, ... }, ... }
+        //
+        // `UDataTable::RowMap` is a direct TMap member, so it is invisible to
+        // the ordinary property reader.  This bridge reads the live row map and
+        // the RowStruct fields on the game thread and returns a detached table.
+        let tables = core.clone();
+        globals.set(
+            "GetDataTableRows",
+            lua.create_function(move |lua, value: Value| {
+                let Some(object) = value_object(&value)?.filter(|object| *object != 0) else {
+                    return Ok(MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string("GetDataTableRows: expected a UDataTable")?),
+                    ]));
+                };
+                let rows = timed("GetDataTableRows", "", || tables.backend.data_table_rows(object));
+                let rows = match rows {
+                    Ok(rows) => rows,
+                    Err(err) => {
+                        return Ok(MultiValue::from_vec(vec![
+                            Value::Nil,
+                            Value::String(lua.create_string(format!(
+                                "GetDataTableRows: {err}"
+                            ))?),
+                        ]));
+                    }
+                };
+                let out = lua.create_table()?;
+                for (key, fields) in rows {
+                    let row = lua.create_table()?;
+                    for (name, value) in fields {
+                        row.set(name, bvalue_to_lua(lua, &tables, value, None)?)?;
+                    }
+                    out.set(key, row)?;
+                }
+                Ok(MultiValue::from_vec(vec![Value::Table(out)]))
             })?,
         )?;
 

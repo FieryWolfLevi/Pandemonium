@@ -8,6 +8,9 @@
 /// Opaque object handle.  `0` means "invalid / null object".
 pub type Obj = usize;
 
+/// Detached snapshot of one `UDataTable`: `(row key, fields)`.
+pub type DataTableRows<O = Obj> = Vec<(String, Vec<(String, BValue<O>)>)>;
+
 /// A reflected value, translated to/from Lua by the host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BValue<O = Obj> {
@@ -221,6 +224,15 @@ pub trait Backend: 'static {
     /// path suffix.  Backends without enum reflection return `None`.
     fn enum_entries(&self, _name: &str) -> Option<Vec<(String, i64)>> {
         None
+    }
+
+    /// Detached rows of a live `UDataTable` as `(row key, (field, value))`.
+    ///
+    /// The generic property reader cannot reach `UDataTable::RowMap` because it
+    /// is not a reflected `FMapProperty`.  Backends without table reflection
+    /// return `None`.
+    fn data_table_rows(&self, _object: Obj) -> Result<DataTableRows, String> {
+        Err("data table rows are not supported by this backend".to_string())
     }
 
     fn read_ref(&self, reference: &ValueRef) -> Result<BValue, String>;

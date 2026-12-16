@@ -136,6 +136,16 @@ function M.forMod(m, api, Mod, opts)
             return nil
         end
 
+        -- Distinguish `r.fn(arg)` from `r:fn(arg)`.  The usual
+        -- `(a == r) and b or a` idiom is wrong when the method is called with
+        -- the colon form and no argument: `b` is nil, so the expression falls
+        -- through to `a` (the route itself) and `advance()` treats it as a
+        -- bogus step target.
+        local function explicitArg(a, b)
+            if a == r then return b end
+            return a
+        end
+
         local function defaultState()
             return { current = list[1], complete = false }
         end
@@ -172,6 +182,14 @@ function M.forMod(m, api, Mod, opts)
             return ok
         end
 
+        -- A route is done when the completion flag is set or no current step is
+        -- left.  Keeping both signals in sync matters after a reload or an
+        -- external state write; the old check only looked at `complete`.
+        local function isDone()
+            load()
+            return st.complete == true or st.current == nil
+        end
+
         local function emitComplete()
             local copy = {}
             for i = 1, #completeHandlers do copy[i] = completeHandlers[i] end
@@ -188,7 +206,7 @@ function M.forMod(m, api, Mod, opts)
         end
 
         function r.is(a, b)
-            local step = (a == r) and b or a
+            local step = explicitArg(a, b)
             if type(step) == "number" then step = tostring(step) end
             if type(step) ~= "string" then return false end
             load()
@@ -196,14 +214,13 @@ function M.forMod(m, api, Mod, opts)
         end
 
         function r.isComplete()
-            load()
-            return st.complete == true
+            return isDone()
         end
 
         -- The step that advance() would move to, or nil when this is the last step.
         function r.next()
             load()
-            if st.complete then return nil end
+            if isDone() then return nil end
             local i = indexOf(st.current)
             return i and list[i + 1] or nil
         end
@@ -217,20 +234,20 @@ function M.forMod(m, api, Mod, opts)
                 index = i,
                 total = #list,
                 current = st.current,
-                complete = st.complete == true,
+                complete = isDone(),
                 room = curMeta and curMeta.room or nil,
             }
         end
 
         function r.room()
             load()
-            if st.complete or not st.current then return nil end
+            if isDone() or not st.current then return nil end
             local curMeta = meta[st.current]
             return curMeta and curMeta.room or nil
         end
 
         function r.stepInfo(a, b)
-            local name = (a == r) and b or a
+            local name = explicitArg(a, b)
             load()
             local key = name ~= nil and stepName(name) or st.current
             if not key or not meta[key] then return nil end
@@ -239,7 +256,7 @@ function M.forMod(m, api, Mod, opts)
         end
 
         function r.bindWorld(a, b)
-            local worldApi = (a == r) and b or a
+            local worldApi = explicitArg(a, b)
             worldApi = worldApi or (Mod and Mod.world)
             if type(worldApi) ~= "table" or type(worldApi.onEnterRoom) ~= "function" then
                 return nil, "Mod.world.onEnterRoom is unavailable"
@@ -267,7 +284,7 @@ function M.forMod(m, api, Mod, opts)
         -- advance("next")     moves when "next" is the next step (target form).
         -- Returns true, newCurrent (nil on completion) or false, err.
         function r.advance(a, b)
-            local target = (a == r) and b or a
+            local target = explicitArg(a, b)
             load()
             if st.complete then return false, "route is complete" end
             local i = indexOf(st.current)
@@ -308,11 +325,11 @@ function M.forMod(m, api, Mod, opts)
         -- onComplete(fn) -> unsubscribe. Fires once each time the route completes.
         -- If the route is already complete, fn runs immediately.
         function r.onComplete(a, b)
-            local fn = (a == r) and b or a
+            local fn = explicitArg(a, b)
             if type(fn) ~= "function" then error("Mod.route: onComplete expects a function", 2) end
             load()
             completeHandlers[#completeHandlers + 1] = fn
-            if st.complete then
+            if isDone() then
                 local ok, err = pcall(fn)
                 if not ok then logError("route '%s': onComplete failed: %s", sid, tostring(err)) end
             end

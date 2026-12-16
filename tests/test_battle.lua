@@ -327,6 +327,11 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
             end
         end,
         NotifyCurrentSkillItemsRearranged = function() end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local synced
+    local handWidget = uobj({
+        SyncHandCards = function(_, items) synced = items end,
     })
     local doubleFist = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
     local bell = uobj({ _fullName = "/Game/DA_SkillItemV2_0006", SkillItemID = 6 })
@@ -339,6 +344,7 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
         isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
         findAll = function(cls)
             if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_HandCardsWidget" then return { handWidget } end
             if cls == "BCS_SkillItemDataAsset" then return { doubleFist, bell, pukeyKiss, breakthrough } end
             if cls == "GA_MainGameState_SelectTrickCard_C" then return { selectTrickAb } end
             return {}
@@ -355,6 +361,8 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
     eq(#hand, 1)
     eq(hand[1].bAutoRemove, true)
     eq(hand[1].AutoRemoveRemainTurn, 2)
+    eq(hand[1].SkillItemData, breakthrough, "temp card keeps its source SkillItemData (description)")
+    truthy(synced ~= nil, "active hand widget is refreshed immediately")
 
     bus.emit("turnStart")
     eq(tok:isActive(), true)

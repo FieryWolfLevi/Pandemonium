@@ -255,6 +255,13 @@ impl EngineNameSource {
 }
 
 impl NameSource for EngineNameSource {
+    fn index_is_valid(&self, comparison_index: u32) -> bool {
+        // Index 0 is the reserved `None` entry and always safe to render.
+        comparison_index == 0
+            || self.index_limit == 0
+            || comparison_index < self.index_limit
+    }
+
     fn base_name(&self, comparison_index: u32) -> Option<String> {
         if self.to_string == 0 || self.allocator == 0 || self.free == 0 {
             return None;

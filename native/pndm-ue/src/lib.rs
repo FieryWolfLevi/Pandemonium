@@ -80,7 +80,7 @@ pub use references::{
     import_texture, ReferenceChange, ReferenceMatch, ReferenceOptions, ReplaceReport,
     DEFAULT_MAX_REFERENCERS, MAX_CONTAINER_ELEMENTS, MAX_REFERENCERS, MAX_REFERENCE_DEPTH,
 };
-pub use reflect::{EnumEntry, FunctionInfo, Reflection};
+pub use reflect::{DataTableRow, EnumEntry, FunctionInfo, Reflection};
 pub use retry::{retry_until, RetryFailure, RetryLog, RetryPolicy};
 pub use soft::{
     format as format_soft_object_path, parse as parse_soft_object_path, SOFT_OBJECT_SIZE,

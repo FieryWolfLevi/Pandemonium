@@ -1,9 +1,5 @@
 # Enums
 
-> **Known issue:** `Mod.enum` and `GetEnum` can stall or crash the game,
-> including at the title screen. Avoid live lookups. The examples below
-> describe the intended interface.
-
 Unreal enums are reflected as `UEnum` objects. PandemoniumAPI can read their
 entries by name, so mods can write readable constants instead of magic numbers:
 

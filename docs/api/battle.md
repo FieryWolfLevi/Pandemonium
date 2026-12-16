@@ -59,11 +59,12 @@ Mod.battle.skipTurn({ mode = "turn", who = "both", count = 1 })
 
 ## Temporary Hand Tokens
 
-- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
+- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), preserves the source card's `SkillItemData` (so `Rank1`/localized description stay populated), marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
+- During an active hand (`SelectTrickCard`/`DrawCard`) the call refreshes `BCS_HandCardsWidget` with `SyncHandCards`; outside a hand it falls back to `OnHandRearranged`/`NotifyCurrentSkillItemsRearranged`, so the new card appears on the next hand refresh.
 - `Mod.battle.removeTempCard(token)` — removes a temporary hand token early.
 
 ```lua
-local token = Mod.battle.addTempCard(2, { turns = 2 }) -- temporary Double-Fist for 2 turns
+local token = Mod.battle.addTempCard(2, { turns = 2 }) -- temporary Drunken Deception for 2 turns
 if token and token:isActive() then
     Mod.log("Added temp card %s", tostring(token:id()))
 end

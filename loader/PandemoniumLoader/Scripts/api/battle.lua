@@ -881,6 +881,18 @@ function M.new(opts)
             end
         end)
 
+        -- `MakeSkillItemInstance` returns a fresh card actor on this build.  Its
+        -- `SkillItemData` pointer is what the card widget reads `ItemName` and
+        -- `SkillDataMap[type].RankDataMap[rank].SkillDescriptionMain` from;
+        -- leaving it unset renders a blank description body.  When the result
+        -- is an actor (has a `SkillItemData` field) point it at the source asset.
+        -- A data-asset clone instead keeps its own populated map.
+        pcall(function()
+            if instance ~= baseAsset then
+                instance.SkillItemData = baseAsset
+            end
+        end)
+
         pcall(function()
             if turns ~= nil then
                 instance.bAutoRemove = true
@@ -902,12 +914,32 @@ function M.new(opts)
         end)
         if not okAdd then return nil, tostring(errAdd) end
 
+        -- Refresh the live hand immediately.  `BCS_HandCardsWidget:SyncHandCards`
+        -- is the safe native entry point used by the game while a hand is on
+        -- screen (SelectTrickCard/DrawCard); the two placement-subsystem calls
+        -- remain as fallbacks when no hand widget is present, e.g. from the
+        -- title screen or between phases.
+        local handRefreshed = false
+        pcall(function()
+            local hand = rt.findLive("BCS_HandCardsWidget")
+            if rt.valid(hand) then
+                local items
+                pcall(function() items = pp:GetCurrentSkillItems() end)
+                if items == nil then pcall(function() items = pp.CurrentSkillItems end) end
+                if items ~= nil then
+                    handRefreshed = pcall(function() hand:SyncHandCards(items) end)
+                    if not handRefreshed then
+                        handRefreshed = pcall(function() hand:SyncHandCards(pp.CurrentSkillItems) end)
+                    end
+                end
+            end
+        end)
         pcall(function()
             local mg = rt.mainGame()
             if mg and rt.valid(mg.SkillItemPlacementHandler) and type(mg.SkillItemPlacementHandler.OnHandRearranged) == "function" then
                 mg.SkillItemPlacementHandler:OnHandRearranged()
             end
-            if type(pp.NotifyCurrentSkillItemsRearranged) == "function" then
+            if not handRefreshed and type(pp.NotifyCurrentSkillItemsRearranged) == "function" then
                 pp:NotifyCurrentSkillItemsRearranged()
             end
         end)

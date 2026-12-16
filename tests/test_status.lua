@@ -93,6 +93,25 @@ test("status: target normalization and turn/battle/time/teardown expiry", functi
     falsy(rStatus:isActive()); eq(#st.list(), 0)
 end)
 
+test("status: remove invokes onExpire with the provided/default reason", function()
+    local _, st = makeMod()
+    local reasons = {}
+    st.apply{
+        id = "mark", turns = 3,
+        onExpire = function(_, reason) reasons[#reasons + 1] = "mark:" .. tostring(reason) end,
+    }
+    truthy(st.remove("mark", nil, "cancelled"))
+    eq(reasons[1], "mark:cancelled")
+    falsy(st.has("mark"))
+
+    st.apply{
+        id = "bless", turns = 1,
+        onExpire = function(_, reason) reasons[#reasons + 1] = "bless:" .. tostring(reason) end,
+    }
+    truthy(st.remove("bless"))
+    eq(reasons[2], "bless:removed")
+end)
+
 test("status: validation rejects bad inputs", function()
     local _, st = makeMod()
     local ok, err = st.apply("bad"); eq(ok, nil); truthy(err)
