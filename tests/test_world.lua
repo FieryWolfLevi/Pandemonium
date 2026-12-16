@@ -832,3 +832,93 @@ test("world: zone maps LV_Sandbox_MainGame to bar", function()
         eq(g.world.zone(), "bar")
     end)
 end)
+
+test("world: spawnActor uses GameplayStatics deferred spawn, FTransform and cleanup", function()
+    local world = obj("World")
+    local cls = obj("/Script/Engine.StaticMeshActor")
+    local actor = obj("StaticMeshActor")
+    actor.K2_DestroyActor = function(self) self.destroyed = true end
+    actor.K2_GetActorLocation = function() return { X = 7, Y = 8, Z = 9 } end
+    local actor2 = obj("StaticMeshActor2")
+    actor2.K2_DestroyActor = function(self) self.destroyed = true end
+    local gs = obj("GameplayStatics", { queue = { actor, actor2 } })
+    gs.BeginDeferredActorSpawnFromClass = function(self, w, c, transform, collision, owner, scale)
+        self.begin = { w = w, cls = c, transform = transform, collision = collision,
+            owner = owner, scale = scale }
+        return table.remove(self.queue, 1)
+    end
+    gs.FinishSpawningActor = function(self, a, transform, scale)
+        self.finish = { actor = a, transform = transform, scale = scale }
+        return a
+    end
+
+    withGlobals({
+        FindFirstOf = function(name) if name == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            if path == "/Script/Engine.StaticMeshActor" then return cls end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "SpawnTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local h = assert(g.world.spawnActor("/Script/Engine.StaticMeshActor",
+            { x = 10, y = 20, z = 30 }, { pitch = 0, yaw = 90, roll = 0 }))
+        T.truthy(h.isValid())
+        eq(h.actor, actor)
+        eq(gs.begin.cls, cls); eq(gs.begin.w, world)
+        eq(gs.begin.collision, 1); eq(gs.begin.scale, 0)
+        eq(gs.begin.owner, nil)
+        eq(gs.begin.transform.Translation.X, 10)
+        eq(gs.begin.transform.Translation.Y, 20)
+        eq(gs.begin.transform.Translation.Z, 30)
+        eq(gs.begin.transform.Scale3D.X, 1); eq(gs.begin.transform.Scale3D.Z, 1)
+        -- yaw 90deg -> quaternion (0, 0, sin45, cos45)
+        T.truthy(math.abs(gs.begin.transform.Rotation.Z - math.sqrt(0.5)) < 1e-6)
+        T.truthy(math.abs(gs.begin.transform.Rotation.W - math.sqrt(0.5)) < 1e-6)
+        eq(gs.finish.actor, actor); eq(gs.finish.scale, 0)
+        local loc = h.actor:K2_GetActorLocation()
+        eq(loc.X, 7); eq(loc.Y, 8); eq(loc.Z, 9)
+
+        eq(h.destroy(), true)
+        eq(actor.destroyed, true)
+        T.falsy(h.isValid())
+
+        -- Automatic cleanup on mod disable destroys a second actor.
+        local h2 = assert(g.world.spawnActor("/Script/Engine.StaticMeshActor", { x = 0, y = 0, z = 100 }))
+        T.truthy(h2.isValid())
+        T.truthy(ownership.drain(m.cleanups))
+        eq(actor2.destroyed, true)
+        T.falsy(h2.isValid())
+    end)
+end)
+
+test("world: spawnActor falls back to UWorld:SpawnActor when GameplayStatics is absent", function()
+    local world = obj("World")
+    local cls = obj("/Script/Engine.Actor")
+    local actor = obj("Actor")
+    actor.K2_DestroyActor = function(self) self.destroyed = true end
+    local spawned
+    world.SpawnActor = function(self, c, loc, rot)
+        spawned = { cls = c, loc = loc, rot = rot }
+        return actor
+    end
+    withGlobals({
+        FindFirstOf = function(name) if name == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Actor" then return cls end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "SpawnFallback", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local h = assert(g.world.spawnActor("/Script/Engine.Actor", { x = 1, y = 2, z = 3 }))
+        T.truthy(h.isValid())
+        eq(spawned.cls, cls); eq(spawned.loc.x, 1); eq(spawned.loc.z, 3)
+        eq(h.destroy(), true)
+    end)
+end)

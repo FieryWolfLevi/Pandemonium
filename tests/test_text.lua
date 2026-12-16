@@ -50,6 +50,9 @@ local function fakeArray(values)
             if type(key) == "number" then return self.values[key] end
             return methods[key]
         end,
+        __newindex = function(self, key, value)
+            if type(key) == "number" then self.values[key] = value else rawset(self, key, value) end
+        end,
         __len = function(self) return #self.values end,
         __tostring = function(self) return "TArray(" .. #self.values .. ")" end,
     })
@@ -131,8 +134,14 @@ local function structRow(en, field, overrides)
     return fakeStruct({ [field or "Texts"] = arrayRow(en, overrides) })
 end
 
+-- Shipped LocalizeTextData assets store LocalizeTexts as TArray<FLocalizeText>.
+local function arrayTextRow(key, en, overrides)
+    return fakeStruct({ Key = key, Texts = arrayRow(en, overrides) })
+end
+
 local function withEngine(engine, fn)
-    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread" }
+    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread",
+        "FindAllOf", "ExecuteWithDelay" }
     local old = {}
     for _, name in ipairs(names) do old[name] = rawget(_G, name) end
     _G.FName = fname
@@ -142,8 +151,14 @@ local function withEngine(engine, fn)
     end
     _G.StaticFindObject = function(path)
         local name = path:match("([^/]+)$")
-        return engine.assets and engine.assets[name] or nil
+        if engine.assets and engine.assets[name] then return engine.assets[name] end
+        return engine.static and engine.static[path] or nil
     end
+    _G.FindAllOf = function(className)
+        if className ~= "TextBlock" then return {} end
+        return engine.widgets or {}
+    end
+    _G.ExecuteWithDelay = function(_, fn) if type(fn) == "function" then fn() end end
     _G.NotifyOnNewObject = function(class, cb)
         engine.notifications = engine.notifications or {}
         engine.notifications[#engine.notifications + 1] = { class = class, cb = cb }
@@ -570,8 +585,8 @@ end)
 test("text: live GetLocalizedText hook overrides vanilla keys and restores cleanly", function()
     local text = newText()
     local hooks = {}
-    local function fakeRegisterHook(path, fn)
-        hooks[path] = fn
+    local function fakeRegisterHook(path, pre, post)
+        hooks[path] = post or pre
         return 1, 1
     end
     local prevReg = rawget(_G, "RegisterHook")
@@ -610,4 +625,332 @@ test("text: live GetLocalizedText hook overrides vanilla keys and restores clean
     rawset(_G, "RegisterHook", prevReg)
     rawset(_G, "FText", prevFText)
     if not ok then error(err, 0) end
+end)
+
+test("text: bundle overrides write the active language into live LocalizeTextData rows and restore", function()
+    local text = newText()
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_CHO_000", "Challenge Femme", { fr = "Défier la Femme" }),
+        arrayTextRow("SYS_05BTN_CHO_010", "Continue Exploring"),
+    })
+    local obj = textObject("UI", rows)
+    withEngine({ assets = { DA_LocalizeTextData_UI = obj } }, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        eq(t.get("SYS_05BTN_CHO_000"), "Challenge Femme")
+
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Défier la patronne" } },
+        }))
+        truthy(h)
+        local ok, active = t.setLanguage("fr")
+        truthy(ok)
+        eq(active, "fr")
+        eq(t.get("SYS_05BTN_CHO_000"), "Défier la patronne")
+        -- fr is column 6 in the shipped Languages order (ja, en, zh-hans, zh-hant, ko, fr).
+        eq(rows.values[1].fields.Texts.values[6], "Défier la patronne")
+        -- Other rows and languages are untouched.
+        eq(rows.values[2].fields.Texts.values[6], "Continue Exploring[fr]")
+
+        h:restore()
+        eq(t.get("SYS_05BTN_CHO_000", "fr"), "Défier la Femme")
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+
+        -- Switching to a language without an override restores the previous column.
+        local h2 = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Encore" } },
+        }))
+        truthy(h2)
+        t.setLanguage("fr")
+        eq(rows.values[1].fields.Texts.values[6], "Encore")
+        t.setLanguage("de")
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+        h2:restore()
+    end)
+end)
+
+test("text: overrides re-apply when a LocalizeTextData asset loads after registration", function()
+    local text = newText()
+    local engine = { assets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_CHO_000 = { fr = "Chargé plus tard" } },
+        }))
+        truthy(h)
+        t.setLanguage("fr")
+        -- Asset is not loaded yet; the first read loads it and applies the override.
+        engine.assets.DA_LocalizeTextData_UI = textObject("UI", fakeArray({
+            arrayTextRow("SYS_05BTN_CHO_000", "Challenge Femme", { fr = "Défier la Femme" }),
+        }))
+        eq(t.get("SYS_05BTN_CHO_000"), "Chargé plus tard")
+        -- An English lookup forces the lazy asset load (an active override alone does not).
+        eq(t.get("SYS_05BTN_CHO_000", "en"), "Challenge Femme")
+        local rows = engine.assets.DA_LocalizeTextData_UI.LocalizeTexts
+        eq(rows.values[1].fields.Texts.values[6], "Chargé plus tard")
+        h:restore()
+        eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+    end)
+end)
+
+local function fakeTextBlock(initial)
+    local widget = { text = initial }
+    widget.IsValid = function() return true end
+    widget.GetFullName = function(self) return "TextBlock:/Game/UI/" .. tostring(self.__id or initial) end
+    widget.GetText = function(self) return fname(self.text) end
+    widget.SetText = function(self, value)
+        self.text = type(value) == "table" and value:ToString() or tostring(value)
+    end
+    return widget
+end
+
+test("text: custom language overrides rewrite live widget text and restore on bundle restore", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local lib = {
+        culture = "en",
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code) self.culture = code; return true end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        curves = nil,
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        local ok, active = t.setLanguage("h12")
+        truthy(ok); eq(active, "h12")
+        eq(widget.text, "Custom Start")
+        -- A custom language keeps the game's own engine culture; its override is written into
+        -- the current game-language (en) column so game paths see it, and restored later.
+        eq(lib.culture, "en")
+        eq(rows.values[1].fields.Texts.values[2], "Custom Start")
+        -- The bundle owns the custom language: restoring it clears the active language and text.
+        truthy(h:restore())
+        eq(widget.text, "New Game")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+        eq(t.currentLanguage(), "en")
+    end)
+end)
+
+test("text: base-language setLanguage switches the engine culture and restores it", function()
+    local text = newText()
+    local lib = {
+        culture = "en",
+        calls = 0,
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code)
+            self.calls = self.calls + 1
+            self.culture = code
+            return true
+        end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game", { fr = "Nouvelle partie" }),
+    })
+    local widget = fakeTextBlock("Nouvelle partie") -- rebuilt in French by the game
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_TTL_000 = { fr = "H12 FR" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        eq(lib.culture, "fr")
+        eq(rows.values[1].fields.Texts.values[6], "H12 FR")
+        eq(widget.text, "H12 FR")
+        truthy(t.setLanguage(nil))
+        eq(lib.culture, "en")
+        eq(rows.values[1].fields.Texts.values[6], "Nouvelle partie")
+        -- The bound widget follows the restored culture even though SetText froze its FText.
+        eq(widget.text, "New Game")
+        h:restore()
+    end)
+end)
+
+test("text: independently changed widget text is preserved on restore", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Start")
+
+        -- The game replaces the widget content independently (e.g. a new dialogue line).
+        widget.text = "Unrelated new dialogue"
+        truthy(h:restore())
+        eq(widget.text, "Unrelated new dialogue")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+
+        -- A later apply pass must not clobber the independently changed content either.
+        truthy(t.setLanguage(nil))
+        eq(widget.text, "Unrelated new dialogue")
+    end)
+end)
+
+test("text: ambiguous duplicate source strings are left unchanged deterministically", function()
+    local text = newText()
+    local shared = fakeTextBlock("Shared")
+    local same = fakeTextBlock("Same")
+    local rows = fakeArray({
+        arrayTextRow("KEY_A", "Shared"),
+        arrayTextRow("KEY_B", "Shared"),
+        arrayTextRow("KEY_C", "Same"),
+        arrayTextRow("KEY_D", "Same"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { shared, same },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = {
+                KEY_A = { fr = "A-fr" },
+                KEY_B = { fr = "B-fr" },
+                KEY_C = { fr = "SAME" },
+                KEY_D = { fr = "SAME" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        -- Different targets for one source string: no key can claim the widget.
+        eq(shared.text, "Shared")
+        -- Identical targets are unambiguous and still apply.
+        eq(same.text, "SAME")
+        h:restore()
+    end)
+end)
+
+test("text: a restored widget still follows a later base-language switch", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local lib = {
+        culture = "en",
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code) self.culture = code; return true end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game", { fr = "Nouvelle partie" }),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local custom = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Start")
+        truthy(custom:restore())
+        eq(widget.text, "New Game")
+
+        local base = assert(t.registerBundle({
+            overrides = { SYS_05BTN_TTL_000 = { fr = "H12 FR" } },
+        }))
+        truthy(t.setLanguage("fr"))
+        eq(lib.culture, "fr")
+        eq(widget.text, "H12 FR")
+        truthy(t.setLanguage(nil))
+        eq(widget.text, "New Game")
+        base:restore()
+    end)
+end)
+
+test("text: three or more conflicting duplicate sources stay ambiguous without errors", function()
+    local text = newText()
+    local widget = fakeTextBlock("Shared")
+    local rows = fakeArray({
+        arrayTextRow("KEY_A", "Shared"),
+        arrayTextRow("KEY_B", "Shared"),
+        arrayTextRow("KEY_C", "Shared"),
+        arrayTextRow("KEY_D", "Shared"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = {
+                KEY_A = { fr = "A-fr" },
+                KEY_B = { fr = "B-fr" },
+                KEY_C = { fr = "C-fr" },
+                KEY_D = { fr = "D-fr" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        eq(widget.text, "Shared")
+        h:restore()
+    end)
+end)
+
+test("text: Arabic shaped widget text is restored to the vanilla string", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local rows = fakeArray({ arrayTextRow("SYS_05BTN_TTL_000", "New Game") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local shaped = text.shape("سلام", "ar")
+        truthy(shaped ~= "سلام")
+
+        local first = assert(t.registerBundle({
+            language = { code = "ar", name = "العربية", rtl = true },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", ar = "سلام" } },
+        }))
+        truthy(t.setLanguage("ar"))
+        eq(widget.text, shaped)
+        truthy(first:restore())
+        eq(widget.text, "New Game")
+
+        -- Independent changes still win over restore.
+        local second = assert(t.registerBundle({
+            language = { code = "ar", name = "العربية", rtl = true },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", ar = "سلام" } },
+        }))
+        truthy(t.setLanguage("ar"))
+        eq(widget.text, shaped)
+        widget.text = "Independent update"
+        truthy(second:restore())
+        eq(widget.text, "Independent update")
+    end)
 end)

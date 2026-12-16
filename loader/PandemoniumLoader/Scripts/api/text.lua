@@ -84,10 +84,15 @@ local S = {
     customLanguageOrder = {},
     activeLanguage = nil,    -- runtime locale override (string or nil)
     overrides = {},          -- key -> { { langs = {}, group = string|nil, modId = id }, ... }
+    overrideGroups = {},     -- key -> canonical group used for live row writes
+    liveRows = {},           -- group -> key -> { lang, original } live LocalizeTextData writes
     modEntries = {},         -- key -> { langs = {}, group = string, modId = id }
     languageListeners = {},  -- array of { fn, alive, modId }
     localizedTextHooked = nil,
-    languageWidgetHooked = nil,
+    engineCulture = nil,     -- engine culture before the first setLanguage switch
+    widgetBinds = {},        -- widget full name -> { widget, key, group }
+    widgetApplyPending = false,
+    widgetHook = false,
     injectedButtons = {},    -- array of { widget, button, code }
 }
 
@@ -579,6 +584,9 @@ local function loadGroup(group, debug)
     return meta
 end
 
+-- Forward declaration: ensureGroup reapplies active overrides after a lazy asset load.
+local applyLiveGroup
+
 -- Returns cached metadata, reloading when the asset object went away.
 local function ensureGroup(group, debug, warnOnce)
     local meta = S.assets[group]
@@ -590,6 +598,9 @@ local function ensureGroup(group, debug, warnOnce)
         return nil, err
     end
     S.assets[group] = fresh
+    -- The asset can be loaded lazily after the bundle was registered; apply any
+    -- active override for this group now so the first read already sees it.
+    pcall(applyLiveGroup, group, fresh)
     return fresh
 end
 
@@ -664,6 +675,431 @@ local function mapFind(meta, key)
         end
     end
     return nil
+end
+
+--------------------------------------------------------------------------------------------------
+-- live LocalizeTextData row overrides
+--
+-- The shipped assets store LocalizeTexts as TArray<FLocalizeText>, not a TMap. Every row has a
+-- Key and one FString per entry in the asset's Languages array, so an override for a language the
+-- asset already carries can be written into the live array and restored byte-for-byte.
+--------------------------------------------------------------------------------------------------
+-- The language used for live overrides: the explicit setLanguage() value, or the game's culture.
+-- A registered custom language keeps the engine culture and is served by the hook/widget layer,
+-- so it never writes into a base-language asset column.
+function M.effectiveLanguage()
+    if S.activeLanguage then
+        return S.activeLanguage, S.customLanguages[S.activeLanguage] ~= nil
+    end
+    return M.normalizeLanguage(M.detectGameLanguage()) or "en", false
+end
+
+-- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
+-- rows that no longer have a matching override. Returns the number of rows changed.
+function M.syncLiveOverrides()
+    local lang = M.effectiveLanguage()
+    local desiredGroups = {}
+    if lang then
+        for key, stack in pairs(S.overrides) do
+            if #stack > 0 then
+                local group = S.overrideGroups[key] or stack[#stack].group
+                if not group then
+                    group = M.locateOverrideGroup(key)
+                end
+                if group then desiredGroups[group] = true end
+            end
+        end
+    end
+    for group in pairs(S.liveRows) do desiredGroups[group] = true end
+    local changed = 0
+    for group in pairs(desiredGroups) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta then changed = changed + (applyLiveGroup(group, meta) or 0) end
+    end
+    return changed
+end
+
+-- Finds the canonical group for an override key the bundle did not name. The search is cached in
+-- S.overrideGroups so it runs at most once per key.
+function M.locateOverrideGroup(key)
+    local cached = S.overrideGroups[key]
+    if cached then return cached end
+    for _, group in ipairs(M.GROUPS) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta and mapFind(meta, key) ~= nil then
+            S.overrideGroups[key] = group
+            return group
+        end
+    end
+    return nil
+end
+
+local function chainFor(lang)
+    local chain, seen = {}, {}
+    local function push(c)
+        if type(c) == "string" and c ~= "" and not seen[c] then
+            seen[c] = true
+            chain[#chain + 1] = c
+        end
+    end
+    push(lang)
+    local base = type(lang) == "string" and lang:match("^(%a+)%-") or nil
+    if base then push(base) end
+    local custom = S.customLanguages[lang] or (base and S.customLanguages[base])
+    if custom and custom.fallback then push(custom.fallback) end
+    push("en")
+    return chain
+end
+
+local function langsValue(langs, lang)
+    for _, code in ipairs(chainFor(lang)) do
+        local v = langs[code]
+        if type(v) == "string" and v ~= "" then return v end
+    end
+    return nil
+end
+
+-- Effective override string for a key (top of the per-mod stack wins).
+local function overrideValue(key, lang)
+    local stack = S.overrides[key]
+    if not stack then return nil end
+    for _, code in ipairs(chainFor(lang)) do
+        for i = #stack, 1, -1 do
+            local v = stack[i].langs[code]
+            if type(v) == "string" and v ~= "" then return v end
+        end
+    end
+    return nil
+end
+
+local function modEntryValue(key, lang)
+    local entry = S.modEntries[key]
+    if not entry then return nil end
+    return langsValue(entry.langs, lang)
+end
+
+local function arrayTexts(meta, key)
+    local found = mapFind(meta, key)
+    if not found then return nil, "localization row is missing" end
+    local row = unwrap(found)
+    local texts = field(row, "Texts")
+    if kindOf(texts) ~= "array" then
+        for _, name in ipairs(PATHS.rowArray) do
+            local candidate = field(row, name)
+            if kindOf(candidate) == "array" then texts = candidate; break end
+        end
+    end
+    if kindOf(texts) ~= "array" then return nil, "row has no Texts array" end
+    return texts
+end
+
+local function writeLiveRow(meta, key, lang, value)
+    if not meta or not meta.array then return false, "live row writes need an array-backed asset" end
+    local idx = meta.index[lang]
+    if not idx then
+        return false, "language '" .. tostring(lang) .. "' is not a column of this LocalizeTextData"
+    end
+    local texts, terr = arrayTexts(meta, key)
+    if not texts then return false, terr end
+    local original = textOf(field(texts, idx))
+    local ok, werr = pcall(function() texts[idx] = value end)
+    if not ok then return false, tostring(werr) end
+    if textOf(field(texts, idx)) ~= value then return false, "row value did not stick" end
+    local group = meta.group
+    S.liveRows[group] = S.liveRows[group] or {}
+    S.liveRows[group][key] = { lang = lang, original = original, value = value }
+    return true
+end
+
+local function restoreLiveRow(group, key)
+    local rows = S.liveRows[group]
+    local rec = rows and rows[key]
+    if not rec then return true end
+    local meta = S.assets[group]
+    if meta and validMeta(meta) then
+        local texts = arrayTexts(meta, key)
+        local idx = meta.index[rec.lang]
+        if texts and idx then
+            local target = rec.original or ""
+            pcall(function() texts[idx] = target end)
+        end
+    end
+    rows[key] = nil
+    if next(rows) == nil then S.liveRows[group] = nil end
+    return true
+end
+
+-- Writes the desired overrides for one group and restores rows this group no longer needs.
+applyLiveGroup = function(group, meta)
+    local lang, custom = M.effectiveLanguage()
+    local desired = {}
+    if lang then
+        for key, stack in pairs(S.overrides) do
+            if #stack > 0 then
+                local entryGroup = S.overrideGroups[key]
+                if entryGroup == nil then
+                    if stack[#stack].group then
+                        entryGroup = stack[#stack].group
+                    elseif mapFind(meta, key) ~= nil then
+                        -- The bundle did not name a group; this asset owns the key.
+                        entryGroup = group
+                    end
+                    if entryGroup then S.overrideGroups[key] = entryGroup end
+                end
+                if entryGroup == group then
+                    local value = overrideValue(key, lang)
+                    if value then
+                        local column = lang
+                        if custom or not meta.index[lang] then
+                            column = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+                        end
+                        desired[key] = { value = value, column = column }
+                    end
+                end
+            end
+        end
+    end
+    local changed = 0
+    local rows = S.liveRows[group]
+    if rows then
+        for key in pairs(rows) do
+            if desired[key] == nil then
+                restoreLiveRow(group, key)
+                changed = changed + 1
+            end
+        end
+    end
+    for key, entry in pairs(desired) do
+        local rec = S.liveRows[group] and S.liveRows[group][key]
+        if not rec or rec.lang ~= entry.column or rec.value ~= entry.value then
+            -- Restore the previous language column first so switching languages cannot leave a
+            -- stale override behind in the old column.
+            if rec then restoreLiveRow(group, key) end
+            if writeLiveRow(meta, key, entry.column, entry.value) then
+                changed = changed + 1
+            end
+        end
+    end
+    if changed > 0 then
+        S.version = S.version + 1
+    end
+    return changed
+end
+
+--------------------------------------------------------------------------------------------------
+-- live widget text + engine culture
+--
+-- The game resolves its UI text from FText string tables that are baked when the cooked assets
+-- load, so mutating a LocalizeTextData row is not visible in game widgets. Overrides therefore
+-- also replace the text of live UMG TextBlocks whose current string matches the source row string.
+-- Base-language switches change the engine culture through KismetInternationalizationLibrary so
+-- the game rebuilds its own UI in that language; registered custom languages keep the game culture
+-- and are served by the widget layer (plus the GetLocalizedText hook).
+--------------------------------------------------------------------------------------------------
+local CULTURE_CODES = {
+    ["zh-hans"] = "zh-Hans", ["zh-hant"] = "zh-Hant", ["pt-br"] = "pt-BR", ["es-419"] = "es-419",
+}
+
+local function ftext(str)
+    local ft = rawget(_G, "FText")
+    if type(ft) == "function" then
+        local ok, wrapped = pcall(ft, str)
+        if ok then return wrapped end
+    end
+    return str
+end
+
+local function engineLibrary()
+    local sf = rawget(_G, "StaticFindObject")
+    if type(sf) ~= "function" then return nil end
+    local ok, lib = pcall(sf, "/Script/Engine.Default__KismetInternationalizationLibrary")
+    if ok and isObject(lib) then return lib end
+    return nil
+end
+
+function M.engineCulture()
+    local lib = engineLibrary()
+    if not lib then return nil end
+    local ok, value = pcall(function() return lib:GetCurrentLanguage() end)
+    if ok and type(value) == "string" and value ~= "" then return value end
+    return nil
+end
+
+function M.setEngineCulture(code)
+    local lib = engineLibrary()
+    if not lib or type(code) ~= "string" or code == "" then return false end
+    local culture = CULTURE_CODES[code] or code
+    local ok, res = pcall(function() return lib:SetCurrentLanguage(culture, false) end)
+    return ok and res ~= false
+end
+
+local function saveEngineCulture()
+    if S.engineCulture == nil then
+        S.engineCulture = M.engineCulture() or "en"
+    end
+end
+
+function M.restoreEngineCulture()
+    if S.engineCulture == nil then return false end
+    local culture = S.engineCulture
+    S.engineCulture = nil
+    return M.setEngineCulture(culture)
+end
+
+local function textBlocks()
+    local fao = rawget(_G, "FindAllOf")
+    if type(fao) ~= "function" then return {} end
+    local ok, list = pcall(fao, "TextBlock")
+    if ok and type(list) == "table" then return list end
+    return {}
+end
+
+local function widgetName(widget)
+    local ok, name = pcall(function() return widget:GetFullName() end)
+    if ok and type(name) == "string" and name ~= "" then return name end
+    return nil
+end
+
+local function widgetText(widget)
+    local ok, value = pcall(function() return widget:GetText():ToString() end)
+    if ok and type(value) == "string" then return value end
+    return nil
+end
+
+local function vanillaText(group, key, lang)
+    local rec = group and S.liveRows[group] and S.liveRows[group][key]
+    if rec and rec.lang == lang and rec.original ~= nil then return rec.original end
+    local meta = group and ensureGroup(group, nil, function() end)
+    local found = meta and mapFind(meta, key)
+    if not found then return nil end
+    local row = unwrap(found)
+    return rowValue(row, lang, meta) or rowValue(row, "en", meta)
+end
+
+-- Replaces live TextBlock text whose current string equals the vanilla row for an overridden key.
+-- Bound widgets are returned to their vanilla text first so a culture switch or restore cannot
+-- leave the previous replacement behind.
+-- Restores only widgets whose current text is still the text this layer applied. A widget whose
+-- content changed independently (a new dialogue line, another UI update) is left alone and its
+-- stale binding is released instead of being overwritten.
+function M.restoreWidgetOverrides()
+    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local restored = 0
+    for name, bind in pairs(S.widgetBinds) do
+        local widget = bind.widget
+        local current = isObject(widget) and widgetText(widget) or nil
+        if current and bind.applied and current == bind.applied then
+            local source = vanillaText(bind.group, bind.key, gameLang)
+            if type(source) == "string" and source ~= "" and source ~= current then
+                if pcall(function() widget:SetText(ftext(source)) end) then
+                    restored = restored + 1
+                    bind.applied = source
+                end
+            end
+            -- Keep the binding for a widget this layer still owns: a later culture switch has to
+            -- update the now-literal FText even when no override is active.
+        else
+            -- The game replaced the content independently; never overwrite it and drop the binding.
+            S.widgetBinds[name] = nil
+        end
+    end
+    return restored
+end
+
+-- Returns the number of widgets changed.
+function M.applyWidgetOverrides()
+    M.restoreWidgetOverrides()
+    local lang = M.effectiveLanguage()
+    if not lang then return 0 end
+    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local map = {}
+    for key, stack in pairs(S.overrides) do
+        if #stack > 0 then
+            local target = overrideValue(key, lang)
+            if target then
+                local group = S.overrideGroups[key] or M.locateOverrideGroup(key)
+                if group then
+                    local source = vanillaText(group, key, gameLang)
+                    if type(source) == "string" and source ~= "" and source ~= target then
+                        local entry = { target = target, key = key, group = group }
+                        local previous = map[source]
+                        if previous == nil then
+                            map[source] = entry
+                        elseif previous == false then
+                            -- Already ambiguous; keep the marker without indexing it.
+                        elseif previous.target ~= target then
+                            -- Two different keys share this source string; the widget cannot tell
+                            -- which row it belongs to, so leave it unchanged instead of picking a
+                            -- translation by Lua table iteration order.
+                            map[source] = false
+                        elseif previous.key > key then
+                            -- Same translation from multiple keys: keep a stable binding owner.
+                            map[source] = entry
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if next(map) == nil then return 0 end
+    local applied = 0
+    for _, widget in ipairs(textBlocks()) do
+        if isObject(widget) then
+            local current = widgetText(widget)
+            local entry = current and map[current] or nil
+            if entry then
+                local name = widgetName(widget)
+                local shaped = M.shape(entry.target, lang)
+                if name and pcall(function() widget:SetText(ftext(shaped)) end) then
+                    S.widgetBinds[name] = {
+                        widget = widget, key = entry.key, group = entry.group, applied = shaped,
+                    }
+                    applied = applied + 1
+                end
+            end
+        end
+    end
+    return applied
+end
+local function ensureWidgetHook()
+    if S.widgetHook then return end
+    S.widgetHook = true
+    local reg = rawget(_G, "NotifyOnNewObject")
+    if type(reg) ~= "function" then return end
+    pcall(reg, "/Script/UMG.TextBlock", function(obj)
+        if not isObject(obj) or next(S.overrides) == nil then return end
+        M.scheduleWidgetOverrides(250)
+    end)
+end
+
+function M.scheduleWidgetOverrides(delayMs, attempts)
+    ensureWidgetHook()
+    attempts = attempts or 1
+    if S.widgetApplyPending then return end
+    local sched = rawget(_G, "ExecuteWithDelay")
+    if type(sched) ~= "function" then
+        pcall(M.applyWidgetOverrides)
+        return
+    end
+    S.widgetApplyPending = true
+    local ok = pcall(sched, delayMs or 200, function()
+        S.widgetApplyPending = false
+        pcall(M.applyWidgetOverrides)
+        -- A culture switch rebuilds the game's widgets asynchronously; a later pass catches the
+        -- new objects without blocking the caller.
+        if attempts > 1 then M.scheduleWidgetOverrides(600, attempts - 1) end
+    end)
+    if not ok then
+        S.widgetApplyPending = false
+        pcall(M.applyWidgetOverrides)
+    end
+end
+
+-- Re-applies rows, then widgets. Used by registerBundle/setLanguage/restore.
+function M.refreshTextOverrides()
+    M.syncLiveOverrides()
+    ensureWidgetHook()
+    return M.applyWidgetOverrides()
 end
 
 local function valuesFor(meta, langs, shape, wrapText)
@@ -842,12 +1278,19 @@ function M.forMod(m, api, Mod)
         local function onNew(obj)
             if not isObject(obj) then return end
             local group = groupOfObject(obj)
-            if not group or not added[group] then return end
+            if not group then return end
             S.assets[group] = nil
             indexCache = nil
             S.version = S.version + 1
             local meta = ensureGroup(group, debugApi, warnOnce)
-            if meta then applyGroup(group, meta) end
+            if not meta then return end
+            if added[group] then applyGroup(group, meta) end
+            local changed = applyLiveGroup(group, meta)
+            if changed and changed > 0 then
+                indexCache = nil
+                S.version = S.version + 1
+            end
+            if next(S.overrides) ~= nil then M.scheduleWidgetOverrides(200) end
         end
         if Mod and type(Mod.onObject) == "function" then
             local handle = Mod.onObject(PATHS.class, onNew)
@@ -940,6 +1383,8 @@ function M.forMod(m, api, Mod)
         if code == nil then
             S.activeLanguage = nil
             S.version = S.version + 1
+            M.restoreEngineCulture()
+            M.refreshTextOverrides()
             local now = t.currentLanguage()
             if now ~= prev then notifyLanguageChanged(now, prev) end
             return true, now
@@ -948,12 +1393,22 @@ function M.forMod(m, api, Mod)
         if not norm then
             return false, "invalid language code '" .. tostring(code) .. "'"
         end
-        local known = M.normalizeLanguage(norm) ~= nil or S.customLanguages[norm] ~= nil
+        local builtin = M.normalizeLanguage(norm) ~= nil
+        local known = builtin or S.customLanguages[norm] ~= nil
         if not known then
             return false, "unknown language '" .. tostring(code) .. "' (register it first with registerBundle)"
         end
+        if builtin then
+            saveEngineCulture()
+            M.setEngineCulture(norm)
+        elseif S.engineCulture then
+            -- A custom language keeps the game's own culture; undo any previous base switch.
+            M.setEngineCulture(S.engineCulture)
+        end
         S.activeLanguage = norm
         S.version = S.version + 1
+        M.refreshTextOverrides()
+        M.scheduleWidgetOverrides(250, 3)
         if norm ~= prev then notifyLanguageChanged(norm, prev) end
         return true, norm
     end
@@ -1289,60 +1744,32 @@ function M.forMod(m, api, Mod)
             S.localizedTextHooked = false
             return false
         end
-        local ok = pcall(reg, "/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText", function(_, keyParam, third)
+        -- Registered as a post hook: BCS_LocalizedTextSubsystem:GetLocalizedText returns its text
+        -- through the FText ReturnValue out-parameter, so `ctx:setReturn(FText(...))` replaces the
+        -- value the caller receives. The parameter list excludes the return slot (the runtime
+        -- filters it out), hence the callback signature is (self, Key, ctx).
+        local function onGetLocalizedText(_, keyParam, ctx)
             local key = textOf(unwrap(keyParam))
             if not key or key == "" then return end
             local hasOverride = S.overrides[key] ~= nil or S.modEntries[key] ~= nil
             if not S.activeLanguage and not hasOverride then return end
             local lang = S.activeLanguage or M.normalizeAnyLanguage(M.detectGameLanguage()) or "en"
-            local val = resolveKey(key, lang)
+            local val = overrideValue(key, lang)
+            if val == nil then val = modEntryValue(key, lang) end
             if val == nil then return end
             local shaped = M.shape(val, lang)
             local ft = rawget(_G, "FText")
             local out = type(ft) == "function" and ft(shaped) or shaped
-            if third and type(third.setReturn) == "function" then
-                pcall(function() third:setReturn(out) end)
-            elseif third and type(third.set) == "function" then
-                pcall(function() third:set(out) end)
+            if type(ctx) == "table" or type(ctx) == "userdata" then
+                if type(ctx.setReturn) == "function" then
+                    pcall(function() ctx:setReturn(out) end)
+                end
             end
-        end)
+        end
+        local ok = pcall(reg, "/Script/Bacchus.BCS_LocalizedTextSubsystem:GetLocalizedText",
+            nil, onGetLocalizedText)
         S.localizedTextHooked = ok == true
         return S.localizedTextHooked
-    end
-
-    local function syncLanguageWidgets()
-        -- Best-effort: record custom language availability on live language-selection widgets.
-        local fao = rawget(_G, "FindAllOf")
-        if type(fao) ~= "function" then return end
-        for _, cls in ipairs({ "BCS_LanguageSelectWidget", "BCS_SettingMenuWidget" }) do
-            pcall(function()
-                local list = fao(cls)
-                if type(list) == "table" then
-                    for _, w in ipairs(list) do
-                        if isObject(w) then
-                            w._pndmCustomLanguages = S.customLanguageOrder
-                        end
-                    end
-                end
-            end)
-        end
-    end
-
-    local function ensureLanguageWidgetHook()
-        if S.languageWidgetHooked ~= nil then return S.languageWidgetHooked end
-        local reg = rawget(_G, "RegisterHook")
-        if type(reg) ~= "function" then
-            S.languageWidgetHooked = false
-            return false
-        end
-        local ok = pcall(reg, "/Script/Bacchus.BCS_LanguageSelectWidget:Construct", function()
-            syncLanguageWidgets()
-        end)
-        pcall(reg, "/Script/Bacchus.BCS_SettingMenuWidget:Construct", function()
-            syncLanguageWidgets()
-        end)
-        S.languageWidgetHooked = ok == true
-        return S.languageWidgetHooked
     end
 
     local function normalizeBundleLangMap(raw, requireEn)
@@ -1594,6 +2021,8 @@ function M.forMod(m, api, Mod)
             local stack = S.overrides[key]
             local entry = { group = ov.group, langs = ov.langs, modId = id }
             stack[#stack + 1] = entry
+            local group = ov.group or keyGroup[key] or ownGroup(key)
+            if group then S.overrideGroups[key] = group end
             bundleUndo[#bundleUndo + 1] = function()
                 for i = #stack, 1, -1 do
                     if stack[i] == entry then
@@ -1601,7 +2030,10 @@ function M.forMod(m, api, Mod)
                         break
                     end
                 end
-                if #stack == 0 then S.overrides[key] = nil end
+                if #stack == 0 then
+                    S.overrides[key] = nil
+                    S.overrideGroups[key] = nil
+                end
                 return true
             end
         end
@@ -1610,10 +2042,9 @@ function M.forMod(m, api, Mod)
         entryCache = {}
         S.version = S.version + 1
         ensureLocalizedTextHook()
-        if langCount > 0 then
-            ensureLanguageWidgetHook()
-            syncLanguageWidgets()
-        end
+        if overrideCount > 0 then installObjectHook() end
+        M.refreshTextOverrides()
+        if overrideCount > 0 then M.scheduleWidgetOverrides(150, 2) end
 
         local active = true
         local handle = {}
@@ -1630,7 +2061,8 @@ function M.forMod(m, api, Mod)
             indexCache = nil
             entryCache = {}
             S.version = S.version + 1
-            syncLanguageWidgets()
+            if S.activeLanguage == nil then M.restoreEngineCulture() end
+            M.refreshTextOverrides()
             return true
         end
         handle.unregister = handle.restore

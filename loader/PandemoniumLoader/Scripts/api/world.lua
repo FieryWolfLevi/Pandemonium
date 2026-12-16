@@ -1659,6 +1659,27 @@ function M.forMod(m, api, Mod)
         return nil, "class must be a valid UClass or full object path"
     end
 
+    -- UE5 does not reflect UWorld:SpawnActor as a UFUNCTION. Actor spawning goes through the
+    -- reflected GameplayStatics pair with an explicit FTransform. FRotator -> FQuat matches
+    -- FRotator::Quaternion(): half-angle sin/cos with ROLL about X, PITCH about Y, YAW about Z.
+    local function makeTransform(loc, rot)
+        local d = math.pi / 360 -- degrees to half-radians
+        local sp, cp = math.sin(rot.pitch * d), math.cos(rot.pitch * d)
+        local sy, cy = math.sin(rot.yaw * d), math.cos(rot.yaw * d)
+        local sr, cr = math.sin(rot.roll * d), math.cos(rot.roll * d)
+        local crcp, srsp = cr * cp, sr * sp
+        return {
+            Translation = { X = loc.x, Y = loc.y, Z = loc.z },
+            Rotation = {
+                X = cr * sp * sy - sr * cp * cy,
+                Y = -cr * sp * cy - sr * cp * sy,
+                Z = crcp * sy - srsp * cy,
+                W = crcp * cy + srsp * sy,
+            },
+            Scale3D = { X = 1, Y = 1, Z = 1 },
+        }
+    end
+
     local function destroyActorObj(actor)
         if not valid(actor) then return true end
         local ok = pcall(function() return actor:K2_DestroyActor() end)
@@ -1681,14 +1702,40 @@ function M.forMod(m, api, Mod)
         local w = worldContext()
         if not valid(w) then return fail(id, "spawnActor: no active UWorld") end
 
-        local ok, actor = pcall(function()
-            if type(w.SpawnActor) == "function" then
-                return w:SpawnActor(cls, loc, rot)
+        local transform = makeTransform(loc, rot)
+        local actor, spawnErr
+        local gs = gameplayStatics()
+        if gs then
+            local ok, spawned = invoke(gs, "BeginDeferredActorSpawnFromClass",
+                w, cls, transform, 1, nil, 0) -- AlwaysSpawn, owner=nil, MultiplyScale
+            if ok and valid(spawned) then
+                local fok, finished = invoke(gs, "FinishSpawningActor", spawned, transform, 0)
+                if fok and valid(finished) then
+                    actor = finished
+                else
+                    destroyActorObj(spawned)
+                    spawnErr = "GameplayStatics:FinishSpawningActor failed: " .. tostring(finished)
+                end
+            else
+                spawnErr = "GameplayStatics:BeginDeferredActorSpawnFromClass failed: "
+                    .. tostring(spawned)
             end
-            return nil
-        end)
-        if not ok or not valid(actor) then
-            return fail(id, "spawnActor: " .. (ok and "UWorld:SpawnActor returned invalid actor" or tostring(actor)))
+        else
+            spawnErr = "GameplayStatics unavailable"
+        end
+
+        -- Mocks and older runtimes expose UWorld:SpawnActor directly; keep it as a fallback so
+        -- existing tests and any engine build with the reflected helper still work.
+        if not valid(actor) then
+            local ok, spawned = pcall(function() return w:SpawnActor(cls, loc, rot) end)
+            if ok and valid(spawned) then
+                actor = spawned
+            elseif spawnErr == nil then
+                spawnErr = ok and "UWorld:SpawnActor returned invalid actor" or tostring(spawned)
+            end
+        end
+        if not valid(actor) then
+            return fail(id, "spawnActor: " .. tostring(spawnErr or "no actor was spawned"))
         end
 
         local destroyed = false
