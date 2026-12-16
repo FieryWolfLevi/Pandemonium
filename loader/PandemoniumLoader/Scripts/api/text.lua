@@ -89,6 +89,11 @@ local S = {
     modEntries = {},         -- key -> { langs = {}, group = string, modId = id }
     languageListeners = {},  -- array of { fn, alive, modId }
     localizedTextHooked = nil,
+    engineCulture = nil,     -- engine culture before the first setLanguage switch
+    widgetTexts = {},        -- widget full name -> { widget, applied }
+    widgetBinds = {},        -- widget full name -> { widget, key, group }
+    widgetApplyPending = false,
+    widgetHook = false,
     injectedButtons = {},    -- array of { widget, button, code }
 }
 
@@ -596,7 +601,7 @@ local function ensureGroup(group, debug, warnOnce)
     S.assets[group] = fresh
     -- The asset can be loaded lazily after the bundle was registered; apply any
     -- active override for this group now so the first read already sees it.
-    if S.activeLanguage then pcall(applyLiveGroup, group, fresh) end
+    pcall(applyLiveGroup, group, fresh)
     return fresh
 end
 
@@ -680,12 +685,22 @@ end
 -- Key and one FString per entry in the asset's Languages array, so an override for a language the
 -- asset already carries can be written into the live array and restored byte-for-byte.
 --------------------------------------------------------------------------------------------------
+-- The language used for live overrides: the explicit setLanguage() value, or the game's culture.
+-- A registered custom language keeps the engine culture and is served by the hook/widget layer,
+-- so it never writes into a base-language asset column.
+function M.effectiveLanguage()
+    if S.activeLanguage then
+        return S.activeLanguage, S.customLanguages[S.activeLanguage] ~= nil
+    end
+    return M.normalizeLanguage(M.detectGameLanguage()) or "en", false
+end
+
 -- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
 -- rows that no longer have a matching override. Returns the number of rows changed.
 function M.syncLiveOverrides()
-    local lang = S.activeLanguage
+    local lang, custom = M.effectiveLanguage()
     local desiredGroups = {}
-    if lang then
+    if lang and not custom then
         for key, stack in pairs(S.overrides) do
             if #stack > 0 then
                 local group = S.overrideGroups[key] or stack[#stack].group
@@ -817,9 +832,9 @@ end
 
 -- Writes the desired overrides for one group and restores rows this group no longer needs.
 applyLiveGroup = function(group, meta)
-    local lang = S.activeLanguage
+    local lang, custom = M.effectiveLanguage()
     local desired = {}
-    if lang then
+    if lang and not custom then
         for key, stack in pairs(S.overrides) do
             if #stack > 0 then
                 local entryGroup = S.overrideGroups[key]
@@ -864,6 +879,201 @@ applyLiveGroup = function(group, meta)
         S.version = S.version + 1
     end
     return changed
+end
+
+--------------------------------------------------------------------------------------------------
+-- live widget text + engine culture
+--
+-- The game resolves its UI text from FText string tables that are baked when the cooked assets
+-- load, so mutating a LocalizeTextData row is not visible in game widgets. Overrides therefore
+-- also replace the text of live UMG TextBlocks whose current string matches the source row string.
+-- Base-language switches change the engine culture through KismetInternationalizationLibrary so
+-- the game rebuilds its own UI in that language; registered custom languages keep the game culture
+-- and are served by the widget layer (plus the GetLocalizedText hook).
+--------------------------------------------------------------------------------------------------
+local CULTURE_CODES = {
+    ["zh-hans"] = "zh-Hans", ["zh-hant"] = "zh-Hant", ["pt-br"] = "pt-BR", ["es-419"] = "es-419",
+}
+
+local function ftext(str)
+    local ft = rawget(_G, "FText")
+    if type(ft) == "function" then
+        local ok, wrapped = pcall(ft, str)
+        if ok then return wrapped end
+    end
+    return str
+end
+
+local function engineLibrary()
+    local sf = rawget(_G, "StaticFindObject")
+    if type(sf) ~= "function" then return nil end
+    local ok, lib = pcall(sf, "/Script/Engine.Default__KismetInternationalizationLibrary")
+    if ok and isObject(lib) then return lib end
+    return nil
+end
+
+function M.engineCulture()
+    local lib = engineLibrary()
+    if not lib then return nil end
+    local ok, value = pcall(function() return lib:GetCurrentLanguage() end)
+    if ok and type(value) == "string" and value ~= "" then return value end
+    return nil
+end
+
+function M.setEngineCulture(code)
+    local lib = engineLibrary()
+    if not lib or type(code) ~= "string" or code == "" then return false end
+    local culture = CULTURE_CODES[code] or code
+    local ok, res = pcall(function() return lib:SetCurrentLanguage(culture, false) end)
+    return ok and res ~= false
+end
+
+local function saveEngineCulture()
+    if S.engineCulture == nil then
+        S.engineCulture = M.engineCulture() or "en"
+    end
+end
+
+function M.restoreEngineCulture()
+    if S.engineCulture == nil then return false end
+    local culture = S.engineCulture
+    S.engineCulture = nil
+    return M.setEngineCulture(culture)
+end
+
+local function textBlocks()
+    local fao = rawget(_G, "FindAllOf")
+    if type(fao) ~= "function" then return {} end
+    local ok, list = pcall(fao, "TextBlock")
+    if ok and type(list) == "table" then return list end
+    return {}
+end
+
+local function widgetName(widget)
+    local ok, name = pcall(function() return widget:GetFullName() end)
+    if ok and type(name) == "string" and name ~= "" then return name end
+    return nil
+end
+
+local function widgetText(widget)
+    local ok, value = pcall(function() return widget:GetText():ToString() end)
+    if ok and type(value) == "string" then return value end
+    return nil
+end
+
+local function vanillaText(group, key, lang)
+    local rec = group and S.liveRows[group] and S.liveRows[group][key]
+    if rec and rec.lang == lang and rec.original ~= nil then return rec.original end
+    local meta = group and ensureGroup(group, nil, function() end)
+    local found = meta and mapFind(meta, key)
+    if not found then return nil end
+    local row = unwrap(found)
+    return rowValue(row, lang, meta) or rowValue(row, "en", meta)
+end
+
+-- Replaces live TextBlock text whose current string equals the vanilla row for an overridden key.
+-- Bound widgets are returned to their vanilla text first so a culture switch or restore cannot
+-- leave the previous replacement behind.
+function M.restoreWidgetOverrides()
+    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local restored = 0
+    for name, bind in pairs(S.widgetBinds) do
+        local widget = bind.widget
+        if not isObject(widget) then
+            S.widgetBinds[name] = nil
+        else
+            local source = vanillaText(bind.group, bind.key, gameLang)
+            if type(source) == "string" and source ~= "" then
+                local current = widgetText(widget)
+                if current ~= source and pcall(function() widget:SetText(ftext(source)) end) then
+                    restored = restored + 1
+                end
+            end
+        end
+        S.widgetTexts[name] = nil
+    end
+    return restored
+end
+
+-- Returns the number of widgets changed.
+function M.applyWidgetOverrides()
+    M.restoreWidgetOverrides()
+    local lang = M.effectiveLanguage()
+    if not lang then return 0 end
+    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local map = {}
+    for key, stack in pairs(S.overrides) do
+        if #stack > 0 then
+            local target = overrideValue(key, lang)
+            if target then
+                local group = S.overrideGroups[key] or M.locateOverrideGroup(key)
+                if group then
+                    local source = vanillaText(group, key, gameLang)
+                    if type(source) == "string" and source ~= "" and source ~= target then
+                        map[source] = { target = target, key = key, group = group }
+                    end
+                end
+            end
+        end
+    end
+    if next(map) == nil then return 0 end
+    local applied = 0
+    for _, widget in ipairs(textBlocks()) do
+        if isObject(widget) then
+            local current = widgetText(widget)
+            local entry = current and map[current] or nil
+            if entry then
+                local name = widgetName(widget)
+                local shaped = M.shape(entry.target, lang)
+                if name and pcall(function() widget:SetText(ftext(shaped)) end) then
+                    S.widgetBinds[name] = { widget = widget, key = entry.key, group = entry.group }
+                    S.widgetTexts[name] = { widget = widget, applied = entry.target }
+                    applied = applied + 1
+                end
+            end
+        end
+    end
+    return applied
+end
+local function ensureWidgetHook()
+    if S.widgetHook then return end
+    S.widgetHook = true
+    local reg = rawget(_G, "NotifyOnNewObject")
+    if type(reg) ~= "function" then return end
+    pcall(reg, "/Script/UMG.TextBlock", function(obj)
+        if not isObject(obj) or next(S.overrides) == nil then return end
+        M.scheduleWidgetOverrides(250)
+    end)
+end
+
+function M.scheduleWidgetOverrides(delayMs, attempts)
+    ensureWidgetHook()
+    attempts = attempts or 1
+    if S.widgetApplyPending then return end
+    local sched = rawget(_G, "ExecuteWithDelay")
+    if type(sched) ~= "function" then
+        pcall(M.applyWidgetOverrides)
+        return
+    end
+    S.widgetApplyPending = true
+    local ok = pcall(sched, delayMs or 200, function()
+        S.widgetApplyPending = false
+        pcall(M.applyWidgetOverrides)
+        -- A culture switch rebuilds the game's widgets asynchronously; a later pass catches the
+        -- new objects without blocking the caller.
+        if attempts > 1 then M.scheduleWidgetOverrides(600, attempts - 1) end
+    end)
+    if not ok then
+        S.widgetApplyPending = false
+        pcall(M.applyWidgetOverrides)
+    end
+end
+
+-- Re-applies rows, then widgets. Used by registerBundle/setLanguage/restore.
+function M.refreshTextOverrides()
+    M.syncLiveOverrides()
+    ensureWidgetHook()
+    return M.applyWidgetOverrides()
 end
 
 local function valuesFor(meta, langs, shape, wrapText)
@@ -1049,13 +1259,12 @@ function M.forMod(m, api, Mod)
             local meta = ensureGroup(group, debugApi, warnOnce)
             if not meta then return end
             if added[group] then applyGroup(group, meta) end
-            if S.activeLanguage then
-                local changed = applyLiveGroup(group, meta)
-                if changed and changed > 0 then
-                    indexCache = nil
-                    S.version = S.version + 1
-                end
+            local changed = applyLiveGroup(group, meta)
+            if changed and changed > 0 then
+                indexCache = nil
+                S.version = S.version + 1
             end
+            if next(S.overrides) ~= nil then M.scheduleWidgetOverrides(200) end
         end
         if Mod and type(Mod.onObject) == "function" then
             local handle = Mod.onObject(PATHS.class, onNew)
@@ -1148,7 +1357,8 @@ function M.forMod(m, api, Mod)
         if code == nil then
             S.activeLanguage = nil
             S.version = S.version + 1
-            M.syncLiveOverrides()
+            M.restoreEngineCulture()
+            M.refreshTextOverrides()
             local now = t.currentLanguage()
             if now ~= prev then notifyLanguageChanged(now, prev) end
             return true, now
@@ -1157,13 +1367,22 @@ function M.forMod(m, api, Mod)
         if not norm then
             return false, "invalid language code '" .. tostring(code) .. "'"
         end
-        local known = M.normalizeLanguage(norm) ~= nil or S.customLanguages[norm] ~= nil
+        local builtin = M.normalizeLanguage(norm) ~= nil
+        local known = builtin or S.customLanguages[norm] ~= nil
         if not known then
             return false, "unknown language '" .. tostring(code) .. "' (register it first with registerBundle)"
         end
+        if builtin then
+            saveEngineCulture()
+            M.setEngineCulture(norm)
+        elseif S.engineCulture then
+            -- A custom language keeps the game's own culture; undo any previous base switch.
+            M.setEngineCulture(S.engineCulture)
+        end
         S.activeLanguage = norm
         S.version = S.version + 1
-        M.syncLiveOverrides()
+        M.refreshTextOverrides()
+        M.scheduleWidgetOverrides(250, 3)
         if norm ~= prev then notifyLanguageChanged(norm, prev) end
         return true, norm
     end
@@ -1798,7 +2017,8 @@ function M.forMod(m, api, Mod)
         S.version = S.version + 1
         ensureLocalizedTextHook()
         if overrideCount > 0 then installObjectHook() end
-        M.syncLiveOverrides()
+        M.refreshTextOverrides()
+        if overrideCount > 0 then M.scheduleWidgetOverrides(150, 2) end
 
         local active = true
         local handle = {}
@@ -1815,7 +2035,8 @@ function M.forMod(m, api, Mod)
             indexCache = nil
             entryCache = {}
             S.version = S.version + 1
-            M.syncLiveOverrides()
+            if S.activeLanguage == nil then M.restoreEngineCulture() end
+            M.refreshTextOverrides()
             return true
         end
         handle.unregister = handle.restore

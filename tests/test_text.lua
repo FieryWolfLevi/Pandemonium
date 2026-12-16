@@ -140,7 +140,8 @@ local function arrayTextRow(key, en, overrides)
 end
 
 local function withEngine(engine, fn)
-    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread" }
+    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread",
+        "FindAllOf", "ExecuteWithDelay" }
     local old = {}
     for _, name in ipairs(names) do old[name] = rawget(_G, name) end
     _G.FName = fname
@@ -150,8 +151,14 @@ local function withEngine(engine, fn)
     end
     _G.StaticFindObject = function(path)
         local name = path:match("([^/]+)$")
-        return engine.assets and engine.assets[name] or nil
+        if engine.assets and engine.assets[name] then return engine.assets[name] end
+        return engine.static and engine.static[path] or nil
     end
+    _G.FindAllOf = function(className)
+        if className ~= "TextBlock" then return {} end
+        return engine.widgets or {}
+    end
+    _G.ExecuteWithDelay = function(_, fn) if type(fn) == "function" then fn() end end
     _G.NotifyOnNewObject = function(class, cb)
         engine.notifications = engine.notifications or {}
         engine.notifications[#engine.notifications + 1] = { class = class, cb = cb }
@@ -682,5 +689,95 @@ test("text: overrides re-apply when a LocalizeTextData asset loads after registr
         eq(rows.values[1].fields.Texts.values[6], "Chargé plus tard")
         h:restore()
         eq(rows.values[1].fields.Texts.values[6], "Défier la Femme")
+    end)
+end)
+
+local function fakeTextBlock(initial)
+    local widget = { text = initial }
+    widget.IsValid = function() return true end
+    widget.GetFullName = function(self) return "TextBlock:/Game/UI/" .. tostring(self.__id or initial) end
+    widget.GetText = function(self) return fname(self.text) end
+    widget.SetText = function(self, value)
+        self.text = type(value) == "table" and value:ToString() or tostring(value)
+    end
+    return widget
+end
+
+test("text: custom language overrides rewrite live widget text and restore on bundle restore", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local lib = {
+        culture = "en",
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code) self.culture = code; return true end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        curves = nil,
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        local ok, active = t.setLanguage("h12")
+        truthy(ok); eq(active, "h12")
+        eq(widget.text, "Custom Start")
+        -- A custom language keeps the game's own engine culture and writes no asset column.
+        eq(lib.culture, "en")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+        -- The bundle owns the custom language: restoring it clears the active language and text.
+        truthy(h:restore())
+        eq(widget.text, "New Game")
+        eq(t.currentLanguage(), "en")
+    end)
+end)
+
+test("text: base-language setLanguage switches the engine culture and restores it", function()
+    local text = newText()
+    local lib = {
+        culture = "en",
+        calls = 0,
+        IsValid = function() return true end,
+        GetCurrentLanguage = function(self) return self.culture end,
+        SetCurrentLanguage = function(self, code)
+            self.calls = self.calls + 1
+            self.culture = code
+            return true
+        end,
+    }
+    local rows = fakeArray({
+        arrayTextRow("SYS_05BTN_TTL_000", "New Game", { fr = "Nouvelle partie" }),
+    })
+    local widget = fakeTextBlock("Nouvelle partie") -- rebuilt in French by the game
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+        static = { ["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = { SYS_05BTN_TTL_000 = { fr = "H12 FR" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        eq(lib.culture, "fr")
+        eq(rows.values[1].fields.Texts.values[6], "H12 FR")
+        eq(widget.text, "H12 FR")
+        truthy(t.setLanguage(nil))
+        eq(lib.culture, "en")
+        eq(rows.values[1].fields.Texts.values[6], "Nouvelle partie")
+        -- The bound widget follows the restored culture even though SetText froze its FText.
+        eq(widget.text, "New Game")
+        h:restore()
     end)
 end)

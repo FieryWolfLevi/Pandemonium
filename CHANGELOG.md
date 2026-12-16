@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`Mod.text` live overrides:** `registerBundle` overrides for a base language are now written into the live `LocalizeTextData` `Texts` rows and restored on `bundle:restore()` / `unregister()` / `Mod.text.setLanguage(nil)` / mod disable. `BCS_LocalizedTextSubsystem:GetLocalizedText` is replaced with a post-hook that writes the `FText` return value through the hook context, so lookups return the active language's override. Docs now state that custom languages are selected with `Mod.text.setLanguage` and are not added to the game's own language picker.
+- **`Mod.text` live overrides:** `registerBundle` overrides now replace the matching text of live UMG `TextBlock`s (including rebuilt widgets and dialogue), and base-language `setLanguage` switches the engine culture so the game rebuilds its own UI; `setLanguage(nil)` restores it. Custom languages keep the game culture and are served by the widget layer; they are not added to the game's language picker. Overrides are also written into live `LocalizeTextData` rows for `Mod.text.get`/`entries` consistency and restored with the widget text on `bundle:restore()` / `unregister()` / mod disable. `BCS_LocalizedTextSubsystem:GetLocalizedText` is post-hooked with `ctx:setReturn` for any caller, though the shipped game content does not reference it.
 - **`Mod.world.spawnActor`:** spawning now uses the reflected `GameplayStatics.BeginDeferredActorSpawnFromClass` + `FinishSpawningActor` pair with a proper `FTransform` (translation, quaternion rotation from `pitch/yaw/roll`, unit scale). `UWorld:SpawnActor` remains only as a mock/legacy fallback, fixing `"/Script/Engine.StaticMeshActor"` spawns that always returned `UWorld:SpawnActor returned invalid actor`.
 
 ## 1.3.1
