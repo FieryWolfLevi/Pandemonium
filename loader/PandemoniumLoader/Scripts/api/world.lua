@@ -53,6 +53,10 @@ local PATHS = {
     roomHooks = {
         { path = "/Script/Bacchus.BCS_MainGameSubsystem:Start", room = "battle", source = "mainGame" },
         { path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Start.GA_MainGameState_Start_C:K2_ActivateAbility", room = "battle", source = "battleStart" },
+        { path = "/Script/Bacchus.BCS_GamePhaseSubsystem:StartGamePhase", room = "battle", source = "gamePhase" },
+        { path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_PlayDrinkToBoard.GA_MainGameState_PlayDrinkToBoard_C:K2_ActivateAbility", room = "battle", source = "gamePhase" },
+        { path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_ShuffleDrinksOnBoard.GA_MainGameState_ShuffleDrinksOnBoard_C:K2_ActivateAbility", room = "battle", source = "gamePhase" },
+        { path = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectGlassPlayer.GA_MainGameState_SelectGlassPlayer_C:K2_ActivateAbility", room = "battle", source = "gamePhase" },
         { path = "/Script/Bacchus.BCS_SearchModeSubsystem:Start", source = "searchMode" },
         { path = "/Script/Bacchus.BCS_SearchModeSubsystem:ResumeFromSave", source = "searchResume" },
         { path = "/Script/Bacchus.BCS_ChobiCommand_StartSearchMode:Execute", source = "chobiSearch" },
@@ -919,11 +923,12 @@ local function ensurePpHook()
         local st = key ~= nil and S.ppModifierByAddress[key] or nil
         if not st or not st.ppValues or next(st.ppValues) == nil then return end
         if st.mod.enabled == false then return end
+        local settingsParam = settings
         local writable = settings
         if writable ~= nil and type(writable.get) == "function" then
             local ok, value = pcall(function() return writable:get() end)
             if not ok or not open(value) then return end
-            writable = value
+            writable = {}
         end
         if not open(writable) then return end
         local changed = false
@@ -949,8 +954,11 @@ local function ensurePpHook()
             end
         end
         if not changed then return end
-        if settings ~= nil and type(settings.set) == "function" then
-            pcall(function() settings:set(writable) end)
+        -- Write only the changed fields: the full PostProcessSettings struct contains array
+        -- properties (LensFlareTints) that this bridge cannot serialize, while a partial
+        -- struct table updates the requested fields in place on the engine parameter block.
+        if settingsParam ~= nil and type(settingsParam.set) == "function" then
+            pcall(function() settingsParam:set(writable) end)
         end
         if weight ~= nil and type(weight.set) == "function" then
             pcall(function() weight:set(1.0) end)
@@ -1458,6 +1466,8 @@ local function spawnFreeCamActor(loc, rot, fov)
         pcall(destroyFreeCamActor, actor)
         return nil, "FinishSpawningActor failed: " .. tostring(finished)
     end
+    pcall(invoke, finished, "K2_SetActorRotation",
+        { Pitch = rot.pitch or 0, Yaw = rot.yaw or 0, Roll = rot.roll or 0 }, true)
     local cam = read(finished, "CameraComponent")
     if valid(cam) and type(fov) == "number" and fov > 0 then
         if not invoke(cam, "SetFieldOfView", fov) then write(cam, "FieldOfView", fov) end
@@ -1660,6 +1670,7 @@ local function emitRoomChange(source, explicitRoom)
     if not S.bus then return end
     local zone = zoneNow()
     local level = currentLevelName()
+    if level == "Boot" then return end
     local room
     if S.battleActive then
         room = "battle"
