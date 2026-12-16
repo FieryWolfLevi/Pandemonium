@@ -18,9 +18,11 @@ local function nativeEntries(name)
     if type(get) ~= "function" then
         return nil, "GetEnum is unavailable (native runtime too old)"
     end
-    local ok, entries = pcall(get, name)
+    local ok, entries, nativeErr = pcall(get, name)
     if not ok then return nil, tostring(entries) end
-    if type(entries) ~= "table" then return nil, "unknown enum '" .. name .. "'" end
+    if type(entries) ~= "table" then
+        return nil, tostring(nativeErr or ("unknown enum '" .. name .. "'"))
+    end
     return entries
 end
 

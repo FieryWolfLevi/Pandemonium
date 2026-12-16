@@ -327,6 +327,11 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
             end
         end,
         NotifyCurrentSkillItemsRearranged = function() end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local synced
+    local handWidget = uobj({
+        SyncHandCards = function(_, items) synced = items end,
     })
     local doubleFist = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
     local bell = uobj({ _fullName = "/Game/DA_SkillItemV2_0006", SkillItemID = 6 })
@@ -339,6 +344,7 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
         isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
         findAll = function(cls)
             if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_HandCardsWidget" then return { handWidget } end
             if cls == "BCS_SkillItemDataAsset" then return { doubleFist, bell, pukeyKiss, breakthrough } end
             if cls == "GA_MainGameState_SelectTrickCard_C" then return { selectTrickAb } end
             return {}
@@ -355,6 +361,8 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
     eq(#hand, 1)
     eq(hand[1].bAutoRemove, true)
     eq(hand[1].AutoRemoveRemainTurn, 2)
+    eq(hand[1].SkillItemData, breakthrough, "temp card keeps its source SkillItemData (description)")
+    truthy(synced ~= nil, "active hand widget is refreshed immediately")
 
     bus.emit("turnStart")
     eq(tok:isActive(), true)
@@ -381,6 +389,247 @@ test("battle: temp hand tokens and endsCardPhase guards for named cards", functi
     uDouble(); uOther()
 end)
 
+test("battle: temp card removal fails closed when the engine keeps the item", function()
+    local hand = {}
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function() end, -- engine silently keeps it
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local base = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { base } end
+            return {}
+        end,
+    })
+    local tok, err = ctrl.addTempCard(2, { turns = 1 })
+    truthy(tok ~= nil, tostring(err))
+    local ok, remErr = tok:remove()
+    eq(ok, false)
+    T.contains(remErr, "still in the hand")
+    eq(tok:isActive(), true, "failed removal must not mark the token inactive")
+    eq(#hand, 1)
+end)
+
+test("battle: temp card removal restores a non-empty original hand", function()
+    local original = uobj({ _fullName = "/Game/DA_SkillItemV2_0001", SkillItemID = 1 })
+    local hand = { original }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function() hand = {} end, -- engine clears the whole hand
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local base = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { original, base } end
+            return {}
+        end,
+    })
+    local tok, err = ctrl.addTempCard(2, { turns = 1 })
+    truthy(tok ~= nil, tostring(err))
+    eq(#hand, 2)
+    local ok, remErr = tok:remove()
+    eq(ok, true, tostring(remErr))
+    eq(tok:isActive(), false)
+    eq(#hand, 1)
+    eq(hand[1], original)
+    eq(hand[1].SkillItemID, 1)
+end)
+
+test("battle: temp card removal preserves independently consumed and acquired cards", function()
+    local consumed = uobj({ _fullName = "/Game/DA_SkillItemV2_0001", SkillItemID = 1 })
+    local acquired = uobj({ _fullName = "/Game/DA_SkillItemV2_0003", SkillItemID = 3 })
+    local hand = { consumed }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function(_, inst)
+            for i = #hand, 1, -1 do
+                if hand[i] == inst then table.remove(hand, i); break end
+            end
+        end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local base = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { consumed, base, acquired } end
+            return {}
+        end,
+    })
+    local tok = assert(ctrl.addTempCard(2, { turns = 1 }))
+    eq(#hand, 2)
+    table.remove(hand, 1) -- player consumes card 1
+    hand[#hand + 1] = acquired -- player acquires card 3
+    local ok, err = tok:remove()
+    eq(ok, true, tostring(err))
+    eq(tok:isActive(), false)
+    eq(#hand, 1)
+    eq(hand[1], acquired, "consumed card must not be resurrected")
+end)
+
+test("battle: multiple temporary tokens remove out of order", function()
+    local original = uobj({ _fullName = "/Game/DA_SkillItemV2_0001", SkillItemID = 1 })
+    local base2 = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local base3 = uobj({ _fullName = "/Game/DA_SkillItemV2_0003", SkillItemID = 3 })
+    local hand = { original }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function(_, inst)
+            for i = #hand, 1, -1 do
+                if hand[i] == inst then table.remove(hand, i); break end
+            end
+        end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { original, base2, base3 } end
+            return {}
+        end,
+    })
+    local a = assert(ctrl.addTempCard(2, { turns = 1 }))
+    local b = assert(ctrl.addTempCard(3, { turns = 1 }))
+    eq(#hand, 3)
+    local okB, errB = b:remove()
+    eq(okB, true, tostring(errB)); eq(b:isActive(), false); eq(a:isActive(), true)
+    eq(#hand, 2); eq(hand[1], original); eq(hand[2], a:asset())
+    local okA, errA = a:remove()
+    eq(okA, true, tostring(errA)); eq(a:isActive(), false)
+    eq(#hand, 1); eq(hand[1], original)
+end)
+
+test("battle: duplicate card IDs with distinct instances remove only the owned token", function()
+    local original = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local base = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local hand = { original }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function(_, inst)
+            for i = #hand, 1, -1 do
+                if hand[i] == inst then table.remove(hand, i); break end
+            end
+        end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { base } end
+            return {}
+        end,
+    })
+    local a = assert(ctrl.addTempCard(2, { turns = 1 }))
+    local b = assert(ctrl.addTempCard(2, { turns = 1 }))
+    eq(#hand, 3)
+    T.truthy(a:asset() ~= b:asset(), "tokens must own distinct instances")
+    T.truthy(a:asset() ~= original)
+    local okB, errB = b:remove()
+    eq(okB, true, tostring(errB)); eq(b:isActive(), false); eq(a:isActive(), true)
+    eq(#hand, 2); eq(hand[1], original); eq(hand[2], a:asset())
+    local okA, errA = a:remove()
+    eq(okA, true, tostring(errA)); eq(a:isActive(), false)
+    eq(#hand, 1); eq(hand[1], original)
+end)
+
+test("battle: temporary card already consumed by gameplay is a successful no-op cleanup", function()
+    local old = uobj({ _fullName = "/Game/DA_SkillItemV2_0001", SkillItemID = 1 })
+    local acquired = uobj({ _fullName = "/Game/DA_SkillItemV2_0004", SkillItemID = 4 })
+    local base = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local hand = { old }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function(_, inst)
+            for i = #hand, 1, -1 do
+                if hand[i] == inst then table.remove(hand, i); break end
+            end
+        end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { old, base, acquired } end
+            return {}
+        end,
+    })
+    local tok = assert(ctrl.addTempCard(2, { turns = 1 }))
+    hand = { acquired } -- gameplay consumed both the old card and the temp card
+    local ok, err = tok:remove()
+    eq(ok, true, tostring(err))
+    eq(tok:isActive(), false)
+    eq(#hand, 1); eq(hand[1], acquired)
+end)
+
+test("battle: engine clearing/recreating the hand during removal keeps surviving tokens tracked", function()
+    local original = uobj({ _fullName = "/Game/DA_SkillItemV2_0001", SkillItemID = 1 })
+    local base2 = uobj({ _fullName = "/Game/DA_SkillItemV2_0002", SkillItemID = 2 })
+    local base3 = uobj({ _fullName = "/Game/DA_SkillItemV2_0003", SkillItemID = 3 })
+    local hand = { original }
+    local pp = uobj({
+        MakeSkillItemInstance = function(_, b) return uobj({ SkillItemID = b.SkillItemID }) end,
+        AddCurrentSkillItemAllowOverLimit = function(_, inst) hand[#hand + 1] = inst end,
+        RemoveCurrentSkillItem = function(_, target)
+            local targetAddress = target:GetAddress()
+            local nextHand = {}
+            for _, item in ipairs(hand) do
+                if item:GetAddress() ~= targetAddress then
+                    nextHand[#nextHand + 1] = uobj({ SkillItemID = item.SkillItemID })
+                end
+            end
+            hand = nextHand
+        end,
+        GetCurrentSkillItems = function() return makeArr(hand) end,
+    })
+    local ctrl = battleMod.new({
+        game = { on = makeMockBus().on, state = function() return { inGame = true } end },
+        isValid = function(o) return type(o) == "table" and o.IsValid ~= nil end,
+        findAll = function(cls)
+            if cls == "BCS_PlayerProgressSubsystem" then return { pp } end
+            if cls == "BCS_SkillItemDataAsset" then return { original, base2, base3 } end
+            return {}
+        end,
+    })
+    local a = assert(ctrl.addTempCard(2, { turns = 1 }))
+    local b = assert(ctrl.addTempCard(3, { turns = 1 }))
+    local oldA = a:asset()
+    local okB, errB = b:remove()
+    eq(okB, true, tostring(errB)); eq(b:isActive(), false); eq(a:isActive(), true)
+    eq(#hand, 2)
+    T.truthy(a:asset() ~= oldA, "token follows the recreated instance")
+    local foundA = false
+    for _, item in ipairs(hand) do
+        if item == a:asset() then foundA = true end
+    end
+    T.truthy(foundA, "surviving token points at the recreated hand instance")
+    local okA, errA = a:remove()
+    eq(okA, true, tostring(errA)); eq(a:isActive(), false)
+    eq(#hand, 1); eq(hand[1].SkillItemID, 1)
+end)
+
 test("battle: automatic cleanup removes temp cards and unsubscribes hooks on mod disable", function()
     local hand = {}
     local savedAll = _G.FindAllOf
@@ -395,6 +644,7 @@ test("battle: automatic cleanup removes temp cards and unsubscribes hooks on mod
                             if hand[i] == inst then table.remove(hand, i); break end
                         end
                     end,
+                    GetCurrentSkillItems = function() return makeArr(hand) end,
                 }),
             }
         end

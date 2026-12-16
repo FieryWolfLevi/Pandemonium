@@ -1439,8 +1439,52 @@ fn write_param(
             };
             write_soft_object_path(buffer, ops, param, path)
         }
-        PropertyKind::Array
-        | PropertyKind::Map
+        PropertyKind::Array => {
+            let Value::Array { len, elements } = value else {
+                return Err(type_error());
+            };
+            if *len == 0 || elements.is_empty() {
+                buffer.write_usize(base, 0)?;
+                buffer.write_u32(base + 8, 0)?;
+                buffer.write_u32(base + 12, 0)?;
+                return Ok(());
+            }
+            let count = elements.len() as u32;
+            let mut addresses = Vec::with_capacity(elements.len());
+            for element in elements {
+                match element {
+                    Value::Object { address, .. } => addresses.push(*address as u64),
+                    Value::UInt64(address) => addresses.push(*address),
+                    _ => {
+                        return Err(CallError::new(
+                            "pack",
+                            "only object arrays are supported as call arguments",
+                        ))
+                    }
+                }
+            }
+            let bytes_len = addresses.len() * 8;
+            let data = ops
+                .malloc(bytes_len)
+                .ok_or_else(|| CallError::new("pack", "no memory for TArray argument"))?;
+            let mut bytes = Vec::with_capacity(bytes_len);
+            for address in addresses {
+                bytes.extend_from_slice(&address.to_le_bytes());
+            }
+            if !memory.write_into(data, &bytes) {
+                ops.free_sized_in("call", data, bytes_len);
+                return Err(CallError::new(
+                    "pack",
+                    format!("cannot write TArray data at {data:#x}"),
+                ));
+            }
+            owned.push(data);
+            buffer.write_usize(base, data)?;
+            buffer.write_u32(base + 8, count)?;
+            buffer.write_u32(base + 12, count)?;
+            Ok(())
+        }
+        PropertyKind::Map
         | PropertyKind::Set
         | PropertyKind::Delegate
         | PropertyKind::MulticastDelegate

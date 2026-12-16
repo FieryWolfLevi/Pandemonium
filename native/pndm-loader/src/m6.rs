@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pndm_lua::backend::{
-    BValue, Backend, CallResult, DumpSummary, HookParamAccess, Obj, ParamInfo, ReferenceChange,
-    ReferenceHit, ReferenceOptions, ReferenceReport, ValueRef,
+    BValue, Backend, CallResult, DataTableRows, DumpSummary, HookParamAccess, Obj, ParamInfo,
+    ReferenceChange, ReferenceHit, ReferenceOptions, ReferenceReport, ValueRef,
 };
 use pndm_lua::services::{FnLogger, Logger, Services};
 use pndm_scan::layout::{read_ptr, read_u32, Memory};
@@ -1389,8 +1389,40 @@ fn bvalue_to_ue_for_kind(
             BValue::Nil => Value::SoftObject(String::new()),
             _ => return Err("expected a soft object path string or UObject".to_string()),
         },
-        PropertyKind::Array
-        | PropertyKind::Map
+        PropertyKind::Array => match value {
+            BValue::Array(items) => {
+                let mut elements = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        BValue::Object(address) => elements.push(Value::Object {
+                            address: *address,
+                            class_name: None,
+                            name: None,
+                        }),
+                        BValue::UInt(address) => elements.push(Value::UInt64(*address)),
+                        BValue::Int(address) if *address >= 0 => {
+                            elements.push(Value::UInt64(*address as u64))
+                        }
+                        BValue::Nil => elements.push(Value::Object {
+                            address: 0,
+                            class_name: None,
+                            name: None,
+                        }),
+                        _ => {
+                            return Err(
+                                "array arguments must contain only UObject values".to_string()
+                            )
+                        }
+                    }
+                }
+                Value::Array {
+                    len: elements.len() as u32,
+                    elements,
+                }
+            }
+            _ => return Err("expected an array".to_string()),
+        },
+        PropertyKind::Map
         | PropertyKind::Set
         | PropertyKind::Delegate
         | PropertyKind::MulticastDelegate
@@ -1751,6 +1783,26 @@ impl Backend for LiveBackend {
                 .map(|entry| (entry.name, entry.value))
                 .collect(),
         )
+    }
+
+    fn data_table_rows(&self, object: Obj) -> Result<DataTableRows, String> {
+        let rows = {
+            let mut reflection = self.state.reflection.try_borrow_mut()
+                .map_err(|_| "reflection is busy (re-entrant access)".to_string())?;
+            reflection
+                .data_table_rows(ObjPtr::from_raw(object))?
+        };
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let fields = row
+                    .values
+                    .into_iter()
+                    .map(|(name, value)| (name, ue_value_to_bvalue(&self.state, value, 0)))
+                    .collect();
+                (row.key, fields)
+            })
+            .collect())
     }
 
     fn read_ref(&self, reference: &ValueRef) -> Result<BValue, String> {

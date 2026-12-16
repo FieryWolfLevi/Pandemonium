@@ -691,13 +691,20 @@ local function findLevelTable()
     if S.levelCache and S.levelCache.obj and valid(S.levelCache.obj) then return S.levelCache.obj end
     local candidates = {}
     local function try(o)
-        if valid(o) and not candidates[objIdentity(o)] then
+        if not valid(o) then return nil end
+        -- StaticFindObject on the bare asset path often returns the package; the
+        -- DataTable instance is `<Package>.<Asset>` and has class DataTable.
+        local classOk, className = pcall(function() return o:GetClass():GetName() end)
+        if classOk and type(className) == "string" and not className:find("DataTable", 1, true) then
+            return nil
+        end
+        if not candidates[objIdentity(o)] then
             candidates[objIdentity(o)] = true
             return o
         end
         return nil
     end
-    local levelPaths = { PATHS.levelTable, PATHS.levelTable .. "." .. PATHS.levelTableShort }
+    local levelPaths = { PATHS.levelTable .. "." .. PATHS.levelTableShort, PATHS.levelTable }
     if type(StaticFindObject) == "function" then
         for _, path in ipairs(levelPaths) do
             local ok, o = pcall(StaticFindObject, path)
@@ -735,6 +742,41 @@ local function rowValue(v)
 end
 
 local function readRowMap(dt)
+    -- `UDataTable::RowMap` is a direct TMap member, not a reflected
+    -- `FMapProperty`, so the generic property reader usually returns nil for
+    -- `dt.RowMap`.  The native bridge reads the live map and RowStruct fields on
+    -- the game thread and hands Lua a detached row snapshot.
+    local nativeRows = rawget(_G, "GetDataTableRows")
+    if type(nativeRows) == "function" and valid(dt) then
+        local ok, snap, nerr = pcall(nativeRows, dt)
+        if ok and type(snap) == "table" then
+            local rows = {}
+            for key, fields in pairs(snap) do
+                if type(fields) == "table" then
+                    rows[#rows + 1] = {
+                        key = tostring(key),
+                        level = M.parseLevelKey(key),
+                        row = fields,
+                        detached = true,
+                    }
+                end
+            end
+            table.sort(rows, function(a, b)
+                if a.level and b.level and a.level ~= b.level then return a.level < b.level end
+                return tostring(a.key) < tostring(b.key)
+            end)
+            return rows
+        elseif not ok or nerr ~= nil then
+            -- Fall through to the generic path: a fake/mock DataTable in unit
+            -- tests exposes a plain Lua `RowMap` and has no native rows.
+            local fallback = tostring(nerr or "native row snapshot unavailable")
+            local map
+            local mapOk = pcall(function() map = dt.RowMap end)
+            if not mapOk or map == nil then
+                return nil, "DataTable.RowMap is not readable (" .. fallback .. ")"
+            end
+        end
+    end
     local map
     local ok, err = pcall(function() map = dt.RowMap end)
     if not ok or map == nil then
@@ -1133,6 +1175,9 @@ function M.forMod(m, api, Mod)
         if not found then return fail("levels.modify: level %d not found", lv) end
         if type(found.row) == "number" then
             return fail("levels.modify: row value is a raw pointer; runtime support is missing (see F1)")
+        end
+        if found.detached then
+            return fail("levels.modify: live DataTable rows are read-only snapshots; write the reflected row fields through a future native API")
         end
         local mapping = levelMapping(dt, rows)
         local failed, undo = {}, {}

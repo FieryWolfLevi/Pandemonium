@@ -334,7 +334,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | Hooks | `Mod.hook`, `unhook()`, `ctx:skip()`, `ctx:setReturn()`, `Mod.hook(path, {block=})` | Partly tested: `Mod.hook` and `unhook`. Hook context and blocking are experimental | [hooks](api/hooks.md) |
 | Object lookup and reflection | `Mod.find/findAll/findByName/isValid`, `Mod.onObject`, `Mod.findWhenReady`, `Mod.reflect.get/set` | Partly tested: `Mod.onObject`, `Mod.find`. The rest is experimental | [objects and reflection](api/objects.md) |
 | Engine delegates | `BindDelegate(obj, "Prop", fn)`, `obj.Prop:Add/Remove/Clear` | Experimental | [delegates](api/delegates.md) |
-| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Avoid live lookups: crash reported | [enums](api/enums.md) |
+| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Read-only; unknown names return `nil, err` | [enums](api/enums.md) |
 | Soft object properties | `Pndm.SoftObject` userdata (`:ToString()`, `:Get()`, `:Load()`) | Experimental | [soft objects](api/soft_objects.md) |
 | Reflection dump | `Mod.debug.dump/inspect/classOf/functions` (developer tool) | Experimental | [debug](api/debug.md) |
 | Battle phases and events | `Mod.game.phase()`, events `phase`, `alcoholChanged`, `cardTierChanged`, `ruleChanged`, `battleEnd`, `coinsChanged` source | Experimental | [game phases](api/game_phases.md) |

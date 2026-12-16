@@ -108,11 +108,17 @@ test("game_minigames: Mod.game.minigames attached with automatic cleanup", funct
     truthy(type(Mod.addRule) == "function", "Mod.addRule attached")
     local hh = Mod.game.minigames.heavenOrHell({ speed = 25, outcome = "front" })
     eq(hh.state().speed, 25)
+    eq(hh.state().outcome, "water")
     eq(hh.state().outcomeForced, true)
+    eq(hh.clear(), true)
+    eq(hh.state().speed, nil)
+    eq(hh.state().outcome, nil)
+    eq(hh.state().outcomeForced, false)
 
     m.enabled = false
     ownership.drain(m.cleanups)
     eq(hh.state().speed, nil)
+    eq(hh.state().outcome, nil)
     eq(hh.state().outcomeForced, false)
     mgMod._reset()
 end)

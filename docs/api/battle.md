@@ -59,11 +59,13 @@ Mod.battle.skipTurn({ mode = "turn", who = "both", count = 1 })
 
 ## Temporary Hand Tokens
 
-- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
+- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), preserves the source card's `SkillItemData`/Rank1 description, marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
+- `TempCardToken:asset()` returns the actual card object stored in the hand (the engine may clone the object passed to `MakeSkillItemInstance`).
+- `TempCardToken:remove()` snapshots the hand immediately before removal, removes only that token's stored instance, and restores any collateral cards removed by the engine without resurrecting cards consumed earlier or dropping cards acquired meanwhile. It returns `true` only after verifying the added instance is gone and the surviving hand is restored; otherwise it returns `false, err` and keeps the token active (removing an already-consumed temp card is a successful no-op). During an active hand it refreshes `BCS_HandCardsWidget` with `SyncHandCards`; outside a hand it falls back to `OnHandRearranged`/`NotifyCurrentSkillItemsRearranged`.
 - `Mod.battle.removeTempCard(token)` — removes a temporary hand token early.
 
 ```lua
-local token = Mod.battle.addTempCard(2, { turns = 2 }) -- temporary Double-Fist for 2 turns
+local token = Mod.battle.addTempCard(2, { turns = 2 }) -- temporary Drunken Deception for 2 turns
 if token and token:isActive() then
     Mod.log("Added temp card %s", tostring(token:id()))
 end

@@ -9,7 +9,7 @@
 | `Mod.status.has(id, target?)` | test whether `id` is active on `target` |
 | `Mod.status.stacks(id, target?)` | current stack count (0 if inactive) |
 | `Mod.status.list(target?)` | list active status handles (all targets if omitted) |
-| `Mod.status.remove(id, target?, reason?)` | remove matching status(es) |
+| `Mod.status.remove(id, target?, reason?)` | remove matching status(es); calls `onExpire(status, reason)` with the supplied reason (default `"removed"`) |
 | `Mod.status.clear(target?, reason?)` | remove all statuses on `target` (or all targets) |
 | `Mod.status.tickTurn(n?)` | manually advance turn counters by `n` (default 1) |
 
