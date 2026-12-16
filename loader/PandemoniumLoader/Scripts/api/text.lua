@@ -600,46 +600,6 @@ local function ensureGroup(group, debug, warnOnce)
     return fresh
 end
 
--- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
--- rows that no longer have a matching override. Returns the number of rows changed.
-function M.syncLiveOverrides()
-    local lang = S.activeLanguage
-    local desiredGroups = {}
-    if lang then
-        for key, stack in pairs(S.overrides) do
-            if #stack > 0 then
-                local group = S.overrideGroups[key] or stack[#stack].group
-                if not group then
-                    group = M.locateOverrideGroup(key)
-                end
-                if group then desiredGroups[group] = true end
-            end
-        end
-    end
-    for group in pairs(S.liveRows) do desiredGroups[group] = true end
-    local changed = 0
-    for group in pairs(desiredGroups) do
-        local meta = ensureGroup(group, nil, function() end)
-        if meta then changed = changed + (applyLiveGroup(group, meta) or 0) end
-    end
-    return changed
-end
-
--- Finds the canonical group for an override key the bundle did not name. The search is cached in
--- S.overrideGroups so it runs at most once per key.
-function M.locateOverrideGroup(key)
-    local cached = S.overrideGroups[key]
-    if cached then return cached end
-    for _, group in ipairs(M.GROUPS) do
-        local meta = ensureGroup(group, nil, function() end)
-        if meta and mapFind(meta, key) ~= nil then
-            S.overrideGroups[key] = group
-            return group
-        end
-    end
-    return nil
-end
-
 -- Private UI shortcut. Never return another line if a game update moves a row.
 -- The caller falls back to the normal indexed lookup for other layouts.
 function M.readHint(group, index, key, language)
@@ -720,6 +680,46 @@ end
 -- Key and one FString per entry in the asset's Languages array, so an override for a language the
 -- asset already carries can be written into the live array and restored byte-for-byte.
 --------------------------------------------------------------------------------------------------
+-- Applies the active language's overrides to every loaded LocalizeTextData asset and restores
+-- rows that no longer have a matching override. Returns the number of rows changed.
+function M.syncLiveOverrides()
+    local lang = S.activeLanguage
+    local desiredGroups = {}
+    if lang then
+        for key, stack in pairs(S.overrides) do
+            if #stack > 0 then
+                local group = S.overrideGroups[key] or stack[#stack].group
+                if not group then
+                    group = M.locateOverrideGroup(key)
+                end
+                if group then desiredGroups[group] = true end
+            end
+        end
+    end
+    for group in pairs(S.liveRows) do desiredGroups[group] = true end
+    local changed = 0
+    for group in pairs(desiredGroups) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta then changed = changed + (applyLiveGroup(group, meta) or 0) end
+    end
+    return changed
+end
+
+-- Finds the canonical group for an override key the bundle did not name. The search is cached in
+-- S.overrideGroups so it runs at most once per key.
+function M.locateOverrideGroup(key)
+    local cached = S.overrideGroups[key]
+    if cached then return cached end
+    for _, group in ipairs(M.GROUPS) do
+        local meta = ensureGroup(group, nil, function() end)
+        if meta and mapFind(meta, key) ~= nil then
+            S.overrideGroups[key] = group
+            return group
+        end
+    end
+    return nil
+end
+
 local function chainFor(lang)
     local chain, seen = {}, {}
     local function push(c)
