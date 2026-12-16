@@ -13,8 +13,6 @@ dest = Path(out).resolve()
 source = Path("site")
 repo = f"https://github.com/{owner}/{name}"
 site = f"https://{owner.lower()}.github.io/{name}"
-api = re.fullmatch(r'\s*return\s+"([^"]+)"\s*', Path(
-    "loader/PandemoniumLoader/Scripts/core/version.lua").read_text()).group(1)
 layout = (source / "layout.html").read_text()
 nav = {"mods.html": "Add mods", "modding.html": "Make mods",
        "docs/README.html": "Guides", "reference/index.html": "API reference"}
@@ -71,7 +69,6 @@ def render(path, title, body):
     html = layout.replace("@TITLE@", escape(title)).replace("@NAV@", "\n  ".join(links))
     html = html.replace("@CONTENT@", body).replace("@ROOT@", root)
     html = html.replace("@SITE@", site).replace("@REPO@", repo)
-    html = html.replace("@API@", api)
     if path.name == "modding.html":
         html = html.replace("@STARTER_JSON@", escape(starter["mod.json"], quote=False))
         html = html.replace("@STARTER_LUA@", escape(starter["main.lua"], quote=False))

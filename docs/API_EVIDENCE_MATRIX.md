@@ -7,7 +7,7 @@ This matrix separates **implementation status** from **mock/unit**, **integratio
 
 ## Audit Baseline
 
-- **Scope**: initial API documentation audit, before the 1.4 API expansion.
+- **Scope**: initial API documentation audit.
 - **Runtime Surface (`tests/check_api_surface.py`)**: 214 callable paths, 43 non-callable tables, 11 scalar/other fields, 143 LuaLS classes, 22 aliases, 32 events, 8 returned handles.
 - **Missing LuaLS / Reference Evidence**: 0 missing LuaLS, 0 missing reference docs.
 

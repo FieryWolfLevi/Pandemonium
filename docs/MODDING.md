@@ -26,7 +26,7 @@ extensions so the files don't end in `.txt`. You don't need a separate Lua insta
   "id": "MyMod",
   "name": "My Mod",
   "version": "1.0.0",
-  "api": "^1.4",
+  "api": "1.x",
   "lua": "main.lua",
   "settings": [
     { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }
@@ -105,8 +105,8 @@ The folder name must equal the `id` in `mod.json`. Mods may also keep `data.json
 ## mod.json
 
 Start with the [working manifest](#your-first-mod). `version` is your mod's version.
-`api` is the minimum compatible **mod API** range, independent of the loader release number.
-For example, loader 1.3.1 supplies API 1.4.0, which satisfies `^1.4`.
+`api` is the range of **mod API** versions your mod supports, independent of the loader release number.
+If you use newer features, narrow the range to match the API you need.
 
 | Field | Required | Notes |
 |---|---|---|
@@ -334,7 +334,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | Hooks | `Mod.hook`, `unhook()`, `ctx:skip()`, `ctx:setReturn()`, `Mod.hook(path, {block=})` | Partly tested: `Mod.hook` and `unhook`. Hook context and blocking are experimental | [hooks](api/hooks.md) |
 | Object lookup and reflection | `Mod.find/findAll/findByName/isValid`, `Mod.onObject`, `Mod.findWhenReady`, `Mod.reflect.get/set` | Partly tested: `Mod.onObject`, `Mod.find`. The rest is experimental | [objects and reflection](api/objects.md) |
 | Engine delegates | `BindDelegate(obj, "Prop", fn)`, `obj.Prop:Add/Remove/Clear` | Experimental | [delegates](api/delegates.md) |
-| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Avoid live lookups on loader 1.3.1: crash reported | [enums](api/enums.md) |
+| Enums | `Mod.enum(name)`, `Mod.enum.name/value/entries`, `GetEnum` | Avoid live lookups: crash reported | [enums](api/enums.md) |
 | Soft object properties | `Pndm.SoftObject` userdata (`:ToString()`, `:Get()`, `:Load()`) | Experimental | [soft objects](api/soft_objects.md) |
 | Reflection dump | `Mod.debug.dump/inspect/classOf/functions` (developer tool) | Experimental | [debug](api/debug.md) |
 | Battle phases and events | `Mod.game.phase()`, events `phase`, `alcoholChanged`, `cardTierChanged`, `ruleChanged`, `battleEnd`, `coinsChanged` source | Experimental | [game phases](api/game_phases.md) |

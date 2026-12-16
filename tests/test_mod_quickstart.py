@@ -66,7 +66,8 @@ class PortableWorkspaceTests(unittest.TestCase):
             subprocess.run([workspace / "create-mod.sh", "--yes", "--id", "Greeting"],
                            cwd=root, check=True, capture_output=True, timeout=15)
             manifest = json.loads((workspace / "mods/Greeting/mod.json").read_text())
-            self.assertEqual(manifest["api"], create_mod.api_range())
+            starter = json.loads((ROOT / "examples/MyMod/mod.json").read_text())
+            self.assertEqual(manifest["api"], starter["api"])
             self.assertNotIn("game", manifest)
             self.assertFalse((root / "mods").exists())
 
@@ -912,7 +913,7 @@ class CreateModTests(unittest.TestCase):
             self.assertEqual(manifest["id"], folder_name)
             self.assertTrue(manifest["name"])
             self.assertTrue(manifest["version"])
-            self.assertRegex(manifest.get("api", ""), r"^\^1\.")
+            self.assertEqual(manifest["api"], create_mod.STARTER_API)
             for setting in manifest.get("settings", []):
                 self.assertIn(setting["type"], ("bool", "number", "choice", "key", "string"))
 

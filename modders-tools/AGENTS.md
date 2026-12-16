@@ -42,7 +42,7 @@ itself, read [CONTRIBUTING.md](https://github.com/FieryWolfLevi/Pandemonium/blob
 
 1. **Pick the closest example** and copy it: MyMod for an F6 greeting, SkipIntro for a script with settings, NewDrinks for custom
    content, Ultrawide for UI and camera work.
-2. **Write `mod.json`.** The folder name must equal `id`. Declare the API range you need (`"api": "^1.4"`) and the
+2. **Write `mod.json`.** The folder name must equal `id`. Declare the API range you need and the
    game version you tested (`"game"`). Optional: `settings`, `dependencies`, `loadAfter`, `loadStage` (`"ready"`
    default, `"early"` opt-in), `saveNamespace`, `icon`, `touchesSave` (set it if you change save data; the loader then
    backs up the saves), `license`, `update`. All fields are in
@@ -51,7 +51,7 @@ itself, read [CONTRIBUTING.md](https://github.com/FieryWolfLevi/Pandemonium/blob
    `.luarc.json`). Fix every warning it shows; wrong field names are the most common bug.
 4. **Check the status of each API you use** in the table in [docs/MODDING.md](https://github.com/FieryWolfLevi/Pandemonium/blob/main/docs/MODDING.md#api-areas).
    *Tested in game* means observed on a specific build. *Partly tested* names what worked.
-   Check errors from experimental APIs. Avoid `Mod.enum` and `GetEnum` on loader 1.3.1 because they can crash the game.
+   Check errors from experimental APIs. Avoid `Mod.enum` and `GetEnum` because they can crash the game.
 5. **Start small & iterate fast.** Get one visible effect working (a toast, a log line) before adding more. Set
    `"debug": true` in `config/state.json` to enable **`Ctrl+R` hot reload** for Lua and data changes (`.pak` and
    `loadStage: "early"` edits still require a restart).

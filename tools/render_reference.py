@@ -198,7 +198,7 @@ def build(md):
         rows.append(f'<tr><td><a href="{here}.html">{escape(title)}</a></td><td><code>{here}.lua</code></td></tr>')
     links = [f'<li><a href="{url}"><code>{escape(label)}</code></a></li>'
              for label, url in sorted(results, key=lambda pair: pair[0].lower())]
-    index = ['<p class="eyebrow">PandemoniumAPI @API@</p>', "<h1>API reference</h1>",
+    index = ['<img class="api-logo" src="@ROOT@brand/wordmark-api.svg" alt="PandemoniumAPI">', "<h1>API reference</h1>",
              '<div hidden><label for="api-search">Find a function, field or type</label>'
              '<input type="search" id="api-search" placeholder="Try Mod.ui.toast, addDrink or Pndm.Keys" '
              'aria-controls="api-results" autocomplete="off">'

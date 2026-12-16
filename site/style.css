@@ -266,11 +266,14 @@ details > :last-child { margin-bottom: 0; }
 
 /* wordmark entrance: the frame fades in, the title rises, the scroll unrolls, then the subtitle lights up */
 .crest #border { animation: wm-fade 1.2s ease-out both; }
-.crest #title { transform-box: fill-box; transform-origin: 50% 50%; animation: wm-title .9s cubic-bezier(.2, .8, .2, 1) .15s both; }
+.crest #title { transform-box: fill-box; animation: wm-title .9s cubic-bezier(.2, .8, .2, 1) .15s both; }
 .crest #banner-scroll { transform-box: fill-box; transform-origin: 50% 50%; animation: wm-unroll .7s cubic-bezier(.3, .9, .3, 1) 1s both; }
 .crest #subtitle { animation: wm-glow .6s ease-out 1.6s both; }
 @keyframes wm-fade { from { opacity: 0; } }
-@keyframes wm-title { from { opacity: 0; transform: translateY(6%) scale(.92); } }
+@keyframes wm-title {
+  from { opacity: 0; transform: translateY(6%); }
+  to { opacity: 1; transform: translateY(0); }
+}
 @keyframes wm-unroll { from { opacity: 0; transform: scaleX(.02); } 30% { opacity: 1; } }
 @keyframes wm-glow { from { opacity: 0; filter: brightness(2.2) blur(2px); } }
 @media (prefers-reduced-motion: reduce) { .crest * { animation: none !important; } }

@@ -15,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+STARTER_API = "1.x"  # Template compatibility, independent of the development build.
 MOD_ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
 DEFAULT_GAME_VERSION = ""  # Only declare a game build the author actually tested.
 TEMPLATES = ("basic", "language")
@@ -27,20 +27,6 @@ TEMPLATE_ALIASES = {
     "lang": "language",
     "translation": "language",
 }
-
-
-def api_range(repo_root: Path = REPO_ROOT) -> str:
-    """Return a semver range matching the loader's current API version."""
-    version_file = repo_root / "loader" / "PandemoniumLoader" / "Scripts" / "core" / "version.lua"
-    try:
-        text = version_file.read_text(encoding="utf-8")
-        match = re.search(r'return\s+"(\d+)\.(\d+)', text)
-        if match:
-            return f"^{match.group(1)}.{match.group(2)}"
-    except OSError:
-        pass
-    # The standalone tools ZIP and generated workspaces have no loader source.
-    return "^1.4"
 
 
 def slugify(value: str, fallback: str = "MyMod") -> str:
@@ -107,7 +93,7 @@ def manifest(
         "id": mod_id,
         "name": name,
         "version": "1.0.0",
-        "api": api_range(),
+        "api": STARTER_API,
         "author": author,
         "description": description,
         "lua": "main.lua",
