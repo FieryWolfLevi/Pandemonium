@@ -712,6 +712,8 @@ end
 
 local function focusWidget(host, pc)
     if not valid(host) then return end
+    -- UserWidget defaults to non-focusable, which makes SetUserFocus/SetKeyboardFocus no-ops.
+    pcall(function() host.bIsFocusable = true end)
     if valid(pc) and type(host.SetUserFocus) == "function" then
         pcall(function() host:SetUserFocus(pc) end)
     end
@@ -786,6 +788,7 @@ local function releaseInput(lease)
         end
     end
     local ok, err = ownership.drain(undo)
+    if nextLease and valid(nextLease.host) then focusWidget(nextLease.host, pc) end
     if not nextLease then INPUT.pc, INPUT.modeSet = nil, false end
     return ok, err
 end

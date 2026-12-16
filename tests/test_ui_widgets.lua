@@ -398,6 +398,69 @@ test("ui widgets: UE5 SetInputMode_GameAndUIEx, SetUserFocus, and pause restorat
     assert(ok, err)
 end)
 
+test("ui widgets: title-visible leases mark hosts focusable and restore nested focus", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+    local focus = nil
+    local function widget()
+        return setmetatable({
+            IsValid = function() return true end,
+            IsInViewport = function() return true end,
+            SetUserFocus = function(self) self._focusCalled = true; focus = self end,
+            SetKeyboardFocus = function() end,
+            bIsFocusable = false,
+        }, { __index = function()
+            return function() return setmetatable({}, { __index = function() return function() end end }) end
+        end })
+    end
+    local pc = { IsValid = function() return true end, bShowMouseCursor = false }
+    function pc:SetShowMouseCursor(value) self.bShowMouseCursor = value end
+    local library = {
+        IsValid = function() return true end,
+        Create = widget,
+        SetInputMode_GameAndUIEx = function() end,
+        SetInputMode_GameOnly = function() end,
+    }
+    local world = widget()
+    _G.StaticFindObject = function(path)
+        if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+        return widget()
+    end
+    _G.StaticConstructObject = widget
+    _G.FindFirstOf = function(class)
+        if class == "PlayerController" then return pc end
+        if class == "World" then return world end
+    end
+    -- A visible title screen makes acquireInput skip SetInputMode_GameAndUIEx (modeSet stays false).
+    _G.FindAllOf = function(class)
+        if class == "WB_Title_C" then
+            return { { IsValid = function() return true end, IsInViewport = function() return true end } }
+        end
+        return {}
+    end
+
+    local ok, err = pcall(function()
+        local a, b = { id = "TitleFocusA", enabled = true, cleanups = {} },
+            { id = "TitleFocusB", enabled = true, cleanups = {} }
+        local first = W.forMod(a, {}, nil).panel({})
+        local second = W.forMod(b, {}, nil).panel({})
+        eq(second._host.bIsFocusable, true, "panel host is marked focusable before SetUserFocus")
+        eq(first._host.bIsFocusable, true)
+        eq(focus, second._host)
+        b.enabled = false
+        truthy(require("core.ownership").drain(b.cleanups))
+        eq(focus, first._host, "nested release restores focus without an input-mode restore")
+        eq(pc.bShowMouseCursor, true)
+        a.enabled = false
+        truthy(require("core.ownership").drain(a.cleanups))
+        eq(pc.bShowMouseCursor, false)
+        truthy(first:isDestroyed()); truthy(second:isDestroyed())
+    end)
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    assert(ok, err)
+end)
+
 test("ui widgets: slider steppers and drag update in place; teardown removes delegated handlers", function()
     local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf",
         "RegisterHook", "ExecuteWithDelay", "BindDelegate", "FText", "FName" }
