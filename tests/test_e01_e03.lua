@@ -151,6 +151,77 @@ T.test("E1: dialogue.injectChoice appends choice, handles onPick, and cleans up"
     _G.FText = prevFText
 end)
 
+-- E1: ChoiceListWidget OnChoicesBuilt injects a real button and removes it on unregister
+T.test("E1: dialogue.injectChoice inserts a live choice button and cleans it up on unregister", function()
+    dialogue._reset()
+    local prevReg, prevSF, prevFF, prevFT = _G.RegisterHook, _G.StaticFindObject, _G.FindFirstOf, _G.FText
+    local prevGS = rawget(_G, "StaticFindObject")
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+    local buttons = {}
+    local removed = false
+    local panel = {
+        IsValid = function() return true end,
+        AddChild = function(_, child) buttons[#buttons + 1] = child; return true end,
+        RemoveChild = function(_, child) for i = #buttons, 1, -1 do if buttons[i] == child then table.remove(buttons, i); end end; return true end,
+        GetChildrenCount = function() return #buttons end,
+        GetChildAt = function(_, i) return buttons[i + 1] end,
+    }
+    local fakeBtn = {
+        IsValid = function() return true end,
+        SetText = function(self, text) self.text = text end,
+        GetFullName = function() return "H14FakeButton" end,
+        RemoveFromParent = function() removed = true end,
+    }
+    local widget = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xBEEF end,
+        RemoveFromParent = function() end,
+        PreviewChoices = {
+            GetArrayNum = function() return 2 end,
+            [1] = { ToString = function() return "Yes" end },
+            [2] = { ToString = function() return "No" end },
+        },
+        ChoicePanel = panel,
+        ChoiceButtonClass = { IsValid = function() return true end },
+    }
+    local wbl = { IsValid = function() return true end, Create = function() return fakeBtn end }
+    local world = { IsValid = function() return true end }
+    local gi = { IsValid = function() return true end }
+    local pc = { IsValid = function() return true end }
+    local gs = { IsValid = function() return true end, GetPlayerController = function() return pc end }
+    _G.StaticFindObject = function(path)
+        if path == "/Script/UMG.Default__WidgetBlueprintLibrary" then return wbl end
+        if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+        return nil
+    end
+    _G.FindFirstOf = function(cls)
+        if cls == "World" then return world end
+        if cls == "GameInstance" then return gi end
+        return nil
+    end
+    _G.FText = function(s) return { text = s } end
+    local m, Mod = makeMod("e1_choice_built")
+    local picked = 0
+    local h = Mod.dialogue.injectChoice({ text = "Inserted", order = 1, onPick = function(ctx) picked = picked + 1; T.eq(ctx.index, 2) end })
+    T.truthy(h and h:isActive())
+    local built = hooks["/Script/Bacchus.BCS_ChoiceListWidget:OnChoicesBuilt"]
+    local click = hooks["/Script/UINavigation.UINavComponent:OnButtonClicked"]
+    T.truthy(built); T.truthy(click)
+    built(widget)
+    T.eq(#buttons, 1)
+    T.eq(fakeBtn.text.text, "Inserted")
+    click({ get = function() return fakeBtn end })
+    T.eq(picked, 1)
+    T.eq(h:isActive(), true)
+    T.truthy(h:off())
+    T.eq(h:isActive(), false)
+    T.eq(#buttons, 0)
+    T.eq(removed, true)
+    dialogue._reset()
+    _G.RegisterHook, _G.StaticFindObject, _G.FindFirstOf, _G.FText = prevReg, prevSF, prevFF, prevFT
+end)
+
 -- E2: Character Level >20, XP cap, Story Level
 T.test("E2: levels.extend and extendStory support >20 levels, XP cap, and cleanup", function()
     levelsExt._reset()
@@ -270,4 +341,107 @@ T.test("E3: cutscene.play completes once, interrupts safely, and cleans up on di
     T.falsy(h3:isPlaying())
     T.eq(disReason, "modDisabled")
     cutsceneMod._reset()
+end)
+
+T.test("E1: injectChoice orders options, picks once, and unregister removes later injections", function()
+    dialogue._reset()
+    local prevReg = _G.RegisterHook
+    local prevFText = _G.FText
+    _G.FText = nil
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+    local m, Mod = makeMod("e1_choice2")
+    local picked = {}
+    local h1 = Mod.dialogue.injectChoice({ text = "Late", order = 5, onPick = function() picked[#picked + 1] = "late" end })
+    local h2 = Mod.dialogue.injectChoice({ text = "Early", order = 1, onPick = function() picked[#picked + 1] = "early" end })
+    local setChoices = hooks["/Script/Bacchus.BCS_ChoiceListWidget:SetChoices"]
+    local selectHook = hooks["/Script/Bacchus.BCS_ChobiCommand_WaitChoice:HandleChoiceSelected"]
+    T.truthy(setChoices)
+    T.truthy(selectHook)
+    local widget = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x2001 end,
+        RemoveFromParent = function() end,
+    }
+    local choices = { "A", "B" }
+    setChoices(widget, choices)
+    T.eq(#choices, 4)
+    T.eq(choices[3], "Early")
+    T.eq(choices[4], "Late")
+    h2:off()
+    local choices2 = { "A", "B" }
+    setChoices(widget, choices2)
+    T.eq(#choices2, 3)
+    T.eq(choices2[3], "Late")
+    local wait = { ActiveWidget = widget, FinishExecute = function() end }
+    local ctx = { skip = function() end }
+    selectHook(wait, 2, ctx)
+    T.eq(#picked, 1)
+    T.eq(picked[1], "late")
+    selectHook(wait, 2, ctx)
+    T.eq(#picked, 1)
+    h1:off()
+    local choices3 = { "A", "B" }
+    setChoices(widget, choices3)
+    T.eq(#choices3, 2)
+    disableMod(m)
+    dialogue._reset()
+    _G.RegisterHook = prevReg
+    _G.FText = prevFText
+end)
+
+T.test("E1: onEnterRoom emits battle from the battle-start hook and stays battle during polls", function()
+    require("api.world")._reset()
+    local prevReg = _G.RegisterHook
+    local hooks = {}
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+    local prevDelay = _G.ExecuteWithDelay
+    local delays = {}
+    _G.ExecuteWithDelay = function(ms, fn) delays[#delays + 1] = fn; return true end
+    local prevFetch = _G.FindFirstOf
+    local prevStatic = _G.StaticFindObject
+    local worldObj = { IsValid = function() return true end, GetFullName = function() return "World" end }
+    _G.FindFirstOf = function(cls) if cls == "World" then return worldObj end return nil end
+    local gs = {
+        IsValid = function() return true end,
+        GetFullName = function() return "GameplayStatics" end,
+        GetCurrentLevelName = function() return "LV_Sandbox_MainGame" end,
+    }
+    _G.StaticFindObject = function(path)
+        if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+        return nil
+    end
+    local m, Mod = makeMod("e1_room2")
+    local events = {}
+    local off = Mod.world.onEnterRoom(function(room, info)
+        events[#events + 1] = { room = room, source = info.source }
+    end)
+    local battlePath = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Start.GA_MainGameState_Start_C:K2_ActivateAbility"
+    local battleHook = hooks[battlePath]
+    T.truthy(battleHook)
+    local searchHook = hooks["/Script/Bacchus.BCS_SearchModeSubsystem:Start"]
+    T.truthy(searchHook)
+    off()
+    events = {}
+    off = Mod.world.onEnterRoom(function(room, info)
+        events[#events + 1] = { room = room, source = info.source }
+    end)
+    battleHook({})
+    battleHook({})
+    local poll = delays[#delays]
+    T.truthy(poll)
+    poll()
+    T.eq(#events, 1)
+    T.eq(events[1].room, "battle")
+    searchHook({})
+    searchHook({})
+    T.eq(#events, 2)
+    T.eq(events[2].room, "bar")
+    off()
+    disableMod(m)
+    require("api.world")._reset()
+    _G.RegisterHook = prevReg
+    _G.ExecuteWithDelay = prevDelay
+    _G.FindFirstOf = prevFetch
+    _G.StaticFindObject = prevStatic
 end)
