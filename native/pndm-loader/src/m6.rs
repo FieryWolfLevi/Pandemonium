@@ -1389,8 +1389,40 @@ fn bvalue_to_ue_for_kind(
             BValue::Nil => Value::SoftObject(String::new()),
             _ => return Err("expected a soft object path string or UObject".to_string()),
         },
-        PropertyKind::Array
-        | PropertyKind::Map
+        PropertyKind::Array => match value {
+            BValue::Array(items) => {
+                let mut elements = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        BValue::Object(address) => elements.push(Value::Object {
+                            address: *address,
+                            class_name: None,
+                            name: None,
+                        }),
+                        BValue::UInt(address) => elements.push(Value::UInt64(*address)),
+                        BValue::Int(address) if *address >= 0 => {
+                            elements.push(Value::UInt64(*address as u64))
+                        }
+                        BValue::Nil => elements.push(Value::Object {
+                            address: 0,
+                            class_name: None,
+                            name: None,
+                        }),
+                        _ => {
+                            return Err(
+                                "array arguments must contain only UObject values".to_string()
+                            )
+                        }
+                    }
+                }
+                Value::Array {
+                    len: elements.len() as u32,
+                    elements,
+                }
+            }
+            _ => return Err("expected an array".to_string()),
+        },
+        PropertyKind::Map
         | PropertyKind::Set
         | PropertyKind::Delegate
         | PropertyKind::MulticastDelegate

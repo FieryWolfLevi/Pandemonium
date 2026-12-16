@@ -59,8 +59,9 @@ Mod.battle.skipTurn({ mode = "turn", who = "both", count = 1 })
 
 ## Temporary Hand Tokens
 
-- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), preserves the source card's `SkillItemData` (so `Rank1`/localized description stay populated), marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
-- During an active hand (`SelectTrickCard`/`DrawCard`) the call refreshes `BCS_HandCardsWidget` with `SyncHandCards`; outside a hand it falls back to `OnHandRearranged`/`NotifyCurrentSkillItemsRearranged`, so the new card appears on the next hand refresh.
+- `Mod.battle.addTempCard(cardIdOrAsset, [opts])` — instantiates a skill item (`MakeSkillItemInstance`), preserves the source card's `SkillItemData`/Rank1 description, marks `bAutoRemove = true` with `AutoRemoveRemainTurn = opts.turns` (default `1`), adds it to the player's hand (`AddCurrentSkillItemAllowOverLimit` by default), and returns a `TempCardToken` with `:remove()`, `:isActive()`, `:turnsRemaining()`, `:id()`, and `:asset()`.
+- `TempCardToken:asset()` returns the actual card object stored in the hand (the engine may clone the object passed to `MakeSkillItemInstance`).
+- `TempCardToken:remove()` returns `true` only after re-reading the hand and confirming that exact card is gone; it returns `false, err` and keeps the token active when the engine keeps the card. During an active hand it refreshes `BCS_HandCardsWidget` with `SyncHandCards`; outside a hand it falls back to `OnHandRearranged`/`NotifyCurrentSkillItemsRearranged`.
 - `Mod.battle.removeTempCard(token)` — removes a temporary hand token early.
 
 ```lua

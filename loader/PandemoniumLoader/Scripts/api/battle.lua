@@ -851,6 +851,74 @@ function M.new(opts)
         end)
     end
 
+    local function currentItems(pp)
+        if not rt.valid(pp) then return nil end
+        local arr
+        pcall(function() arr = pp:GetCurrentSkillItems() end)
+        if arr == nil then pcall(function() arr = pp.CurrentSkillItems end) end
+        if arr == nil then return nil end
+        local count
+        if not pcall(function() count = arr:GetArrayNum() end) or type(count) ~= "number" then
+            return nil
+        end
+        local out = {}
+        for i = 1, count do
+            local ok, item = pcall(function() return arr[i] end)
+            if ok and rt.valid(item) then out[#out + 1] = item end
+        end
+        return out
+    end
+
+    local function itemAddress(item)
+        if not rt.valid(item) then return nil end
+        local ok, address = pcall(function() return item:GetAddress() end)
+        return ok and address or nil
+    end
+
+    local function itemById(item)
+        for _, key in ipairs({ "SkillItemID", "Id", "ID" }) do
+            local ok, value = pcall(function() return item[key] end)
+            if ok and type(value) == "number" then return value end
+        end
+        return nil
+    end
+
+    local function findItemAddress(items, address)
+        if address == nil then return nil end
+        for _, item in ipairs(items or {}) do
+            if itemAddress(item) == address then return item end
+        end
+        return nil
+    end
+
+    local function refreshHand(pp)
+        local refreshed = false
+        pcall(function()
+            local hand = rt.findLive("BCS_HandCardsWidget")
+            if rt.valid(hand) then
+                local items
+                pcall(function() items = pp:GetCurrentSkillItems() end)
+                if items == nil then pcall(function() items = pp.CurrentSkillItems end) end
+                if items ~= nil then
+                    refreshed = pcall(function() hand:SyncHandCards(items) end)
+                    if not refreshed then
+                        refreshed = pcall(function() hand:SyncHandCards(pp.CurrentSkillItems) end)
+                    end
+                end
+            end
+        end)
+        pcall(function()
+            local mg = rt.mainGame()
+            if mg and rt.valid(mg.SkillItemPlacementHandler) and type(mg.SkillItemPlacementHandler.OnHandRearranged) == "function" then
+                mg.SkillItemPlacementHandler:OnHandRearranged()
+            end
+            if not refreshed and type(pp.NotifyCurrentSkillItemsRearranged) == "function" then
+                pp:NotifyCurrentSkillItemsRearranged()
+            end
+        end)
+        return refreshed
+    end
+
     function ctrl.addTempCard(cardIdOrAsset, cardOpts)
         ensureGameEventTracking()
         cardOpts = cardOpts or {}
@@ -873,6 +941,14 @@ function M.new(opts)
         if turns == nil then turns = 1 end
         if turns == 0 or turns == false then turns = nil end
 
+        local before = currentItems(pp)
+        if before == nil then return nil, "cannot read current skill items" end
+        local beforeAddresses = {}
+        for _, item in ipairs(before) do
+            local address = itemAddress(item)
+            if address ~= nil then beforeAddresses[address] = true end
+        end
+
         local instance = baseAsset
         pcall(function()
             if type(pp.MakeSkillItemInstance) == "function" then
@@ -880,27 +956,28 @@ function M.new(opts)
                 if rt.valid(inst) then instance = inst end
             end
         end)
+        local cardId = itemById(instance)
 
-        -- `MakeSkillItemInstance` returns a fresh card actor on this build.  Its
-        -- `SkillItemData` pointer is what the card widget reads `ItemName` and
-        -- `SkillDataMap[type].RankDataMap[rank].SkillDescriptionMain` from;
-        -- leaving it unset renders a blank description body.  When the result
-        -- is an actor (has a `SkillItemData` field) point it at the source asset.
-        -- A data-asset clone instead keeps its own populated map.
+        -- `MakeSkillItemInstance` returns a fresh data-asset clone on this build.
+        -- An actor variant instead carries `SkillItemData`, so point that at the
+        -- source asset to preserve `ItemName` and the Rank1 description map.
         pcall(function()
             if instance ~= baseAsset then
                 instance.SkillItemData = baseAsset
             end
         end)
 
-        pcall(function()
-            if turns ~= nil then
-                instance.bAutoRemove = true
-                instance.AutoRemoveRemainTurn = turns
-            end
-            if cardOpts.faceDown ~= nil then instance.bIsFaceDown = cardOpts.faceDown == true end
-            if cardOpts.sealed ~= nil then instance.bIsSealed = cardOpts.sealed == true end
-        end)
+        local function applyOptions(card)
+            pcall(function()
+                if turns ~= nil then
+                    card.bAutoRemove = true
+                    card.AutoRemoveRemainTurn = turns
+                end
+                if cardOpts.faceDown ~= nil then card.bIsFaceDown = cardOpts.faceDown == true end
+                if cardOpts.sealed ~= nil then card.bIsSealed = cardOpts.sealed == true end
+            end)
+        end
+        applyOptions(instance)
 
         local allowOver = cardOpts.allowOverLimit ~= false
         local okAdd, errAdd = pcall(function()
@@ -914,63 +991,119 @@ function M.new(opts)
         end)
         if not okAdd then return nil, tostring(errAdd) end
 
+        -- The engine may store a fresh clone rather than the object passed in.
+        -- Track the object that actually landed in the hand, otherwise removal
+        -- cannot address it and would silently report success.
+        local after = currentItems(pp)
+        if after == nil then return nil, "cannot verify the added card" end
+        local stored = nil
+        for i = #after, 1, -1 do
+            local item = after[i]
+            local address = itemAddress(item)
+            if address ~= nil and not beforeAddresses[address]
+                and (cardId == nil or itemById(item) == cardId) then
+                stored = item
+                break
+            end
+        end
+        if stored == nil then return nil, "card was not added to the current hand" end
+        instance = stored
+        local instanceAddress = itemAddress(instance)
+        if instanceAddress == nil then return nil, "added card has no address" end
+        cardId = itemById(instance) or cardId
+        applyOptions(instance)
+
         -- Refresh the live hand immediately.  `BCS_HandCardsWidget:SyncHandCards`
         -- is the safe native entry point used by the game while a hand is on
-        -- screen (SelectTrickCard/DrawCard); the two placement-subsystem calls
-        -- remain as fallbacks when no hand widget is present, e.g. from the
-        -- title screen or between phases.
-        local handRefreshed = false
-        pcall(function()
-            local hand = rt.findLive("BCS_HandCardsWidget")
-            if rt.valid(hand) then
-                local items
-                pcall(function() items = pp:GetCurrentSkillItems() end)
-                if items == nil then pcall(function() items = pp.CurrentSkillItems end) end
-                if items ~= nil then
-                    handRefreshed = pcall(function() hand:SyncHandCards(items) end)
-                    if not handRefreshed then
-                        handRefreshed = pcall(function() hand:SyncHandCards(pp.CurrentSkillItems) end)
-                    end
-                end
-            end
-        end)
-        pcall(function()
-            local mg = rt.mainGame()
-            if mg and rt.valid(mg.SkillItemPlacementHandler) and type(mg.SkillItemPlacementHandler.OnHandRearranged) == "function" then
-                mg.SkillItemPlacementHandler:OnHandRearranged()
-            end
-            if not handRefreshed and type(pp.NotifyCurrentSkillItemsRearranged) == "function" then
-                pp:NotifyCurrentSkillItemsRearranged()
-            end
-        end)
-
-        local cardId
-        pcall(function() cardId = instance.SkillItemID end)
+        -- screen (SelectTrickCard/DrawCard); the placement-subsystem notification
+        -- remains as a fallback when no hand widget is present.
+        local handRefreshed = refreshHand(pp)
 
         local token = {
             active = true,
             turns = turns,
             removeOnBattleEnd = cardOpts.removeOnBattleEnd ~= false,
             _asset = instance,
+            _address = instanceAddress,
             _id = cardId,
+            _countBefore = #before,
+            _original = before,
+            _handRefreshed = handRefreshed,
         }
         function token:isActive() return self.active end
         function token:turnsRemaining() return self.turns end
         function token:id() return self._id end
         function token:asset() return self._asset end
         function token:remove()
-            if not self.active then return false end
-            self.active = false
+            if not self.active then return false, "token is not active" end
+            if self._address == nil then return false, "card identity is unavailable" end
             local curPp = rt.progress()
-            if rt.valid(curPp) and rt.valid(self._asset) and type(curPp.RemoveCurrentSkillItem) == "function" then
-                pcall(function() curPp:RemoveCurrentSkillItem(self._asset) end)
-                pcall(function()
-                    if type(curPp.NotifyCurrentSkillItemsRearranged) == "function" then
-                        curPp:NotifyCurrentSkillItemsRearranged()
-                    end
-                end)
+            if not rt.valid(curPp) then return false, "player progress subsystem not available" end
+            local items = currentItems(curPp)
+            if items == nil then return false, "cannot read current skill items" end
+            local present = findItemAddress(items, self._address)
+            if present ~= nil then
+                if type(curPp.RemoveCurrentSkillItem) ~= "function" then
+                    return false, "RemoveCurrentSkillItem is unavailable"
+                end
+                local ok, err = pcall(function() curPp:RemoveCurrentSkillItem(present) end)
+                if not ok then return false, tostring(err) end
             end
-            return true
+            local after = currentItems(curPp)
+            if after == nil then return false, "cannot verify card removal" end
+            if findItemAddress(after, self._address) ~= nil then
+                return false, "card is still in the hand after removal"
+            end
+
+            -- Some game paths clear/recreate the hand when a trick is removed.
+            -- Restore any original card that disappeared so manual cleanup does
+            -- not consume the player's real hand.
+            local missing = {}
+            local function restoreMissing()
+                missing = {}
+                for _, original in ipairs(self._original or {}) do
+                    local address = itemAddress(original)
+                    if address ~= nil and findItemAddress(after, address) == nil then
+                        missing[#missing + 1] = original
+                    end
+                end
+                for _, original in ipairs(missing) do
+                    if type(curPp.AddCurrentSkillItemAllowOverLimit) == "function" then
+                        pcall(function() curPp:AddCurrentSkillItemAllowOverLimit(original) end)
+                    elseif type(curPp.AddCurrentSkillItem) == "function" then
+                        pcall(function() curPp:AddCurrentSkillItem(original) end)
+                    end
+                end
+                after = currentItems(curPp)
+            end
+            restoreMissing()
+            if after == nil then return false, "cannot verify the restored hand" end
+            local function signature(items)
+                local counts = {}
+                for _, item in ipairs(items or {}) do
+                    local id = itemById(item)
+                    local key = id ~= nil and ("id:" .. tostring(id)) or ("addr:" .. tostring(itemAddress(item)))
+                    counts[key] = (counts[key] or 0) + 1
+                end
+                return counts
+            end
+            local want, got = signature(self._original), signature(after)
+            for key, count in pairs(want) do
+                if got[key] ~= count then
+                    return false, "original hand card is missing after removal (" .. key .. ")"
+                end
+            end
+            for key, count in pairs(got) do
+                if (want[key] or 0) ~= count then
+                    return false, "unexpected hand card after removal (" .. key .. ")"
+                end
+            end
+            if findItemAddress(after, self._address) ~= nil then
+                return false, "card is still in the hand after removal"
+            end
+            self.active = false
+            refreshHand(curPp)
+            return true, nil
         end
 
         state.tempTokens[#state.tempTokens + 1] = token
