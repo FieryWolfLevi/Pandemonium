@@ -2113,11 +2113,11 @@ impl Backend for LiveBackend {
             .resolve(&array)
             .ok_or("stale delegate owner UObject")?
             .raw();
-        // Root the helper so GC keeps it alive for as long as the entry exists.  SpawnObject
-        // needs a non-null outer; use the owning UObject and fall back to the raw constructor
-        // (which honours the root flag) if the helper class cannot be spawned.
+        // Root the helper so GC keeps it alive for as long as the entry exists.  The raw
+        // constructor honours the root flag; SpawnObject ignores it, so it is only the
+        // fallback for helper classes that cannot be constructed directly.
         let helper_flags = Some(RF_MARK_AS_ROOT_SET as i64 | RF_TRANSIENT as i64);
-        let helper_object = match self.construct_ex(
+        let helper_object = match self.construct_fallback(
             target.class,
             Some(owner_raw),
             None,
@@ -2127,7 +2127,7 @@ impl Backend for LiveBackend {
             false,
         ) {
             Ok(object) => object,
-            Err(_) => self.construct_fallback(
+            Err(_) => self.construct_ex(
                 target.class,
                 Some(owner_raw),
                 None,
