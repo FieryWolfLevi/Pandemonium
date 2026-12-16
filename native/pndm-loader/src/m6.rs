@@ -23,7 +23,7 @@ use pndm_scan::layout::{read_ptr, read_u32, Memory};
 use pndm_scan::winmem::ProcessMemory;
 use pndm_ue::validate::has_live_object_flags;
 use pndm_ue::{
-    allocated_slots_with_header, append_invocation, append_slot, call_function_with_layout,
+    allocated_slots_with_header, append_invocation, append_slot, call_function_with_layout, clear_allocation_bit,
     copy_struct_properties, function_layout, hash_name, hash_pointer, hash_u64, import_texture,
     key_hash_memory, properties::BoolMask, read_header, read_invocation, remove_invocations,
     slot_address, verify_hash_chain, write_hash_entry, write_invocation,
@@ -1985,6 +1985,69 @@ impl Backend for LiveBackend {
         Ok(())
     }
 
+    fn array_remove(&self, reference: &ValueRef, index: u32) -> Result<bool, String> {
+        let mut reflection = self
+            .state
+            .reflection
+            .try_borrow_mut()
+            .map_err(|_| "reflection is busy (re-entrant access)".to_string())?;
+        let resolved = resolve_ref(&self.state, &mut reflection, reference)?;
+        if resolved.property.kind != PropertyKind::Array {
+            return Err("RemoveAt on a non-array".to_string());
+        }
+        let memory = reflection.array().memory();
+        let data = read_ptr(memory, resolved.address)
+            .ok_or_else(|| "array data is unreadable".to_string())?;
+        let len = read_u32(memory, resolved.address.saturating_add(8))
+            .ok_or_else(|| "array length is unreadable".to_string())?;
+        if index >= len {
+            return Ok(false);
+        }
+        let inner_offset = self.state.layouts.fproperty.array_inner as usize;
+        let inner = (inner_offset != 0)
+            .then(|| {
+                read_ptr(
+                    memory,
+                    resolved.property.address.saturating_add(inner_offset),
+                )
+            })
+            .flatten()
+            .ok_or_else(|| "array inner property is unavailable".to_string())?;
+        let inner_property = reflection
+            .property_at(inner)
+            .ok_or_else(|| "array inner property is unreadable".to_string())?;
+        let size = inner_property.element_size.max(0) as usize;
+        if size == 0 {
+            return Err("array element has no size".to_string());
+        }
+        let remaining = (len - index - 1) as usize;
+        if remaining > 0 && data != 0 {
+            let src = data
+                .checked_add((index as usize + 1).saturating_mul(size))
+                .ok_or_else(|| "array source address overflows".to_string())?;
+            let dst = data
+                .checked_add((index as usize).saturating_mul(size))
+                .ok_or_else(|| "array destination address overflows".to_string())?;
+            let mut bytes = vec![0u8; remaining * size];
+            if !memory.read_into(src, &mut bytes) {
+                return Err("cannot read array contents for RemoveAt".to_string());
+            }
+            if !memory.write_into(dst, &bytes) {
+                return Err("cannot write array contents for RemoveAt".to_string());
+            }
+        }
+        let new_len = len - 1;
+        memory
+            .write_into(resolved.address.saturating_add(8), &new_len.to_le_bytes())
+            .then_some(())
+            .ok_or_else(|| "cannot write array length".to_string())?;
+        memory
+            .write_into(resolved.address.saturating_add(12), &new_len.to_le_bytes())
+            .then_some(())
+            .ok_or_else(|| "cannot write array max length".to_string())?;
+        Ok(true)
+    }
+
     fn delegate_add(&self, reference: &ValueRef, callback: u64) -> Result<u64, String> {
         let array = m4::object_array().ok_or("UObject array unavailable")?;
         let capture = |o| {
@@ -2443,6 +2506,77 @@ impl Backend for LiveBackend {
             appended.index as i32,
         )?;
         Ok(())
+    }
+
+    fn map_remove(&self, reference: &ValueRef, key: &BValue) -> Result<bool, String> {
+        let mut reflection = self
+            .state
+            .reflection
+            .try_borrow_mut()
+            .map_err(|_| "reflection is busy (re-entrant access)".to_string())?;
+        let resolved = resolve_ref(&self.state, &mut reflection, reference)?;
+        if resolved.property.kind != PropertyKind::Map {
+            return Err("Remove on a non-TMap".to_string());
+        }
+        let layout: MapPropertyLayout = reflection.map_property_layout(&resolved.property)?;
+        let set = layout.layout.set_layout;
+        let size = set.size.max(0) as usize;
+        let header = read_header(&MEMORY, resolved.address)?;
+        let slots = allocated_slots_with_header(&MEMORY, &header)?;
+        let mut found: Option<u32> = None;
+        for slot in slots {
+            let address = slot_address(&header, size, slot)?;
+            let existing = read_map_element(&self.state, &mut reflection, &MEMORY, address, &layout.key, 0)?;
+            if keys_equal(&existing, key) {
+                found = Some(slot);
+                break;
+            }
+        }
+        let Some(slot) = found else { return Ok(false); };
+        let address = slot_address(&header, size, slot)?;
+        let next_addr = address
+            .checked_add(set.hash_next_id_offset.max(0) as usize)
+            .ok_or_else(|| "hash-next address overflows".to_string())?;
+        let index_addr = address
+            .checked_add(set.hash_index_offset.max(0) as usize)
+            .ok_or_else(|| "hash-index address overflows".to_string())?;
+        let hash_next = read_u32(&MEMORY, next_addr).unwrap_or(0) as i32;
+        let hash_index = read_u32(&MEMORY, index_addr).ok_or_else(|| "hash index is unreadable".to_string())? as i32;
+        if hash_index >= 0 {
+            let bucket = hash_index as u32;
+            let head = header.hash_entry(&MEMORY, bucket).unwrap_or(-1) as i32;
+            if head == slot as i32 {
+                write_hash_entry(&MEMORY, resolved.address, &header, bucket, hash_next)?;
+            } else {
+                let mut current = head;
+                for _ in 0..header.num.max(1) {
+                    if current < 0 {
+                        break;
+                    }
+                    let current_slot = current as u32;
+                    if current_slot >= header.num {
+                        break;
+                    }
+                    let current_address = slot_address(&header, size, current_slot)?;
+                    let current_next_addr = current_address
+                        .checked_add(set.hash_next_id_offset.max(0) as usize)
+                        .ok_or_else(|| "hash-next address overflows".to_string())?;
+                    let next = read_u32(&MEMORY, current_next_addr).unwrap_or(0) as i32;
+                    if next == slot as i32 {
+                        write_i32(&MEMORY, current_next_addr, hash_next)?;
+                        break;
+                    }
+                    current = next;
+                }
+            }
+        }
+        clear_allocation_bit(&MEMORY, resolved.address, &header, slot)?;
+        let first_free = header.first_free_index;
+        write_i32(&MEMORY, address, first_free)?;
+        write_i32(&MEMORY, resolved.address.saturating_add(0x30), slot as i32)?;
+        let new_free = header.num_free_indices.max(0).checked_add(1).ok_or_else(|| "free count overflows".to_string())?;
+        write_i32(&MEMORY, resolved.address.saturating_add(0x34), new_free)?;
+        Ok(true)
     }
 
     fn set_len(&self, reference: &ValueRef) -> Result<u32, String> {

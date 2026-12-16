@@ -504,7 +504,8 @@ local function restoreImage(h)
     h.watch = false
     local changes = h.changes or {}
     local restore = globalFn("RestoreReferences")
-    local expected = h.count or #changes
+    local expected = math.max(h.count or 0, #changes)
+    local restored = 0
     if #changes > 0 then
         local ok, count, err
         if restore then
@@ -520,9 +521,9 @@ local function restoreImage(h)
         end
         if not ok then return false, tostring(count) end
         if type(count) ~= "number" then return false, tostring(err or "could not restore texture references") end
-        local total = math.max(#changes, expected)
-        if count ~= total then
-            return false, ("restored %d of %d texture references"):format(count, total)
+        restored = count
+        if restored ~= expected then
+            return false, ("restored %d of %d texture references"):format(restored, expected)
         end
     elseif (h.count or 0) > 0 then
         return false, "texture replacement has no rollback records"
@@ -531,7 +532,7 @@ local function restoreImage(h)
     h.active = false
     h.changes = {}
     releaseClaim(h)
-    return true, 1
+    return true, restored
 end
 
 local function restoreAudio(h)
@@ -625,10 +626,15 @@ local function replaceImage(id, dir, fs, Mod, target, file, opts, conflicts)
     local claimed, cerr = claimTarget(conflicts, label, id)
     if not claimed then return nil, cerr end
 
-    local tex, ierr = importTexture(abs, id)
-    if not tex then
-        releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
-        return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+    local tex = S.textures[abs]
+    if not valid(tex) then
+        local ierr
+        tex, ierr = importTexture(abs, id)
+        if not tex then
+            releaseClaim({ claim = { id = label, owned = true }, conflicts = conflicts, modId = id })
+            return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+        end
+        S.textures[abs] = tex
     end
 
     local replace = globalFn("ReplaceReferences")

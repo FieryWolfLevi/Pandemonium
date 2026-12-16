@@ -122,7 +122,8 @@ function M.normalizeScriptCard(def)
     core.neutralize = nil
     if core.template == nil then core.template = M.DEFAULT_SCRIPT_TEMPLATE end
     if def.params ~= nil and type(def.params) ~= "table" then return nil, "params must be an object" end
-    if def.neutralize ~= false then core.params = mergeSafe(M.NEUTRAL_PARAMS, def.params) end
+    core.neutralize = def.neutralize ~= false
+    if core.neutralize then core.params = mergeSafe(M.NEUTRAL_PARAMS, def.params) end
     -- Cloned template text would lie about the card; default to an empty description.
     if core.description == nil then core.description = "" end
     local t, err = defs.normalizeTrick(core)
@@ -273,7 +274,6 @@ function M.normalizeCard(def, opts)
 
     local core = copy(def)
     core.onUse = nil
-    core.neutralize = nil
     core.onRankChange = nil
     core.ranks = nil
     core.art = nil
@@ -337,7 +337,8 @@ function M.normalizeCard(def, opts)
 
     if def.onUse ~= nil then
         if core.template == nil then core.template = M.DEFAULT_SCRIPT_TEMPLATE end
-        if def.neutralize ~= false then core.params = mergeSafe(M.NEUTRAL_PARAMS, def.params) end
+        core.neutralize = def.neutralize ~= false
+        if core.neutralize then core.params = mergeSafe(M.NEUTRAL_PARAMS, def.params) end
         if core.description == nil then core.description = "" end
     end
 

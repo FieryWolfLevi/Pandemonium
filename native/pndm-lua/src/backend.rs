@@ -253,6 +253,9 @@ pub trait Backend: 'static {
     fn array_push(&self, _reference: &ValueRef, _value: &BValue) -> Result<(), String> {
         Err("TArray:Add is not supported for this array".to_string())
     }
+    fn array_remove(&self, _reference: &ValueRef, _index: u32) -> Result<bool, String> {
+        Err("TArray:RemoveAt is not supported for this array".to_string())
+    }
 
     fn map_len(&self, _reference: &ValueRef) -> Result<u32, String> {
         Err("TMap is not supported yet".to_string())
@@ -282,6 +285,9 @@ pub trait Backend: 'static {
     }
     fn map_add(&self, _reference: &ValueRef, _key: &BValue, _value: &BValue) -> Result<(), String> {
         Err("TMap is not supported yet".to_string())
+    }
+    fn map_remove(&self, _reference: &ValueRef, _key: &BValue) -> Result<bool, String> {
+        Err("TMap:Remove is not supported yet".to_string())
     }
 
     fn set_len(&self, _reference: &ValueRef) -> Result<u32, String> {
