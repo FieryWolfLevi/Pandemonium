@@ -864,13 +864,16 @@ function M.new(opts)
         local out = {}
         for i = 1, count do
             local ok, item = pcall(function() return arr[i] end)
-            if ok and rt.valid(item) then out[#out + 1] = item end
+            if ok and item ~= nil then
+                local okAddr, address = pcall(function() return item:GetAddress() end)
+                if okAddr and address ~= nil then out[#out + 1] = item end
+            end
         end
         return out
     end
 
     local function itemAddress(item)
-        if not rt.valid(item) then return nil end
+        if item == nil then return nil end
         local ok, address = pcall(function() return item:GetAddress() end)
         return ok and address or nil
     end
@@ -917,6 +920,86 @@ function M.new(opts)
             end
         end)
         return refreshed
+    end
+
+    local function itemKey(item)
+        local id = itemById(item)
+        if id ~= nil then return "id:" .. tostring(id) end
+        return "addr:" .. tostring(itemAddress(item))
+    end
+
+    -- Match an expected hand list to the actual list one-to-one.  Exact live
+    -- addresses win first; engine-recreated clones (new address, same card
+    -- identity) are then matched by SkillItemID in order.
+    local function matchItems(expected, actual)
+        local map, used = {}, {}
+        local actualByAddress = {}
+        for j, item in ipairs(actual or {}) do
+            local address = itemAddress(item)
+            if address ~= nil then actualByAddress[address] = j end
+        end
+        for i, item in ipairs(expected or {}) do
+            local address = itemAddress(item)
+            local j = address ~= nil and actualByAddress[address] or nil
+            if j ~= nil and not used[j] then
+                map[i] = j
+                used[j] = true
+            end
+        end
+        for i, item in ipairs(expected or {}) do
+            if map[i] == nil then
+                local key = itemKey(item)
+                for j, candidate in ipairs(actual or {}) do
+                    if not used[j] and itemKey(candidate) == key then
+                        map[i] = j
+                        used[j] = true
+                        break
+                    end
+                end
+            end
+        end
+        local leftovers = {}
+        for j, item in ipairs(actual or {}) do
+            if not used[j] then leftovers[#leftovers + 1] = item end
+        end
+        return map, leftovers
+    end
+
+    local function addItem(curPp, item)
+        if type(curPp.AddCurrentSkillItemAllowOverLimit) == "function" then
+            local ok, err = pcall(function() curPp:AddCurrentSkillItemAllowOverLimit(item) end)
+            if not ok then return false, tostring(err) end
+            return true
+        elseif type(curPp.AddCurrentSkillItem) == "function" then
+            local ok, err = pcall(function() curPp:AddCurrentSkillItem(item) end)
+            if not ok then return false, tostring(err) end
+            return true
+        end
+        return false, "AddCurrentSkillItem is unavailable"
+    end
+
+    -- Point surviving temp tokens at the instances the engine left in the hand
+    -- after a clear/recreate cycle.  Cards removed/consumed before this operation
+    -- are absent from `pre`, so they are never resurrected.
+    local function reconcileTokens(stateTable, pre, beforeIndex, after, map, exceptToken)
+        for k, item in ipairs(pre or {}) do
+            if k ~= beforeIndex then
+                local expectedIndex = k < beforeIndex and k or (k - 1)
+                local finalIndex = map[expectedIndex]
+                local finalItem = finalIndex and after[finalIndex] or nil
+                local address = itemAddress(item)
+                if address ~= nil and finalItem ~= nil then
+                    local finalAddress = itemAddress(finalItem)
+                    for _, token in ipairs(stateTable.tempTokens or {}) do
+                        if token ~= exceptToken and token.active and token._address == address then
+                            token._asset = finalItem
+                            token._address = finalAddress
+                            token._id = itemById(finalItem) or token._id
+                        end
+                    end
+                end
+            end
+        end
     end
 
     function ctrl.addTempCard(cardIdOrAsset, cardOpts)
@@ -1026,8 +1109,6 @@ function M.new(opts)
             _asset = instance,
             _address = instanceAddress,
             _id = cardId,
-            _countBefore = #before,
-            _original = before,
             _handRefreshed = handRefreshed,
         }
         function token:isActive() return self.active end
@@ -1039,68 +1120,68 @@ function M.new(opts)
             if self._address == nil then return false, "card identity is unavailable" end
             local curPp = rt.progress()
             if not rt.valid(curPp) then return false, "player progress subsystem not available" end
-            local items = currentItems(curPp)
-            if items == nil then return false, "cannot read current skill items" end
-            local present = findItemAddress(items, self._address)
-            if present ~= nil then
-                if type(curPp.RemoveCurrentSkillItem) ~= "function" then
-                    return false, "RemoveCurrentSkillItem is unavailable"
+            local pre = currentItems(curPp)
+            if pre == nil then return false, "cannot read current skill items" end
+            local ownedIndex, ownedItem = nil, nil
+            for i, item in ipairs(pre) do
+                if itemAddress(item) == self._address then
+                    ownedIndex, ownedItem = i, item
+                    break
                 end
-                local ok, err = pcall(function() curPp:RemoveCurrentSkillItem(present) end)
-                if not ok then return false, tostring(err) end
             end
+            -- Gameplay may have consumed the temporary card already.  That is a
+            -- successful cleanup: do not touch or recreate anything else.
+            if ownedIndex == nil then
+                self.active = false
+                refreshHand(curPp)
+                return true, nil
+            end
+            if type(curPp.RemoveCurrentSkillItem) ~= "function" then
+                return false, "RemoveCurrentSkillItem is unavailable"
+            end
+
+            -- Snapshot the hand immediately before this removal, excluding only
+            -- the owned temporary instance.  Cards consumed earlier are absent
+            -- and cards acquired meanwhile stay; only collateral removals from
+            -- the engine call itself are restored below.
+            local expected = {}
+            for i, item in ipairs(pre) do
+                if i ~= ownedIndex then expected[#expected + 1] = item end
+            end
+
+            local ok, err = pcall(function() curPp:RemoveCurrentSkillItem(ownedItem) end)
+            if not ok then return false, tostring(err) end
             local after = currentItems(curPp)
             if after == nil then return false, "cannot verify card removal" end
             if findItemAddress(after, self._address) ~= nil then
                 return false, "card is still in the hand after removal"
             end
 
-            -- Some game paths clear/recreate the hand when a trick is removed.
-            -- Restore any original card that disappeared so manual cleanup does
-            -- not consume the player's real hand.
+            local map, leftovers = matchItems(expected, after)
             local missing = {}
-            local function restoreMissing()
-                missing = {}
-                for _, original in ipairs(self._original or {}) do
-                    local address = itemAddress(original)
-                    if address ~= nil and findItemAddress(after, address) == nil then
-                        missing[#missing + 1] = original
-                    end
-                end
-                for _, original in ipairs(missing) do
-                    if type(curPp.AddCurrentSkillItemAllowOverLimit) == "function" then
-                        pcall(function() curPp:AddCurrentSkillItemAllowOverLimit(original) end)
-                    elseif type(curPp.AddCurrentSkillItem) == "function" then
-                        pcall(function() curPp:AddCurrentSkillItem(original) end)
-                    end
-                end
-                after = currentItems(curPp)
+            for i, item in ipairs(expected) do
+                if map[i] == nil then missing[#missing + 1] = item end
             end
-            restoreMissing()
-            if after == nil then return false, "cannot verify the restored hand" end
-            local function signature(items)
-                local counts = {}
-                for _, item in ipairs(items or {}) do
-                    local id = itemById(item)
-                    local key = id ~= nil and ("id:" .. tostring(id)) or ("addr:" .. tostring(itemAddress(item)))
-                    counts[key] = (counts[key] or 0) + 1
-                end
-                return counts
+            for _, item in ipairs(missing) do
+                local added, addErr = addItem(curPp, item)
+                if not added then return false, "cannot restore hand card: " .. tostring(addErr) end
             end
-            local want, got = signature(self._original), signature(after)
-            for key, count in pairs(want) do
-                if got[key] ~= count then
-                    return false, "original hand card is missing after removal (" .. key .. ")"
+            local final = currentItems(curPp)
+            if final == nil then return false, "cannot verify the restored hand" end
+            map, leftovers = matchItems(expected, final)
+            for i, item in ipairs(expected) do
+                if map[i] == nil then
+                    return false, "hand card is missing after removal (" .. itemKey(item) .. ")"
                 end
             end
-            for key, count in pairs(got) do
-                if (want[key] or 0) ~= count then
-                    return false, "unexpected hand card after removal (" .. key .. ")"
-                end
+            if #leftovers > 0 then
+                return false, "unexpected hand card after removal (" .. itemKey(leftovers[1]) .. ")"
             end
-            if findItemAddress(after, self._address) ~= nil then
+            if findItemAddress(final, self._address) ~= nil then
                 return false, "card is still in the hand after removal"
             end
+
+            reconcileTokens(state, pre, ownedIndex, final, map, self)
             self.active = false
             refreshHand(curPp)
             return true, nil
