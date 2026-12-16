@@ -889,3 +889,68 @@ test("text: a restored widget still follows a later base-language switch", funct
         base:restore()
     end)
 end)
+
+test("text: three or more conflicting duplicate sources stay ambiguous without errors", function()
+    local text = newText()
+    local widget = fakeTextBlock("Shared")
+    local rows = fakeArray({
+        arrayTextRow("KEY_A", "Shared"),
+        arrayTextRow("KEY_B", "Shared"),
+        arrayTextRow("KEY_C", "Shared"),
+        arrayTextRow("KEY_D", "Shared"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            overrides = {
+                KEY_A = { fr = "A-fr" },
+                KEY_B = { fr = "B-fr" },
+                KEY_C = { fr = "C-fr" },
+                KEY_D = { fr = "D-fr" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("fr"))
+        eq(widget.text, "Shared")
+        h:restore()
+    end)
+end)
+
+test("text: Arabic shaped widget text is restored to the vanilla string", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game")
+    local rows = fakeArray({ arrayTextRow("SYS_05BTN_TTL_000", "New Game") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local shaped = text.shape("سلام", "ar")
+        truthy(shaped ~= "سلام")
+
+        local first = assert(t.registerBundle({
+            language = { code = "ar", name = "العربية", rtl = true },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", ar = "سلام" } },
+        }))
+        truthy(t.setLanguage("ar"))
+        eq(widget.text, shaped)
+        truthy(first:restore())
+        eq(widget.text, "New Game")
+
+        -- Independent changes still win over restore.
+        local second = assert(t.registerBundle({
+            language = { code = "ar", name = "العربية", rtl = true },
+            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", ar = "سلام" } },
+        }))
+        truthy(t.setLanguage("ar"))
+        eq(widget.text, shaped)
+        widget.text = "Independent update"
+        truthy(second:restore())
+        eq(widget.text, "Independent update")
+    end)
+end)

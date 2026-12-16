@@ -1025,7 +1025,9 @@ function M.applyWidgetOverrides()
                         local previous = map[source]
                         if previous == nil then
                             map[source] = entry
-                        elseif previous and previous.target ~= target then
+                        elseif previous == false then
+                            -- Already ambiguous; keep the marker without indexing it.
+                        elseif previous.target ~= target then
                             -- Two different keys share this source string; the widget cannot tell
                             -- which row it belongs to, so leave it unchanged instead of picking a
                             -- translation by Lua table iteration order.
@@ -1050,7 +1052,7 @@ function M.applyWidgetOverrides()
                 local shaped = M.shape(entry.target, lang)
                 if name and pcall(function() widget:SetText(ftext(shaped)) end) then
                     S.widgetBinds[name] = {
-                        widget = widget, key = entry.key, group = entry.group, applied = entry.target,
+                        widget = widget, key = entry.key, group = entry.group, applied = shaped,
                     }
                     applied = applied + 1
                 end
