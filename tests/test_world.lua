@@ -492,14 +492,29 @@ test("world: cameraShake asset that never reports playing stays unverified", fun
     end)
 end)
 
-test("world: drunk writes an actor level and weighted blendables, reset restores", function()
+test("world: drunk drives BP_DrunkEffectPostProcess level/enable and restores", function()
     local function material(n)
-        return obj("MI_PostProcess_Drunk_0" .. n .. ".MI_PostProcess_Drunk_0" .. n)
+        local m = obj("MI_PostProcess_Drunk_0" .. n .. ".MI_PostProcess_Drunk_0" .. n)
+        return m
     end
-    local entries = {}
-    for i = 0, 4 do entries[#entries + 1] = { Object = material(i), Weight = (i == 0) and 1 or 0 } end
-    local settings = { WeightedBlendables = { Array = array(entries) } }
-    local actor = obj("BP_DrunkEffectPostProcess_C", { DrunkLevel = 0, PostProcessSettings = settings })
+    local entry = { Object = material(0), Weight = 1 }
+    local post = obj("PostProcessComponent", {
+        bEnabled = true,
+        Settings = { WeightedBlendables = { Array = array({ entry }) } },
+    })
+    local actor = obj("BP_DrunkEffectPostProcess_C", { PostProcess = post, currentLevel = 0 })
+    local calls = {}
+    actor.ChobiSetDrunkLevel = function(self, level)
+        self.currentLevel = level
+        entry.Object = material(level)
+        calls[#calls + 1] = "level:" .. tostring(level)
+        return true
+    end
+    actor.ChobiSetDrunkEnabled = function(self, enabled)
+        post.bEnabled = enabled
+        calls[#calls + 1] = "enabled:" .. tostring(enabled)
+        return true
+    end
 
     withGlobals({
         FindFirstOf = function(cls) if cls == "World" then return obj("World") end return nil end,
@@ -513,29 +528,28 @@ test("world: drunk writes an actor level and weighted blendables, reset restores
         local m = { id = "DrunkTest", enabled = true, cleanups = {} }
         local g = worldMod.forMod(m, {}, {})
         eq(g.fx.drunk(2), true)
-        eq(actor.DrunkLevel, 2)
-        eq(entries[1].Weight, 0); eq(entries[2].Weight, 0); eq(entries[3].Weight, 1); eq(entries[5].Weight, 0)
+        eq(actor.currentLevel, 2); eq(entry.Object:GetFullName(), "MI_PostProcess_Drunk_02.MI_PostProcess_Drunk_02")
+        eq(entry.Weight, 1); eq(post.bEnabled, true)
         eq(g.fx.drunk(false), true)
-        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[3].Weight, 0)
+        eq(actor.currentLevel, 0); eq(entry.Object:GetFullName(), "MI_PostProcess_Drunk_00.MI_PostProcess_Drunk_00")
         eq(g.fx.reset(), true)
-        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1)
 
         eq(g.fx.drunkDistortion(3), true)
-        eq(actor.DrunkLevel, 3); eq(entries[4].Weight, 1)
+        eq(actor.currentLevel, 3); eq(entry.Weight, 1)
         eq(g.fx.stop("drunkDistortion"), true)
-        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[4].Weight, 0)
+        eq(actor.currentLevel, 0); eq(entry.Object:GetFullName(), "MI_PostProcess_Drunk_00.MI_PostProcess_Drunk_00")
 
         eq(g.fx.drunkDistortion(true), true)
-        eq(actor.DrunkLevel, 1)
+        eq(actor.currentLevel, 1)
         m.enabled = false
         T.truthy(ownership.drain(m.cleanups))
-        eq(actor.DrunkLevel, 0); eq(entries[1].Weight, 1); eq(entries[2].Weight, 0)
+        eq(actor.currentLevel, 0); eq(post.bEnabled, true)
         eq(select(2, g.fx.drunk(9)) ~= nil, true)
     end)
 end)
 
 test("world: drunk falls back to material scalar parameters", function()
-    local mat = obj("MaterialInstanceDynamic", { -- name contains the token below
+    local mat = obj("MaterialInstanceDynamic", {
         __name = "/Game/MI_PostProcess_Drunk_00.MI_PostProcess_Drunk_00", level = 0,
     })
     mat.GetFullName = function() return mat.__name end
@@ -577,29 +591,80 @@ test("world: hud hides known widgets and cleanup restores visibility", function(
     end)
 end)
 
-test("world: freeCamera possesses a spectator and restores the pawn", function()
-    local pawn = obj("BP_Player_C")
-    local spectator = obj("SpectatorPawn")
-    local current = pawn
-    local pc = obj("BCS_PlayerController", { Pawn = pawn, SpectatorPawn = spectator })
-    pc.Possess = function(self, target) current = target; return true end
+test("world: freeCamera overrides the view target, moves, and restores cleanly", function()
+    local world = obj("World")
+    local pcm = obj("PlayerCameraManager", {
+        GetCameraLocation = function() return { X = 1, Y = 2, Z = 3 } end,
+        GetCameraRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+        GetFOVAngle = function() return 70 end,
+    })
+    local viewTarget = nil
+    local ignoreMove, ignoreLook = nil, nil
+    local pc = obj("BP_PlayerController_MainGame_C", { PlayerCameraManager = pcm })
+    pc.SetViewTargetWithBlend = function(self, target, blend, func, exp, lock)
+        viewTarget = target
+        return true
+    end
+    pc.SetIgnoreMoveInput = function(self, v) ignoreMove = v; return true end
+    pc.SetIgnoreLookInput = function(self, v) ignoreLook = v; return true end
+    local deactivated, activated = 0, 0
+    local gc = obj("GameplayCameraComponent")
+    gc.DeactivateCamera = function() deactivated = deactivated + 1; return true end
+    gc.ActivateCameraForPlayerController = function(self, controller, setView) activated = activated + 1; return true end
+    local pawn = obj("BP_Drinker_Player_C", { GameplayCamera = gc })
+    pc.Pawn = pawn
+
+    local actor = obj("CameraActor", { CameraComponent = obj("CameraComponent") })
+    actor.CameraComponent.SetFieldOfView = function(self, fov) self.FOV = fov; return true end
+    actor.K2_GetActorLocation = function() return { X = 1, Y = 2, Z = 3 } end
+    actor.K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end
+    local movedTo, rotatedTo = nil, nil
+    actor.K2_SetActorLocation = function(self, loc) movedTo = loc; return true end
+    actor.K2_SetActorRotation = function(self, rot) rotatedTo = rot; return true end
+    local destroyed = 0
+    actor.K2_DestroyActor = function() destroyed = destroyed + 1; return true end
+
+    local gs = obj("GameplayStatics")
+    local spawnOK = true
+    gs.GetPlayerController = function() return pc end
+    gs.BeginDeferredActorSpawnFromClass = function()
+        if not spawnOK then return nil end
+        return actor
+    end
+    gs.FinishSpawningActor = function() return actor end
+    local cameraClass = obj("CameraActorClass")
 
     withGlobals({
         FindFirstOf = function(cls)
-            if cls == "World" then return obj("World") end
-            if cls == "BCS_PlayerController" then return pc end
+            if cls == "World" then return world end
+            if cls == "PlayerController" then return pc end
             return nil
         end,
         FindAllOf = function() return {} end,
-        StaticFindObject = function() return nil end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            if path == "/Script/Engine.CameraActor" then return cameraClass end
+            return nil
+        end,
+        FName = function(s) return s end,
         ExecuteInGameThread = function(fn) fn() end,
     }, function()
         local m = { id = "FreeCamTest", enabled = true, cleanups = {} }
         local g = worldMod.forMod(m, {}, {})
-        eq(g.world.freeCamera(true), true); eq(current, spectator)
-        eq(g.world.freeCamera(false), true); eq(current, pawn)
-        eq(g.world.freeCamera(true), true); eq(current, spectator)
-        T.truthy(ownership.drain(m.cleanups)); eq(current, pawn)
+        eq(g.world.freeCamera(true), true)
+        eq(viewTarget, actor); eq(deactivated, 1); eq(ignoreMove, true); eq(ignoreLook, true)
+        eq(g.world.freeCamera(true), true) -- idempotent
+        eq(deactivated, 1)
+        eq(g.world.freeCamera(false), true)
+        eq(viewTarget, pawn); eq(activated, 1); eq(ignoreMove, false); eq(ignoreLook, false)
+        eq(destroyed, 1)
+        eq(g.world.freeCamera(false), true)
+        eq(g.world.freeCamera(true), true)
+        T.truthy(ownership.drain(m.cleanups))
+        eq(viewTarget, pawn); eq(destroyed, 2); eq(activated, 2); eq(ignoreMove, false)
+        spawnOK = false
+        local ok, err = g.world.freeCamera(true)
+        eq(ok, false); T.contains(err, "Spawn")
     end)
 end)
 
@@ -830,5 +895,257 @@ test("world: zone maps LV_Sandbox_MainGame to bar", function()
         local m = { id = "SandboxZoneTest", enabled = true, cleanups = {} }
         local g = worldMod.forMod(m, {}, {})
         eq(g.world.zone(), "bar")
+    end)
+end)
+
+test("world: spawnActor uses GameplayStatics deferred spawn, FTransform and cleanup", function()
+    local world = obj("World")
+    local cls = obj("/Script/Engine.StaticMeshActor")
+    local actor = obj("StaticMeshActor")
+    actor.K2_DestroyActor = function(self) self.destroyed = true end
+    actor.K2_GetActorLocation = function() return { X = 7, Y = 8, Z = 9 } end
+    local actor2 = obj("StaticMeshActor2")
+    actor2.K2_DestroyActor = function(self) self.destroyed = true end
+    local gs = obj("GameplayStatics", { queue = { actor, actor2 } })
+    gs.BeginDeferredActorSpawnFromClass = function(self, w, c, transform, collision, owner, scale)
+        self.begin = { w = w, cls = c, transform = transform, collision = collision,
+            owner = owner, scale = scale }
+        return table.remove(self.queue, 1)
+    end
+    gs.FinishSpawningActor = function(self, a, transform, scale)
+        self.finish = { actor = a, transform = transform, scale = scale }
+        return a
+    end
+
+    withGlobals({
+        FindFirstOf = function(name) if name == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            if path == "/Script/Engine.StaticMeshActor" then return cls end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "SpawnTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local h = assert(g.world.spawnActor("/Script/Engine.StaticMeshActor",
+            { x = 10, y = 20, z = 30 }, { pitch = 0, yaw = 90, roll = 0 }))
+        T.truthy(h.isValid())
+        eq(h.actor, actor)
+        eq(gs.begin.cls, cls); eq(gs.begin.w, world)
+        eq(gs.begin.collision, 1); eq(gs.begin.scale, 0)
+        eq(gs.begin.owner, nil)
+        eq(gs.begin.transform.Translation.X, 10)
+        eq(gs.begin.transform.Translation.Y, 20)
+        eq(gs.begin.transform.Translation.Z, 30)
+        eq(gs.begin.transform.Scale3D.X, 1); eq(gs.begin.transform.Scale3D.Z, 1)
+        -- yaw 90deg -> quaternion (0, 0, sin45, cos45)
+        T.truthy(math.abs(gs.begin.transform.Rotation.Z - math.sqrt(0.5)) < 1e-6)
+        T.truthy(math.abs(gs.begin.transform.Rotation.W - math.sqrt(0.5)) < 1e-6)
+        eq(gs.finish.actor, actor); eq(gs.finish.scale, 0)
+        local loc = h.actor:K2_GetActorLocation()
+        eq(loc.X, 7); eq(loc.Y, 8); eq(loc.Z, 9)
+
+        eq(h.destroy(), true)
+        eq(actor.destroyed, true)
+        T.falsy(h.isValid())
+
+        -- Automatic cleanup on mod disable destroys a second actor.
+        local h2 = assert(g.world.spawnActor("/Script/Engine.StaticMeshActor", { x = 0, y = 0, z = 100 }))
+        T.truthy(h2.isValid())
+        T.truthy(ownership.drain(m.cleanups))
+        eq(actor2.destroyed, true)
+        T.falsy(h2.isValid())
+    end)
+end)
+
+test("world: spawnActor falls back to UWorld:SpawnActor when GameplayStatics is absent", function()
+    local world = obj("World")
+    local cls = obj("/Script/Engine.Actor")
+    local actor = obj("Actor")
+    actor.K2_DestroyActor = function(self) self.destroyed = true end
+    local spawned
+    world.SpawnActor = function(self, c, loc, rot)
+        spawned = { cls = c, loc = loc, rot = rot }
+        return actor
+    end
+    withGlobals({
+        FindFirstOf = function(name) if name == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Actor" then return cls end
+            return nil
+        end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "SpawnFallback", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local h = assert(g.world.spawnActor("/Script/Engine.Actor", { x = 1, y = 2, z = 3 }))
+        T.truthy(h.isValid())
+        eq(spawned.cls, cls); eq(spawned.loc.x, 1); eq(spawned.loc.z, 3)
+        eq(h.destroy(), true)
+    end)
+end)
+test("world: postProcess applies through the active camera modifier and reset stops it", function()
+    worldMod._reset()
+    local hookPath = "/Script/Engine.CameraModifier:BlueprintModifyPostProcess"
+    local hooks = {}
+    local pcm = obj("PlayerCameraManager")
+    local modifier = obj("CameraModifier")
+    local added, removed = 0, 0
+    pcm.AddNewCameraModifier = function(self, cls) added = added + 1; return modifier end
+    pcm.RemoveCameraModifier = function(self, mod) removed = removed + 1; return true end
+    local pc = obj("BP_PlayerController_MainGame_C", { PlayerCameraManager = pcm, Pawn = obj("Pawn") })
+    local gs = obj("GameplayStatics")
+    gs.GetPlayerController = function() return pc end
+    gs.GetCurrentLevelName = function() return "LV_Sandbox_MainGame" end
+    local world = obj("World")
+    local camSettings = { VignetteIntensity = 0.4, bOverride_VignetteIntensity = false, SceneColorTint = { R = 1, G = 1, B = 1, A = 1 }, bOverride_SceneColorTint = false }
+    local cam = obj("CameraComponent", { PostProcessSettings = camSettings, PostProcessBlendWeight = 1 })
+    cam.IsActive = function() return true end
+    local volSettings = { VignetteIntensity = 0.8, bOverride_VignetteIntensity = false, SceneColorTint = { R = 1, G = 1, B = 1, A = 1 }, bOverride_SceneColorTint = false }
+    local vol = obj("PostProcessVolume", {
+        bUnbound = true, bEnabled = true, BlendWeight = 1, Priority = 0, Settings = volSettings,
+    })
+    local modifierClass = obj("CameraModifierClass")
+
+    withGlobals({
+        FindFirstOf = function(cls) if cls == "World" then return world end return nil end,
+        FindAllOf = function(cls)
+            if cls == "CameraComponent" then return { cam } end
+            if cls == "PostProcessVolume" then return { vol } end
+            return {}
+        end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            if path == "/Script/Engine.CameraModifier" then return modifierClass end
+            return nil
+        end,
+        RegisterHook = function(path, pre) hooks[path] = pre; return 1 end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "PpModifierTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        eq(g.fx.vignette(2.5), true)
+        eq(added, 1); eq(camSettings.VignetteIntensity, 2.5)
+        eq(volSettings.VignetteIntensity, 2.5); eq(vol.Priority, 100)
+        T.truthy(hooks[hookPath])
+        eq(g.fx.screenSmoke(0.8), true)
+
+        local weight = { value = 0 }
+        function weight:get() return self.value end
+        function weight:set(v) self.value = v end
+        local settings = { value = { VignetteIntensity = 0.4, bOverride_VignetteIntensity = false,
+            SceneColorTint = { R = 1, G = 1, B = 1, A = 1 }, bOverride_SceneColorTint = false } }
+        function settings:get() return self.value end
+        function settings:set(v) self.value = v end
+        hooks[hookPath](modifier, 0.016, weight, settings)
+        eq(weight.value, 1.0)
+        eq(settings.value.VignetteIntensity, 2.5)
+        eq(settings.value.bOverride_VignetteIntensity, true)
+        local tint = settings.value.SceneColorTint
+        T.truthy(math.abs(tint.R - 0.64) < 1e-9)
+        T.truthy(math.abs(tint.G - 0.64) < 1e-9)
+        T.truthy(math.abs(tint.B - 0.64) < 1e-9)
+        eq(settings.value.bOverride_SceneColorTint, true)
+
+        eq(g.fx.reset(), true)
+        eq(camSettings.VignetteIntensity, 0.4); eq(vol.Priority, 0)
+        local weight0 = { value = 0 }
+        function weight0:get() return self.value end
+        function weight0:set(v) self.value = v end
+        local settings0 = { value = { VignetteIntensity = 0.4, bOverride_VignetteIntensity = false,
+            SceneColorTint = { R = 1, G = 1, B = 1, A = 1 }, bOverride_SceneColorTint = false } }
+        function settings0:get() return self.value end
+        function settings0:set(v) self.value = v end
+        hooks[hookPath](modifier, 0.016, weight0, settings0)
+        eq(weight0.value, 0)
+        eq(settings0.value.VignetteIntensity, 0.4)
+
+        T.truthy(ownership.drain(m.cleanups))
+        eq(removed, 1)
+    end)
+end)
+test("world: addInteractable shows a proximity prompt, fires once, and cleans up", function()
+    worldMod._reset()
+    local hooks, delays = {}, {}
+    local banners = {}
+    local calls, lastCtx = 0, nil
+    local playerPos = { X = 0, Y = 0, Z = 0 }
+    local world = obj("World")
+    local pawn = obj("BP_Drinker_Player_C")
+    pawn.K2_GetActorLocation = function() return playerPos end
+    local pc = obj("BP_PlayerController_MainGame_C", { Pawn = pawn })
+    local gs = obj("GameplayStatics")
+    gs.GetPlayerController = function() return pc end
+    gs.GetCurrentLevelName = function() return "LV_Sandbox_MainGame" end
+
+    withGlobals({
+        FindFirstOf = function(cls) if cls == "World" then return world end return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function(path)
+            if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+            return nil
+        end,
+        FName = function(s) return s end,
+        RegisterHook = function(path, pre) hooks[path] = pre; return 1 end,
+        ExecuteWithDelay = function(ms, fn) delays[#delays + 1] = fn; return true end,
+        ExecuteInGameThread = function(fn) fn() end,
+    }, function()
+        local m = { id = "PromptTest", enabled = true, cleanups = {}, ui = {
+            banner = function(opts)
+                local h = { opts = opts, closed = false }
+                function h:close() self.closed = true end
+                function h:hide() self.closed = true end
+                banners[#banners + 1] = h
+                return h
+            end,
+        } }
+        local g = worldMod.forMod(m, {}, { ui = m.ui })
+        local h = assert(g.world.addInteractable({
+            id = "note",
+            label = "Read Note",
+            room = "bar",
+            location = { x = 10, y = 0, z = 0 },
+            radius = 100,
+            onInteract = function(ctx) calls = calls + 1; lastCtx = ctx; return "ok" end,
+        }))
+        local interactPath = "/Game/Bacchus/Gameplay/System/BP_PlayerController_MainGame.BP_PlayerController_MainGame_C:InpActEvt_IA_Interact_K2Node_EnhancedInputActionEvent_0"
+        T.truthy(hooks[interactPath])
+        eq(#banners, 0)
+        local tick = table.remove(delays)
+        T.truthy(tick)
+        tick()
+        eq(#banners, 1)
+        eq(banners[1].opts.title, "Read Note")
+        eq(banners[1].opts.text, "Press Interact")
+        eq(banners[1].closed, false)
+        hooks[interactPath]()
+        eq(calls, 1)
+        eq(lastCtx.id, "note")
+
+        playerPos = { X = 500, Y = 0, Z = 0 }
+        local tick2 = table.remove(delays)
+        T.truthy(tick2)
+        tick2()
+        eq(banners[1].closed, true)
+        hooks[interactPath]()
+        eq(calls, 1)
+
+        playerPos = { X = 0, Y = 0, Z = 0 }
+        h.setEnabled(false)
+        h.setEnabled(true)
+        local tick3 = table.remove(delays)
+        T.truthy(tick3)
+        tick3()
+        eq(#banners, 2)
+        h.setEnabled(false)
+        eq(banners[2].closed, true)
+        hooks[interactPath]()
+        eq(calls, 1)
+
+        T.truthy(ownership.drain(m.cleanups))
+        eq(select(2, g.world.addInteractable({ id = "x" })) ~= nil, true)
     end)
 end)

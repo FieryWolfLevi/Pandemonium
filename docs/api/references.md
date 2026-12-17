@@ -13,12 +13,14 @@ your mod.
 ## `ImportTexture(path)`
 
 ```lua
-local texture, err = ImportTexture("Mods/MyMod/art/icon.png")
+local texture, err = ImportTexture(Mod.dir .. "art/icon.png")
 if not texture then Mod.log.warn("import failed: %s", err) end
 ```
 
-`path` is absolute, or relative to the game's working directory (the folder that
-contains `PUKEY_GODDESS_SHOT_TRICK.exe`, so `"Mods/MyMod/art/icon.png"` works).
+`path` is absolute, or relative to the game's working directory
+`PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/` (not the game root). A relative
+`"Mods/MyMod/art/icon.png"` is resolved under `Binaries/Win64/` and fails with
+`Path not found`; use `Mod.dir .. "art/icon.png"` or an absolute path instead.
 PNG, JPG/JPEG, BMP and TGA are accepted. The result is a `UTexture2D` kept in the
 root set (`RF_MarkAsRootSet`), so the garbage collector does not free it while
 Lua still holds the object.
@@ -54,7 +56,7 @@ Rewrites every live property that points at `old` so it points at `new`:
 
 ```lua
 local oldTexture = LoadAsset("/Game/Bacchus/Art/UI/Drink/T_Drink_Mojito.T_Drink_Mojito")
-local newTexture = ImportTexture("Mods/MyMod/art/mojito.png")
+local newTexture = ImportTexture(Mod.dir .. "art/mojito.png")
 local count, changes = ReplaceReferences(oldTexture, newTexture, {
     classFilter = "BCS_DrinkDataAsset",  -- string or array of class names
     record = true,                      -- keep a rollback list

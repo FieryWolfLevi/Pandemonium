@@ -128,7 +128,7 @@ function M.normalizeDrinkPatch(patch)
 end
 
 local TRICK_KEYS = { id = 1, name = 1, description = 1, template = 1, drawRate = 1, requiredAlcohol = 1, special = 1,
-    params = 1, rankParams = 1, icon = 1, rankArt = 1, background = 1, fallback = 1, unlock = 1 }
+    params = 1, rankParams = 1, icon = 1, rankArt = 1, background = 1, fallback = 1, unlock = 1, neutralize = 1 }
 local TRICK_MODIFY_KEYS = { name = 1, description = 1, drawRate = 1, requiredAlcohol = 1, params = 1, rankParams = 1,
     icon = 1, rankArt = 1, background = 1, fallback = 1 }
 -- effect properties a definition may set (all are plain numbers on the game's BP_SkillEffect_* classes)
@@ -182,7 +182,7 @@ local function checkTrickFields(t)
             if not str(p, 260) then return "rankArt[" .. tostring(r) .. "] must be a file path" end
         end
     end
-    for _, k in ipairs({ "special", "unlock" }) do
+    for _, k in ipairs({ "special", "unlock", "neutralize" }) do
         if t[k] ~= nil and type(t[k]) ~= "boolean" then return k .. " must be true/false" end
     end
     return nil

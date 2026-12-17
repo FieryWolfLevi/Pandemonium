@@ -586,7 +586,66 @@ local function unregisterButton(inst, name)
     if type(map) == "table" then map[name] = nil end
 end
 
-local function makeNavButton(inst, host, text, w, h, handler)
+local function widgetClassName(w)
+    local ok, name = pcall(function() return w:GetClass():GetName() end)
+    return ok and type(name) == "string" and name or nil
+end
+
+local function walkWidgets(root, fn, depth)
+    if root == nil or depth > 8 then return false end
+    if fn(root) == true then return true end
+    local ok, count = pcall(function() return root:GetChildrenCount() end)
+    if ok and type(count) == "number" then
+        for i = 0, count - 1 do
+            local okC, child = pcall(function() return root:GetChildAt(i) end)
+            if okC and child and walkWidgets(child, fn, depth + 1) then return true end
+        end
+    end
+    return false
+end
+
+local function navWidgetRoot(btn)
+    local ok, tree = pcall(function() return btn.WidgetTree end)
+    if ok and valid(tree) then
+        local okR, root = pcall(function() return tree.RootWidget end)
+        if okR and valid(root) then return root end
+    end
+    local okS, sizeBox = pcall(function() return btn.SizeBox_0 end)
+    if okS and valid(sizeBox) then return sizeBox end
+    return nil
+end
+
+-- Fit a native nav button's label inside its bounds: smaller measured glyph height plus a
+-- zero-padded, vertically/horizontally centred content slot (the asset default adds a
+-- bottom-only 4px pad, which pushes taller labels past the button edge).
+local function styleNavButton(btn, fontSize)
+    local root = navWidgetRoot(btn)
+    if not root then return false end
+    local label, buttonWidget
+    walkWidgets(root, function(w)
+        local cls = widgetClassName(w)
+        if cls == "UINavButtonBase" then buttonWidget = w
+        elseif cls == "TextBlock" then label = w end
+        return false
+    end, 0)
+    if buttonWidget then
+        pcall(function()
+            local slot = buttonWidget:GetContentSlot()
+            if slot then
+                slot:SetPadding(margin(0, 0, 0, 0))
+                slot:SetVerticalAlignment(VA_CENTER)
+                slot:SetHorizontalAlignment(HA_CENTER)
+            end
+        end)
+    end
+    if label then
+        pcall(function() label:SetJustification(1) end)
+        applyFont(label, fontSize or 20, "Default")
+    end
+    return label ~= nil or buttonWidget ~= nil
+end
+
+local function makeNavButton(inst, host, text, w, h, handler, fontSize)
     local cls = navClass()
     local wbl = findObject(PATHS.widgetBlueprintLibrary)
     if not (valid(cls) and valid(wbl)) then
@@ -605,6 +664,7 @@ local function makeNavButton(inst, host, text, w, h, handler)
     end)
     pcall(function() btn:PreConstruct(false) end)
     pcall(function() btn:SetText(FText(tostring(text or ""))) end)
+    pcall(styleNavButton, btn, fontSize)
     pcall(function()
         btn.bUseTextColor = true
         btn.TextDefaultColor = WHITE
@@ -652,6 +712,8 @@ end
 
 local function focusWidget(host, pc)
     if not valid(host) then return end
+    -- UserWidget defaults to non-focusable, which makes SetUserFocus/SetKeyboardFocus no-ops.
+    pcall(function() host.bIsFocusable = true end)
     if valid(pc) and type(host.SetUserFocus) == "function" then
         pcall(function() host:SetUserFocus(pc) end)
     end
@@ -726,6 +788,7 @@ local function releaseInput(lease)
         end
     end
     local ok, err = ownership.drain(undo)
+    if nextLease and valid(nextLease.host) then focusWidget(nextLease.host, pc) end
     if not nextLease then INPUT.pc, INPUT.modeSet = nil, false end
     return ok, err
 end
@@ -821,8 +884,19 @@ local function clearButtons(p)
     p._buttonKeys = {}
 end
 
-local function newButton(p, text, w, h, fn)
-    local btn, key = makeNavButton(p._inst, p._host, text, w, h, fn)
+local function clearSliderBinds(p)
+    for _, binding in ipairs(p._sliderBinds or {}) do
+        if type(binding.handle) == "number" and binding.slider then
+            pcall(function()
+                if valid(binding.slider) then binding.slider.OnValueChanged:Remove(binding.handle) end
+            end)
+        end
+    end
+    p._sliderBinds = {}
+end
+
+local function newButton(p, text, w, h, fn, fontSize)
+    local btn, key = makeNavButton(p._inst, p._host, text, w, h, fn, fontSize)
     if key then p._buttonKeys[#p._buttonKeys + 1] = key end
     return btn
 end
@@ -840,7 +914,7 @@ end
 local function buildButtonRow(p, row)
     local o = p._state.opts
     local width = math.max(120, o.width - 52)
-    local btn = newButton(p, row.label, width, 44, function()
+    local btn = newButton(p, row.label, width, 48, function()
         if type(row.fn) == "function" then
             local ok, err = pcall(row.fn)
             if not ok then p._inst:warn("callback", "button '%s' handler failed: %s", row.label, tostring(err)) end
@@ -848,14 +922,14 @@ local function buildButtonRow(p, row)
         if not p._state.destroyed and p._state.visible then renderPanel(p) end
     end)
     if btn then addV(p._rows, btn, 8)
-    else addV(p._rows, makeText(p._tree, "[ " .. row.label .. " ]", 21, LIGHT), 8) end
+    else addV(p._rows, makeText(p._tree, "[ " .. row.label .. " ]", 20, LIGHT), 8) end
 end
 
 local function buildCheckboxRow(p, row)
     local o = p._state.opts
     local width = math.max(120, o.width - 52)
     local ov = mk("Overlay", p._tree)
-    local bg = newButton(p, "", width, 40, function()
+    local bg = newButton(p, "", width, 48, function()
         local v = M.toggleCheckbox(p._state, row.id)
         if v ~= nil and type(row.fn) == "function" then
             local ok, err = pcall(row.fn, v)
@@ -869,10 +943,10 @@ local function buildCheckboxRow(p, row)
     local cb = mk("CheckBox", p._tree)
     pcall(function() cb:SetIsChecked(row.value) end)
     addH(hb, cb, 10)
-    addH(hb, makeText(p._tree, row.label, 21, LIGHT), 0, true)
+    addH(hb, makeText(p._tree, row.label, 20, LIGHT), 0, true)
     local cs = ov:AddChildToOverlay(hb)
     if cs then
-        cs:SetPadding(margin(14, 6, 10, 6))
+        cs:SetPadding(margin(14, 0, 10, 0))
         cs:SetHorizontalAlignment(HA_FILL)
         cs:SetVerticalAlignment(VA_CENTER)
     end
@@ -880,34 +954,86 @@ local function buildCheckboxRow(p, row)
     addV(p._rows, ov, 8)
 end
 
+local function updateSliderWidgets(p, row)
+    local ref = p._rowRefs and p._rowRefs[row.id]
+    if not ref or ref.row ~= row then return end
+    if valid(ref.valueText) then setText(ref.valueText, fmtNumber(row.value)) end
+    if valid(ref.slider) then
+        local previous = p._updatingSliders[row.id] or 0
+        p._updatingSliders[row.id] = previous + 1
+        pcall(function() ref.slider:SetValue(row.value) end)
+        if previous == 0 then p._updatingSliders[row.id] = nil
+        else p._updatingSliders[row.id] = previous end
+    end
+end
+
+local function bindSliderValue(p, row, slider)
+    local bind = rawget(_G, "BindDelegate")
+    if type(bind) ~= "function" then return end
+    local ok, handle = pcall(bind, slider, "OnValueChanged", function(param)
+        if p._state.destroyed then return end
+        if (p._updatingSliders[row.id] or 0) > 0 then return end
+        local okGet, rawValue = pcall(function() return param:get() end)
+        if not okGet then return end
+        local value = tonumber(rawValue)
+        if value == nil or value ~= value then return end
+        if row.step and row.step > 0 then
+            value = row.min + math.floor((value - row.min) / row.step + 0.5) * row.step
+            value = tonumber(string.format("%.12g", value)) or value
+        end
+        local stored = M.setSlider(p._state, row.id, value)
+        if stored == nil then return end
+        if type(row.fn) == "function" then
+            local okCb, err = pcall(row.fn, stored)
+            if not okCb then p._inst:warn("callback", "slider '%s' handler failed: %s", row.label, tostring(err)) end
+        end
+        if not p._state.destroyed and p._state.visible then updateSliderWidgets(p, row) end
+    end)
+    if ok and type(handle) == "number" then
+        p._sliderBinds[#p._sliderBinds + 1] = { slider = slider, handle = handle }
+    else
+        p._inst:warn("slider_bind", "slider drag binding failed: %s", tostring(handle))
+    end
+end
+
 local function buildSliderRow(p, row)
     local hb = mk("HorizontalBox", p._tree)
-    addH(hb, makeText(p._tree, row.label, 21, LIGHT), 10, true)
+    addH(hb, makeText(p._tree, row.label, 20, LIGHT), 10, true)
 
-    local function change(n)
-        local v = M.bumpSlider(p._state, row.id, n)
-        if v ~= nil and type(row.fn) == "function" then
-            local ok, err = pcall(row.fn, v)
+    local function applyValue(stored)
+        if stored == nil then return end
+        if type(row.fn) == "function" then
+            local ok, err = pcall(row.fn, stored)
             if not ok then p._inst:warn("callback", "slider '%s' handler failed: %s", row.label, tostring(err)) end
         end
-        if not p._state.destroyed and p._state.visible then renderPanel(p) end
+        if not p._state.destroyed and p._state.visible then updateSliderWidgets(p, row) end
     end
 
-    addH(hb, newButton(p, "<", 50, 36, function() change(-1) end) or
-        makeText(p._tree, "<", 20, GREY), 6)
+    local function change(n)
+        applyValue(M.bumpSlider(p._state, row.id, n))
+    end
+
+    local minus = newButton(p, "<", 50, 44, function() change(-1) end, 18) or
+        makeText(p._tree, "<", 18, GREY)
+    addH(hb, minus, 6)
     local sl = mk("Slider", p._tree)
     pcall(function()
         sl:SetMinValue(row.min)
         sl:SetMaxValue(row.max)
         sl:SetValue(row.value)
     end)
-    pcall(function() sl:SetVisibility(VIS_SELFHITINVIS) end)
+    pcall(function() sl:SetVisibility(VIS_VISIBLE) end)
     local ss = addH(hb, sl, 8)
     if ss then pcall(function() ss:SetSize({ Value = 1, SizeRule = 1 }) end) end
-    addH(hb, makeText(p._tree, fmtNumber(row.value), 20, WHITE, { center = true, minWidth = 54 }), 6)
-    addH(hb, newButton(p, ">", 50, 36, function() change(1) end) or
-        makeText(p._tree, ">", 20, GREY))
+    local valueText = makeText(p._tree, fmtNumber(row.value), 20, WHITE, { center = true, minWidth = 54 })
+    addH(hb, valueText, 6)
+    local plus = newButton(p, ">", 50, 44, function() change(1) end, 18) or
+        makeText(p._tree, ">", 18, GREY)
+    addH(hb, plus)
     addV(p._rows, hb, 8)
+    p._rowRefs[row.id] = { row = row, kind = "slider", hb = hb, slider = sl,
+                           valueText = valueText, minus = minus, plus = plus }
+    bindSliderValue(p, row, sl)
 end
 
 local function renderPanelUnsafe(p)
@@ -929,7 +1055,9 @@ local function renderPanelUnsafe(p)
     pcall(function() p._host:SetVisibility(st.visible and VIS_SELFHITINVIS or VIS_COLLAPSED) end)
     if not st.visible then return true end
 
+    clearSliderBinds(p)
     clearButtons(p)
+    p._rowRefs = {}
     pcall(function() p._content:ClearChildren() end)
     local o = st.opts
     if o.title then
@@ -960,7 +1088,7 @@ end
 
 local function createPanel(inst, opts)
     local st = M.newState(opts)
-    local p = { _state = st, _inst = inst, _buttonKeys = {} }
+    local p = { _state = st, _inst = inst, _buttonKeys = {}, _sliderBinds = {}, _rowRefs = {}, _updatingSliders = {} }
 
     function p:text(s)
         if not st.destroyed then
@@ -1022,7 +1150,9 @@ local function createPanel(inst, opts)
         if st.destroyed then return p end
         st.destroyed = true
         st.visible = false
+        clearSliderBinds(p)
         clearButtons(p)
+        p._rowRefs = {}
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
         if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then

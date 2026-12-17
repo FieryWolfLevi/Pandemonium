@@ -126,13 +126,26 @@ def build(md):
     def anchor(name):
         return re.sub(r"[^\w-]", "-", name)
 
+    # Follow the same typed fields an author sees after typing "Mod.".
+    classes = {item["name"]: item for f in files for item in f["items"] if item["kind"] == "class"}
+    paths = {"Pndm.Mod": "Mod"}
+    pending = ["Pndm.Mod"]
+    while pending:
+        name = pending.pop()
+        for field in classes[name]["fields"]:
+            child = field["type"]
+            if child in classes and child not in paths:
+                paths[child] = paths[name] + "." + field["name"]
+                pending.append(child)
+
     pages = []
     rows = []
+    results = []
     for f in files:
         here = f["file"]
         title = re.sub(r"`", "", f["subject"])
         title = title[:1].upper() + title[1:]
-        body = ['<p class="eyebrow">API reference</p>', f"<h1>{escape(title)}</h1>"]
+        body = ['<p class="eyebrow"><a href="index.html">← Search API reference</a></p>', f"<h1>{escape(title)}</h1>"]
         intro = f"Generated from <code>api/types/{here}.lua</code>."
         if f["guide"]:
             guide = f["guide"].replace(".md", ".html")
@@ -140,6 +153,7 @@ def build(md):
         body.append(f"<p>{intro}</p>")
         for item in f["items"]:
             name = item["name"]
+            results.append((name, f"{here}.html#{anchor(name)}"))
             if item["kind"] == "class":
                 head = escape(name) + (f' <span class="meta">extends {typ(item["parent"], here)}</span>' if item["parent"] else "")
                 body.append(f'<h2 id="{anchor(name)}" class="ref">{head}</h2>')
@@ -149,7 +163,9 @@ def build(md):
                     body.append("<table><tr><th>Field</th><th>Type</th><th>Description</th></tr>")
                     for fld in item["fields"]:
                         opt = "?" if fld["optional"] else ""
-                        body.append(f"<tr><td><code>{escape(fld['name'])}{opt}</code></td><td>{typ(fld['type'], here)}</td>"
+                        field_id = anchor(name + "." + fld["name"])
+                        results.append((paths.get(name, name) + "." + fld["name"], f"{here}.html#{field_id}"))
+                        body.append(f'<tr id="{field_id}"><td><code>{escape(fld["name"])}{opt}</code></td><td>{typ(fld["type"], here)}</td>'
                                     f"<td>{inline(fld['desc'])}</td></tr>")
                     body.append("</table>")
             elif item["kind"] == "alias":
@@ -180,7 +196,14 @@ def build(md):
                     body.append(f"<p><span class=\"meta\">also</span> {typ(o, here)}</p>")
         pages.append((Path("reference") / f"{here}.html", title, "\n".join(body)))
         rows.append(f'<tr><td><a href="{here}.html">{escape(title)}</a></td><td><code>{here}.lua</code></td></tr>')
+    links = [f'<li><a href="{url}"><code>{escape(label)}</code></a></li>'
+             for label, url in sorted(results, key=lambda pair: pair[0].lower())]
     index = ['<img class="api-logo" src="@ROOT@brand/wordmark-api.svg" alt="PandemoniumAPI">', "<h1>API reference</h1>",
+             '<div hidden><label for="api-search">Find a function, field or type</label>'
+             '<input type="search" id="api-search" placeholder="Try Mod.ui.toast, addDrink or Pndm.Keys" '
+             'aria-controls="api-results" autocomplete="off">'
+             '<p role="status" id="api-count"></p><ul id="api-results" hidden>', *links, '</ul></div>',
+             '<h2>Browse by area</h2>',
              "<p>Every class, field and function of the mod API, generated from the editor annotations in "
              '<a href="@REPO@/tree/main/api/types"><code>api/types</code></a> on each release of the site. '
              'For examples and explanations, read the <a href="../docs/MODDING.html">modding guide</a> and the '

@@ -1014,15 +1014,20 @@ impl LuaHost {
         // GetEnum("EBCS_...") -> { Entry = value, [value] = "Entry", ... }
         //
         // Forward and reverse lookup live in the same table: string keys name
-        // entries, integer keys name values.  Unknown enums return nil instead
-        // of throwing, so a mod can probe an enum that a later game patch added.
+        // entries, integer keys name values.  Unknown enums return nil plus a
+        // short error instead of throwing, and the lookup is bounded by the
+        // calibrated reflection code so a missing name cannot stall the game.
         let enums = core.clone();
         globals.set(
             "GetEnum",
             lua.create_function(move |lua, name: String| {
                 let Some(entries) = timed("GetEnum", &name, || enums.backend.enum_entries(&name))
                 else {
-                    return Ok(Value::Nil);
+                    let err = format!("unknown enum '{name}'");
+                    return Ok(MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string(&err)?),
+                    ]));
                 };
                 let table = lua.create_table()?;
                 for (entry, value) in entries {
@@ -1031,7 +1036,46 @@ impl LuaHost {
                         table.set(value, entry.as_str())?;
                     }
                 }
-                Ok(Value::Table(table))
+                Ok(MultiValue::from_vec(vec![Value::Table(table)]))
+            })?,
+        )?;
+
+        // GetDataTableRows(dt) -> { [rowKey] = { Field = value, ... }, ... }
+        //
+        // `UDataTable::RowMap` is a direct TMap member, so it is invisible to
+        // the ordinary property reader.  This bridge reads the live row map and
+        // the RowStruct fields on the game thread and returns a detached table.
+        let tables = core.clone();
+        globals.set(
+            "GetDataTableRows",
+            lua.create_function(move |lua, value: Value| {
+                let Some(object) = value_object(&value)?.filter(|object| *object != 0) else {
+                    return Ok(MultiValue::from_vec(vec![
+                        Value::Nil,
+                        Value::String(lua.create_string("GetDataTableRows: expected a UDataTable")?),
+                    ]));
+                };
+                let rows = timed("GetDataTableRows", "", || tables.backend.data_table_rows(object));
+                let rows = match rows {
+                    Ok(rows) => rows,
+                    Err(err) => {
+                        return Ok(MultiValue::from_vec(vec![
+                            Value::Nil,
+                            Value::String(lua.create_string(format!(
+                                "GetDataTableRows: {err}"
+                            ))?),
+                        ]));
+                    }
+                };
+                let out = lua.create_table()?;
+                for (key, fields) in rows {
+                    let row = lua.create_table()?;
+                    for (name, value) in fields {
+                        row.set(name, bvalue_to_lua(lua, &tables, value, None)?)?;
+                    }
+                    out.set(key, row)?;
+                }
+                Ok(MultiValue::from_vec(vec![Value::Table(out)]))
             })?,
         )?;
 
@@ -3977,6 +4021,28 @@ impl UserData for ArrayUserdata {
             let value = lua_to_bvalue(&value).map_err(runtime)?;
             this.push(&value).map_err(runtime)
         });
+        methods.add_method("RemoveAt", |_, this, index: i64| {
+            if index < 0 {
+                return Err(runtime("array RemoveAt index must be >= 0"));
+            }
+            let index = index as u32;
+            match &this.store {
+                ArrayStore::Live(reference) => this
+                    .core
+                    .backend
+                    .array_remove(&reference.resolve().map_err(runtime)?, index)
+                    .map_err(runtime),
+                ArrayStore::Detached(items) => {
+                    let mut items = items.borrow_mut();
+                    if (index as usize) < items.len() {
+                        items.remove(index as usize);
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                }
+            }
+        });
         methods.add_meta_method(MetaMethod::Index, |lua, this, key: Value| {
             let Some(index) = array_index(&key) else {
                 return Ok(Value::Nil);
@@ -4295,6 +4361,25 @@ impl UserData for MapUserdata {
                         value.retain(&this.core).map_err(runtime)?,
                     ));
                     Ok(())
+                }
+            }
+        });
+        methods.add_method("Remove", |_, this, wanted: Value| {
+            let wanted = lua_to_bvalue(&wanted).map_err(runtime)?;
+            match &this.store {
+                MapStore::Live(reference) => this
+                    .core
+                    .backend
+                    .map_remove(&reference.resolve().map_err(runtime)?, &wanted)
+                    .map_err(runtime),
+                MapStore::Detached(entries) => {
+                    let mut entries = entries.borrow_mut();
+                    let before = entries.len();
+                    entries.retain(|(k, _)| {
+                        let key = k.resolve().unwrap_or(BValue::Nil);
+                        !(key == wanted || value_equals(&key, &wanted))
+                    });
+                    Ok(entries.len() != before)
                 }
             }
         });

@@ -13,11 +13,13 @@
   <li>When installation finishes, click <strong>Open Mods folder</strong> in the installer. You can also choose
     <strong>Mods → Open Mods folder</strong> on the title screen or open the game’s folder (Steam: right-click
     the game, <strong>Manage → Browse local files</strong>) and go into <code>Mods</code>.</li>
-  <li>Put the mod’s folder in there, so you get for example <code>Mods/NewDrinks/mod.json</code>.</li>
+  <li>Extract the ZIP first. Put the mod’s folder in there, so you get for example <code>Mods/NewDrinks/mod.json</code>.
+    The game’s <code>Mods/</code> folder sits beside <code>PUKEY_GODDESS_SHOT_TRICK/</code>, not inside <code>Binaries/Win64/</code>.</li>
   <li>Restart the game, open <strong>Mods</strong> and switch the mod on. Its settings are in the same place.</li>
 </ol>
 <p>
-  Want something to try? The <a href="@REPO@/tree/main/examples">example mods</a> add new drinks, skip the intro and
+  Want something to try? <a href="MyMod.zip" download>Download My Mod</a> and press <strong>F6</strong> to see a greeting.
+  The other <a href="@REPO@/tree/main/examples">example mods</a> add new drinks, skip the intro and
   support ultrawide screens.
 </p>
 
@@ -28,9 +30,10 @@
   it again afterwards.
 </p>
 
-<h2>Something went wrong?</h2>
+<h2 id="troubleshooting">Something went wrong?</h2>
 <h3>A mod does not load</h3>
-<p>Open <strong>Mods</strong>: a warning or error marker shows next to a mod that failed.</p>
+<p>Check for a second folder inside the first one: <code>Mods/MyMod/MyMod/mod.json</code> is one level too deep.
+  Open <strong>Mods</strong> and look for a warning or error next to the mod. Check its dependencies and the loader log below.</p>
 <h3>The Mods button is missing</h3>
 <p>
   Wait for the full title menu: the button sits on the right, opposite Report a Bug. If it stays missing, open

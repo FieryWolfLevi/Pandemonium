@@ -365,7 +365,7 @@
 ---@field loader Pndm.Loader loader state, conflict inspection, and mod profiles
 ---@field input Pndm.Input controller and Steam Deck input awareness
 ---@field route Pndm.Routes multi-step state machines
----@field endings Pndm.Endings vanilla endings and an ending observer (add is a stub)
+---@field endings Pndm.Endings vanilla ending observer and custom ending gallery
 ---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch
 local Mod = {}
 

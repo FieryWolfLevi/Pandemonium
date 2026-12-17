@@ -47,6 +47,7 @@ cp "$REPO/docs/MODDING.md" "$STAGE/sdk/api/MODDING.md"
 cp "$REPO/docs/ASSET_EXPORT.md" "$STAGE/sdk/api/ASSET_EXPORT.md"
 cp "$REPO/docs/GAME_SYSTEMS.md" "$REPO/docs/PAK_COOKING.md" "$REPO/docs/LOW_LEVEL_MODDING.md" "$STAGE/sdk/api/"
 cp -r "$REPO/docs/api" "$STAGE/sdk/api/api"
+sed -i 's#(../api/README.md)#(README.md)#g' "$STAGE/sdk/api/MODDING.md"
 cp "$REPO/brand/wordmark.svg" "$REPO/brand/wordmark-api.svg" "$STAGE/sdk/api/"
 # the SDK's README and MODDING.md link to docs/ and brand/ by path; point them at the copies next to them
 sed -i 's#\.\./docs/MODDING\.md#MODDING.md#; s#\.\./docs/ASSET_EXPORT\.md#ASSET_EXPORT.md#; s#\.\./brand/wordmark\(-api\)\?\.svg#wordmark\1.svg#' "$STAGE/sdk/api/README.md" "$STAGE/sdk/api/MODDING.md" "$STAGE/sdk/api/GAME_SYSTEMS.md"

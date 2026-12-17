@@ -678,3 +678,39 @@ test("dialogue: subtitle auto-dismisses widget after requested duration", functi
         eq(h:isActive(), false)
     end)
 end)
+
+test("dialogue: say falls back to the UI subtitle overlay and auto-dismisses", function()
+    withEngine(function(env)
+        local Mod = fakeMod(env)
+        local seen = {}
+        local dismissed = false
+        Mod.ui.subtitle = function(text, seconds)
+            seen[#seen + 1] = { text = text, seconds = seconds }
+            env.delays[#env.delays + 1] = { ms = seconds * 1000, fn = function() dismissed = true end }
+            return true
+        end
+        local played = nil
+        Mod.audio = {
+            playFile = function(file, opts)
+                played = { file = file, opts = opts }
+                return { file = file }
+            end,
+        }
+        local d = dlg.forMod({ id = "M", enabled = true, cleanups = {} }, nil, Mod)
+        eq(d.addLine({ key = "BAR_LINE", text = { en = "Bar subtitle line" }, voice = "voice/bar.wav" }), true)
+        env.widgets = {}
+        local h = d.say("BAR_LINE", { seconds = 4 })
+        T.truthy(h)
+        runNext(env)
+        eq(#seen, 1)
+        eq(seen[1].text, "Bar subtitle line")
+        eq(seen[1].seconds, 4)
+        eq(played.file, "voice/bar.wav")
+        eq(dismissed, false)
+
+        eq(h:isActive(), true)
+        runAll(env)
+        eq(dismissed, true)
+        eq(h:isActive(), false)
+    end)
+end)

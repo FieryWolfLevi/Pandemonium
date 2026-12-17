@@ -8,6 +8,9 @@
 /// Opaque object handle.  `0` means "invalid / null object".
 pub type Obj = usize;
 
+/// Detached snapshot of one `UDataTable`: `(row key, fields)`.
+pub type DataTableRows<O = Obj> = Vec<(String, Vec<(String, BValue<O>)>)>;
+
 /// A reflected value, translated to/from Lua by the host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BValue<O = Obj> {
@@ -223,6 +226,15 @@ pub trait Backend: 'static {
         None
     }
 
+    /// Detached rows of a live `UDataTable` as `(row key, (field, value))`.
+    ///
+    /// The generic property reader cannot reach `UDataTable::RowMap` because it
+    /// is not a reflected `FMapProperty`.  Backends without table reflection
+    /// return `None`.
+    fn data_table_rows(&self, _object: Obj) -> Result<DataTableRows, String> {
+        Err("data table rows are not supported by this backend".to_string())
+    }
+
     fn read_ref(&self, reference: &ValueRef) -> Result<BValue, String>;
     fn write_ref(&self, reference: &ValueRef, value: &BValue) -> Result<(), String>;
 
@@ -240,6 +252,9 @@ pub trait Backend: 'static {
     fn array_set(&self, reference: &ValueRef, index: u32, value: &BValue) -> Result<(), String>;
     fn array_push(&self, _reference: &ValueRef, _value: &BValue) -> Result<(), String> {
         Err("TArray:Add is not supported for this array".to_string())
+    }
+    fn array_remove(&self, _reference: &ValueRef, _index: u32) -> Result<bool, String> {
+        Err("TArray:RemoveAt is not supported for this array".to_string())
     }
 
     fn map_len(&self, _reference: &ValueRef) -> Result<u32, String> {
@@ -270,6 +285,9 @@ pub trait Backend: 'static {
     }
     fn map_add(&self, _reference: &ValueRef, _key: &BValue, _value: &BValue) -> Result<(), String> {
         Err("TMap is not supported yet".to_string())
+    }
+    fn map_remove(&self, _reference: &ValueRef, _key: &BValue) -> Result<bool, String> {
+        Err("TMap:Remove is not supported yet".to_string())
     }
 
     fn set_len(&self, _reference: &ValueRef) -> Result<u32, String> {

@@ -65,8 +65,7 @@
 ---@field builtin integer[] ids of the game's 18 rules
 ---@field list fun(): Pndm.FamRule[]
 ---@field get fun(id: integer): Pndm.FamRule|nil, string|nil
----@field pool fun(level: integer): integer[]|nil, string|nil returns matching ids (read)
----@field pool fun(level: integer, spec: integer[]|{add?: integer[], remove?: integer[]}): integer[]|nil, string|nil applies a patch and returns the new pool
+---@field pool fun(level: integer, spec?: integer[]|{add?: integer[], remove?: integer[]}): integer[]|nil, string|nil returns matching ids; pass a spec to patch the pool first
 ---@field setPool fun(level: integer, spec: integer[]|{add?: integer[], remove?: integer[]}): boolean, string|nil replaces or patches a level pool
 ---@field add fun(def: Pndm.FamRuleDef): boolean, string|nil
 ---@field trigger fun(id: integer): boolean, string|nil best effort (experimental game entry point)

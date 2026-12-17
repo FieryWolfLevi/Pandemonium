@@ -42,6 +42,7 @@ local PATHS = {
         "/Game/Bacchus/Data/MainGame/GameLevel/",
     },
     ruleDirs = {
+        "/Game/Bacchus/Gameplay/MainGame/SkillItem/FamSkill/",
         "/Game/Bacchus/Gameplay/MainGame/FamSkill/",
         "/Game/Bacchus/Gameplay/MainGame/FamSkillItem/",
         "/Game/Bacchus/Gameplay/MainGame/FamRule/",
@@ -130,6 +131,7 @@ local S = {
     levelMap = nil,    -- level number -> asset
     levelTried = {},   -- level -> true after a load attempt
     ruleLoadTried = {},-- rule id -> true after a load attempt
+    loadedRules = {},  -- rule id -> live asset loaded by findRuleObj
     activeKnown = false,
     activeIds = {},
     activeKey = "",
@@ -138,6 +140,8 @@ local S = {
     pickHandled = {},  -- hook path -> true when the pre callback already picked
     appliedChallenge = {}, -- modId -> { ruleName -> true }
     rerollHookedMods = {}, -- modId -> true
+    fnCache = {},         -- class path -> set of UFunction names
+    ruleHookProbe = nil,  -- summary of candidate discovery for the last install
 }
 
 local bus = events.new({
@@ -410,7 +414,20 @@ local function prop(obj, name)
     return ok and v or nil
 end
 
-local function mainGame() return findFirst("BCS_MainGameSubsystem") end
+local function mainGame()
+    for _, obj in ipairs(findAll("BCS_MainGameSubsystem")) do
+        if valid(obj) then
+            local fn = fullName(obj) or ""
+            if not fn:find("Default__", 1, true) then
+                local ok, active = pcall(function()
+                    return valid(obj.MainGameRule) or valid(obj.Player) or valid(obj.Bartender)
+                end)
+                if ok and active then return obj end
+            end
+        end
+    end
+    return findFirst("BCS_MainGameSubsystem")
+end
 local function progress() return findFirst("BCS_PlayerProgressSubsystem") end
 local function famDrinker() return findFirst("BCS_Drinker_Bartender") end
 
@@ -519,19 +536,31 @@ local function structItemId(raw)
     return nil
 end
 
+local function structFields(raw)
+    local fields = {}
+    pcall(function()
+        local si = raw.SkillItem
+        if si ~= nil then fields.SkillItem = tostring(si) end
+    end)
+    pcall(function() local v = raw.Weight; if v ~= nil then fields.Weight = v end end)
+    pcall(function() local v = raw.WeightScaling; if v ~= nil then fields.WeightScaling = v end end)
+    pcall(function() local v = raw.ChangeCost; if v ~= nil then fields.ChangeCost = v end end)
+    return fields
+end
+
 local function collectContainer(c, kind)
-    local out, seen, keys = {}, {}, {}
+    local out, seen, keys, details = {}, {}, {}, {}
     local function add(raw, key)
         local v = deref(raw)
-        local isObj = valid(v)
-        if not isObj and not isInt(v) and type(v) ~= "string" then
-            local sid, sval = structItemId(v)
-            if sid then
-                out[#out + 1] = sid
-                if key ~= nil then keys[sid] = key end
-            end
+        local sid = structItemId(v)
+        if sid then
+            out[#out + 1] = sid
+            details[#details + 1] = { struct = true, fields = structFields(raw) }
+            if key ~= nil then keys[sid] = key end
             return
         end
+        local isObj = valid(v)
+        if not isObj and not isInt(v) and type(v) ~= "string" then return end
         if isObj then
             local addr
             local ok, a = pcall(function() return v:GetAddress() end)
@@ -541,6 +570,7 @@ local function collectContainer(c, kind)
         end
         local id = valueId(v)
         out[#out + 1] = v
+        details[#details + 1] = {}
         if key ~= nil and id ~= nil then keys[id] = key end
     end
     local ok = pcall(function()
@@ -557,17 +587,21 @@ local function collectContainer(c, kind)
         pcall(function() n = c:GetArrayNum() end)
         for i = 1, n do add(c[i]) end
     end
-    return out, keys
+    return out, keys, details
 end
 
 local function readContainerIds(c, kind)
-    local items, keys = collectContainer(c, kind)
-    local ids, entryKind, seen = {}, nil, {}
-    for _, item in ipairs(items) do
+    local items, keys, details = collectContainer(c, kind)
+    local ids, entryKind, seen, entries = {}, nil, {}, {}
+    for index, item in ipairs(items) do
         local id = valueId(item)
         if id then
             if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
-            if entryKind == nil then
+            local detail = details[index]
+            if detail and detail.struct then
+                entries[id] = detail.fields
+                if entryKind == nil then entryKind = "struct" end
+            elseif entryKind == nil then
                 local v = deref(item)
                 if type(v) == "string" then entryKind = "name"
                 elseif isInt(v) then entryKind = "number"
@@ -575,7 +609,7 @@ local function readContainerIds(c, kind)
             end
         end
     end
-    return ids, { kind = kind, keys = keys, entryKind = entryKind, container = c }
+    return ids, { kind = kind, keys = keys, entryKind = entryKind, container = c, entries = entries }
 end
 
 local function getClassOf(obj)
@@ -639,16 +673,19 @@ end
 local function findRuleObj(id)
     local entry = S.custom[id]
     if entry and valid(entry.obj) then return entry.obj end
+    if valid(S.loadedRules[id]) then return S.loadedRules[id] end
     local objs = discoverRuleObjects()
     if objs[id] then return objs[id] end
     if S.ruleLoadTried[id] then return nil end
-    S.ruleLoadTried[id] = true
     local load = rawget(_G, "LoadAsset")
     if type(load) ~= "function" then return nil end
     local name = string.format("DA_FamSkillItem_%04d", id)
     for _, dir in ipairs(PATHS.ruleDirs) do
-        local ok, obj = pcall(load, dir .. name)
-        if ok and valid(obj) then return obj end
+        local dotted = dir .. name .. "." .. name
+        local ok, obj = pcall(load, dotted)
+        if ok and valid(obj) then S.ruleLoadTried[id] = true; S.loadedRules[id] = obj; return obj end
+        ok, obj = pcall(load, dir .. name)
+        if ok and valid(obj) then S.ruleLoadTried[id] = true; S.loadedRules[id] = obj; return obj end
     end
     return nil
 end
@@ -693,6 +730,8 @@ end
 ---------------------------------------------------------------------------------------------------
 
 local function parseLevel(obj)
+    local full = fullName(obj) or ""
+    if full:find("Default__", 1, true) then return nil end
     local n = shortName(obj):match("DA_GameLevel_0*(%d+)")
     if n then
         local lv = tonumber(n)
@@ -773,11 +812,48 @@ local function writePool(meta, ids)
     if kind == "set" then return false, "pool is a TSet; writing it is not supported yet" end
     local values = {}
     for i, id in ipairs(ids) do
-        local v, err = resolvePoolValue(id, meta.entryKind)
-        if v == nil then return false, err end
-        values[i] = v
+        local existing = meta.entries and meta.entries[id]
+        if meta.entryKind == "struct" and existing and existing.SkillItem ~= nil then
+            -- Preserve the exact soft-object path of already-present entries; resolving the
+            -- built-in asset object is unnecessary (and can fail for unloaded assets).
+            values[i] = existing.SkillItem
+        else
+            local v, err = resolvePoolValue(id, meta.entryKind)
+            if v == nil then return false, err end
+            values[i] = v
+        end
     end
     if kind == "array" then
+        if meta.entryKind == "struct" then
+            local n = 0
+            pcall(function() n = container:GetArrayNum() end)
+            for i = 1, #ids do
+                local id = ids[i]
+                local curId = nil
+                pcall(function() curId = structItemId(container[i]) end)
+                if curId ~= id then
+                    local fields = meta.entries and meta.entries[id]
+                    local tbl = {}
+                    local src = fields or { Weight = 1, WeightScaling = 0, ChangeCost = 0 }
+                    for k, fv in pairs(src) do tbl[k] = fv end
+                    tbl.SkillItem = values[i]
+                    local ok = pcall(function() container[i] = tbl end)
+                    if not ok then return false, "cannot write pool array entry " .. i end
+                end
+            end
+            for i = n, #ids + 1, -1 do
+                local ok, rm = pcall(function() return container.RemoveAt end)
+                local done = ok and type(rm) == "function"
+                if done then
+                    done = pcall(function() container:RemoveAt(i - 1) end)
+                end
+                if not done then
+                    local ok2, err2 = pcall(function() container[i] = nil end)
+                    if not ok2 then return false, "cannot clear pool array entry " .. i .. ": " .. tostring(err2) end
+                end
+            end
+            return true
+        end
         for i, v in ipairs(values) do
             local ok = pcall(function() container[i] = v end)
             if not ok then return false, "cannot write pool array entry " .. i end
@@ -785,7 +861,6 @@ local function writePool(meta, ids)
         local n = 0
         pcall(function() n = container:GetArrayNum() end)
         for i = #values + 1, n do
-            -- Null refs are the only portable way to shrink an object array through reflection.
             local ok, err = pcall(function() container[i] = nil end)
             if not ok then return false, "cannot clear pool array entry " .. i .. ": " .. tostring(err) end
         end
@@ -1273,7 +1348,8 @@ local function realizeOne(id, entry, quiet)
         if valid(base.obj) then tmpl = base.obj else return true end -- wait for the template rule
     end
     if not tmpl then
-        if next(objs) == nil then return true end -- game not loaded yet: keep it pending
+        -- Built-in FamSkillItem assets are soft-loaded; once the main game exists, load the template asset.
+        if next(objs) == nil and not mainGame() and not progress() then return true end -- game not loaded yet: keep it pending
         tmpl = findRuleObj(entry.def.template)
     end
     if not tmpl then
@@ -1317,6 +1393,44 @@ local function hookOnce(path, pre, post)
     return ok
 end
 
+local function probeFunction(path)
+    local classPath, fnName = path:match("^(.-):([^:]+)$")
+    if not classPath or not fnName then return nil end
+    local set = S.fnCache[classPath]
+    if set == nil then
+        local sf = rawget(_G, "StaticFindObject")
+        local gf = rawget(_G, "GetObjectFunctions")
+        if type(sf) ~= "function" or type(gf) ~= "function" then return nil end
+        local ok, cls = pcall(sf, classPath)
+        if not ok or not valid(cls) then return nil end
+        local okF, list = pcall(gf, cls)
+        if not okF or type(list) ~= "table" then return nil end
+        set = {}
+        for _, name in ipairs(list) do
+            if type(name) == "string" then set[name] = true end
+        end
+        S.fnCache[classPath] = set
+    end
+    return set[fnName] == true
+end
+
+-- Candidate rule hooks: only register paths whose UFUNCTION actually exists on the class.
+-- A missing candidate is expected on builds without that entry point, so it is not warned.
+local function hookCandidate(path, pre, post)
+    if S.hooked[path] == true then return true, true end
+    local exists = probeFunction(path)
+    if exists == false then return false, true end
+    local reg = rawget(_G, "RegisterHook")
+    if type(reg) ~= "function" then S.hooked[path] = false; return false, exists end
+    local ok, res = pcall(reg, path, pre or function() end, post)
+    if ok and res == false then ok = false end
+    S.hooked[path] = ok and true or false
+    if not ok and exists == true then
+        warnOnce("hook:" .. path, "cannot hook %s", path)
+    end
+    return ok, exists
+end
+
 local function installHooks()
     hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", nil, function()
         runSafe("fam start", function()
@@ -1338,9 +1452,25 @@ local function installHooks()
             refreshActive()
         end)
     end)
-    for _, path in ipairs(PATHS.ruleHooks) do
-        local function check() runSafe("fam rule hook " .. path, refreshActive) end
-        hookOnce(path, check, check)
+    if S.ruleHookProbe == nil then
+        local total = #PATHS.ruleHooks
+        local present, registered, discoveryRan = 0, 0, true
+        for _, path in ipairs(PATHS.ruleHooks) do
+            local exists = probeFunction(path)
+            if exists == nil then discoveryRan = false end
+            if exists == true then present = present + 1 end
+            if exists ~= false then
+                local function check() runSafe("fam rule hook " .. path, refreshActive) end
+                local ok = hookCandidate(path, check, check)
+                if ok then registered = registered + 1 end
+            end
+        end
+        S.ruleHookProbe = { total = total, present = present, registered = registered, discovery = discoveryRan }
+        M.lastRuleHookProbe = S.ruleHookProbe
+        log.info("[famRules] rule hook candidates: %d/%d present (%d registered)", present, total, registered)
+        if not discoveryRan and registered == 0 then
+            warnOnce("rule-hooks", "none of the %d rule-change hook candidates could be registered", total)
+        end
     end
 end
 
@@ -1759,8 +1889,11 @@ function M.forMod(modInfo, api, Mod)
                 syncChallengeMultipliers(S.activeIds)
                 if valid(entry.obj) then
                     undo[#undo + 1] = function()
-                        entry.obj.bIsEnabled = false
-                        return false, "a realized rule can remain in engine state"
+                        if valid(entry.obj) then
+                            local ok = pcall(function() entry.obj.bIsEnabled = false end)
+                            if not ok then return false, "could not disable custom rule" end
+                        end
+                        return true
                     end
                 end
                 return ownership.drain(undo)

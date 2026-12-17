@@ -9,7 +9,9 @@ Unofficial; not affiliated with the game's developers or publisher.
 
 ## One-click setup (recommended)
 
-Install the **One-Click Modding Workspace** instead of wiring `.luarc.json` by hand. It creates a standalone
+The SDK ZIP contains annotations and schemas. For the wizard, install Python 3.10+ and download
+[Modders Tools](https://github.com/FieryWolfLevi/Pandemonium/releases/latest/download/PandemoniumModdersTools.zip).
+Extract both `api/` and `modders-tools/` together. The setup creates a separate workspace
 folder with:
 
 - VS Code settings, `.luarc.json` and the `sumneko.lua` recommendation;
@@ -19,12 +21,14 @@ folder with:
 - a copy of the modder `AGENTS.md` so coding agents pick it up;
 - optional private `reference/locales`, `reference/assets` and `reference/voices` exports.
 
+From the folder containing both directories:
+
 ```bash
 # Linux / macOS
 bash modders-tools/setup-workspace.sh
 
 # Windows
-modders-tools\setup-workspace.bat
+.\modders-tools\setup-workspace.bat
 ```
 
 Or run `python3 modders-tools/cli.py setup` from a checkout. The

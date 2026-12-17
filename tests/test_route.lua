@@ -76,6 +76,25 @@ test("route: advance guard/target forms, completion and reset", function()
     eq(immediate, 1)
 end)
 
+test("route: two-step route completes on the final advance and fires onComplete synchronously", function()
+    local r = make(T.tmpdir())
+    local rt = r.new("two", { "one", "two" })
+    local fired = 0
+    local unsub = rt:onComplete(function() fired = fired + 1 end)
+
+    local ok, cur = rt:advance()          -- one -> two
+    eq(ok, true, tostring(cur)); eq(cur, "two")
+    eq(rt:isComplete(), false); eq(fired, 0)
+
+    local done, final = rt:advance()      -- final step -> complete
+    eq(done, true); eq(final, nil)
+    eq(rt:isComplete(), true); eq(rt.current(), nil)
+    eq(fired, 1)                          -- synchronous, before advance returns to the caller
+    eq(unsub(), true)
+    rt:reset(); rt:advance(); rt:advance()
+    eq(fired, 1)
+end)
+
 test("route: onComplete errors are isolated", function()
     local r = make(T.tmpdir())
     local rt = r.new("e", { "a", "b" })

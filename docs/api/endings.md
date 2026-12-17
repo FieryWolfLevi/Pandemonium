@@ -22,16 +22,16 @@ Read the 11 vanilla endings and observe when one happens. The list is pure data 
 
 | Call | |
 |---|---|
-| `Mod.endings.list()` | All 11 entries as `{id, title, heading, textKey}` copies, in id order |
+| `Mod.endings.list()` | Copies of the 11 vanilla entries and your registered custom endings |
 | `Mod.endings.get(id)` | One entry; accepts `"END_040"`, `"end_040"`, `40` or the English title |
 | `Mod.endings.on("ending", fn)` | Calls `fn(id, info)` when an ending starts. Returns an `off()` function |
 | `Mod.endings.add(def)` | Registers a custom ending definition as local data; does not launch it |
-| `Mod.endings.trigger(id)` | **Unavailable**; always fails closed until the ending flow and isolated save path are confirmed |
+| `Mod.endings.trigger(id, opts?)` | Triggers a registered custom ending; cannot launch a vanilla ending |
 
 `info` is `{ id, className, object }`. `id` is normally `"END_NNN"`, but the observer is best-effort:
 if the live ending state does not expose a readable id, `fn` is called with `nil` and `info.className`
 tells you what fired. `object` is the live UObject (check `:IsValid()`, touch it only on the game
-thread).
+thread). For a custom ending, `info.custom` is true and there is no live `object`.
 
 ```lua
 local off = Mod.endings.on("ending", function(id, info)
@@ -39,7 +39,9 @@ local off = Mod.endings.on("ending", function(id, info)
         Mod.log.warn("ending state %s has no readable id", info.className)
         return
     end
-    Mod.log("ending %s: %s (%s)", id, Mod.endings.get(id).title, Mod.endings.get(id).heading)
+    local entry = Mod.endings.get(id)
+    if not entry then return end
+    Mod.log("ending %s: %s (%s)", id, entry.title, tostring(entry.heading))
     Mod.trophies.unlock("saw_" .. id)
 end)
 ```
@@ -48,14 +50,9 @@ end)
 
 `Mod.endings.add{ id, title, heading, video, voice, reset, when, save = "sandbox" }` registers a
 copyable Lua definition for menus or tooling. `list()` and `get()` include these custom entries.
-`trigger(id)` is deliberately disabled: the game's ending flow is driven inside Blueprint ending
-states (`GA_MainGameState_Ending*`, `WB_Ending_Kari`, `EVENT_END*` scripts), and no known input
-to that state exists. Save directory discovery is also based on guessed Unreal `.sav` paths, with no
-known redirection mechanism. Consequently `save = "sandbox"` is metadata only; no reset,
-progression write, video, voice, or `when` callback is performed.
-
-When a probe proves a trigger path and isolated persistence, a future API version can enable the
-trigger without changing this call shape.
+`trigger(id)` checks the definition's condition, attempts optional media, records a gallery unlock
+and emits the mod's ending event. This does not start the game's Blueprint ending flow or modify
+vanilla progress. An unknown custom ID or unmet condition returns `nil, err`.
 
 ## Notes
 

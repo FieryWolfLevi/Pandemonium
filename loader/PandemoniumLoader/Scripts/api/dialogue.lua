@@ -30,6 +30,9 @@ local PATHS = {
     requestKeyFields = { "TextKey", "DialogueTextKey", "TextID", "TextId", "DialogueId", "Key" },
     barTalkPrefix = "BAR_TALK", -- untested key prefix used by the game's bar-talk lines
     choiceSetChoices = "/Script/Bacchus.BCS_ChoiceListWidget:SetChoices",
+    choiceBuilt = "/Script/Bacchus.BCS_ChoiceListWidget:OnChoicesBuilt",
+    navButtonClick = "/Script/UINavigation.UINavComponent:OnButtonClicked",
+    widgetBlueprintLibrary = "/Script/UMG.Default__WidgetBlueprintLibrary",
     waitChoiceSelected = "/Script/Bacchus.BCS_ChobiCommand_WaitChoice:HandleChoiceSelected",
     menuChoiceResult = "/Script/Bacchus.BCS_MenuRootWidget:HandleChoiceDialogResult",
 }
@@ -63,6 +66,7 @@ local S = {
     voiceHandle = nil, -- PndmAudio handle of the last mod voice file played by this module
     injectedChoices = {},
     choiceSessions = {},
+    choiceButtons = {},
     lastChoiceSession = nil,
     choiceHooked = nil,
     nextChoiceSeq = 0,
@@ -381,8 +385,28 @@ local function newItem(Mod, alive, kind, fields)
     return {
         Mod = Mod, alive = alive, kind = kind, modId = fields.modId,
         key = fields.key, text = fields.text, opts = fields.opts or {},
-        seconds = fields.seconds, callbacks = {}, canceled = false, done = false,
+        seconds = fields.seconds, overlay = fields.overlay,
+        callbacks = {}, canceled = false, done = false,
     }
+end
+
+local function presentSubtitle(item, str, seconds)
+    -- The loader's HUD subtitle overlay is the path that works in every scene, including the Bar where
+    -- the game's dialogue widget can exist off-screen. Prefer it when available; fall back to the
+    -- game dialogue widget and finally to a toast.
+    local overlay = item.overlay
+    if type(overlay) == "function" then
+        local ok, res = pcall(overlay, str, math.max(0.2, tonumber(seconds) or 4))
+        if ok and res ~= false and res ~= nil then return "overlay" end
+    end
+    local shown = showText(str)
+    if shown then return "widget" end
+    local ui = item.Mod and item.Mod.ui
+    if type(ui) == "table" and type(ui.toast) == "function" then
+        pcall(ui.toast, str, seconds)
+        return "toast"
+    end
+    return nil
 end
 
 local function deliver(item)
@@ -403,10 +427,6 @@ local function deliver(item)
         end
         item.text = str
         if opts.native ~= false then pcall(nativeSay, str, opts) end
-        local shown = showText(str)
-        if not shown then
-            log.modDebug(item.modId, "[dialogue] no live dialogue widget for '%s'", tostring(item.key))
-        end
         local line = S.lines[finalKey]
         local edit = S.lineEdits[finalKey]
         local fileVoice = (edit and edit.voiceFile) or (line and line.voiceFile)
@@ -433,15 +453,16 @@ local function deliver(item)
                 item.seconds = tonumber(opts.seconds) or defs.estimateSeconds(str)
             end
         end
+        local surface = presentSubtitle(item, str, item.seconds)
+        if not surface or surface == "toast" then
+            log.modDebug(item.modId, "[dialogue] no live dialogue widget for '%s'", tostring(item.key))
+        end
         return true
     end
 
     -- subtitle-only mod message
     item.seconds = defs.clampSeconds(item.opts and item.opts.seconds)
-    local shown = showText(item.text)
-    if not shown and item.Mod and item.Mod.ui and type(item.Mod.ui.toast) == "function" then
-        pcall(item.Mod.ui.toast, item.text, item.seconds)
-    end
+    presentSubtitle(item, item.text, item.seconds)
     return true
 end
 
@@ -740,6 +761,8 @@ function M.forMod(modInfo, api, Mod)
         return true
     end
     local d = {}
+    local overlaySubtitle = type(Mod.ui) == "table" and type(Mod.ui.subtitle) == "function"
+        and Mod.ui.subtitle or nil
 
     -- add{ key, text = { en = "...", ja = "..." }, voice = "/Game/...", group = "Event" }
     function d.add(def)
@@ -808,7 +831,7 @@ function M.forMod(modInfo, api, Mod)
         opts = type(opts) == "table" and opts or {}
         local str = resolveLine(Mod, k, opts.lang)
         if not str then return nil, "no text for key '" .. k .. "'" end
-        local item = newItem(Mod, alive, "say", { modId = id, key = k, opts = opts })
+        local item = newItem(Mod, alive, "say", { modId = id, key = k, opts = opts, overlay = overlaySubtitle })
         local h, err = enqueue(item)
         if h then
             if type(opts.onFinished) == "function" then h:onFinished(opts.onFinished) end
@@ -1011,6 +1034,7 @@ function M.forMod(modInfo, api, Mod)
         if type(str) ~= "string" or str == "" then return nil, "subtitle expects a non-empty string" end
         local item = newItem(Mod, alive, "subtitle", {
             modId = id, text = str, opts = { seconds = defs.clampSeconds(seconds) },
+            overlay = overlaySubtitle,
         })
         return enqueue(item)
     end
@@ -1169,6 +1193,12 @@ function M.forMod(modInfo, api, Mod)
                     mapped[idx0] = rec
                 end
             end
+            if #active > 0 and type(choicesParam) == "userdata" then
+                local okS, setFn = pcall(function() return choicesParam.set end)
+                if okS and type(setFn) == "function" then
+                    pcall(function() choicesParam:set(arr) end)
+                end
+            end
             local session = { baseCount = origCount, entries = mapped, widget = widget }
             local key = choiceSessionKey(widget)
             if key then S.choiceSessions[key] = session end
@@ -1219,7 +1249,120 @@ function M.forMod(modInfo, api, Mod)
 
         pcall(reg, PATHS.waitChoiceSelected, onChoiceIndex)
         pcall(reg, PATHS.menuChoiceResult, onChoiceIndex)
-        S.choiceHooked = okSet == true
+
+        local function normalizeObject(value)
+            if value == nil then return nil end
+            local ok, inner = pcall(function() return value.get and value:get() end)
+            if ok and inner ~= nil then return inner end
+            return value
+        end
+
+        local function cleanupRecord(rec)
+            for _, entry in ipairs(rec.liveButtons or {}) do
+                if entry.name then S.choiceButtons[entry.name] = nil end
+                if valid(entry.button) then
+                    pcall(function() entry.button:RemoveFromParent() end)
+                    if valid(entry.panel) then pcall(function() entry.panel:RemoveChild(entry.button) end) end
+                end
+            end
+            rec.liveButtons = nil
+        end
+
+        local function collectActive(widget, origCount, origTexts)
+            local ctx = { choices = origTexts, count = origCount, widget = widget }
+            local active = {}
+            for _, rec in ipairs(S.injectedChoices) do
+                if rec.active and rec.alive() then
+                    local okWhen = true
+                    if rec.when then
+                        local okW, resW = pcall(rec.when, ctx)
+                        okWhen = okW and resW == true
+                    end
+                    if okWhen then active[#active + 1] = rec end
+                end
+            end
+            table.sort(active, function(a, b)
+                if a.order ~= b.order then return a.order < b.order end
+                return a.seq < b.seq
+            end)
+            return active
+        end
+
+        local okBuilt = pcall(reg, PATHS.choiceBuilt, function(self)
+            local widget = normalizeObject(self)
+            if not valid(widget) then return end
+            local preview = nil
+            pcall(function() preview = widget.PreviewChoices end)
+            local origCount, origTexts = 0, {}
+            if preview ~= nil then
+                local okn, n = pcall(function() return preview:GetArrayNum() end)
+                if okn and type(n) == "number" then
+                    origCount = n
+                    for i = 1, n do
+                        local okv, v = pcall(function() return preview[i] end)
+                        origTexts[i] = readChoiceText(okv and v or nil)
+                    end
+                end
+            end
+            if origCount == 0 then
+                local okn, n = pcall(function() return widget:GetChoiceCount() end)
+                if okn and type(n) == "number" then origCount = n end
+            end
+            local active = collectActive(widget, origCount, origTexts)
+            if #active == 0 then return end
+            local panel = nil
+            local btnClass = nil
+            pcall(function() panel = widget.ChoicePanel; btnClass = widget.ChoiceButtonClass end)
+            local wbl = static(PATHS.widgetBlueprintLibrary)
+            local world = findClass("World")
+            local pc = nil
+            local gs = static("/Script/Engine.Default__GameplayStatics")
+            local gi = findClass("GameInstance")
+            if gs and gi then pcall(function() pc = gs:GetPlayerController(gi, 0) end) end
+            if not valid(panel) or not valid(btnClass) or not valid(wbl) or not valid(world) or not valid(pc) then
+                warnOnce("choice-hook-unavailable", "choice widget injection unavailable")
+                return
+            end
+            for i, rec in ipairs(active) do
+                if rec.liveButtons ~= nil then cleanupRecord(rec) end
+                local label = textGet(rec.Mod, rec.text, currentLang(rec.Mod)) or rec.text
+                local okCreate, btn = pcall(function() return wbl:Create(world, btnClass, pc) end)
+                if okCreate and valid(btn) then
+                    pcall(function() btn:SetText(makeFText(label)) end)
+                    local okAdd = pcall(function() return panel:AddChild(btn) end)
+                    if not okAdd then pcall(function() btn:AddToViewport(10) end) end
+
+                    local okName, bname = pcall(function() return btn:GetFullName() end)
+                    if okName and type(bname) == "string" then
+                        local entry = { rec = rec, index = origCount + i - 1, baseCount = origCount, widget = widget, button = btn, panel = panel, name = bname }
+                        S.choiceButtons[bname] = entry
+                        rec.liveButtons = rec.liveButtons or {}
+                        rec.liveButtons[#rec.liveButtons + 1] = entry
+                        rec.cleanup = cleanupRecord
+                    end
+                end
+            end
+        end)
+
+        local okClick = pcall(reg, PATHS.navButtonClick, function(self)
+            local obj = normalizeObject(self)
+            local okName, name = pcall(function() return obj:GetFullName() end)
+            if not okName or type(name) ~= "string" then return end
+            local entry = S.choiceButtons[name]
+            if not entry then return end
+            local rec = entry.rec
+            if not rec or not rec.active or not rec.alive() then return end
+            local okPick, fwd = pcall(rec.onPick, {
+                index = entry.index,
+                baseCount = entry.baseCount,
+                widget = entry.widget,
+                host = entry.widget,
+            })
+            if not okPick then log.modError(rec.modId, "[dialogue] injectChoice onPick failed: %s", tostring(fwd)) end
+            entry.picked = true
+        end)
+
+        S.choiceHooked = okSet == true or okBuilt == true or okClick == true
         return S.choiceHooked
     end
 
@@ -1263,6 +1406,7 @@ function M.forMod(modInfo, api, Mod)
             for i = #S.injectedChoices, 1, -1 do
                 if S.injectedChoices[i] == rec then table.remove(S.injectedChoices, i); break end
             end
+            if type(rec.cleanup) == "function" then pcall(rec.cleanup, rec) end
             return true
         end
         function handle:isActive() return self.active end
@@ -1288,7 +1432,7 @@ function M._reset()
     S.lines, S.lineEdits, S.overrides, S.reactions, S.queue = {}, {}, {}, {}, {}
     S.active, S.textGen, S.requestHooked = nil, 0, nil
     S.source, S.warned = {}, {}
-    S.injectedChoices, S.choiceSessions, S.lastChoiceSession, S.choiceHooked = {}, {}, nil, nil
+    S.injectedChoices, S.choiceSessions, S.choiceButtons, S.lastChoiceSession, S.choiceHooked = {}, {}, {}, nil, nil
 end
 
 return M

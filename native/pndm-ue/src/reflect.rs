@@ -118,6 +118,15 @@ pub struct EnumEntry {
     pub value: i64,
 }
 
+/// One row of a live `UDataTable`, detached for a Lua snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataTableRow {
+    /// Row key (`FName` rendered as text).
+    pub key: String,
+    /// Row-struct fields in declaration order.
+    pub values: Vec<(String, Value)>,
+}
+
 /// Marker class names that identify a `UEnum` object in the live object array.
 const ENUM_CLASS_NAMES: [&str; 3] = ["Enum", "UserDefinedEnum", "EnumBase"];
 
@@ -822,30 +831,37 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
     /// A full path such as
     /// `"/Script/Bacchus.EBCS_SearchModeInteractPointID"` or a suffix of it is
     /// also accepted.
+    ///
+    /// Lookup goes through the calibrated class/instance index instead of
+    /// walking every object and decoding each class name.  That matters for two
+    /// reasons: the index only contains live, identity-checked objects, and a
+    /// short-name probe never asks the engine to render a name for a non-enum
+    /// (or stale) object.  On a title screen with hundreds of thousands of
+    /// objects the old full scan both stalled the game thread and could fault
+    /// inside `FName::ToString`.
     pub fn find_enum(&mut self, name: &str) -> Option<ObjPtr> {
         let wanted = name.trim();
         if wanted.is_empty() {
             return None;
         }
-        let count = self.array.count();
+        // A full path needs the outer chain, a short name does not.  Keeping
+        // the two cases separate avoids a path build for the common lookup.
+        let wants_path = wanted.contains('.') || wanted.contains('/');
         let mut short_hit = None;
-        for index in 0..count {
-            let Some(object) = self.array.get(index) else {
-                continue;
-            };
-            let is_enum = self
-                .class_name(object)
-                .is_some_and(|class| ENUM_CLASS_NAMES.contains(&class.as_str()));
-            if !is_enum {
-                continue;
-            }
-            if let Some(path) = self.path_name(object) {
-                if path == wanted || path.ends_with(&format!(".{wanted}")) {
+        for class_name in ENUM_CLASS_NAMES {
+            for object in self.find_all_of(class_name) {
+                if wants_path {
+                    if let Some(path) = self.path_name(object) {
+                        if path == wanted || path.ends_with(&format!(".{wanted}")) {
+                            return Some(object);
+                        }
+                    }
+                } else if self.name(object).as_deref() == Some(wanted) {
                     return Some(object);
                 }
-            }
-            if short_hit.is_none() && self.name(object).as_deref() == Some(wanted) {
-                short_hit = Some(object);
+                if short_hit.is_none() && self.name(object).as_deref() == Some(wanted) {
+                    short_hit = Some(object);
+                }
             }
         }
         short_hit
@@ -870,18 +886,119 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             .filter(|layouts| layouts.ufield.next >= 0x10)
             .map(|layouts| layouts.ufield.next as usize + 8)
             .unwrap_or(0x30);
-        let mut offset = anchor;
-        let end = anchor.saturating_add(0x48);
+
+        // UE 5.8 replaced `TArray<TPair<FName, int64>>` with `UEnum::FNameData`:
+        // tagged name/value pointers plus a value count.  Older builds (and the
+        // synthetic tests) still use the TArray form.  Try the FNameData window
+        // first, then the TArray window.
+        let data_start = anchor.clamp(0x38, 0x60);
+        let mut offset = data_start;
+        while offset <= data_start.saturating_add(0x40) {
+            if let Some(entries) = self.enum_entries_fname_data_at(enum_obj, offset) {
+                if !entries.is_empty() {
+                    return entries;
+                }
+            }
+            offset = offset.saturating_add(8);
+        }
+
+        // TArray<TPair<FName, int64>> fallback.
+        let start = anchor.min(0x30);
+        let end = start.saturating_add(0x1d0);
+        let mut offset = start;
         while offset <= end {
             if let Some(entries) = self.enum_entries_at(enum_obj, offset) {
-                return entries;
+                if !entries.is_empty() {
+                    return entries;
+                }
             }
             offset = offset.saturating_add(8);
         }
         Vec::new()
     }
 
+    /// Read the UE 5.6+ `UEnum::FNameData` representation at one offset.
+    ///
+    /// ```text
+    /// +0x00 UPTRINT TaggedNames  (low bit 1 = dynamically allocated)
+    /// +0x08 UPTRINT TaggedValues (low bit 1 = dynamically allocated)
+    /// +0x10 int32   NumValues
+    /// ```
+    ///
+    /// Both pointers mask their low tag bit; the name array holds compact
+    /// 8-byte `FName`s and the value array holds `int64`s.
+    fn enum_entries_fname_data_at(
+        &mut self,
+        enum_obj: ObjPtr,
+        offset: usize,
+    ) -> Option<Vec<EnumEntry>> {
+        const TAG: u64 = 1;
+        const MASK: u64 = !TAG;
+        const FNAME_SIZE: usize = 8;
+        let (tagged_names, tagged_values, num) = {
+            let memory = self.array.memory();
+            let base = enum_obj.raw().checked_add(offset)?;
+            let tagged_names = read_u64(memory, base)?;
+            let tagged_values = read_u64(memory, base.checked_add(8)?)?;
+            let num = read_u32(memory, base.checked_add(0x10)?)?;
+            (tagged_names, tagged_values, num)
+        };
+        if tagged_names & TAG == 0 || num == 0 || num > 4096 {
+            return None;
+        }
+        let names_ptr = (tagged_names & MASK) as usize;
+        let values_ptr = (tagged_values & MASK) as usize;
+        if names_ptr < 0x10000 || values_ptr < 0x10000 {
+            return None;
+        }
+        let raw = {
+            let memory = self.array.memory();
+            let mut pairs = Vec::with_capacity(num as usize);
+            for index in 0..num as usize {
+                let name_address = names_ptr.checked_add(index.checked_mul(FNAME_SIZE)?)?;
+                let value_address = values_ptr.checked_add(index.checked_mul(8)?)?;
+                pairs.push((
+                    read_u32(memory, name_address)?,
+                    read_u32(memory, name_address.checked_add(4)?)?,
+                    read_u64(memory, value_address)? as i64,
+                ));
+            }
+            pairs
+        };
+        self.enum_pairs_to_entries(raw)
+    }
+
+    /// Validate raw `(name index, number, value)` pairs and resolve their names.
+    fn enum_pairs_to_entries(
+        &mut self,
+        pairs: Vec<(u32, u32, i64)>,
+    ) -> Option<Vec<EnumEntry>> {
+        let source = self.names.source();
+        if pairs.iter().any(|(index, number, value)| {
+            *number != 0
+                || value.unsigned_abs() > u64::from(u32::MAX)
+                || (*index != 0 && !source.index_is_valid(*index))
+        }) {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(pairs.len());
+        for (index, number, value) in pairs {
+            let raw = self.names.name(index, number)?;
+            let name = enum_entry_name(&raw)?;
+            if entries.iter().any(|entry: &EnumEntry| entry.name == name) {
+                return None;
+            }
+            entries.push(EnumEntry { name, value });
+        }
+        Some(entries)
+    }
+
     /// Try one `UEnum::Names` payload offset.
+    ///
+    /// `FName` indices from a wrongly guessed `TArray` are handed to the
+    /// engine's `FName::ToString`, which can fault even though the Rust reads
+    /// themselves are guarded.  Reject implausible raw entries *before* the
+    /// name lookup; the dump reader already documents this hazard.
     fn enum_entries_at(&mut self, enum_obj: ObjPtr, offset: usize) -> Option<Vec<EnumEntry>> {
         // Collect the raw pair fields first: `self.names` is mutably borrowed
         // while the array memory below is only immutably borrowed.
@@ -891,7 +1008,13 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             let data = read_ptr(memory, base)?;
             let len = read_u32(memory, base.checked_add(8)?)?;
             let max = read_u32(memory, base.checked_add(12)?)?;
-            if data == 0 || len == 0 || len > 4096 || max < len {
+            if data == 0
+                || data % 8 != 0
+                || len == 0
+                || len > 4096
+                || max < len
+                || max > 4096
+            {
                 return None;
             }
             let mut pairs = Vec::with_capacity(len as usize);
@@ -904,6 +1027,17 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             }
             pairs
         };
+        // Validate the raw keys before any `FName` decode.  C++ enumerators use
+        // `Number == 0`, a small signed value, and an index inside the name
+        // pool.  `0` is the reserved `None` entry and is allowed.
+        let source = self.names.source();
+        if pairs.iter().any(|(index, number, value)| {
+            *number != 0
+                || value.unsigned_abs() > u64::from(u32::MAX)
+                || (*index != 0 && !source.index_is_valid(*index))
+        }) {
+            return None;
+        }
         let mut entries = Vec::with_capacity(pairs.len());
         for (index, number, value) in pairs {
             let raw = self.names.name(index, number)?;
@@ -914,6 +1048,176 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             entries.push(EnumEntry { name, value });
         }
         Some(entries)
+    }
+
+    /// Snapshot the live rows of a `UDataTable`.
+    ///
+    /// `UDataTable::RowMap` is a plain `TMap<FName, uint8*>` member (not a
+    /// reflected `FMapProperty`), so the generic property reader cannot expose
+    /// it to Lua.  The table layout on this build is:
+    ///
+    /// ```text
+    /// +0x28 TObjectPtr<UScriptStruct> RowStruct
+    /// +0x30 TMap<FName, uint8*> RowMap      (0x50-byte FScriptMap)
+    /// ```
+    ///
+    /// `RowMap` therefore starts one pointer after the reflected `RowStruct`
+    /// property, whose offset is read from reflection instead of being hard
+    /// coded.  A map slot is `{ FName Key, uint8* Row, int32 HashNextId,
+    /// int32 HashIndex }` (0x18 bytes).  Each row pointer addresses a row struct
+    /// laid out by `RowStruct`'s properties.
+    pub fn data_table_rows(&mut self, table: ObjPtr) -> Result<Vec<DataTableRow>, String> {
+        if self.layouts.is_none() {
+            return Err("layout calibration missing".to_string());
+        }
+        let class = self
+            .array
+            .class_ptr(table)
+            .ok_or_else(|| "DataTable has no class".to_string())?;
+        // Discovery records `UDataTable::RowStruct` at 0x28; use the reflected
+        // offset when available and fall back to that verified value.
+        let row_struct_offset = self
+            .find_property(class, "RowStruct")
+            .map(|property| property.offset as usize)
+            .unwrap_or(0x28);
+        let row_struct = {
+            let address = table
+                .raw()
+                .checked_add(row_struct_offset)
+                .ok_or_else(|| "RowStruct address overflows".to_string())?;
+            read_ptr(self.array.memory(), address)
+                .filter(|value| *value != 0)
+                .map(ObjPtr::from_raw)
+                .ok_or_else(|| "DataTable.RowStruct is null".to_string())?
+        };
+        let map_start = row_struct_offset
+            .checked_add(8)
+            .ok_or_else(|| "RowMap address overflows".to_string())?;
+        const MAP_SLOT: usize = 0x18;
+        const VALUE_OFFSET: usize = 8;
+        let properties = self.properties_arc(row_struct);
+        if properties.is_empty() {
+            let words = {
+                let memory = self.array.memory();
+                let mut out = String::new();
+                for offset in (0x20usize..=0x50).step_by(8) {
+                    if let Some(word) = table.raw().checked_add(offset).and_then(|a| read_u64(memory, a)) {
+                        out.push_str(&format!(" {offset:#x}={word:#x}"));
+                    }
+                }
+                out
+            };
+            return Err(format!(
+                "DataTable.RowStruct has no properties (table={:?}, class={:?}, rowStruct={row_struct_offset:#x}, words:{words})",
+                self.full_name(table),
+                self.class_name(table)
+            ));
+        }
+        let mut tried = Vec::new();
+        for map_offset in (map_start..=map_start.saturating_add(0x60)).step_by(8) {
+            let map_address = match table.raw().checked_add(map_offset) {
+                Some(address) => address,
+                None => continue,
+            };
+            let (header, slots) = {
+                let memory = self.array.memory();
+                let header = match crate::maps::read_header(memory, map_address) {
+                    Ok(header) => header,
+                    Err(err) => {
+                        tried.push(format!("{map_offset:#x}:{err}"));
+                        continue;
+                    }
+                };
+                if header.num == 0
+                    || header.max < header.num
+                    || header.num > 4096
+                    || header.max > 65_536
+                {
+                    tried.push(format!(
+                        "{map_offset:#x}:num={},max={}",
+                        header.num, header.max
+                    ));
+                    continue;
+                }
+                let slots = match crate::maps::allocated_slots_with_header(memory, &header) {
+                    Ok(slots) => slots,
+                    Err(err) => {
+                        tried.push(format!("{map_offset:#x}:{err}"));
+                        continue;
+                    }
+                };
+                (header, slots)
+            };
+            let mut rows = Vec::with_capacity(slots.len());
+            let mut readable = true;
+            for slot in slots {
+                let (key_index, key_number, row_pointer) = {
+                    let memory = self.array.memory();
+                    let address = match crate::maps::slot_address(&header, MAP_SLOT, slot) {
+                        Ok(address) => address,
+                        Err(_) => {
+                            readable = false;
+                            break;
+                        }
+                    };
+                    let key_index = match read_u32(memory, address) {
+                        Some(value) => value,
+                        None => {
+                            readable = false;
+                            break;
+                        }
+                    };
+                    let key_number = match read_u32(memory, address + 4) {
+                        Some(value) => value,
+                        None => {
+                            readable = false;
+                            break;
+                        }
+                    };
+                    let row_pointer = match read_ptr(memory, address + VALUE_OFFSET)
+                        .filter(|value| *value != 0)
+                    {
+                        Some(value) => value,
+                        None => {
+                            readable = false;
+                            break;
+                        }
+                    };
+                    (key_index, key_number, row_pointer)
+                };
+                let key = match self.names.name(key_index, key_number) {
+                    Some(key) => key,
+                    None => {
+                        readable = false;
+                        break;
+                    }
+                };
+                let mut values = Vec::with_capacity(properties.len());
+                for property in properties.iter() {
+                    let base = match row_pointer.checked_add(property.offset as usize) {
+                        Some(base) => base,
+                        None => {
+                            readable = false;
+                            break;
+                        }
+                    };
+                    values.push((property.name.clone(), self.read_at(base, property, 0)));
+                }
+                if !readable {
+                    break;
+                }
+                rows.push(DataTableRow { key, values });
+            }
+            if readable && !rows.is_empty() {
+                rows.sort_by(|a, b| a.key.cmp(&b.key));
+                return Ok(rows);
+            }
+            tried.push(format!("{map_offset:#x}:no readable rows"));
+        }
+        Err(format!(
+            "DataTable.RowMap was not found (rowStruct={row_struct_offset:#x}, tried {})",
+            tried.join(", ")
+        ))
     }
 
     /// First *class object* named exactly `class_name` (for example

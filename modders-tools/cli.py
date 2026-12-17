@@ -67,6 +67,9 @@ def _usage() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if sys.version_info < (3, 10):
+        print("Modders Tools requires Python 3.10 or newer. Check your Python version with --version.", file=sys.stderr)
+        return 1
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
         print(_usage(), end="")

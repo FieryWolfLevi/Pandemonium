@@ -180,8 +180,8 @@ def _resolve_workspace(args: argparse.Namespace) -> Path | None:
         return None
     if workspace == REPO_ROOT or workspace.is_relative_to(REPO_ROOT):
         print(
-            "setup failed: the workspace must be outside the repository checkout "
-            "(generated SDKs and reference data are local, not distributable).",
+            "setup failed: the workspace must be outside the repository checkout or extracted tools. "
+            f"Choose a separate folder, for example {DEFAULT_WORKSPACE}.",
             file=sys.stderr,
         )
         return None
@@ -336,11 +336,11 @@ Created by `modders-tools/setup-workspace.sh` / `setup-workspace.bat`.
 
 ## Start here
 
-- `AGENTS.md` - the full modder guide, also read by coding agents opened in this folder.
+- `AGENTS.md` - a guide for modders and coding assistants.
 - `create-mod.sh` (Linux/macOS) or `create-mod.bat` (Windows) - make a new mod in `mods/`.
 - `.luarc.json`, `.vscode/settings.json` - LuaLS autocomplete for `Mod` and the API.
 - `api/types/` - the bundled PandemoniumAPI annotations.
-- `.sdk/` - generated local reflection stubs from your own game build.
+- `.sdk/` - optional local reflection stubs, generated if you supplied a snapshot.
 - `reference/` - optional private reference exports (locales, assets, voices).
 
 ## Create a mod
@@ -356,8 +356,15 @@ Or non-interactively:
 ./create-mod.sh --yes --name "My Mod" --id MyMod --author "You" --template basic
 ```
 
-The generator writes `mods/<id>/mod.json` and `mods/<id>/main.lua`. The folder name must equal the
-manifest `id`; copy the folder into `<game>/Mods/` and restart the game.
+Already created a template during setup? Open `mods/<id>/main.lua` to edit it.
+Open this workspace in VS Code and install the recommended Lua extension to get autocomplete.
+
+## Test your mod
+
+1. Copy the folder `mods/<id>/` into the game's `Mods/` folder. Check for `<game>/Mods/<id>/mod.json`.
+2. Restart the game, check your mod is enabled in **Mods**, close the menu and press **F6** for a greeting.
+3. Edit `main.lua`, copy the changed file to the installed folder and restart. Changes aren't synced automatically.
+4. To share, zip just the mod folder. Exclude player data, local configuration and reference exports.
 
 ## Documentation
 
@@ -393,6 +400,9 @@ export still runs. Install them later with
 
 
 def _copied_wrappers(workspace: Path, *, force: bool) -> None:
+    # The generator uses only the standard library. Let the workspace travel
+    # independently of the original download, including on another machine.
+    _copy_file(TOOLS_ROOT / "workspace/create_mod.py", workspace / ".pandemonium/create_mod.py", force=force)
     for name in ("create-mod.sh", "create-mod.bat"):
         source = TOOLS_ROOT / name
         if source.is_file():
@@ -958,14 +968,6 @@ def main(argv: list[str] | None = None) -> int:
 
     _copied_wrappers(workspace, force=args.force)
 
-    if game and not args.skip_reference:
-        check_external_tools(
-            game,
-            oodle_hint=args.oodle,
-            retoc_hint=args.retoc,
-            vgmstream_hint=args.vgmstream,
-        )
-
     want_reference = args.reference
     if args.skip_reference:
         want_reference = False
@@ -977,6 +979,7 @@ def main(argv: list[str] | None = None) -> int:
         if not game:
             print("setup failed: --reference needs a game folder (pass --game or run detection)", file=sys.stderr)
             return 1
+        check_external_tools(game, oodle_hint=args.oodle, retoc_hint=args.retoc, vgmstream_hint=args.vgmstream)
         ensure_python_packages(yes=args.yes, timeout=min(args.timeout, 600.0))
         try:
             _export_reference(
@@ -1011,7 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"Created {mod_dir}")
         else:
-            create_mod.run_interactive(workspace, force=args.force)
+            mod_dir = create_mod.run_interactive(workspace, force=args.force)
 
     print("\nWorkspace ready.")
     print(f"  AGENTS.md:      {workspace / 'AGENTS.md'}")
@@ -1022,6 +1025,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Create a mod:   {workspace / 'create-mod.sh'} (or create-mod.bat on Windows)")
     if game:
         print(f"  Game folder:    {game}")
+    if create_now:
+        target = game / "Mods" if game else "<game>/Mods/"
+        print(f"  Test it: copy {mod_dir} into {target}, restart the game and press F6.")
     return 0
 
 

@@ -46,6 +46,13 @@ local function fakeArray(items)
                 return function(_, fn) for i = 1, #store do fn(i, store[i]) end end
             end
             if k == "Add" then return function(_, v) store[#store + 1] = v end end
+            if k == "RemoveAt" then
+                return function(_, idx)
+                    if type(idx) ~= "number" or idx < 0 or idx >= #store then return false end
+                    table.remove(store, idx + 1)
+                    return true
+                end
+            end
             return nil -- Find / Contains are deliberately absent
         end,
         __newindex = function(_, k, v) if type(k) == "number" then store[k] = v end end,
@@ -93,8 +100,14 @@ local NAMES = {
 
 local function setup(opts)
     opts = opts or {}
-    local ctx = { hooks = {}, notifiers = {} }
+    local ctx = { hooks = {}, notifiers = {}, hookAttempts = {}, getFunctionsCalls = 0, subsystemLookups = 0 }
     local ruleClass = fakeObject({ _name = "BCS_FamSkillItemDataAsset" })
+    local subsystemClass = fakeObject({ _name = "BCS_MainGameSubsystem", _class = fakeObject({ _name = "Class" }) })
+    ctx.subsystemClass = subsystemClass
+    local defaultFunctions = {
+        "SuggestChangeRules", "ChangeFamRule", "ApplyFamRule", "SetFamRule", "SelectFamRule", "SetupFamRule",
+    }
+    ctx.subsystemFunctions = opts.subsystemFunctions or defaultFunctions
     local rules = {}
     for id, name in pairs(NAMES) do
         rules[id] = fakeObject({
@@ -177,8 +190,20 @@ local function setup(opts)
         return nil
     end
     _G.StaticFindObject = function(path)
+        if path == "/Script/Bacchus.BCS_MainGameSubsystem" then
+            ctx.subsystemLookups = ctx.subsystemLookups + 1
+            if ctx.subsystemClass == false then return nil end
+            return subsystemClass
+        end
         if path:find("FamSkill", 1, true) then return ruleClass end
         return nil
+    end
+    _G.GetObjectFunctions = function(obj)
+        ctx.getFunctionsCalls = ctx.getFunctionsCalls + 1
+        if obj == subsystemClass and ctx.subsystemFunctions ~= false then
+            return ctx.subsystemFunctions
+        end
+        return {}
     end
     _G.StaticConstructObject = function(cls, outer, name, _, _, _, _, tmpl)
         local data = {}
@@ -190,6 +215,7 @@ local function setup(opts)
     end
     _G.LoadAsset = function() return nil end
     _G.RegisterHook = function(path, pre, post)
+        ctx.hookAttempts[#ctx.hookAttempts + 1] = path
         ctx.hooks[path] = { pre = pre, post = post }
         return #ctx.hooks, #ctx.hooks
     end
@@ -319,6 +345,42 @@ test("famRules add clones a template, sets text and joins the pools", function()
     local other = mod.forMod({ id = "Other", dir = "/tmp/other/", enabled = true }, {}, ctx.Mod)
     local bad, berr = other.famRules.add({ id = 1001, name = "Clash" })
     T.falsy(bad); T.contains(berr, "already used")
+end)
+
+test("famRules struct pools: add writes struct fields, preserves existing entries, cleanup removes via RemoveAt", function()
+    local ctx = setup()
+    local structs = {
+        { SkillItem = ctx.rules[1], Weight = 5.5, WeightScaling = 2, ChangeCost = 3 },
+        { SkillItem = ctx.rules[3], Weight = 7, WeightScaling = 1, ChangeCost = 4 },
+    }
+    local array = fakeArray(structs)
+    ctx.levels[1]._data.FamSkillItems = array
+    local _, api = apiFor(ctx)
+    eq(table.concat(api.famRules.pool(1), ","), "1,3")
+    local ok, err = api.famRules.add({
+        id = 1001, name = "Struct Rule", description = "desc", levels = { 1 }, template = 1,
+    })
+    T.truthy(ok, tostring(err))
+    T.truthy(ctx.created)
+    eq(table.concat(api.famRules.pool(1), ","), "1,3,1001")
+    local store = array._s
+    if not store then
+        -- fakeArray keeps its backing store private; inspect through indexing
+        store = { array[1], array[2], array[3] }
+    end
+    eq(store[1], structs[1])
+    eq(store[2], structs[2])
+    eq(store[1].Weight, 5.5); eq(store[2].Weight, 7)
+    local added = store[3] or array[3]
+    T.truthy(added and type(added) == "table", "appended entry is a struct table")
+    eq(added.SkillItem, ctx.created)
+    eq(added.Weight, 1); eq(added.WeightScaling, 0); eq(added.ChangeCost, 0)
+    local clean, cerr = require("core.ownership").drain(ctx.modInfo.cleanups)
+    T.truthy(clean, tostring(cerr))
+    eq(table.concat(api.famRules.pool(1), ","), "1,3")
+    eq(array:GetArrayNum(), 2)
+    eq(array[1], structs[1]); eq(array[2], structs[2])
+    eq(ctx.created._data.bIsEnabled, false)
 end)
 
 test("famRules callbacks and ruleChanged fire from the Start/turn hooks", function()
@@ -607,4 +669,121 @@ test("famRules D8 effects wire hiddenAbv, chaos exclusion, challenge multipliers
     eq(chaosCalls[1].cleared, true)
     eq(ruleClears.coinGainMultiplier, true)
     eq(ruleClears.coinCostMultiplier, true)
+end)
+
+local function captureLog(fn)
+    local log = require("core.log")
+    local saved = log.sink
+    local lines = {}
+    log.sink = function(line) lines[#lines + 1] = line end
+    local ok, err = pcall(fn)
+    log.sink = saved
+    if not ok then error(err, 0) end
+    return lines
+end
+
+test("famRules startup probe skips all absent rule-hook candidates quietly and probes once", function()
+    local ctx = setup({ subsystemFunctions = {} })
+    local mod, api = apiFor(ctx)
+    local lines = captureLog(function()
+        api.famRules.list()
+        api.famRules.list()
+    end)
+    local probe = mod.lastRuleHookProbe
+    T.truthy(probe)
+    eq(probe.total, 6); eq(probe.present, 0); eq(probe.registered, 0); eq(probe.discovery, true)
+    eq(ctx.subsystemLookups, 1, "class function discovery runs once and is cached")
+    eq(ctx.getFunctionsCalls, 1)
+    for _, path in ipairs(mod.PATHS.ruleHooks) do
+        T.falsy(ctx.hooks[path], "absent candidate must not be hooked: " .. path)
+    end
+    for _, path in ipairs(ctx.hookAttempts) do
+        T.falsy(path:find("SuggestChangeRules", 1, true))
+        T.falsy(path:find("FamRule", 1, true))
+    end
+    eq(#ctx.hookAttempts, 3, "only the real Start/SetupDrinkDeck/SetCurrentGameLevel hooks are attempted")
+    local joined = table.concat(lines, "\n")
+    T.falsy(joined:find("WARN", 1, true), joined)
+    T.falsy(joined:find("cannot hook", 1, true), joined)
+    T.contains(joined, "[famRules] rule hook candidates: 0/6 present (0 registered)")
+    local infoCount = 0
+    for _, line in ipairs(lines) do
+        if line:find("[famRules] rule hook candidates:", 1, true) and not line:find("WARN", 1, true) then
+            infoCount = infoCount + 1
+        end
+    end
+    eq(infoCount, 1, "repeated calls do not re-log the probe summary")
+end)
+
+test("famRules startup registers only present rule-hook candidates for 0/1/2/3+ subsets", function()
+    local all = { "SuggestChangeRules", "ChangeFamRule", "ApplyFamRule", "SetFamRule", "SelectFamRule", "SetupFamRule" }
+    local subsets = {
+        {},
+        { all[1] },
+        { all[1], all[4] },
+        { all[2], all[4], all[6] },
+        all,
+    }
+    for _, subset in ipairs(subsets) do
+        local ctx = setup({ subsystemFunctions = subset })
+        local mod, api = apiFor(ctx)
+        local lines = captureLog(function() api.famRules.list() end)
+        local present = {}
+        for _, name in ipairs(subset) do present[name] = true end
+        local probe = mod.lastRuleHookProbe
+        eq(probe.total, 6, "subset size " .. #subset)
+        eq(probe.present, #subset, "subset size " .. #subset)
+        eq(probe.registered, #subset, "subset size " .. #subset)
+        eq(probe.discovery, true)
+        for _, path in ipairs(mod.PATHS.ruleHooks) do
+            local name = path:match(":([^:]+)$")
+            if present[name] then T.truthy(ctx.hooks[path], "registered " .. name)
+            else T.falsy(ctx.hooks[path], "skipped " .. name) end
+        end
+        local joined = table.concat(lines, "\n")
+        T.falsy(joined:find("WARN", 1, true), joined)
+        T.falsy(joined:find("cannot hook", 1, true), joined)
+        T.contains(joined, string.format("[famRules] rule hook candidates: %d/6 present (%d registered)", #subset, #subset))
+    end
+end)
+
+test("famRules startup discovery fallback is quiet on success and warns once if all fail", function()
+    -- discovery unavailable, RegisterHook accepts every path: hooks installed without warnings
+    local ctx = setup({})
+    ctx.subsystemClass = false
+    local mod, api = apiFor(ctx)
+    local lines = captureLog(function() api.famRules.list() end)
+    eq(mod.lastRuleHookProbe.discovery, false)
+    eq(mod.lastRuleHookProbe.present, 0)
+    eq(mod.lastRuleHookProbe.registered, 6)
+    local warnings = 0
+    for _, line in ipairs(lines) do if line:find("WARN", 1, true) then warnings = warnings + 1 end end
+    eq(warnings, 0)
+
+    -- discovery unavailable, only candidate paths are rejected: one summary warning, not six
+    local ctx2 = setup({})
+    ctx2.subsystemClass = false
+    local savedRegister = _G.RegisterHook
+    _G.RegisterHook = function(path, pre, post)
+        ctx2.hookAttempts[#ctx2.hookAttempts + 1] = path
+        if path:find("BCS_MainGameSubsystem:", 1, true) and path:match(":([^:]+)$") ~= "Start"
+            and path:match(":([^:]+)$") ~= "SetupDrinkDeck" then
+            return false, "missing function"
+        end
+        ctx2.hooks[path] = { pre = pre, post = post }
+        return #ctx2.hooks, #ctx2.hooks
+    end
+    local mod2, api2 = apiFor(ctx2)
+    local lines2 = captureLog(function() api2.famRules.list() end)
+    _G.RegisterHook = savedRegister
+    eq(mod2.lastRuleHookProbe.discovery, false)
+    eq(mod2.lastRuleHookProbe.present, 0)
+    eq(mod2.lastRuleHookProbe.registered, 0)
+    local warnLines = {}
+    for _, line in ipairs(lines2) do
+        if line:find("WARN", 1, true) then warnLines[#warnLines + 1] = line end
+    end
+    eq(#warnLines, 1, table.concat(warnLines, "\n"))
+    T.contains(warnLines[1], "none of the 6 rule-change hook candidates")
+    T.falsy(warnLines[1]:find("cannot hook", 1, true))
 end)

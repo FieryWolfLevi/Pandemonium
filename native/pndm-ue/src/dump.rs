@@ -775,7 +775,10 @@ pub fn inspect_object<M: Memory, S: NameSource>(
         .unwrap_or_else(|| format!("UObject@{:#x}", object.raw()));
     let mut out = String::new();
     let _ = writeln!(out, "{header}");
-    let properties = reflection.properties(object);
+    let class = reflection.class(object);
+    let properties = class
+        .map(|class| reflection.properties(class))
+        .unwrap_or_default();
     for (index, property) in properties.iter().take(MAX_INSPECT_PROPERTIES).enumerate() {
         let value = reflection.read_value(object, property);
         let rendered = format_value(&value, depth);

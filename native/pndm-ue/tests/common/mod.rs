@@ -357,6 +357,10 @@ impl NameSource for TableNames {
             .find(|(_, value)| value.as_str() == name)
             .map(|(index, _)| (*index, 0))
     }
+
+    fn index_is_valid(&self, comparison_index: u32) -> bool {
+        self.0.contains_key(&comparison_index)
+    }
 }
 
 pub fn make_property(

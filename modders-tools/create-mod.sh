@@ -9,11 +9,17 @@ elif command -v python >/dev/null 2>&1; then
     PYTHON=python
 else
     echo "Python 3 was not found on PATH." >&2
-    echo "Install Python 3.9 or newer from https://www.python.org/downloads/ and run this script again." >&2
+    echo "Install Python 3.10 or newer from https://www.python.org/downloads/ and run this script again." >&2
     exit 1
 fi
-if [ -z "$ROOT" ] && [ -f "$HERE/.pandemonium-workspace.json" ]; then
-    ROOT=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["moddersTools"])' "$HERE/.pandemonium-workspace.json")
+if [ -f "$HERE/.pandemonium-workspace.json" ]; then
+    if [ -z "$ROOT" ] && [ -f "$HERE/.pandemonium/create_mod.py" ]; then
+        exec "$PYTHON" "$HERE/.pandemonium/create_mod.py" --root "$HERE" "$@"
+    fi
+    if [ -z "$ROOT" ]; then
+        ROOT=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["moddersTools"])' "$HERE/.pandemonium-workspace.json")
+    fi
+    exec "$PYTHON" "$ROOT/cli.py" create-mod --root "$HERE" "$@"
 fi
 if [ -z "$ROOT" ]; then
     ROOT=$HERE

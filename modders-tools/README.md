@@ -1,38 +1,48 @@
 # Modders Tools Suite
 
-Public, standalone utilities for extracting game assets, building localization/dub mods, and indexing local `DumpReflection` outputs.
+Create a mod with editor autocomplete, or export local reference data for advanced projects.
+For a first mod without Python, try the [two-file starter](https://fierywolflevi.github.io/Pandemonium/modding.html).
 
 ## Quick start: one-click workspace
 
-Install a complete VS Code modding workspace (outside this repository) with:
+Install **Python 3.10+**. Extract the entire [Modders Tools ZIP](https://github.com/FieryWolfLevi/Pandemonium/releases/latest/download/PandemoniumModdersTools.zip)
+so `api/` and `modders-tools/` sit together. Run the following from the folder containing both, or from the repository root.
+On Windows you can also double-click `modders-tools\setup-workspace.bat`.
 
 ```bash
 # Linux / macOS
 bash modders-tools/setup-workspace.sh
 
 # Windows
-modders-tools\setup-workspace.bat
+.\modders-tools\setup-workspace.bat
 ```
 
-The setup asks for a workspace folder, detects the Steam install (or lets you skip it), and writes
-`.luarc.json`, `.vscode/settings.json`, `.vscode/extensions.json`, bundled `api/types`, generated
-`.sdk/` reflection stubs, a copy of `modders-tools/AGENTS.md`, `create-mod` wrappers and an optional
-private `reference/` export. Run `python3 modders-tools/cli.py setup --help` for the non-interactive flags.
+1. Pick a **new folder outside the tools**. Skip game detection and reference exports for a first mod.
+2. Choose **Create a template mod** and **basic**. Use an ID such as `FirstGreeting`. The **language**
+   template instead adds `lang/en.json` for your own mod's strings.
+3. Open the **new workspace** in VS Code. Install the recommended Lua extension.
+   The workspace includes `api/types`, schemas, `.luarc.json`, `.vscode/`, `AGENTS.md` and the generator.
+   Reflection stubs in `.sdk/` need a local `--snapshot`; `reference/` is optional.
+4. Copy `mods/FirstGreeting/` into the game's `Mods/` folder. Check for `Mods/FirstGreeting/mod.json`.
+   Restart, make sure the mod is enabled and press **F6**. Edit `main.lua`, recopy and retest.
 
-Create a mod with the interactive generator:
+To create **another** mod, run this from the workspace:
 
 ```bash
-./create-mod.sh          # or create-mod.bat on Windows
-python3 modders-tools/cli.py create-mod --yes --name "My Mod" --author "You"
+./create-mod.sh          # Windows: .\create-mod.bat
 ```
 
-It writes `mods/<id>/mod.json` (valid against `api/mod.schema.json`) and a working `main.lua`.
-The starter can be a basic Lua mod or a language mod with `lang/en.json`. Coding agents opened in the
-workspace pick up `AGENTS.md` automatically.
+Or create both workspace and starter in a single command from the **extracted tools root**:
+
+```sh
+python3 modders-tools/cli.py setup ../MyWorkspace --yes --skip-game --skip-reference --create-mod --mod-id FirstGreeting --mod-name "First Greeting" --author "You"
+```
+
+On Windows use `py -3` in place of `python3`. Run `python3 modders-tools/cli.py setup --help` for all options.
 
 ## Entry Point
 
-Run any tool via the unified CLI:
+Run these commands from the **extracted tools root** or a source checkout, not the generated workspace:
 
 ```bash
 python3 modders-tools/cli.py <command> [args...]
@@ -89,7 +99,7 @@ For example, write generated files to a private sibling folder and add that fold
 python3 modders-tools/cli.py sdk --input ../local-reflection/snapshot.json.gz --out ../local-sdk --filter /Script/Bacchus
 ```
 
-The checked-in configuration includes the optional `../local-sdk` location. Generated annotations describe reflected schemas and are local game data; keep the output outside `repo/` and out of version control. Existing editor stubs remain in `api/types`.
+The checked-in configuration includes the optional `../local-sdk` location. Generated annotations describe reflected schemas and are local game data; keep them outside the checkout and out of version control. Existing editor stubs remain in `api/types`.
 
 ## Safety & Gitignore
 Never commit extracted game data, `.usmap` binaries, `snapshot.json.gz`, or `discovery.sqlite`. Local outputs under `modders-tools/out/` and generated `.usmap`/`.sqlite`/`snapshot.json.gz` files are ignored by `.gitignore`.
