@@ -1,9 +1,14 @@
 # PandemoniumLoader changelog
 
-## Unreleased
+## 1.3.2
 
-- **`Mod.text` live overrides:** `registerBundle` overrides now replace the matching text of live UMG `TextBlock`s (including rebuilt widgets and dialogue), and base-language `setLanguage` switches the engine culture so the game rebuilds its own UI; `setLanguage(nil)` restores it. Custom languages keep the game culture and are served by the widget layer; they are not added to the game's language picker. Restore keeps widget text that changed independently and leaves ambiguous duplicate source strings unchanged. Overrides are also written into live `LocalizeTextData` rows for `Mod.text.get`/`entries` consistency (a custom language uses the current game-language column) and restored with the widget text on `bundle:restore()` / `unregister()` / mod disable. `BCS_LocalizedTextSubsystem:GetLocalizedText` is post-hooked with `ctx:setReturn` for any caller, though the shipped game content does not reference it.
-- **`Mod.world.spawnActor`:** spawning now uses the reflected `GameplayStatics.BeginDeferredActorSpawnFromClass` + `FinishSpawningActor` pair with a proper `FTransform` (translation, quaternion rotation from `pitch/yaw/roll`, unit scale). `UWorld:SpawnActor` remains only as a mock/legacy fallback, fixing `"/Script/Engine.StaticMeshActor"` spawns that always returned `UWorld:SpawnActor returned invalid actor`.
+- **Crash fix:** `Mod.enum` and `GetEnum` no longer stall or crash the game on lookup. Unknown names return `nil, err`.
+- **Gameplay:** Fixed level table reads, temporary card descriptions, hand refresh and cleanup. Removing a status now calls `onExpire` with the removal reason. Forced minigame outcomes and route completion callbacks now reflect the current state. Live level snapshots remain read-only.
+- **Translations:** `Mod.text.registerBundle` now updates live localization rows and matching `TextBlock` widgets, including rebuilt menus. Restoring a bundle preserves independent text changes. Ambiguous translations are skipped. Base languages switch the game culture; custom languages remain selectable through `Mod.text.setLanguage`, outside the game's language picker.
+- **World and dialogue:** Fixed actor spawning, positioning and cleanup, Battle camera effects, free-camera movement and restoration, room transitions, proximity prompts, subtitle dismissal and interactive dialogue choices.
+- **Custom content:** Fixed asset reference restoration, custom card headers, activation and collection entries, rule registration, mid-session drinks and soul discovery.
+- **Mod UI:** Improved button and slider layout. Sliders now update in place, the inspector displays object properties, and startup no longer logs warnings for each missing rule hook candidate.
+- **Mod author tools:** Added a downloadable starter mod, searchable API reference and project-based guides. Generated workspaces are portable and packaged SDK links now work offline.
 
 ## 1.3.1
 
