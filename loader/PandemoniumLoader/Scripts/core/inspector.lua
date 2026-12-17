@@ -67,10 +67,17 @@ function I.parseInspectText(text, filter)
         else
             local trimmed = line:match("^%s*(.-)%s*$")
             if trimmed ~= "" and trimmed ~= "(no properties)" then
-                local name, meta, val = trimmed:match("^([%w_%.]+)%s*%(([^%)]+)%)%s*=%s*(.*)$")
+                local name, meta, val
+                -- Legacy/compact: "PropName (Kind @0x10) = value" or "PropName = value".
+                name, meta, val = trimmed:match("^([%w_%.]+)%s*%(([^%)]+)%)%s*=%s*(.*)$")
                 if not name then
                     name, val = trimmed:match("^([%w_%.]+)%s*[:=]%s*(.*)$")
-                    meta = nil
+                end
+                -- Native InspectObject: "PropName<padding> Kind @0x0010 = value".
+                if not name then
+                    local kind
+                    name, kind, val = trimmed:match("^([%w_%.]+)%s+([%a][%w_]*)%s+@0[xX][%da-fA-F]+%s*=%s*(.*)$")
+                    if name then meta = kind end
                 end
                 if name then
                     if not needle or name:lower():find(needle, 1, true)

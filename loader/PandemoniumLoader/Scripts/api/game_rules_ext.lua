@@ -140,6 +140,8 @@ local S = {
     pickHandled = {},  -- hook path -> true when the pre callback already picked
     appliedChallenge = {}, -- modId -> { ruleName -> true }
     rerollHookedMods = {}, -- modId -> true
+    fnCache = {},         -- class path -> set of UFunction names
+    ruleHookProbe = nil,  -- summary of candidate discovery for the last install
 }
 
 local bus = events.new({
@@ -1391,6 +1393,44 @@ local function hookOnce(path, pre, post)
     return ok
 end
 
+local function probeFunction(path)
+    local classPath, fnName = path:match("^(.-):([^:]+)$")
+    if not classPath or not fnName then return nil end
+    local set = S.fnCache[classPath]
+    if set == nil then
+        local sf = rawget(_G, "StaticFindObject")
+        local gf = rawget(_G, "GetObjectFunctions")
+        if type(sf) ~= "function" or type(gf) ~= "function" then return nil end
+        local ok, cls = pcall(sf, classPath)
+        if not ok or not valid(cls) then return nil end
+        local okF, list = pcall(gf, cls)
+        if not okF or type(list) ~= "table" then return nil end
+        set = {}
+        for _, name in ipairs(list) do
+            if type(name) == "string" then set[name] = true end
+        end
+        S.fnCache[classPath] = set
+    end
+    return set[fnName] == true
+end
+
+-- Candidate rule hooks: only register paths whose UFUNCTION actually exists on the class.
+-- A missing candidate is expected on builds without that entry point, so it is not warned.
+local function hookCandidate(path, pre, post)
+    if S.hooked[path] == true then return true, true end
+    local exists = probeFunction(path)
+    if exists == false then return false, true end
+    local reg = rawget(_G, "RegisterHook")
+    if type(reg) ~= "function" then S.hooked[path] = false; return false, exists end
+    local ok, res = pcall(reg, path, pre or function() end, post)
+    if ok and res == false then ok = false end
+    S.hooked[path] = ok and true or false
+    if not ok and exists == true then
+        warnOnce("hook:" .. path, "cannot hook %s", path)
+    end
+    return ok, exists
+end
+
 local function installHooks()
     hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:Start", nil, function()
         runSafe("fam start", function()
@@ -1412,9 +1452,25 @@ local function installHooks()
             refreshActive()
         end)
     end)
-    for _, path in ipairs(PATHS.ruleHooks) do
-        local function check() runSafe("fam rule hook " .. path, refreshActive) end
-        hookOnce(path, check, check)
+    if S.ruleHookProbe == nil then
+        local total = #PATHS.ruleHooks
+        local present, registered, discoveryRan = 0, 0, true
+        for _, path in ipairs(PATHS.ruleHooks) do
+            local exists = probeFunction(path)
+            if exists == nil then discoveryRan = false end
+            if exists == true then present = present + 1 end
+            if exists ~= false then
+                local function check() runSafe("fam rule hook " .. path, refreshActive) end
+                local ok = hookCandidate(path, check, check)
+                if ok then registered = registered + 1 end
+            end
+        end
+        S.ruleHookProbe = { total = total, present = present, registered = registered, discovery = discoveryRan }
+        M.lastRuleHookProbe = S.ruleHookProbe
+        log.info("[famRules] rule hook candidates: %d/%d present (%d registered)", present, total, registered)
+        if not discoveryRan and registered == 0 then
+            warnOnce("rule-hooks", "none of the %d rule-change hook candidates could be registered", total)
+        end
     end
 end
 

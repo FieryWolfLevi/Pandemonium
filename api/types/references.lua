@@ -45,7 +45,8 @@ function RestoreReferences(changes) end
 
 ---Import a PNG/JPG/BMP/TGA file as a rooted `UTexture2D`.
 ---
----`path` is absolute or relative to the game's working directory.
+---`path` is absolute or relative to PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64 (not the game root;
+---prefer `Mod.dir .. "art/..."` over a literal `"Mods/MyMod/..."`).
 ---@param path string
 ---@return userdata|nil, string|nil
 function ImportTexture(path) end

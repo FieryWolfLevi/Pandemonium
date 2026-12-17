@@ -729,3 +729,103 @@ test("inspector: find, snapshot, diff, watch and teardown", function()
     fakeObj.Score = 99
     q.advance(200); eq(#seen, 1)
 end)
+
+test("inspector: show renders native InspectObject property lines, replaces panels, and hides cleanly", function()
+    local inspectorMod = require("core.inspector")
+    local nativeText = "BP_PlayerController_MainGame_C /Game/Bacchus/Maps/Bar.Bar.PersistentLevel.BP_PlayerController_MainGame_C_1\n"
+        .. "  PlayerCameraManager              ObjectProperty     @0x02a8 = Object(class=BP_PlayerCameraManager_C, name=PlayerCameraManager)\n"
+        .. "  bShowMouseCursor                 BoolProperty       @0x02bc = true\n"
+        .. "  InputYawScale                    FloatProperty      @0x02d0 = 2.5\n"
+        .. "  DebugText                        StrProperty        @0x02d8 = Str(\"a=b c\")\n"
+    local parsed = inspectorMod.parseInspectText(nativeText)
+    eq(#parsed, 4)
+    eq(parsed[1].name, "PlayerCameraManager")
+    eq(parsed[1].kind, "ObjectProperty")
+    T.contains(parsed[1].value, "BP_PlayerCameraManager_C")
+    eq(parsed[2].name, "bShowMouseCursor"); eq(parsed[2].value, "true")
+    eq(parsed[4].name, "DebugText"); eq(parsed[4].value, "Str(\"a=b c\")")
+    local filtered = inspectorMod.parseInspectText(nativeText, "block")
+    eq(#filtered, 0)
+    eq(#inspectorMod.parseInspectText(nativeText, "mouse"), 1)
+    eq(#inspectorMod.parseInspectText(nativeText, "a=b"), 1)
+    eq(#inspectorMod.parseInspectText("Header\n  (no properties)\n"), 0)
+    local legacy = inspectorMod.parseInspectText("Header\n  Score (IntProperty @0x10) = 10\n  Flag: yes\n")
+    eq(#legacy, 2); eq(legacy[1].value, "10"); eq(legacy[2].name, "Flag")
+
+    local fakeObj = {
+        IsValid = function() return true end,
+        GetName = function() return "BP_PlayerController_MainGame_C" end,
+        GetFullName = function() return "BP_PlayerController_MainGame_C /Game/Bacchus/Maps/Bar.Bar.PersistentLevel.BP_PlayerController_MainGame_C_1" end,
+        GetClass = function() return { GetName = function() return "BP_PlayerController_MainGame_C" end } end,
+    }
+    local panels = {}
+    local Mod = {
+        ui = {
+            panel = function(opts)
+                local p = { opts = opts, texts = {}, buttons = {}, destroyed = 0 }
+                function p:text(s) self.texts[#self.texts + 1] = tostring(s); return self end
+                function p:button(label, fn) self.buttons[#self.buttons + 1] = { label = label, fn = fn }; return self end
+                function p:destroy() self.destroyed = self.destroyed + 1 end
+                panels[#panels + 1] = p
+                return p
+            end,
+        },
+    }
+    local m = { id = "Insp", dir = "/tmp/", enabled = true, cleanups = {} }
+    local inspectCalls = {}
+    local debugApi = {
+        inspect = function(obj, depth)
+            inspectCalls[#inspectCalls + 1] = { obj = obj, depth = depth }
+            if obj == fakeObj then return nativeText end
+            return "Empty_C /Game/Empty.Empty\n  (no properties)\n"
+        end,
+        functions = function() return {} end,
+    }
+    local insp = inspectorMod.forMod(m, {}, Mod, debugApi, {
+        findAll = function(cls) return cls == "PlayerController" and { fakeObj } or {} end,
+        staticFind = function() return nil end,
+        schedule = function() return nil end,
+    })
+    local p, err = insp.show("PlayerController", { maxRows = 2 })
+    T.truthy(p); eq(err, nil)
+    eq(#panels, 1)
+    eq(p.opts.title, "Inspector: BP_PlayerController_MainGame_C")
+    eq(inspectCalls[1].depth, 1)
+    T.contains(p.texts[1], "BP_PlayerController_MainGame_C /Game/Bacchus")
+    T.contains(p.texts[2], "PlayerCameraManager"); T.contains(p.texts[2], "ObjectProperty")
+    T.contains(p.texts[3], "bShowMouseCursor"); T.contains(p.texts[3], "true")
+    eq(#p.texts, 3, "maxRows caps property rows")
+    for _, line in ipairs(p.texts) do
+        T.falsy(line == "(no properties)", "placeholder must not replace real properties")
+    end
+    T.truthy(#p.buttons >= 2)
+
+    -- repeated show replaces and destroys the previous panel; refresh button reopens
+    local p2, err2 = insp.show(fakeObj, { maxRows = 4 })
+    T.truthy(p2); eq(err2, nil)
+    eq(#panels, 2); eq(panels[1].destroyed, 1)
+    eq(#p2.texts, 5)
+    T.contains(p2.texts[5], "DebugText")
+    local refresh = p2.buttons[1]
+    eq(refresh.label, "Refresh")
+    refresh.fn()
+    eq(#panels, 3); eq(panels[2].destroyed, 1)
+
+    -- zero properties still receives exactly the placeholder, and hide destroys/reports once
+    local emptyObj = { IsValid = function() return true end,
+        GetName = function() return "Empty" end,
+        GetFullName = function() return "Empty /Game/Empty.Empty" end,
+        GetClass = function() return { GetName = function() return "Empty_C" end } end }
+    local p3 = insp.show(emptyObj)
+    T.truthy(p3)
+    eq(#panels, 4); eq(panels[3].destroyed, 1)
+    local hasPlaceholder = false
+    for _, line in ipairs(p3.texts) do if line == "(no properties)" then hasPlaceholder = true end end
+    T.truthy(hasPlaceholder)
+    T.truthy(insp.hide())
+    eq(p3.destroyed, 1)
+    eq(insp.hide(), false)
+    local missing, missingErr = insp.show("/Does/Not/Exist")
+    eq(missing, nil); T.contains(missingErr, "no matching")
+    require("core.ownership").drain(m.cleanups)
+end)
