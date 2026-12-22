@@ -3,23 +3,69 @@
 -- Guide: docs/api/ui_widgets.md
 -- Read by lua-language-server only; never loaded by the game.
 
+---Colour table for panel buttons: uppercase LinearColor channels in [0,1], A optional (default 1).
+---@class Pndm.UIColorTable
+---@field R number red channel in [0,1]
+---@field G number green channel in [0,1]
+---@field B number blue channel in [0,1]
+---@field A? number alpha in [0,1] (default 1)
+---A panel button colour: "#RRGGBB"/"#RRGGBBAA" sRGB hex (case-insensitive) or a fresh Pndm.UIColorTable.
+---@alias Pndm.UIColor string|Pndm.UIColorTable
+---Title placement relative to the framed area: "outside" above the frame (the native frame heading plaque when available) or "inside" within the framed opening above the rows.
+---@alias Pndm.UITitlePlacement "outside"|"inside"
+---@alias Pndm.UITitleAlign "left"|"center"|"right"
+---Frame placement relative to the content: "inner" keeps the panel width/height and insets content; "outer" grows the host to preserve the unstyled content dimensions.
+---@alias Pndm.UIFramePlacement "inner"|"outer"
+
+---Optional panel frame. `frame = true` prefers the game's native WB_Common_Frame_C asset and falls back to a solid frame. A table naming color/width/padding uses the configurable solid frame unless asset=true is set.
+---@class Pndm.UIFrameOptions
+---@field color? Pndm.UIColor frame colour with alpha (hex sRGB or linear table; default cool grey linear {0.66, 0.66, 0.72, 1})
+---@field width? number border thickness in Slate units, natively DPI-scaled (default 2, 0..64; clamped to fit inner panels)
+---@field placement? Pndm.UIFramePlacement "inner" (default) or "outer"
+---@field padding? number|Pndm.UIPadding extra gap in Slate units between the frame and content (default 0, 0..64)
+---@field asset? boolean prefer the native WB_Common_Frame_C asset when true; default false when color/width/padding is given, otherwise true
+
+---Four-sided padding in Slate units (natively DPI-scaled). A single non-negative number is also accepted where padding is documented.
+---@class Pndm.UIPadding
+---@field Left? number left inset in Slate units
+---@field Top? number top inset in Slate units
+---@field Right? number right inset in Slate units
+---@field Bottom? number bottom inset in Slate units
+
 ---Options for Mod.ui.panel.
 ---@class Pndm.UIPanelOptions
----@field title? string heading shown above the rows
----@field x? number screen position in pixels (default 80)
----@field y? number screen position in pixels (default 100)
----@field width? number panel width in pixels (default 460, minimum 80)
----@field height? number panel height in pixels (default 360, minimum 48)
+---@field title? string heading shown above the rows (or on the native frame heading plaque when frame=true and titlePlacement="outside")
+---@field x? number top-left screen position in Slate units, natively DPI-scaled; also the top-left anchor of an outer frame host (default 80)
+---@field y? number top-left screen position in Slate units, natively DPI-scaled; an outer frame grows right/down from here (default 100)
+---@field width? number panel width in Slate units, natively DPI-scaled (default 460, minimum 80); an outer frame treats it as the content/frame-box width before expanding
+---@field height? number panel height in Slate units, natively DPI-scaled (default 360, minimum 48); an outer frame treats it as the content/frame-box height before expanding
 ---@field hidden? boolean create the panel hidden (also accepts visible = false)
 ---@field input? boolean show the mouse cursor while open; default true
 ---@field pause? boolean pause the game while open; default false
 ---@field z? number viewport Z order (default 1000)
+---@field buttonBackground? Pndm.UIColor default fill colour for this panel's button rows (hex is sRGB, tables linear)
+---@field buttonColor? Pndm.UIColor default text colour for this panel's button rows
+---@field buttonTint? Pndm.UIColor multiply the native button textures by this colour
+---@field buttonHoverTint? Pndm.UIColor hover tint (or hover fill for solid backgrounds)
+---@field background? Pndm.UIColor optional panel backdrop fill with alpha (hex sRGB or linear table); omitted keeps the native dark backdrop
+---@field frame? boolean|Pndm.UIFrameOptions optional panel frame (default none); true prefers the native frame asset, a table configures the frame
+---@field titleColor? Pndm.UIColor optional heading/title text colour
+---@field titlePlacement? Pndm.UITitlePlacement "outside" (default; above the frame/heading plaque) or "inside" (within the framed opening above rows)
+---@field titleAlign? Pndm.UITitleAlign heading alignment (default "left")
+---@field titlePadding? number|Pndm.UIPadding extra heading padding in Slate units (default 0, 0..64)
+
+---Per-button colour overrides for panel:button.
+---@class Pndm.UIButtonOptions
+---@field background? Pndm.UIColor override the panel button fill (hex sRGB or LinearColor table)
+---@field color? Pndm.UIColor override the panel button text colour
+---@field tint? Pndm.UIColor tint native textures instead of using a solid background
+---@field hoverTint? Pndm.UIColor override the hovered tint or solid fill
 
 ---A simple panel built from engine UMG widgets.
 ---Rows are appended in call order. All methods return the panel, so calls can be chained.
 ---@class Pndm.UIPanel
 ---@field text fun(self: Pndm.UIPanel, str: string): Pndm.UIPanel add a wrapped text row
----@field button fun(self: Pndm.UIPanel, label: string, fn?: fun()): Pndm.UIPanel add a button; fn runs on click
+---@field button fun(self: Pndm.UIPanel, label: string, fn?: fun(), opts?: Pndm.UIButtonOptions): Pndm.UIPanel add a button; fn runs on click, opts overrides background/color
 ---@field checkbox fun(self: Pndm.UIPanel, label: string, value?: boolean, fn?: fun(value: boolean)): Pndm.UIPanel add a checkbox row; fn receives the new value
 ---@field slider fun(self: Pndm.UIPanel, label: string, min: number, max: number, value?: number, fn?: fun(value: number), step?: number): Pndm.UIPanel add a slider row; fn receives the clamped value
 ---@field show fun(self: Pndm.UIPanel): Pndm.UIPanel show the panel

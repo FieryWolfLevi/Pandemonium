@@ -127,6 +127,20 @@ local GREY = { R = 0.66, G = 0.66, B = 0.7, A = 1 }
 local PINK = { R = 1, G = 0.55, B = 0.8, A = 1 }
 
 local DEFAULTS = { x = 80, y = 100, width = 460, height = 360 }
+-- Panel padding is in Slate units (natively scaled by the viewport DPI).
+local PANEL_PADDING = { Left = 18, Top = 14, Right = 18, Bottom = 14 }
+local MIN_CONTENT_WIDTH, MIN_CONTENT_HEIGHT = 40, 16
+-- A separate outside title row (28 pt text plus the 6-unit gap) is reserved in
+-- Slate units so outer frames can keep the framed content dimensions.
+local TITLE_OUTSIDE_ALLOWANCE = 40
+local FRAME_DEFAULTS = {
+    width = 2, maxWidth = 64,
+    padding = 0, maxPadding = 64,
+    color = { R = 0.66, G = 0.66, B = 0.72, A = 1 },
+}
+local FRAME_OPTION_KEYS = { color = true, width = true, placement = true, padding = true, asset = true }
+local TITLE_PLACEMENTS = { inside = true, outside = true }
+local TITLE_ALIGNS = { left = true, center = true, right = true }
 
 local CLASS = {}
 local HOST_NO = 0
@@ -175,6 +189,94 @@ local function clamp(v, lo, hi)
     return v
 end
 
+local function copyColor(c)
+    if type(c) ~= "table" then return nil end
+    return { R = c.R, G = c.G, B = c.B, A = c.A }
+end
+
+local function srgbToLinear(byte)
+    local c = byte / 255
+    if c <= 0.04045 then return c / 12.92 end
+    return ((c + 0.055) / 1.055) ^ 2.4
+end
+
+local function srgbUnitToLinear(c)
+    c = clamp(c, 0, 1)
+    if c <= 0.04045 then return c / 12.92 end
+    return ((c + 0.055) / 1.055) ^ 2.4
+end
+
+local function linearToSrgbUnit(c)
+    c = clamp(c, 0, 1)
+    if c <= 0.0031308 then return c * 12.92 end
+    return 1.055 * (c ^ (1 / 2.4)) - 0.055
+end
+
+local function colorLuminance(color)
+    return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
+end
+
+local function colorContrast(a, b)
+    local la, lb = colorLuminance(a), colorLuminance(b)
+    local hi, lo = math.max(la, lb), math.min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+end
+
+local function srgbColorDistance(a, b)
+    local ar, ag, ab = linearToSrgbUnit(a.R), linearToSrgbUnit(a.G), linearToSrgbUnit(a.B)
+    local br, bg, bb = linearToSrgbUnit(b.R), linearToSrgbUnit(b.G), linearToSrgbUnit(b.B)
+    return math.max(math.abs(ar - br), math.abs(ag - bg), math.abs(ab - bb))
+end
+
+-- Blends a button background towards white (lighter=true) or black in display sRGB,
+-- preserving alpha exactly (including explicit alpha zero). LinearColor channels are
+-- converted to sRGB for the blend and back to linear afterwards.
+local function shadeButtonColor(color, amount, lighter)
+    local target = lighter and 1 or 0
+    local r = linearToSrgbUnit(color.R)
+    local g = linearToSrgbUnit(color.G)
+    local b = linearToSrgbUnit(color.B)
+    r = r + (target - r) * amount
+    g = g + (target - g) * amount
+    b = b + (target - b) * amount
+    return { R = srgbUnitToLinear(r), G = srgbUnitToLinear(g), B = srgbUnitToLinear(b), A = color.A }
+end
+
+-- Derives visibly distinct hover/pressed backgrounds from the requested normal colour.
+-- Both directions are scored: prefer candidates that keep readable contrast with the text
+-- and have an obvious display-space difference; near-black/near-white backgrounds use the
+-- available direction rather than producing an invisible 1-2% shift.
+local function buttonStateColors(background, textColor)
+    textColor = textColor or WHITE
+    local function pick(amount)
+        local candidates = {}
+        local function consider(c)
+            local distance = srgbColorDistance(background, c)
+            if distance < 0.001 then return end
+            local contrast = colorContrast(c, textColor)
+            candidates[#candidates + 1] = {
+                color = c,
+                distance = distance,
+                distinct = distance >= 0.08,
+                readable = contrast >= 3.0,
+                contrast = contrast,
+            }
+        end
+        consider(shadeButtonColor(background, amount, false))
+        consider(shadeButtonColor(background, amount, true))
+        table.sort(candidates, function(a, b)
+            if a.distinct ~= b.distinct then return a.distinct end
+            if a.readable ~= b.readable then return a.readable end
+            if math.abs(a.contrast - b.contrast) > 1e-6 then return a.contrast > b.contrast end
+            return a.distance > b.distance
+        end)
+        local best = candidates[1]
+        if best then return best.color end
+        return { R = background.R, G = background.G, B = background.B, A = background.A }
+    end
+    return pick(0.16), pick(0.28)
+end
+
 local function margin(l, t, r, b)
     return { Left = l or 0, Top = t or 0, Right = r or 0, Bottom = b or 0 }
 end
@@ -193,10 +295,220 @@ end
 -- pure state helpers (unit tested without the engine)
 ---------------------------------------------------------------------------------------------------
 
----Normalises panel options. Returns a new table; never throws.
-function M.normalizeOptions(opts)
+local function finiteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+---Parses an optional panel button colour. Accepts strict "#RRGGBB"/"#RRGGBBAA" (case-insensitive
+---sRGB hex; alpha defaults to 1 and is not gamma-converted) or a fresh table { R, G, B, A } with
+---uppercase finite LinearColor channels in [0,1] (A is optional and defaults to 1). Returns a
+---fresh table, or nil and a reason string.
+function M.parseColor(value)
+    if type(value) == "string" then
+        local n = #value
+        if n ~= 7 and n ~= 9 then return nil, "expected #RRGGBB or #RRGGBBAA" end
+        if value:sub(1, 1) ~= "#" or not value:sub(2):match("^[0-9a-fA-F]+$") then
+            return nil, "expected #RRGGBB or #RRGGBBAA with hex digits"
+        end
+        -- Hex is display sRGB (like CSS/web colours), converted to Slate LinearColor channels.
+        local r = srgbToLinear(tonumber(value:sub(2, 3), 16))
+        local g = srgbToLinear(tonumber(value:sub(4, 5), 16))
+        local b = srgbToLinear(tonumber(value:sub(6, 7), 16))
+        local a = 1
+        if n == 9 then a = tonumber(value:sub(8, 9), 16) / 255 end
+        return { R = r, G = g, B = b, A = a }
+    elseif type(value) == "table" then
+        local allowed = { R = true, G = true, B = true, A = true }
+        for k, v in pairs(value) do
+            if type(k) ~= "string" or not allowed[k] then
+                return nil, "keys must be uppercase R, G, B and optional A"
+            end
+            if not finiteNumber(v) then return nil, "channel " .. k .. " must be a finite number" end
+            if v < 0 or v > 1 then return nil, "channel " .. k .. " must be in [0, 1]" end
+        end
+        if type(value.R) ~= "number" or type(value.G) ~= "number" or type(value.B) ~= "number" then
+            return nil, "R, G and B are required"
+        end
+        local a = value.A
+        if a == nil then a = 1 end
+        return { R = value.R, G = value.G, B = value.B, A = a }
+    end
+    return nil, "expected a colour string or table"
+end
+
+local PANEL_OPTION_KEYS = {
+    title = true, x = true, y = true, width = true, height = true, hidden = true,
+    visible = true, pause = true, input = true, z = true,
+    buttonBackground = true, buttonColor = true, buttonTint = true, buttonHoverTint = true,
+    background = true, frame = true, titleColor = true, titlePlacement = true,
+    titleAlign = true, titlePadding = true,
+}
+local BUTTON_OPTION_KEYS = { background = true, color = true, tint = true, hoverTint = true }
+
+local function warning(key, fmt, ...)
+    return { key = key, fmt = fmt, args = { ... } }
+end
+
+local function copyMargin(m)
+    m = type(m) == "table" and m or {}
+    return { Left = tonumber(m.Left) or 0, Top = tonumber(m.Top) or 0,
+        Right = tonumber(m.Right) or 0, Bottom = tonumber(m.Bottom) or 0 }
+end
+
+local function clampMargin(m, limit)
+    return { Left = math.min(m.Left, limit), Top = math.min(m.Top, limit),
+        Right = math.min(m.Right, limit), Bottom = math.min(m.Bottom, limit) }
+end
+
+local function parsePaddingOption(value, field, warnings)
+    local fallback = { Left = 0, Top = 0, Right = 0, Bottom = 0 }
+    local function bad(why)
+        warnings[#warnings + 1] = warning(field,
+            "Mod.ui.panel option '%s' is invalid (%s); using no extra padding", field, why)
+        return fallback
+    end
+    if type(value) == "number" then
+        if not finiteNumber(value) or value < 0 then
+            return bad("expected a finite non-negative number")
+        end
+        local n = math.min(value, FRAME_DEFAULTS.maxPadding)
+        return { Left = n, Top = n, Right = n, Bottom = n }
+    elseif type(value) == "table" then
+        local allowed = { Left = true, Top = true, Right = true, Bottom = true }
+        for k, v in pairs(value) do
+            if type(k) ~= "string" or not allowed[k] then
+                return bad("keys must be Left, Top, Right and Bottom")
+            end
+            if not finiteNumber(v) or v < 0 then
+                return bad("channels must be finite non-negative numbers")
+            end
+        end
+        return clampMargin({ Left = value.Left or 0, Top = value.Top or 0,
+            Right = value.Right or 0, Bottom = value.Bottom or 0 }, FRAME_DEFAULTS.maxPadding)
+    end
+    return bad("expected a number or { Left, Top, Right, Bottom }")
+end
+
+local function normalizeFrame(raw, o, warnings)
+    if raw == nil or raw == false then return nil end
+    if raw ~= true and type(raw) ~= "table" then
+        warnings[#warnings + 1] = warning("panel_frame",
+            "Mod.ui.panel option 'frame' must be true, false or a table; using no frame")
+        return nil
+    end
+    local src = type(raw) == "table" and raw or {}
+    local unknown = {}
+    for name in pairs(src) do
+        if not FRAME_OPTION_KEYS[name] then unknown[#unknown + 1] = tostring(name) end
+    end
+    table.sort(unknown)
+    for _, name in ipairs(unknown) do
+        warnings[#warnings + 1] = warning("panel_frame_option_" .. name,
+            "Mod.ui.panel option 'frame.%s' is unknown; ignored", name)
+    end
+
+    local assetRaw = src.asset
+    if assetRaw ~= nil and type(assetRaw) ~= "boolean" then
+        warnings[#warnings + 1] = warning("panel_frame_asset",
+            "Mod.ui.panel option 'frame.asset' is invalid (expected a boolean); using the default")
+        assetRaw = nil
+    end
+    -- A bare `frame = true` (or an empty table) prefers the game's native frame
+    -- asset, like the Mods menu. Naming a solid-border field selects the
+    -- configurable Slate border unless `asset = true` is explicit.
+    local solidField = src.color ~= nil or src.width ~= nil or src.padding ~= nil
+    local useAsset
+    if raw == true then useAsset = true
+    elseif assetRaw ~= nil then useAsset = assetRaw
+    else useAsset = not solidField end
+
+    local color = copyColor(FRAME_DEFAULTS.color)
+    if src.color ~= nil then
+        local parsed, why = M.parseColor(src.color)
+        if parsed then color = parsed
+        else
+            warnings[#warnings + 1] = warning("panel_frame_color",
+                "Mod.ui.panel option 'frame.color' is invalid (%s); using the default frame colour", why)
+        end
+    end
+
+    local width = FRAME_DEFAULTS.width
+    local widthWarned = false
+    if src.width ~= nil then
+        local rawWidth = src.width
+        if type(rawWidth) ~= "number" or not finiteNumber(rawWidth) then
+            warnings[#warnings + 1] = warning("panel_frame_width",
+                "Mod.ui.panel option 'frame.width' is invalid (expected a finite non-negative number); using %d",
+                FRAME_DEFAULTS.width)
+            widthWarned = true
+        elseif rawWidth < 0 then
+            warnings[#warnings + 1] = warning("panel_frame_width",
+                "Mod.ui.panel option 'frame.width' must not be negative; using %d", FRAME_DEFAULTS.width)
+            widthWarned = true
+        elseif rawWidth > FRAME_DEFAULTS.maxWidth then
+            warnings[#warnings + 1] = warning("panel_frame_width",
+                "Mod.ui.panel option 'frame.width' is too large; clamped to %d Slate units",
+                FRAME_DEFAULTS.maxWidth)
+            width, widthWarned = FRAME_DEFAULTS.maxWidth, true
+        else
+            width = rawWidth
+        end
+    end
+
+    local placement = "inner"
+    if src.placement ~= nil then
+        if src.placement == "inner" or src.placement == "outer" then
+            placement = src.placement
+        else
+            warnings[#warnings + 1] = warning("panel_frame_placement",
+                "Mod.ui.panel option 'frame.placement' must be 'inner' or 'outer'; using 'inner'")
+        end
+    end
+
+    local padding = { Left = 0, Top = 0, Right = 0, Bottom = 0 }
+    if src.padding ~= nil then
+        padding = parsePaddingOption(src.padding, "panel_frame_padding", warnings)
+    end
+
+    if placement == "inner" then
+        -- Keep the content area usable on narrow/small panels: the frame and
+        -- its gap must leave at least the minimum content box on both axes.
+        local availableW = o.width - PANEL_PADDING.Left - PANEL_PADDING.Right
+            - padding.Left - padding.Right - MIN_CONTENT_WIDTH
+        local titleAllowance = 0
+        if o.title ~= nil and o.titlePlacement ~= "inside" then
+            titleAllowance = TITLE_OUTSIDE_ALLOWANCE + o.titlePadding.Top + o.titlePadding.Bottom
+        end
+        local availableH = o.height - PANEL_PADDING.Top - PANEL_PADDING.Bottom
+            - padding.Top - padding.Bottom - MIN_CONTENT_HEIGHT - titleAllowance
+        local fit = math.floor(math.min(availableW, availableH) / 2)
+        if fit < 0 then fit = 0 end
+        if width > fit then
+            if not widthWarned then
+                warnings[#warnings + 1] = warning("panel_frame_width",
+                    "Mod.ui.panel option 'frame.width' does not fit this panel; clamped to %d Slate units", fit)
+            end
+            width = fit
+        end
+    end
+    return { enabled = true, asset = useAsset, color = color, width = width,
+        placement = placement, padding = padding }
+end
+
+---Normalises panel options and collects pure warning descriptors for unknown/invalid fields.
+function M.normalizeOptionsDetailed(opts)
     if type(opts) == "string" then opts = { title = opts } end
     if type(opts) ~= "table" then opts = {} end
+    local warnings = {}
+    local unknown = {}
+    for name in pairs(opts) do
+        if not PANEL_OPTION_KEYS[name] then unknown[#unknown + 1] = tostring(name) end
+    end
+    table.sort(unknown)
+    for _, name in ipairs(unknown) do
+        warnings[#warnings + 1] = warning("panel_option_" .. name,
+            "Mod.ui.panel option '%s' is unknown; ignored", name)
+    end
     local title = opts.title
     if title ~= nil then title = tostring(title); if title == "" then title = nil end end
     local o = {
@@ -209,8 +521,112 @@ function M.normalizeOptions(opts)
         pause = opts.pause == true,
         input = opts.input ~= false,
         z = finite(opts.z, 1000),
+        titlePlacement = "outside",
+        titleAlign = "left",
+        titlePadding = { Left = 0, Top = 0, Right = 0, Bottom = 0 },
     }
+    for _, field in ipairs({ "buttonBackground", "buttonColor", "buttonTint", "buttonHoverTint" }) do
+        local raw = opts[field]
+        if raw ~= nil then
+            local color, why = M.parseColor(raw)
+            if color then
+                o[field] = color
+            else
+                warnings[#warnings + 1] = warning("panel_" .. field,
+                    "Mod.ui.panel option '%s' is invalid (%s); using the native default", field, why)
+            end
+        end
+    end
+    if opts.background ~= nil then
+        local color, why = M.parseColor(opts.background)
+        if color then o.background = color
+        else
+            warnings[#warnings + 1] = warning("panel_background",
+                "Mod.ui.panel option 'background' is invalid (%s); using the native panel backdrop", why)
+        end
+    end
+    if opts.titleColor ~= nil then
+        local color, why = M.parseColor(opts.titleColor)
+        if color then o.titleColor = color
+        else
+            warnings[#warnings + 1] = warning("panel_titleColor",
+                "Mod.ui.panel option 'titleColor' is invalid (%s); using the native title colour", why)
+        end
+    end
+    if opts.titlePlacement ~= nil then
+        if opts.titlePlacement == "inside" or opts.titlePlacement == "outside" then
+            o.titlePlacement = opts.titlePlacement
+        else
+            warnings[#warnings + 1] = warning("panel_titlePlacement",
+                "Mod.ui.panel option 'titlePlacement' must be 'inside' or 'outside'; using 'outside'")
+        end
+    end
+    if opts.titleAlign ~= nil then
+        if TITLE_ALIGNS[opts.titleAlign] then o.titleAlign = opts.titleAlign
+        else
+            warnings[#warnings + 1] = warning("panel_titleAlign",
+                "Mod.ui.panel option 'titleAlign' must be 'left', 'center' or 'right'; using 'left'")
+        end
+    end
+    if opts.titlePadding ~= nil then
+        o.titlePadding = parsePaddingOption(opts.titlePadding, "panel_titlePadding", warnings)
+    end
+    o.frame = normalizeFrame(opts.frame, o, warnings)
+    return o, warnings
+end
+
+---Normalises panel options. Returns a new table; never throws.
+function M.normalizeOptions(opts)
+    local o = M.normalizeOptionsDetailed(opts)
     return o
+end
+
+---Normalises per-button options. Returns a fresh style table and warning descriptors.
+function M.normalizeButtonOptions(opts)
+    local style, warnings = {}, {}
+    if opts == nil then return style, warnings end
+    if type(opts) ~= "table" then
+        warnings[1] = warning("button_options",
+            "Mod.ui.panel:button options must be a table; ignored")
+        return style, warnings
+    end
+    local unknown = {}
+    for name in pairs(opts) do
+        if not BUTTON_OPTION_KEYS[name] then unknown[#unknown + 1] = tostring(name) end
+    end
+    table.sort(unknown)
+    for _, name in ipairs(unknown) do
+        warnings[#warnings + 1] = warning("button_option_" .. name,
+            "Mod.ui.panel:button option '%s' is unknown; ignored", name)
+    end
+    for _, field in ipairs({ "background", "color", "tint", "hoverTint" }) do
+        local raw = opts[field]
+        if raw ~= nil then
+            local color, why = M.parseColor(raw)
+            if color then
+                style[field] = color
+            else
+                warnings[#warnings + 1] = warning("button_" .. field,
+                    "Mod.ui.panel:button option '%s' is invalid (%s); using the panel default", field, why)
+            end
+        end
+    end
+    return style, warnings
+end
+
+---Resolves a button style against panel defaults per field. Returns a fresh table.
+function M.resolveButtonStyle(panelOpts, rowStyle)
+    panelOpts = type(panelOpts) == "table" and panelOpts or {}
+    rowStyle = type(rowStyle) == "table" and rowStyle or {}
+    -- Row fill mode overrides the panel mode. A solid background wins a tie.
+    local background, tint = rowStyle.background, rowStyle.tint
+    if not background and not tint then
+        background, tint = panelOpts.buttonBackground, panelOpts.buttonTint
+    end
+    if background then tint = nil end
+    return { background = copyColor(background), tint = copyColor(tint),
+        color = copyColor(rowStyle.color or panelOpts.buttonColor),
+        hoverTint = copyColor(rowStyle.hoverTint or panelOpts.buttonHoverTint) }
 end
 
 ---Creates the headless panel state used by the real panel object.
@@ -231,8 +647,16 @@ function M.addText(st, text)
     return addRow(st, { kind = "text", text = tostring(text or "") })
 end
 
-function M.addButton(st, label, fn)
-    return addRow(st, { kind = "button", label = tostring(label or ""), fn = fn })
+local function addButtonRow(st, label, fn, opts)
+    if type(st) ~= "table" or st.destroyed then return nil, {} end
+    local style, warnings = M.normalizeButtonOptions(opts)
+    local row = addRow(st, { kind = "button", label = tostring(label or ""), fn = fn, style = style })
+    return row, warnings
+end
+
+function M.addButton(st, label, fn, opts)
+    local row = addButtonRow(st, label, fn, opts)
+    return row
 end
 
 function M.addCheckbox(st, label, value, fn)
@@ -446,13 +870,14 @@ end
 
 local function applyFont(tb, size, typeface)
     local fo = gameFontObject()
-    pcall(function()
+    local okField = pcall(function()
         local f = tb.Font
         if fo ~= nil then f.FontObject = fo end
         f.TypefaceFontName = FName(typeface or "Default")
         f.Size = size
     end)
-    pcall(function() tb:SetFont(tb.Font) end)
+    local okSet = pcall(function() tb:SetFont(tb.Font) end)
+    return okField and okSet
 end
 
 local function makeText(tree, text, size, color, opts)
@@ -615,37 +1040,179 @@ local function navWidgetRoot(btn)
     return nil
 end
 
--- Fit a native nav button's label inside its bounds: smaller measured glyph height plus a
--- zero-padded, vertically/horizontally centred content slot (the asset default adds a
--- bottom-only 4px pad, which pushes taller labels past the button edge).
-local function styleNavButton(btn, fontSize)
+local function findInnerButton(btn)
+    local okNB, nativeButton = pcall(function() return btn.NavButton end)
+    if okNB and valid(nativeButton) then return nativeButton end
     local root = navWidgetRoot(btn)
-    if not root then return false end
-    local label, buttonWidget
-    walkWidgets(root, function(w)
-        local cls = widgetClassName(w)
-        if cls == "UINavButtonBase" then buttonWidget = w
-        elseif cls == "TextBlock" then label = w end
-        return false
-    end, 0)
-    if buttonWidget then
-        pcall(function()
-            local slot = buttonWidget:GetContentSlot()
-            if slot then
-                slot:SetPadding(margin(0, 0, 0, 0))
-                slot:SetVerticalAlignment(VA_CENTER)
-                slot:SetHorizontalAlignment(HA_CENTER)
-            end
-        end)
+    if root then
+        local found
+        walkWidgets(root, function(w)
+            if widgetClassName(w) == "UINavButtonBase" then found = w; return true end
+            return false
+        end, 0)
+        if found ~= nil then return found end
     end
-    if label then
-        pcall(function() label:SetJustification(1) end)
-        applyFont(label, fontSize or 20, "Default")
-    end
-    return label ~= nil or buttonWidget ~= nil
+    return nil
 end
 
-local function makeNavButton(inst, host, text, w, h, handler, fontSize)
+-- The stock 1.3.2 label placement is retained: native content-slot padding is
+-- preserved, alignment/justification is centred, and the existing 20 pt default is kept
+-- in 48-unit rows. No new guessed screen-pixel offset or forced native-template font
+-- size is applied here.
+local function setBrushColor(style, state, color, solid)
+    local okBrush, brush = pcall(function() return style[state] end)
+    if not okBrush or brush == nil then return false end
+    local tint = { SpecifiedColor = { R = color.R, G = color.G, B = color.B, A = color.A }, ColorUseRule = 0 }
+    -- Write through the parent struct so the reflected style copy is updated, not a detached brush copy.
+    local okTint = pcall(function() style[state].TintColor = tint end)
+    if not okTint then
+        okTint = pcall(function()
+            local tc = brush.TintColor
+            tc.SpecifiedColor = { R = color.R, G = color.G, B = color.B, A = color.A }
+            tc.ColorUseRule = 0
+            brush.TintColor = tc
+            style[state] = brush
+        end)
+    end
+    if not solid then return okTint end
+    -- A resource-less Image brush draws its TintColor as a solid fill instead of tinting a texture.
+    local okRes = pcall(function() style[state].ResourceObject = nil end)
+    local okDraw = pcall(function() style[state].DrawAs = 1 end)
+    if not (okRes and okDraw) then
+        okRes = pcall(function() brush.ResourceObject = nil; brush.DrawAs = 1; style[state] = brush end)
+        okDraw = okRes
+    end
+    return okTint and okRes and okDraw
+end
+
+local function zeroVerticalPadding(style, name)
+    local okRead, pad = pcall(function() return style[name] end)
+    if not okRead or pad == nil then return false end
+    local left, right = 0, 0
+    pcall(function() left = tonumber(pad.Left) or 0; right = tonumber(pad.Right) or 0 end)
+    local ok = pcall(function() style[name] = { Left = left, Top = 0, Right = right, Bottom = 0 } end)
+    if not ok then
+        ok = pcall(function()
+            pad.Top = 0; pad.Bottom = 0; pad.Left = left; pad.Right = right
+            style[name] = pad
+        end)
+    end
+    return ok
+end
+
+local function setStyleForeground(style, name, color)
+    local okRead, value = pcall(function() return style[name] end)
+    if not okRead or value == nil then return false end
+    local slate = { SpecifiedColor = { R = color.R, G = color.G, B = color.B, A = color.A }, ColorUseRule = 0 }
+    local ok = pcall(function() style[name] = slate end)
+    if not ok then
+        ok = pcall(function()
+            value.SpecifiedColor = { R = color.R, G = color.G, B = color.B, A = color.A }
+            value.ColorUseRule = 0
+            style[name] = value
+        end)
+    end
+    return ok
+end
+
+-- Applies colour through a fresh copy of the live reflected ButtonStyle on the inner
+-- UButton. The template is never mutated; all fields, brushes, resources, sounds and native
+-- padding (NormalPadding/PressedPadding) are preserved. Native press padding is retained so
+-- the label keeps vanilla press movement; no zero-padding override is assumed. Normal keeps
+-- the requested colour exactly; hovered/pressed use visibly distinct derived variants that
+-- preserve readable text contrast (alpha including zero is preserved).
+local function applyButtonStyle(buttonWidget, style)
+    local okRead, current = pcall(function() return buttonWidget.WidgetStyle end)
+    if not okRead or current == nil then return false end
+    local okAll = true
+    if style.background ~= nil then
+        local hovered, pressed = buttonStateColors(style.background, style.color)
+        local states = {
+            { "Normal", style.background },
+            { "Hovered", style.hoverTint or hovered },
+            { "Pressed", pressed },
+        }
+        for _, item in ipairs(states) do
+            if not setBrushColor(current, item[1], item[2], true) then
+                okAll = false
+            end
+        end
+    elseif style.tint or style.hoverTint then
+        for _, name in ipairs({ "Normal", "Hovered", "Pressed" }) do
+            local tint = name == "Hovered" and style.hoverTint or style.tint
+            if tint and not setBrushColor(current, name, tint, false) then okAll = false end
+        end
+    end
+    if style.color ~= nil then
+        for _, name in ipairs({ "NormalForeground", "HoveredForeground", "PressedForeground" }) do
+            setStyleForeground(current, name, style.color)
+        end
+    end
+    local okSet = pcall(function() buttonWidget:SetStyle(current) end)
+    if not okSet then return false end
+    return okAll
+end
+
+local function applyButtonText(outer, label, color)
+    local ok = true
+    local function attempt(fn)
+        if not pcall(fn) then ok = false end
+    end
+    attempt(function() outer.bUseTextColor = true end)
+    attempt(function() outer.TextDefaultColor = { R = color.R, G = color.G, B = color.B, A = color.A } end)
+    attempt(function() outer.TextNavigatedColor = { R = color.R, G = color.G, B = color.B, A = color.A } end)
+    attempt(function() outer:SwitchTextColorToDefault() end)
+    attempt(function()
+        label:SetColorAndOpacity({ SpecifiedColor = { R = color.R, G = color.G, B = color.B, A = color.A }, ColorUseRule = 0 })
+    end)
+    return ok
+end
+
+---Applies row colour styling after the button is attached to the panel tree. Warns once
+---through the stable nav_style_fill context when the inner button or style setters are unavailable.
+function M.applyAttachedButtonStyle(inst, btn, style)
+    if not style or not (style.background or style.color or style.tint or style.hoverTint) then return true end
+    local target = findInnerButton(btn)
+    local ok = target ~= nil and applyButtonStyle(target, style)
+    if not ok then
+        inst:warn("nav_style_fill", "navigation button colours could not be applied; using the native colours")
+    end
+    return ok
+end
+
+-- Preserve stock 1.3.2 label placement. Prefer native NavText/NavButton, fall back to a
+-- verified tree label, require button + content slot + setters, and warn once when style
+-- cannot be confirmed. Returns confirmed, reason, button, label.
+local function styleNavButton(btn, fontSize, style)
+    local label
+    local okNT, nativeText = pcall(function() return btn.NavText end)
+    if okNT and valid(nativeText) then label = nativeText end
+    local buttonWidget = findInnerButton(btn)
+    if label == nil and buttonWidget ~= nil then
+        walkWidgets(buttonWidget, function(w)
+            if widgetClassName(w) == "TextBlock" then label = w; return true end
+            return false
+        end, 0)
+    end
+    if buttonWidget == nil then return false, "inner navigation button not found" end
+    if label == nil then return false, "navigation label not found" end
+    local okCS, slot = pcall(function() return buttonWidget:GetContentSlot() end)
+    if not okCS or not valid(slot) then return false, "content slot not found" end
+    -- Keep the native content-slot padding; the stock 1.3.2 style previously replaced it
+    -- with zero. Padding direction is not assumed: the native template keeps symmetric
+    -- 4/2 inset, so alignment/centering is preserved without a guessed offset.
+    local okSlot = pcall(function()
+        slot:SetVerticalAlignment(VA_CENTER)
+        slot:SetHorizontalAlignment(HA_CENTER)
+    end)
+    if not okSlot then return false, "content slot setters failed" end
+    local okLabel = pcall(function() label:SetJustification(1) end)
+    if not applyFont(label, fontSize or 20, "Default") then okLabel = false end
+    if not okLabel then return false, "label setters failed" end
+    return true, nil, buttonWidget, label
+end
+
+local function makeNavButton(inst, host, text, w, h, handler, fontSize, style)
     local cls = navClass()
     local wbl = findObject(PATHS.widgetBlueprintLibrary)
     if not (valid(cls) and valid(wbl)) then
@@ -664,13 +1231,40 @@ local function makeNavButton(inst, host, text, w, h, handler, fontSize)
     end)
     pcall(function() btn:PreConstruct(false) end)
     pcall(function() btn:SetText(FText(tostring(text or ""))) end)
-    pcall(styleNavButton, btn, fontSize)
-    pcall(function()
-        btn.bUseTextColor = true
-        btn.TextDefaultColor = WHITE
-        btn.TextNavigatedColor = WHITE
-    end)
-    pcall(function() btn:SwitchTextColorToDefault() end)
+    local styled, styleReason, styleButton, styleLabel = styleNavButton(btn, fontSize, style)
+    if not styled then
+        inst:warn("nav_style", "navigation button style could not be confirmed (%s); using available defaults",
+            tostring(styleReason))
+    end
+    if style ~= nil and style.color ~= nil then
+        local okText
+        local okLabelText, nativeText = pcall(function() return btn.NavText end)
+        local label = okLabelText and valid(nativeText) and nativeText or nil
+        if label == nil then
+            local okNB, nativeButton = pcall(function() return btn.NavButton end)
+            if okNB and valid(nativeButton) then
+                walkWidgets(nativeButton, function(w)
+                    if widgetClassName(w) == "TextBlock" then label = w; return true end
+                    return false
+                end, 0)
+            end
+        end
+        if label ~= nil then
+            okText = applyButtonText(btn, label, style.color)
+        else
+            okText = false
+        end
+        if not okText then
+            inst:warn("nav_style_text", "navigation button text colour could not be applied; using the native text colour")
+        end
+    else
+        pcall(function()
+            btn.bUseTextColor = true
+            btn.TextDefaultColor = WHITE
+            btn.TextNavigatedColor = WHITE
+        end)
+        pcall(function() btn:SwitchTextColorToDefault() end)
+    end
     local key = handler and registerButton(inst, btn, handler) or nil
     return btn, key
 end
@@ -854,27 +1448,260 @@ end
 
 local renderPanel
 
+local TITLE_JUSTIFY = { left = 0, center = 1, right = 2 }
+local ASSET_FRAME_AX = 0.085
+local ASSET_FRAME_AY = 0.15
+local ASSET_FRAME_BY = 0.86
+local THEME_FRAME_KEY = "/Game/Bacchus/Art/UI/Common/WB_Common_Frame.WB_Common_Frame_C"
+
+local function marginNonZero(m)
+    return m.Left ~= 0 or m.Top ~= 0 or m.Right ~= 0 or m.Bottom ~= 0
+end
+
+---Pure panel/frame geometry used by the renderer and the offline tests.
+---All numbers are Slate units (the native viewport DPI scales them). For an inner
+---frame the panel width/height include the frame; the content area is inset. For
+---an outer frame the content area keeps its unstyled dimensions and the host
+---grows to the right/bottom of its Canvas anchor (x/y remain the top-left).
+function M.panelThemeLayout(o, assetAvailable)
+    o = type(o) == "table" and o or {}
+    local frame = o.frame
+    local baseX = PANEL_PADDING.Left + PANEL_PADDING.Right
+    local baseY = PANEL_PADDING.Top + PANEL_PADDING.Bottom
+    local width = math.max(80, finite(o.width, DEFAULTS.width))
+    local height = math.max(48, finite(o.height, DEFAULTS.height))
+    local titlePadding = copyMargin(o.titlePadding)
+    local layout = {
+        frame = frame, assetFrame = false, hostW = width, hostH = height,
+        frameBoxW = width - baseX, frameBoxH = height - baseY,
+        inset = { Left = 0, Top = 0, Right = 0, Bottom = 0 },
+        contentW = width - baseX, contentH = height - baseY,
+        rowWidth = math.max(120, math.floor(width - baseX - 16)),
+        titleManaged = false, titleOutside = false,
+        titleColor = o.titleColor, titleAlign = o.titleAlign or "left", titlePadding = titlePadding,
+        titlePlacement = o.titlePlacement or "outside", background = o.background,
+    }
+    if not frame then return layout end
+
+    layout.assetFrame = frame.asset == true and assetAvailable == true
+    if layout.assetFrame then
+        local spanX = 1 - 2 * ASSET_FRAME_AX
+        local spanY = ASSET_FRAME_BY - ASSET_FRAME_AY
+        if frame.placement == "outer" then
+            layout.frameBoxW = (width - baseX) / spanX
+            layout.frameBoxH = (height - baseY) / spanY
+            layout.hostW = layout.frameBoxW + baseX
+            layout.hostH = layout.frameBoxH + baseY
+        end
+        layout.contentW = math.floor(layout.frameBoxW * spanX)
+        layout.contentH = math.floor(layout.frameBoxH * spanY)
+        layout.rowWidth = math.max(120, layout.contentW - 16)
+        layout.titleManaged = o.title ~= nil and o.titlePlacement ~= "inside"
+        layout.titleOutside = layout.titleManaged
+        return layout
+    end
+
+    local pad = frame.padding or { Left = 0, Top = 0, Right = 0, Bottom = 0 }
+    local thickness = frame.width or FRAME_DEFAULTS.width
+    layout.titleManaged = o.title ~= nil and o.titlePlacement ~= "inside"
+    layout.titleOutside = layout.titleManaged
+    local titleAllowance = 0
+    if layout.titleManaged then
+        titleAllowance = TITLE_OUTSIDE_ALLOWANCE + titlePadding.Top + titlePadding.Bottom
+        if frame.placement == "inner" then
+            -- On a panel too small for a separate title row, keep the frame
+            -- inside the bounds and fall back to placing the title inside.
+            local content = height - baseY - titleAllowance
+                - 2 * thickness - pad.Top - pad.Bottom
+            if content < MIN_CONTENT_HEIGHT then
+                layout.titleManaged, layout.titleOutside = false, false
+                titleAllowance = 0
+            end
+        end
+    end
+    if frame.placement == "outer" then
+        layout.hostW = width + 2 * thickness + pad.Left + pad.Right
+        layout.hostH = height + 2 * thickness + pad.Top + pad.Bottom + titleAllowance
+        layout.frameBoxW = layout.hostW - baseX
+        layout.frameBoxH = layout.hostH - baseY - titleAllowance
+    else
+        layout.hostW, layout.hostH = width, height
+        layout.frameBoxW, layout.frameBoxH = width - baseX, height - baseY - titleAllowance
+    end
+    layout.inset = { Left = thickness + pad.Left, Top = thickness + pad.Top,
+        Right = thickness + pad.Right, Bottom = thickness + pad.Bottom }
+    layout.contentW = layout.frameBoxW - layout.inset.Left - layout.inset.Right
+    layout.contentH = layout.frameBoxH - layout.inset.Top - layout.inset.Bottom
+    layout.rowWidth = math.max(120, math.floor(layout.contentW - 16))
+    return layout
+end
+
+local function applyTitleJustification(tb, align)
+    pcall(function() tb:SetJustification(TITLE_JUSTIFY[align] or 0) end)
+end
+
+local function makePanelTitle(p, o)
+    local tb = makeText(p._tree, o.title, 28, o.titleColor or WHITE)
+    applyTitleJustification(tb, o.titleAlign)
+    return tb
+end
+
+local function addPanelTitle(box, tb, o, gapBottom)
+    local slot = addV(box, tb, 0)
+    if slot then
+        local tp = o.titlePadding or { Left = 0, Top = 0, Right = 0, Bottom = 0 }
+        slot:SetPadding(margin(tp.Left, tp.Top, tp.Right, tp.Bottom + (gapBottom or 0)))
+    end
+    return slot
+end
+
+local function themeFrameClass()
+    local title = M.getTitleWidget()
+    local found
+    if valid(title) then
+        walkWidgets(title, function(w)
+            if widgetClassName(w) == "WB_Common_Frame_C" then
+                local ok, cls = pcall(function() return w:GetClass() end)
+                if ok and valid(cls) then found = cls end
+                return true
+            end
+            return false
+        end, 0)
+    end
+    if found ~= nil then return found end
+    local cls = findObject(THEME_FRAME_KEY)
+    if valid(cls) then return cls end
+    return nil
+end
+
+local function createThemeFrameWidget(inst, cls)
+    local title = M.getTitleWidget()
+    local wbl = findObject(PATHS.widgetBlueprintLibrary)
+    if not (valid(title) and valid(wbl) and valid(cls)) then return nil end
+    local ok, frame = pcall(function() return wbl:Create(title, cls, nil) end)
+    if not ok or not valid(frame) then return nil end
+    return frame
+end
+
+local function addFrameHeading(p, frame, o, layout)
+    -- The template's heading is oversized and ignores our font and colour.
+    -- Leave its artwork in place and give the plaque a single bounded label.
+    frame:SetHeading(FText(""), FText(""))
+    if not layout.titleManaged then return end
+    local scale = mk("ScaleBox", p._tree)
+    scale:SetStretch(2) -- ScaleToFit
+    scale:SetStretchDirection(1) -- DownOnly
+    scale:SetVisibility(VIS_HITINVIS)
+    local tb = makePanelTitle(p, o)
+    local labelSlot = scale:SetContent(tb)
+    if labelSlot then labelSlot:SetHorizontalAlignment(({left=1, center=2, right=3})[o.titleAlign] or 1) end
+    local slot = p._frameBox:AddChildToCanvas(scale)
+    slot:SetAnchors({ Minimum = { X = 0.15, Y = 0.045 }, Maximum = { X = 0.85, Y = 0.135 } })
+    local pad = o.titlePadding
+    local dx, dy = layout.frameBoxW * 0.2, layout.frameBoxH * 0.025
+    slot:SetOffsets(margin(math.min(dx, pad.Left), math.min(dy, pad.Top),
+        math.min(dx, pad.Right), math.min(dy, pad.Bottom)))
+    p._themeOuterTitle, p._themeTitleManaged = tb, true
+end
+
+local function addSolidFrameStrips(frameBox, tree, color, thickness)
+    if thickness <= 0 then return end
+    local function strip(anchors, offsets)
+        local b = mk("Border", tree)
+        b:SetBrushColor(color)
+        pcall(function() b:SetVisibility(VIS_HITINVIS) end)
+        local slot = frameBox:AddChildToCanvas(b)
+        if slot then
+            slot:SetAnchors(anchors)
+            slot:SetOffsets(offsets)
+        end
+    end
+    strip({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 0 } }, margin(0, 0, 0, thickness))
+    strip({ Minimum = { X = 0, Y = 1 }, Maximum = { X = 1, Y = 1 } }, margin(0, -thickness, 0, thickness))
+    strip({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 0, Y = 1 } }, margin(0, 0, thickness, 0))
+    strip({ Minimum = { X = 1, Y = 0 }, Maximum = { X = 1, Y = 1 } }, margin(-thickness, 0, thickness, 0))
+end
+
 local function buildPanelHost(inst, p)
     local o = p._state.opts
     local host, tree, root, err = makeHost("PNDM_UIPanel")
     if not host then return false, err end
     p._host, p._tree, p._root = host, tree, root
+
+    local nativeFrame
+    if o.frame and o.frame.asset then
+        local cls = themeFrameClass()
+        if cls then
+            nativeFrame = createThemeFrameWidget(inst, cls)
+            if nativeFrame == nil then
+                inst:warn("theme_frame_asset", "native panel frame asset could not be created; using the solid frame")
+            end
+        else
+            inst:warn("theme_frame_asset", "native panel frame asset is unavailable; using the solid frame")
+        end
+    end
+    local layout = M.panelThemeLayout(o, nativeFrame ~= nil)
+
     local border = mk("Border", tree)
-    border:SetBrushColor({ R = 0.018, G = 0.006, B = 0.028, A = 0.94 })
-    border:SetPadding(margin(18, 14, 18, 14))
+    border:SetBrushColor(o.background or { R = 0.018, G = 0.006, B = 0.028, A = 0.94 })
+    border:SetPadding(margin(PANEL_PADDING.Left, PANEL_PADDING.Top, PANEL_PADDING.Right, PANEL_PADDING.Bottom))
     local slot = root:AddChildToCanvas(border)
     slot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 0, Y = 0 } })
     slot:SetAlignment({ X = 0, Y = 0 })
     slot:SetPosition({ X = o.x, Y = o.y })
-    slot:SetSize({ X = o.width, Y = o.height })
+    slot:SetSize({ X = layout.hostW, Y = layout.hostH })
     slot:SetAutoSize(false)
+
     local content = mk("VerticalBox", tree)
-    border:SetContent(content)
-    p._border, p._content = border, content
     local scroll = mk("ScrollBox", tree)
     local rows = mk("VerticalBox", tree)
     scroll:AddChild(rows)
-    p._scroll, p._rows = scroll, rows
+    p._layout, p._rowWidth = layout, layout.rowWidth
+    p._border, p._content, p._scroll, p._rows = border, content, scroll, rows
+    p._themeTitleManaged = false
+
+    if not o.frame then
+        border:SetContent(content)
+    else
+        local layoutRoot = mk("VerticalBox", tree)
+        border:SetContent(layoutRoot)
+        if layout.titleManaged and not layout.assetFrame and o.title ~= nil then
+            local titleTb = makePanelTitle(p, o)
+            addPanelTitle(layoutRoot, titleTb, o, 6)
+            p._themeTitleManaged = true
+            p._themeOuterTitle = titleTb
+        end
+        local frameBox = mk("CanvasPanel", tree)
+        addV(layoutRoot, frameBox, 0, true)
+        p._frameBox = frameBox
+
+        if layout.assetFrame and nativeFrame ~= nil then
+            local fslot = frameBox:AddChildToCanvas(nativeFrame)
+            if fslot then
+                fslot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+                fslot:SetOffsets(margin(0, 0, 0, 0))
+            end
+            pcall(function() nativeFrame:SetVisibility(VIS_HITINVIS) end)
+            addFrameHeading(p, nativeFrame, o, layout)
+            p._themeFrame = nativeFrame
+        else
+            addSolidFrameStrips(frameBox, tree, o.frame.color, o.frame.width or 0)
+        end
+
+        local cslot = frameBox:AddChildToCanvas(content)
+        if cslot then
+            if layout.assetFrame then
+                cslot:SetAnchors({ Minimum = { X = ASSET_FRAME_AX, Y = ASSET_FRAME_AY },
+                    Maximum = { X = 1 - ASSET_FRAME_AX, Y = ASSET_FRAME_BY } })
+                cslot:SetOffsets(margin(0, 0, 0, 0))
+            else
+                cslot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+                cslot:SetOffsets(margin(layout.inset.Left, layout.inset.Top,
+                    layout.inset.Right, layout.inset.Bottom))
+            end
+        end
+    end
+
     if not addToViewport(host, o.z) then return false, "AddToViewport failed" end
     return true
 end
@@ -884,19 +1711,34 @@ local function clearButtons(p)
     p._buttonKeys = {}
 end
 
+local function sliderDelegate(slider, event)
+    local ok, delegate = pcall(function() return slider[event] end)
+    if ok and delegate ~= nil then return delegate end
+    return nil
+end
+
+local function unbindSliderEvent(slider, event, handle)
+    if type(handle) ~= "number" or not slider then return end
+    pcall(function()
+        if not valid(slider) then return end
+        local delegate = sliderDelegate(slider, event)
+        if delegate and type(delegate.Remove) == "function" then delegate:Remove(handle) end
+    end)
+end
+
 local function clearSliderBinds(p)
+    if p._sliderTimer then
+        p._sliderTimer:cancel()
+        p._sliderTimer = nil
+    end
     for _, binding in ipairs(p._sliderBinds or {}) do
-        if type(binding.handle) == "number" and binding.slider then
-            pcall(function()
-                if valid(binding.slider) then binding.slider.OnValueChanged:Remove(binding.handle) end
-            end)
-        end
+        unbindSliderEvent(binding.slider, binding.event or "OnValueChanged", binding.handle)
     end
     p._sliderBinds = {}
 end
 
-local function newButton(p, text, w, h, fn, fontSize)
-    local btn, key = makeNavButton(p._inst, p._host, text, w, h, fn, fontSize)
+local function newButton(p, text, w, h, fn, fontSize, style)
+    local btn, key = makeNavButton(p._inst, p._host, text, w, h, fn, fontSize, style)
     if key then p._buttonKeys[#p._buttonKeys + 1] = key end
     return btn
 end
@@ -913,37 +1755,58 @@ end
 
 local function buildButtonRow(p, row)
     local o = p._state.opts
-    local width = math.max(120, o.width - 52)
+    local width = p._rowWidth or math.max(120, o.width - 52)
+    local style = M.resolveButtonStyle(o, row.style)
     local btn = newButton(p, row.label, width, 48, function()
         if type(row.fn) == "function" then
             local ok, err = pcall(row.fn)
             if not ok then p._inst:warn("callback", "button '%s' handler failed: %s", row.label, tostring(err)) end
         end
-        if not p._state.destroyed and p._state.visible then renderPanel(p) end
-    end)
-    if btn then addV(p._rows, btn, 8)
-    else addV(p._rows, makeText(p._tree, "[ " .. row.label .. " ]", 20, LIGHT), 8) end
+        -- Structural changes made by the callback already render themselves.
+    end, nil, style)
+    if btn then
+        addV(p._rows, btn, 8)
+        -- Attaching constructs the Slate element and can reapply the native template style,
+        -- so apply the fresh reflected style again after attachment.
+        M.applyAttachedButtonStyle(p._inst, btn, style)
+    else
+        addV(p._rows, makeText(p._tree, "[ " .. row.label .. " ]", 20, LIGHT), 8)
+    end
+end
+
+local function emitWarnings(inst, warnings, prefix)
+    for _, w in ipairs(warnings or {}) do
+        local key = prefix and (prefix .. ":" .. tostring(w.key)) or w.key
+        inst:warn(key, w.fmt, table.unpack(w.args or {}))
+    end
 end
 
 local function buildCheckboxRow(p, row)
     local o = p._state.opts
-    local width = math.max(120, o.width - 52)
+    local style = M.resolveButtonStyle(o)
+    local width = p._rowWidth or math.max(120, o.width - 52)
     local ov = mk("Overlay", p._tree)
-    local bg = newButton(p, "", width, 48, function()
+    local cb = mk("CheckBox", p._tree)
+    local bg = newButton(p, row.label, width, 48, function()
         local v = M.toggleCheckbox(p._state, row.id)
+        if v ~= nil and valid(cb) then pcall(function() cb:SetIsChecked(v) end) end
         if v ~= nil and type(row.fn) == "function" then
             local ok, err = pcall(row.fn, v)
             if not ok then p._inst:warn("callback", "checkbox '%s' handler failed: %s", row.label, tostring(err)) end
         end
-        if not p._state.destroyed and p._state.visible then renderPanel(p) end
-    end)
-    if bg then ov:AddChildToOverlay(bg) end
+    end, nil, style)
+    if bg then
+        local slot = ov:AddChildToOverlay(bg)
+        if slot then
+            slot:SetHorizontalAlignment(HA_FILL)
+            slot:SetVerticalAlignment(VA_FILL)
+        end
+    end
     local hb = mk("HorizontalBox", p._tree)
     hb:SetVisibility(VIS_HITINVIS)
-    local cb = mk("CheckBox", p._tree)
     pcall(function() cb:SetIsChecked(row.value) end)
     addH(hb, cb, 10)
-    addH(hb, makeText(p._tree, row.label, 20, LIGHT), 0, true)
+    if not bg then addH(hb, makeText(p._tree, row.label, 20, LIGHT), 0, true) end
     local cs = ov:AddChildToOverlay(hb)
     if cs then
         cs:SetPadding(margin(14, 0, 10, 0))
@@ -952,13 +1815,21 @@ local function buildCheckboxRow(p, row)
     end
     if not bg then ov:SetVisibility(VIS_HITINVIS) end
     addV(p._rows, ov, 8)
+    if bg then M.applyAttachedButtonStyle(p._inst, bg, style) end
 end
 
-local function updateSliderWidgets(p, row)
+-- `syncNative=false` is used for user-initiated slider callbacks (thumb drag and
+-- keyboard/controller changes): the native Slider has already updated its own value
+-- before broadcasting OnValueChanged. Writing the snapped value back with SetValue
+-- during a mouse drag resets the thumb under the pointer every frame, which made
+-- dragging appear dead even though the stepper buttons worked. Programmatic and
+-- stepper updates keep syncing the native widget.
+local function updateSliderWidgets(p, row, syncNative)
     local ref = p._rowRefs and p._rowRefs[row.id]
     if not ref or ref.row ~= row then return end
     if valid(ref.valueText) then setText(ref.valueText, fmtNumber(row.value)) end
-    if valid(ref.slider) then
+    if valid(ref.slider) and syncNative ~= false then
+        ref.lastNative = row.value
         local previous = p._updatingSliders[row.id] or 0
         p._updatingSliders[row.id] = previous + 1
         pcall(function() ref.slider:SetValue(row.value) end)
@@ -967,32 +1838,83 @@ local function updateSliderWidgets(p, row)
     end
 end
 
-local function bindSliderValue(p, row, slider)
+local function sliderCallbackValue(slider, param)
+    local raw
+    if type(param) == "number" then
+        raw = param
+    elseif param ~= nil then
+        -- Normal native delegates pass a RemoteUnrealParam-like userdata with :get().
+        local okGet, value = pcall(function() return param:get() end)
+        if okGet then raw = value end
+    end
+    if raw == nil then
+        -- Defensive fallback for a delegate dispatched without parameters or with
+        -- an unexpected param wrapper: the native slider already holds the new
+        -- value when OnValueChanged fires.
+        pcall(function() raw = slider:GetValue() end)
+    end
+    return tonumber(raw)
+end
+
+local function bindSliderEvent(slider, event, handler)
     local bind = rawget(_G, "BindDelegate")
-    if type(bind) ~= "function" then return end
-    local ok, handle = pcall(bind, slider, "OnValueChanged", function(param)
-        if p._state.destroyed then return end
-        if (p._updatingSliders[row.id] or 0) > 0 then return end
-        local okGet, rawValue = pcall(function() return param:get() end)
-        if not okGet then return end
-        local value = tonumber(rawValue)
-        if value == nil or value ~= value then return end
-        if row.step and row.step > 0 then
-            value = row.min + math.floor((value - row.min) / row.step + 0.5) * row.step
-            value = tonumber(string.format("%.12g", value)) or value
-        end
-        local stored = M.setSlider(p._state, row.id, value)
-        if stored == nil then return end
-        if type(row.fn) == "function" then
-            local okCb, err = pcall(row.fn, stored)
-            if not okCb then p._inst:warn("callback", "slider '%s' handler failed: %s", row.label, tostring(err)) end
-        end
-        if not p._state.destroyed and p._state.visible then updateSliderWidgets(p, row) end
+    if type(bind) == "function" then
+        local ok, handle = pcall(bind, slider, event, handler)
+        if ok and type(handle) == "number" then return handle end
+    end
+    -- Fallback to the delegate property userdata returned by the reflection API.
+    local delegate = sliderDelegate(slider, event)
+    if delegate and type(delegate.Add) == "function" then
+        local ok, handle = pcall(function() return delegate:Add(handler) end)
+        if ok and type(handle) == "number" then return handle end
+    end
+    return nil
+end
+
+local function acceptSliderValue(p, ref, value)
+    local row = ref.row
+    if not p._state.visible or p._state.destroyed or p._rowRefs[row.id] ~= ref
+        or p._updatingSliders[row.id] or not finiteNumber(value) or value == ref.lastNative then return end
+    ref.lastNative = value
+    if value > row.min and value < row.max then
+        value = row.min + math.floor((value - row.min) / row.step + 0.5) * row.step
+        value = tonumber(string.format("%.12g", value)) or value
+    end
+    value = clamp(value, row.min, row.max)
+    if value == row.value then return end
+    local stored = M.setSlider(p._state, row.id, value)
+    if stored == nil then return end
+    updateSliderWidgets(p, row, false)
+    if type(row.fn) == "function" then
+        local ok, err = pcall(row.fn, stored)
+        if not ok then p._inst:warn("callback", "slider '%s' handler failed: %s", row.label, tostring(err)) end
+    end
+end
+
+local function bindSliderValue(p, row, slider)
+    local ref = p._rowRefs[row.id]
+    ref.lastNative = sliderCallbackValue(slider, nil) or row.value
+    local handle = bindSliderEvent(slider, "OnValueChanged", function(param)
+        if p._rowRefs[row.id] == ref then acceptSliderValue(p, ref, sliderCallbackValue(slider, param)) end
     end)
-    if ok and type(handle) == "number" then
-        p._sliderBinds[#p._sliderBinds + 1] = { slider = slider, handle = handle }
+    if type(handle) == "number" then
+        p._sliderBinds[#p._sliderBinds + 1] = { slider = slider, handle = handle, event = "OnValueChanged" }
     else
-        p._inst:warn("slider_bind", "slider drag binding failed: %s", tostring(handle))
+        p._inst:warn("slider_bind", "slider event binding unavailable; using value readback when available")
+    end
+    -- Some builds move the UMG thumb without forwarding OnValueChanged to Lua.
+    -- Share one readback timer per visible panel; never write into a drag.
+    local timer = p._inst.Mod and p._inst.Mod.timer
+    if not p._sliderTimer and timer and type(timer.every) == "function" then
+        local refs = p._rowRefs
+        p._sliderTimer = timer.every(50, function()
+            for _, current in pairs(refs) do
+                if refs ~= p._rowRefs or not p._state.visible then return true end
+                if current.kind == "slider" and valid(current.slider) then
+                    acceptSliderValue(p, current, sliderCallbackValue(current.slider, nil))
+                end
+            end
+        end)
     end
 end
 
@@ -1022,6 +1944,7 @@ local function buildSliderRow(p, row)
         sl:SetMaxValue(row.max)
         sl:SetValue(row.value)
     end)
+    if row.step and row.step > 0 then pcall(function() sl:SetStepSize(row.step) end) end
     pcall(function() sl:SetVisibility(VIS_VISIBLE) end)
     local ss = addH(hb, sl, 8)
     if ss then pcall(function() ss:SetSize({ Value = 1, SizeRule = 1 }) end) end
@@ -1060,8 +1983,10 @@ local function renderPanelUnsafe(p)
     p._rowRefs = {}
     pcall(function() p._content:ClearChildren() end)
     local o = st.opts
-    if o.title then
-        addV(p._content, makeText(p._tree, o.title, 28, WHITE), 10)
+    if o.title and not p._themeTitleManaged then
+        local titleTb = makePanelTitle(p, o)
+        addPanelTitle(p._content, titleTb, o, 10)
+        if not p._themeTitleInside then p._themeTitleInside = titleTb end
     end
     addV(p._content, p._scroll, 0, true)
     pcall(function() p._rows:ClearChildren() end)
@@ -1087,7 +2012,10 @@ renderPanel = function(p)
 end
 
 local function createPanel(inst, opts)
-    local st = M.newState(opts)
+    local o, warnings = M.normalizeOptionsDetailed(opts)
+    inst.panelSeq = (inst.panelSeq or 0) + 1
+    emitWarnings(inst, warnings, "panel" .. tostring(inst.panelSeq))
+    local st = { opts = o, rows = {}, nextId = 1, visible = not o.hidden, destroyed = false }
     local p = { _state = st, _inst = inst, _buttonKeys = {}, _sliderBinds = {}, _rowRefs = {}, _updatingSliders = {} }
 
     function p:text(s)
@@ -1098,9 +2026,10 @@ local function createPanel(inst, opts)
         return p
     end
 
-    function p:button(label, fn)
+    function p:button(label, fn, opts)
         if not st.destroyed then
-            M.addButton(st, label, fn)
+            local row, rowWarnings = addButtonRow(st, label, fn, opts)
+            emitWarnings(inst, rowWarnings, "row" .. tostring(row and row.id or "?"))
             if st.visible then renderPanel(p) end
         end
         return p
@@ -1140,6 +2069,7 @@ local function createPanel(inst, opts)
     function p:hide()
         if st.destroyed then return p end
         st.visible = false
+        clearSliderBinds(p)
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
         if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then pcall(function() p._host:SetVisibility(VIS_COLLAPSED) end) end
@@ -1160,6 +2090,8 @@ local function createPanel(inst, opts)
             pcall(function() p._host:RemoveFromParent() end)
         end
         p._host, p._tree, p._root, p._border, p._content, p._scroll, p._rows = nil, nil, nil, nil, nil, nil, nil
+        p._themeFrame, p._frameBox, p._layout, p._rowWidth, p._themeTitleManaged = nil, nil, nil, nil, false
+        p._themeOuterTitle, p._themeTitleInside = nil, nil
         inst.owned[p] = nil
         return p
     end
@@ -1873,6 +2805,11 @@ function M.forMod(m, api, Mod)
             x = opts.x, y = opts.y, width = opts.width, height = opts.height,
             hidden = opts.hidden, visible = opts.visible,
             input = opts.input, pause = opts.pause, z = opts.z,
+            buttonBackground = opts.buttonBackground, buttonColor = opts.buttonColor,
+            buttonTint = opts.buttonTint, buttonHoverTint = opts.buttonHoverTint,
+            background = opts.background, frame = opts.frame,
+            titleColor = opts.titleColor, titlePlacement = opts.titlePlacement,
+            titleAlign = opts.titleAlign, titlePadding = opts.titlePadding,
         })
 
         local function applyChange(def, newVal)
@@ -1990,6 +2927,15 @@ function M.forMod(m, api, Mod)
 
     return U
 end
+
+function M.setBrushSolidColor(style, state, color)
+    return setBrushColor(style, state, color, true)
+end
+M.zeroVerticalPadding = zeroVerticalPadding
+M.applyButtonStyle = applyButtonStyle
+M.applyButtonText = applyButtonText
+M.styleNavButton = styleNavButton
+M.makeNavButton = makeNavButton
 
 M.PATHS = PATHS
 return M

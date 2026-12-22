@@ -1,0 +1,12 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "PanelLab",
+  "name": "PanelLab",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "game": "1.0.1",
+  "author": "Pandemonium",
+  "description": "Cycle optional panel backgrounds, title colours and inner/outer frames.",
+  "lua": "main.lua"
+}
