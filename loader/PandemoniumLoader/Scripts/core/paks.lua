@@ -102,11 +102,16 @@ function paks.expected(fs, modDir, id)
     return entries, warnings
 end
 
--- True if the copy has a readable source signature and its sidecar matches it.
+-- True if the source signature is readable, its sidecar matches it, and the
+-- staged copy still hashes to the same full-content signature. Checking only
+-- destination size and the sidecar would trust a same-size damaged copy (or an
+-- interrupted A->B copy with the source reverted to A); an unreadable or missing
+-- destination returns nil from paks.signature and is never current.
 function paks.upToDate(fs, pakDir, e)
     if e.sig == nil then return false end
     local stored = fs.read(pakDir .. e.dst .. paks.SIG_EXT)
-    return stored ~= nil and stored == e.sig
+    if stored ~= e.sig then return false end
+    return paks.signature(pakDir .. e.dst) == e.sig
 end
 
 -- Which of `entries` currently exist in pakDir with the right size? Returns set {dst=true}.

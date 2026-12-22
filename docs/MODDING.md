@@ -209,11 +209,13 @@ to `Content/Paks/~mods/PNDM_<id>_<name>_P.pak/.utoc/.ucas` and deletes `PNDM_*` 
 It never touches other files in that folder.
 
 Each staged file has a `.pndmsig` sidecar containing a full-content `v2` digest (`v2:<size>:<hash>`) of the source.
-Every launch hashes the whole source set to compare with that sidecar, so an edit anywhere in a file is detected even
-when its length and timestamps did not change (for example one byte at offset 128 KiB in a 256 KiB triple member).
-Unchanged sets are not re-copied: their destination files are left untouched and stay current. Missing or old-format
-sidecars are re-copied once. A source read, copy or sidecar failure is never marked current; the failed set is removed
-and retried on the next launch, while other mods' paks and unrelated files are left alone.
+Every launch hashes the whole source set to compare with that sidecar and also hashes the staged destination bytes,
+so an edit anywhere in a source file is detected even when its length and timestamps did not change (for example one
+byte at offset 128 KiB in a 256 KiB triple member), and a same-size damaged destination is repaired even when its sidecar
+still matches the source. An interrupted A-to-B copy whose source was reverted to A is likewise detected and repaired.
+Unchanged, verified sets are not re-copied: their destination files are left untouched and stay current. Missing or
+old-format sidecars are re-copied once. A source read, destination read, copy or sidecar failure is never marked current;
+the failed set is removed and retried on the next launch, while other mods' paks and unrelated files are left alone.
 
 The engine mounts paks only at startup, so any staged pak change needs a restart (the menu tells the player). After an
 edit, the next launch stages the new bytes under the same `PNDM_*` names without renaming or toggling the mod, and the

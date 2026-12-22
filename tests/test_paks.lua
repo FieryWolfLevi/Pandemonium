@@ -363,3 +363,253 @@ test("H27 sync: read, copy and sidecar failures never mark current and clean the
     eq(#r9.removed, 6); eq(#r9.failed, 0)
     eq(T.read(dest .. "keep_me_P.pak"), "foreign")
 end)
+
+-- H32: destination content must match the source digest, not only size + sidecar.
+local function writeSameSize(path, data)
+    eq(#data, BIG_SIZE)
+    local tmp = path .. ".same"
+    T.write(tmp, data)
+    os.execute("touch -r '" .. path .. "' '" .. tmp .. "' 2>/dev/null")
+    T.truthy(os.rename(tmp, path), "replace same-size fixture")
+end
+
+test("H32 upToDate: missing or damaged destination is not current", function()
+    local root, dest = T.tmpdir(), T.tmpdir() .. "~mods/"
+    makeBigMod(root, "M")
+    local entries = paks.expected(fs, root .. "M/", "M")
+    local r = paks.sync(fs, dest, entries)
+    eq(#r.copied, 3); eq(#r.failed, 0)
+    local e = entries[1]
+    T.truthy(paks.upToDate(fs, dest, e), "fresh copy is current")
+    -- Same-size damaged destination with intact sidecar.
+    editMiddle(dest .. e.dst, "X")
+    T.falsy(paks.upToDate(fs, dest, e), "same-size damaged destination not current")
+    -- Missing destination with intact sidecar.
+    os.remove(dest .. e.dst)
+    T.falsy(paks.upToDate(fs, dest, e), "missing destination not current")
+    -- Unreadable destination with intact sidecar.
+    local function missingAgain()
+        local r2 = paks.sync(fs, dest, paks.expected(fs, root .. "M/", "M"))
+        eq(#r2.copied, 1); eq(#r2.failed, 0)
+    end
+    missingAgain()
+    if package.config:sub(1, 1) ~= "\\" then
+        os.execute("chmod 000 '" .. dest .. e.dst .. "' 2>/dev/null")
+        if paks.signature(dest .. e.dst) == nil then
+            T.falsy(paks.upToDate(fs, dest, e), "unreadable destination not current")
+        end
+        os.execute("chmod 600 '" .. dest .. e.dst .. "' 2>/dev/null")
+    end
+end)
+
+test("H32 sync: same-size damaged destination with intact sidecar is repaired", function()
+    for _, member in ipairs({ "pak", "utoc", "ucas" }) do
+        local root, dest = T.tmpdir(), T.tmpdir() .. "~mods/"
+        makeBigMod(root, "M")
+        for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+            T.write(root .. "Other/paks/B." .. ext, string.rep("o" .. ext:sub(1, 1), 4096))
+        end
+        T.write(dest .. "keep_me_P.pak", "foreign")
+        local function desired()
+            local entries = paks.expected(fs, root .. "M/", "M")
+            local more = paks.expected(fs, root .. "Other/", "Other")
+            for _, e in ipairs(more) do entries[#entries + 1] = e end
+            return entries
+        end
+        local r = paks.sync(fs, dest, desired())
+        eq(#r.copied, 6); eq(#r.failed, 0); eq(#r.removed, 0)
+        local dst = dest .. "PNDM_M_A_P." .. member
+        local sigPath = dst .. paks.SIG_EXT
+        local savedSig = T.read(sigPath)
+        editMiddle(dst, "X") -- same size and mtime, sidecar retained
+        eq(T.read(sigPath), savedSig, "sidecar retained")
+        local entries2 = desired()
+        for _, e in ipairs(entries2) do
+            if e.dst == "PNDM_M_A_P." .. member then
+                T.falsy(paks.upToDate(fs, dest, e), member .. " damaged copy not current")
+            end
+        end
+        local p2 = paks.present(fs, dest, entries2)
+        T.falsy(p2["PNDM_M_A_P." .. member], member .. " damaged copy not present")
+        for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+            if ext ~= member then T.truthy(p2["PNDM_M_A_P." .. ext], ext .. " intact member current") end
+        end
+        local r2 = paks.sync(fs, dest, entries2)
+        eq(#r2.copied, 1, member .. " repaired"); eq(r2.copied[1], "PNDM_M_A_P." .. member)
+        eq(#r2.failed, 0); eq(#r2.removed, 0)
+        for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+            eq(T.read(dest .. "PNDM_M_A_P." .. ext), T.read(root .. "M/paks/A." .. ext), ext .. " bytes match source")
+        end
+        eq(T.read(sigPath), savedSig)
+        for _, e in ipairs(paks.expected(fs, root .. "Other/", "Other")) do
+            eq(T.read(dest .. e.dst), T.read(e.src), "unrelated mod preserved")
+        end
+        eq(T.read(dest .. "keep_me_P.pak"), "foreign", "foreign preserved")
+        local r3 = paks.sync(fs, dest, desired())
+        eq(#r3.copied, 0); eq(#r3.failed, 0); eq(#r3.removed, 0)
+    end
+end)
+
+test("H32 sync: same-size damage in all three members repairs the whole triple", function()
+    local root, dest = T.tmpdir(), T.tmpdir() .. "~mods/"
+    makeBigMod(root, "M")
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        T.write(root .. "Other/paks/B." .. ext, string.rep("o" .. ext:sub(1, 1), 4096))
+    end
+    T.write(dest .. "keep_me_P.pak", "foreign")
+    local function desired()
+        local entries = paks.expected(fs, root .. "M/", "M")
+        local more = paks.expected(fs, root .. "Other/", "Other")
+        for _, e in ipairs(more) do entries[#entries + 1] = e end
+        return entries
+    end
+    local r = paks.sync(fs, dest, desired())
+    eq(#r.copied, 6); eq(#r.failed, 0)
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        editMiddle(dest .. "PNDM_M_A_P." .. ext, "X")
+    end
+    local entries2 = desired()
+    for _, e in ipairs(entries2) do
+        if e.dst:find("PNDM_M_A_P", 1, true) then
+            T.falsy(paks.upToDate(fs, dest, e), e.dst .. " damaged copy not current")
+        end
+    end
+    local r2 = paks.sync(fs, dest, entries2)
+    eq(#r2.copied, 3, "all three members repaired"); eq(#r2.failed, 0); eq(#r2.removed, 0)
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        eq(T.read(dest .. "PNDM_M_A_P." .. ext), T.read(root .. "M/paks/A." .. ext), ext .. " bytes repaired")
+        eq(T.read(dest .. "PNDM_M_A_P." .. ext .. paks.SIG_EXT),
+            paks.signature(root .. "M/paks/A." .. ext), ext .. " sidecar matches")
+    end
+    for _, e in ipairs(paks.expected(fs, root .. "Other/", "Other")) do
+        eq(T.read(dest .. e.dst), T.read(e.src), "unrelated mod preserved")
+    end
+    eq(T.read(dest .. "keep_me_P.pak"), "foreign", "foreign preserved")
+    eq(#paks.sync(fs, dest, desired()).copied, 0)
+    -- Two damaged members are both repaired while the intact third is untouched.
+    for _, ext in ipairs({ "pak", "utoc" }) do
+        editMiddle(dest .. "PNDM_M_A_P." .. ext, "X")
+    end
+    local intact = dest .. "PNDM_M_A_P.ucas"
+    local intactMtime = fileMtime(intact)
+    local r3 = paks.sync(fs, dest, desired())
+    eq(#r3.copied, 2, "two damaged members repaired"); eq(#r3.failed, 0)
+    if intactMtime then eq(fileMtime(intact), intactMtime, "intact member untouched") end
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        eq(T.read(dest .. "PNDM_M_A_P." .. ext), T.read(root .. "M/paks/A." .. ext), ext .. " bytes after two-member damage")
+    end
+    eq(T.read(dest .. "keep_me_P.pak"), "foreign", "foreign preserved")
+    eq(#paks.sync(fs, dest, desired()).copied, 0)
+end)
+
+test("H32 sync: interrupted A->B copy with source reverted to A is repaired", function()
+    for _, member in ipairs({ "pak", "utoc", "ucas" }) do
+        local root, dest = T.tmpdir(), T.tmpdir() .. "~mods/"
+        makeBigMod(root, "M")
+        local r = paks.sync(fs, dest, paks.expected(fs, root .. "M/", "M"))
+        eq(#r.copied, 3); eq(#r.failed, 0)
+        local src = root .. "M/paks/A." .. member
+        local dst = dest .. "PNDM_M_A_P." .. member
+        local sigPath = dst .. paks.SIG_EXT
+        local savedSig = T.read(sigPath)
+        local orig = T.read(src)
+        -- Source becomes B; a copy writes B bytes into the destination but is
+        -- interrupted before updating the sidecar.
+        writeSameSize(src, string.rep("B", BIG_SIZE))
+        writeSameSize(dst, string.rep("B", BIG_SIZE))
+        eq(T.read(sigPath), savedSig, "interrupted copy kept old sidecar")
+        -- The source is reverted to A; the sidecar still matches the source.
+        writeSameSize(src, orig)
+        eq(paks.signature(src), savedSig, "reverted source matches sidecar")
+        local entries = paks.expected(fs, root .. "M/", "M")
+        for _, e in ipairs(entries) do
+            if e.dst == "PNDM_M_A_P." .. member then
+                T.falsy(paks.upToDate(fs, dest, e), member .. " B copy not current")
+            end
+        end
+        T.falsy(paks.present(fs, dest, entries)["PNDM_M_A_P." .. member], member .. " B copy not present")
+        local r2 = paks.sync(fs, dest, entries)
+        eq(#r2.copied, 1, member .. " reverted interrupted copy repaired")
+        eq(r2.copied[1], "PNDM_M_A_P." .. member); eq(#r2.failed, 0); eq(#r2.removed, 0)
+        for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+            eq(T.read(dest .. "PNDM_M_A_P." .. ext), T.read(root .. "M/paks/A." .. ext), ext .. " bytes restored")
+        end
+        eq(T.read(sigPath), savedSig)
+        eq(#paks.sync(fs, dest, paks.expected(fs, root .. "M/", "M")).copied, 0)
+        -- Half-written interrupted copy (first half B, second half A) too.
+        local half = string.rep("B", BIG_SIZE / 2) .. string.rep(orig:sub(1, 1), BIG_SIZE / 2)
+        writeSameSize(dst, half)
+        local r3 = paks.sync(fs, dest, paks.expected(fs, root .. "M/", "M"))
+        eq(#r3.copied, 1, member .. " partial interrupted copy repaired")
+        eq(T.read(dst), orig)
+        eq(#paks.sync(fs, dest, paks.expected(fs, root .. "M/", "M")).copied, 0)
+    end
+end)
+
+test("H32 sync: unreadable copies fail closed and recover", function()
+    local root, dest = T.tmpdir(), T.tmpdir() .. "~mods/"
+    makeBigMod(root, "M")
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        T.write(root .. "Other/paks/B." .. ext, "other-" .. ext)
+    end
+    T.write(dest .. "keep_me_P.pak", "foreign")
+    local function desired()
+        local out = paks.expected(fs, root .. "M/", "M")
+        for _, e in ipairs(paks.expected(fs, root .. "Other/", "Other")) do out[#out + 1] = e end
+        return out
+    end
+    local function otherPreserved()
+        for _, e in ipairs(paks.expected(fs, root .. "Other/", "Other")) do
+            eq(T.read(dest .. e.dst), T.read(e.src), "unrelated mod preserved")
+        end
+        eq(T.read(dest .. "keep_me_P.pak"), "foreign", "foreign preserved")
+    end
+    local r = paks.sync(fs, dest, desired())
+    eq(#r.copied, 6); eq(#r.failed, 0)
+    local dst = dest .. "PNDM_M_A_P.pak"
+    local tmp = dst .. ".tmp"
+    -- Make the destination unreadable and block the temp path: repair cannot succeed.
+    os.execute("chmod 000 '" .. dst .. "' 2>/dev/null")
+    T.write(tmp .. "/block", "x")
+    local entries = desired()
+    for _, e in ipairs(entries) do
+        if e.dst == "PNDM_M_A_P.pak" then
+            T.falsy(paks.upToDate(fs, dest, e), "unreadable destination not current")
+        end
+    end
+    local r2 = paks.sync(fs, dest, entries)
+    T.truthy(#r2.failed > 0, "blocked unreadable repair fails closed")
+    eq(#r2.copied, 0, "failed group not reported copied")
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        T.falsy(fs.exists(dest .. "PNDM_M_A_P." .. ext), ext .. " group not current")
+        T.falsy(fs.exists(dest .. "PNDM_M_A_P." .. ext .. paks.SIG_EXT), ext .. " sidecar not current")
+    end
+    otherPreserved()
+    -- Unblock and retry: the complete triple is staged again.
+    os.execute("rm -rf '" .. tmp .. "' 2>/dev/null")
+    local r3 = paks.sync(fs, dest, desired())
+    eq(#r3.copied, 3); eq(#r3.failed, 0)
+    for _, ext in ipairs({ "pak", "utoc", "ucas" }) do
+        eq(T.read(dest .. "PNDM_M_A_P." .. ext), T.read(root .. "M/paks/A." .. ext), ext .. " restored")
+    end
+    otherPreserved()
+    -- With temp unblocked, an unreadable destination is detected and replaced.
+    if package.config:sub(1, 1) ~= "\\" then
+        local dst2 = dest .. "PNDM_M_A_P.utoc"
+        os.execute("chmod 000 '" .. dst2 .. "' 2>/dev/null")
+        local sawUnreadable = paks.signature(dst2) == nil
+        local entries2 = desired()
+        if sawUnreadable then
+            for _, e in ipairs(entries2) do
+                if e.dst == "PNDM_M_A_P.utoc" then
+                    T.falsy(paks.upToDate(fs, dest, e), "unreadable destination not current")
+                end
+            end
+        end
+        local r4 = paks.sync(fs, dest, entries2)
+        eq(#r4.copied, sawUnreadable and 1 or 0)
+        eq(#r4.failed, 0)
+        eq(T.read(dst2), T.read(root .. "M/paks/A.utoc"))
+        otherPreserved()
+    end
+end)

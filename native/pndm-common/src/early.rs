@@ -255,9 +255,19 @@ fn entry_current(pak_dir: &Path, entry: &PakEntry) -> bool {
     let size_ok = dst_path
         .metadata()
         .is_ok_and(|m| m.is_file() && m.len() == entry.size);
-    size_ok
-        && fs::read_to_string(pak_dir.join(format!("{}{}", entry.dst, SIG_EXT)))
-            .is_ok_and(|stored| stored == sig)
+    if !size_ok {
+        return false;
+    }
+    if !fs::read_to_string(pak_dir.join(format!("{}{}", entry.dst, SIG_EXT)))
+        .is_ok_and(|stored| stored == sig)
+    {
+        return false;
+    }
+    // Verify the staged bytes, not only the destination size and source sidecar:
+    // a same-size damaged copy (or an interrupted A->B copy whose source was
+    // reverted to A) must be repaired even when the sidecar still matches.
+    // An unreadable destination yields None and is never treated as current.
+    pak_signature(&dst_path).as_deref() == Some(sig)
 }
 
 fn sync_paks(pak_dir: &Path, desired: &[PakEntry]) -> (usize, usize, usize) {
@@ -326,7 +336,9 @@ fn sync_paks(pak_dir: &Path, desired: &[PakEntry]) -> (usize, usize, usize) {
                 let _ = fs::remove_file(&tmp_path);
                 match copy_verified(&candidate.src, &tmp_path, candidate.size, expected_sig) {
                     Ok(true) => {
-                        if fs::rename(&tmp_path, &dst_path).is_ok() {
+                        if fs::rename(&tmp_path, &dst_path).is_ok()
+                            && pak_signature(&dst_path).as_deref() == Some(expected_sig)
+                        {
                             staged.push(candidate);
                         } else {
                             let _ = fs::remove_file(&tmp_path);
@@ -863,6 +875,266 @@ mod tests {
         assert!(!pak_dir.join("PNDM_Gone_P.pak").exists());
         assert!(!pak_dir.join("PNDM_Gone_P.pak.pndmsig").exists());
         assert!(!pak_dir.join("PGST_Old_P.pak").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn same_size_destination_corruption_with_intact_sidecar_is_repaired() {
+        for member in ["pak", "utoc", "ucas"] {
+            let (root, paths) = setup(&format!("dstcorrupt_{member}"));
+            write_mod(&paths, "M", true);
+            write_mod(&paths, "Other", false);
+            let pak_dir = paths.pak_dir().unwrap();
+            fs::create_dir_all(pak_dir).unwrap();
+            fs::write(pak_dir.join("keep_me_P.pak"), b"foreign").unwrap();
+            let first = prepare(&paths);
+            assert_eq!(first.paks_copied, 6);
+            assert_eq!(first.paks_failed, 0);
+            let dst = pak_dir.join(format!("PNDM_M_A_P.{member}"));
+            edit_middle(&dst, b'X');
+            let src = paths.mods_dir().join(format!("M/paks/A.{member}"));
+            let sig_path = pak_dir.join(format!("PNDM_M_A_P.{member}.pndmsig"));
+            let stored = fs::read_to_string(&sig_path).unwrap();
+            assert_eq!(stored, pak_signature(&src).unwrap());
+            assert_eq!(fs::metadata(&dst).unwrap().len(), BIG as u64);
+            assert!(
+                !entry_current(
+                    pak_dir,
+                    &entry(
+                        &format!("PNDM_M_A_P.{member}"),
+                        src.clone(),
+                        BIG as u64,
+                        Some(stored.clone()),
+                    ),
+                ),
+                "{member}: damaged copy with intact sidecar is not current"
+            );
+            let repaired = prepare(&paths);
+            assert_eq!(repaired.paks_copied, 1, "{member} repaired");
+            assert_eq!(repaired.paks_failed, 0);
+            assert_eq!(repaired.paks_removed, 0);
+            for ext in ["pak", "utoc", "ucas"] {
+                assert_eq!(
+                    fs::read(pak_dir.join(format!("PNDM_M_A_P.{ext}"))).unwrap(),
+                    fs::read(paths.mods_dir().join(format!("M/paks/A.{ext}"))).unwrap(),
+                    "{member}: {ext} bytes"
+                );
+                let source = paths.mods_dir().join(format!("M/paks/A.{ext}"));
+                assert_eq!(
+                    fs::read_to_string(pak_dir.join(format!("PNDM_M_A_P.{ext}.pndmsig")))
+                        .unwrap(),
+                    pak_signature(&source).unwrap()
+                );
+            }
+            assert_eq!(fs::read_to_string(&sig_path).unwrap(), stored);
+            for ext in ["pak", "utoc", "ucas"] {
+                assert_eq!(
+                    fs::read(pak_dir.join(format!("PNDM_Other_S_P.{ext}"))).unwrap(),
+                    fs::read(paths.mods_dir().join(format!("Other/paks/S.{ext}"))).unwrap(),
+                    "unrelated mod preserved"
+                );
+            }
+            assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
+            assert_eq!(prepare(&paths).paks_copied, 0);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn same_size_corruption_of_all_three_members_is_repaired() {
+        let (root, paths) = setup("dstcorrupt_all");
+        write_mod(&paths, "M", true);
+        write_mod(&paths, "Other", false);
+        let pak_dir = paths.pak_dir().unwrap();
+        fs::create_dir_all(pak_dir).unwrap();
+        fs::write(pak_dir.join("keep_me_P.pak"), b"foreign").unwrap();
+        assert_eq!(prepare(&paths).paks_copied, 6);
+        for ext in ["pak", "utoc", "ucas"] {
+            edit_middle(&pak_dir.join(format!("PNDM_M_A_P.{ext}")), b'X');
+        }
+        let res = prepare(&paths);
+        assert_eq!(res.paks_copied, 3, "all three members repaired");
+        assert_eq!(res.paks_failed, 0);
+        assert_eq!(res.paks_removed, 0);
+        for ext in ["pak", "utoc", "ucas"] {
+            assert_eq!(
+                fs::read(pak_dir.join(format!("PNDM_M_A_P.{ext}"))).unwrap(),
+                fs::read(paths.mods_dir().join(format!("M/paks/A.{ext}"))).unwrap(),
+                "{ext} bytes repaired"
+            );
+            let source = paths.mods_dir().join(format!("M/paks/A.{ext}"));
+            assert_eq!(
+                fs::read_to_string(pak_dir.join(format!("PNDM_M_A_P.{ext}.pndmsig"))).unwrap(),
+                pak_signature(&source).unwrap()
+            );
+            assert_eq!(
+                fs::read(pak_dir.join(format!("PNDM_Other_S_P.{ext}"))).unwrap(),
+                fs::read(paths.mods_dir().join(format!("Other/paks/S.{ext}"))).unwrap(),
+                "unrelated mod preserved"
+            );
+        }
+        assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
+        assert_eq!(prepare(&paths).paks_copied, 0);
+        // Two damaged members are both repaired while the intact third is untouched.
+        for ext in ["pak", "utoc"] {
+            edit_middle(&pak_dir.join(format!("PNDM_M_A_P.{ext}")), b'X');
+        }
+        let intact = pak_dir.join("PNDM_M_A_P.ucas");
+        let intact_mtime = fs::metadata(&intact).unwrap().modified().unwrap();
+        let res2 = prepare(&paths);
+        assert_eq!(res2.paks_copied, 2, "two damaged members repaired");
+        assert_eq!(res2.paks_failed, 0);
+        assert_eq!(fs::metadata(&intact).unwrap().modified().unwrap(), intact_mtime);
+        for ext in ["pak", "utoc", "ucas"] {
+            assert_eq!(
+                fs::read(pak_dir.join(format!("PNDM_M_A_P.{ext}"))).unwrap(),
+                fs::read(paths.mods_dir().join(format!("M/paks/A.{ext}"))).unwrap(),
+                "{ext} bytes repaired after two-member damage"
+            );
+        }
+        assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
+        assert_eq!(prepare(&paths).paks_copied, 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn interrupted_a_to_b_copy_with_source_reverted_to_a_is_repaired() {
+        for member in ["pak", "utoc", "ucas"] {
+            let (root, paths) = setup(&format!("ab_{member}"));
+            write_mod(&paths, "M", true);
+            write_mod(&paths, "Other", false);
+            let pak_dir = paths.pak_dir().unwrap();
+            fs::create_dir_all(pak_dir).unwrap();
+            fs::write(pak_dir.join("keep_me_P.pak"), b"foreign").unwrap();
+            assert_eq!(prepare(&paths).paks_copied, 6);
+            let src = paths.mods_dir().join(format!("M/paks/A.{member}"));
+            let dst = pak_dir.join(format!("PNDM_M_A_P.{member}"));
+            let sig_path = pak_dir.join(format!("PNDM_M_A_P.{member}.pndmsig"));
+            let saved_sig = fs::read_to_string(&sig_path).unwrap();
+            let original = fs::read(&src).unwrap();
+            // Source changes to B; a copy starts and writes B bytes into the
+            // destination, then is interrupted before updating the sidecar.
+            fs::write(&src, vec![b'B'; BIG]).unwrap();
+            fs::write(&dst, vec![b'B'; BIG]).unwrap();
+            // The source is reverted to A. Only size and the old sidecar match.
+            fs::write(&src, &original).unwrap();
+            assert_eq!(fs::read_to_string(&sig_path).unwrap(), saved_sig);
+            assert_eq!(pak_signature(&src).as_deref(), Some(saved_sig.as_str()));
+            assert_eq!(fs::metadata(&dst).unwrap().len(), BIG as u64);
+            let res = prepare(&paths);
+            assert_eq!(
+                res.paks_copied, 1,
+                "{member}: reverted interrupted copy repaired"
+            );
+            assert_eq!(res.paks_failed, 0);
+            assert_eq!(res.paks_removed, 0);
+            for ext in ["pak", "utoc", "ucas"] {
+                assert_eq!(
+                    fs::read(pak_dir.join(format!("PNDM_M_A_P.{ext}"))).unwrap(),
+                    fs::read(paths.mods_dir().join(format!("M/paks/A.{ext}"))).unwrap(),
+                    "{member}: {ext} bytes after repair"
+                );
+            }
+            assert_eq!(fs::read_to_string(&sig_path).unwrap(), saved_sig);
+            for ext in ["pak", "utoc", "ucas"] {
+                assert_eq!(
+                    fs::read(pak_dir.join(format!("PNDM_Other_S_P.{ext}"))).unwrap(),
+                    fs::read(paths.mods_dir().join(format!("Other/paks/S.{ext}"))).unwrap(),
+                    "unrelated mod preserved"
+                );
+            }
+            assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
+            assert_eq!(prepare(&paths).paks_copied, 0);
+            // Half-written interrupted copy (first half B, second half A) is also detected.
+            let mut half = original.clone();
+            half[..BIG / 2].fill(b'B');
+            fs::write(&dst, &half).unwrap();
+            let res2 = prepare(&paths);
+            assert_eq!(
+                res2.paks_copied, 1,
+                "{member}: partial interrupted copy repaired"
+            );
+            assert_eq!(res2.paks_failed, 0);
+            assert_eq!(fs::read(&dst).unwrap(), original);
+            assert_eq!(prepare(&paths).paks_copied, 0);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn unreadable_destination_fails_closed_and_is_repaired() {
+        let (root, paths) = setup("unreadable");
+        write_mod(&paths, "M", true);
+        write_mod(&paths, "Other", false);
+        let pak_dir = paths.pak_dir().unwrap();
+        fs::create_dir_all(pak_dir).unwrap();
+        fs::write(pak_dir.join("keep_me_P.pak"), b"foreign").unwrap();
+        assert_eq!(prepare(&paths).paks_copied, 6);
+        let dst = pak_dir.join("PNDM_M_A_P.pak");
+        let tmp = pak_dir.join("PNDM_M_A_P.pak.tmp");
+        // Block both the destination and temp path so repair cannot succeed.
+        fs::remove_file(&dst).unwrap();
+        fs::create_dir_all(dst.join("block")).unwrap();
+        fs::create_dir_all(tmp.join("block")).unwrap();
+        let res = prepare(&paths);
+        assert_eq!(res.paks_copied, 0, "blocked copy is not reported copied");
+        assert!(res.paks_failed >= 1, "blocked copy is reported failed");
+        for ext in ["pak", "utoc", "ucas"] {
+            assert!(
+                !pak_dir.join(format!("PNDM_M_A_P.{ext}")).is_file(),
+                "{ext} group not current"
+            );
+            assert!(
+                !pak_dir.join(format!("PNDM_M_A_P.{ext}.pndmsig")).is_file(),
+                "{ext} sidecar removed"
+            );
+            assert_eq!(
+                fs::read(pak_dir.join(format!("PNDM_Other_S_P.{ext}"))).unwrap(),
+                fs::read(paths.mods_dir().join(format!("Other/paks/S.{ext}"))).unwrap(),
+                "unrelated mod preserved"
+            );
+        }
+        assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
+        fs::remove_dir_all(&dst).unwrap();
+        fs::remove_dir_all(&tmp).unwrap();
+        let restored = prepare(&paths);
+        assert_eq!(restored.paks_copied, 3, "blocked group staged after unblocking");
+        assert_eq!(restored.paks_failed, 0);
+        for ext in ["pak", "utoc", "ucas"] {
+            assert_eq!(
+                fs::read(pak_dir.join(format!("PNDM_M_A_P.{ext}"))).unwrap(),
+                fs::read(paths.mods_dir().join(format!("M/paks/A.{ext}"))).unwrap(),
+                "{ext} bytes restored"
+            );
+        }
+
+        // An unreadable same-size destination file must not be current and is repaired.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dst = pak_dir.join("PNDM_M_A_P.pak");
+            let src = paths.mods_dir().join("M/paks/A.pak");
+            fs::set_permissions(&dst, fs::Permissions::from_mode(0o000)).unwrap();
+            if pak_signature(&dst).is_none() {
+                let current = entry_current(
+                    pak_dir,
+                    &entry(
+                        "PNDM_M_A_P.pak",
+                        src.clone(),
+                        BIG as u64,
+                        pak_signature(&src),
+                    ),
+                );
+                assert!(!current, "unreadable destination is not current");
+                let repaired = prepare(&paths);
+                assert_eq!(repaired.paks_copied, 1, "unreadable destination repaired");
+                assert_eq!(repaired.paks_failed, 0);
+                assert_eq!(fs::read(&dst).unwrap(), fs::read(&src).unwrap());
+            } else {
+                fs::set_permissions(&dst, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+        }
+        assert_eq!(fs::read(pak_dir.join("keep_me_P.pak")).unwrap(), b"foreign");
         let _ = fs::remove_dir_all(&root);
     }
 }
