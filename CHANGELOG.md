@@ -3,7 +3,7 @@
 ## 1.3.3
 
 - **Panel controls (#35):** Centre button text with native padding. Set panel or row colours, tint the original artwork, or use solid fills with hover and press feedback. Checkboxes inherit the panel's button styling. Ordinary button clicks and checkbox changes no longer rebuild the panel.
-- **Panel themes:** Configure backdrop opacity, inner or outer frames, padding and title placement, alignment and colour. The optional native frame uses one fitted heading. See `examples/PanelLab` and the updated Lua annotations.
+- **Panel themes:** Configure backdrop opacity, inner or outer frames, padding and title styling. Native frames use the game's green heading or stay blank when no title is supplied. See `examples/PanelLab` and the updated Lua annotations.
 - **Sliders:** Keep the readout and callbacks in sync with thumb movement even when the game omits the change event. Preserve arrow controls without repositioning the thumb mid-drag.
 - **State and profiles:** Check file writes, flushes and closes. Keep unsaved state retryable and restore the profile list and active selection if a rename or deletion cannot be saved.
 - **Pak mods:** Detect same-size edits in the middle of files and repair incomplete or modified staged copies.

@@ -8,9 +8,10 @@ local presets = {
     { name = "outer frame",
       options = { background = "#050107d0", titleColor = "#ffe7bf", titleAlign = "center",
           frame = { color = "#ffb347", width = 4, placement = "outer", padding = 2 } } },
-    { name = "native frame",
-      options = { background = "#0a0a12cc", titleColor = "#ffd34e", titleAlign = "center",
-          frame = true, titlePlacement = "outside" } },
+    { name = "native frame with title",
+      options = { background = "#0a0a12cc", frame = true, title = "Panel Lab" } },
+    { name = "native frame no title",
+      options = { background = "#0a0a12cc", frame = true, title = "" } },
 }
 local index, panel = 1, nil
 

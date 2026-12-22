@@ -34,7 +34,7 @@
 
 ---Options for Mod.ui.panel.
 ---@class Pndm.UIPanelOptions
----@field title? string heading shown above the rows (or on the native frame heading plaque when frame=true and titlePlacement="outside")
+---@field title? string Native frames use the game's green heading; omit for a blank frame.
 ---@field x? number top-left screen position in Slate units, natively DPI-scaled; also the top-left anchor of an outer frame host (default 80)
 ---@field y? number top-left screen position in Slate units, natively DPI-scaled; an outer frame grows right/down from here (default 100)
 ---@field width? number panel width in Slate units, natively DPI-scaled (default 460, minimum 80); an outer frame treats it as the content/frame-box width before expanding
@@ -50,7 +50,7 @@
 ---@field background? Pndm.UIColor optional panel backdrop fill with alpha (hex sRGB or linear table); omitted keeps the native dark backdrop
 ---@field frame? boolean|Pndm.UIFrameOptions optional panel frame (default none); true prefers the native frame asset, a table configures the frame
 ---@field titleColor? Pndm.UIColor optional heading/title text colour
----@field titlePlacement? Pndm.UITitlePlacement "outside" (default; above the frame/heading plaque) or "inside" (within the framed opening above rows)
+---@field titlePlacement? Pndm.UITitlePlacement Solid frames only: "outside" (default) or "inside".
 ---@field titleAlign? Pndm.UITitleAlign heading alignment (default "left")
 ---@field titlePadding? number|Pndm.UIPadding extra heading padding in Slate units (default 0, 0..64)
 

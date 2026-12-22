@@ -1016,7 +1016,7 @@ test("ui widgets: panel theme layout handles inner, outer, asset fallback and sm
     local inside = W.panelThemeLayout(W.normalizeOptions({
         title = "Inside", width = 460, height = 360, titlePlacement = "inside", frame = true,
     }), true)
-    eq(inside.assetFrame, true); eq(inside.titleManaged, false)
+    eq(inside.assetFrame, true); eq(inside.titleManaged, true)
     eq(inside.hostW, 460); eq(inside.hostH, 360)
     eq(inside.contentW, math.floor(424 * 0.83))
     eq(inside.rowWidth, math.max(120, inside.contentW - 16))
@@ -1100,8 +1100,6 @@ test("ui widgets: themed panel rendering honours background, frame placement and
             function w:GetChildrenCount() return #self._children end
             function w:GetChildAt(i) return self._children[i + 1] end
             function w:ClearChildren() self._children = {}; self._clearCount = (self._clearCount or 0) + 1 end
-            function w:SetStretch(v) self.stretch = v end
-            function w:SetStretchDirection(v) self.direction = v end
             function w:SetContent(c) self._content = c end
             function w:AddToViewport() self._inViewport = true end
             function w:RemoveFromViewport() self._inViewport = false end
@@ -1269,12 +1267,27 @@ test("ui widgets: themed panel rendering honours background, frame placement and
         end
         local native = U.panel({title="A long custom heading", frame=true, input=false})
         native:hide():show()
-        eq(native._themeFrame.heading, "", "suppress the template's second heading")
-        eq(native._themeOuterTitle._text, "A long custom heading")
+        eq(native._themeFrame.heading, "A long custom heading")
+        eq(native._themeOuterTitle, nil)
         eq(native._content._children[1], native._scroll, "no duplicate title inside the frame")
-        eq(native._frameBox._children[2]._cls, "ScaleBox")
-        eq(native._frameBox._children[2].direction, 1)
+        eq(native._frameBox._children[2], native._content, "no overlay on the native plaque")
         native:destroy()
+
+        for _, opts in ipairs({{frame=true}, {frame=true, title=" "}, {frame=true, title=""}}) do
+            local blank = U.panel(opts)
+            blank:show()
+            eq(blank._themeFrame.heading, "")
+            eq(blank._themeOuterTitle, nil)
+            eq(blank._frameBox._children[2], blank._content)
+            eq(blank._content._children[1], blank._scroll)
+            blank:destroy()
+        end
+
+        local inset = U.panel({title="Inset", frame=true, titlePlacement="inside", input=false})
+        inset:show()
+        eq(inset._themeFrame.heading, "Inset")
+        eq(inset._content._children[1], inset._scroll)
+        inset:destroy()
 
         -- Outside title can be placed inside the frame opening with titlePlacement="inside".
         local inside = U.panel({ title = "Inside", x = 10, y = 20, width = 320, height = 240,

@@ -510,7 +510,7 @@ function M.normalizeOptionsDetailed(opts)
             "Mod.ui.panel option '%s' is unknown; ignored", name)
     end
     local title = opts.title
-    if title ~= nil then title = tostring(title); if title == "" then title = nil end end
+    if title ~= nil then title = tostring(title); if title:match("^%s*$") then title = nil end end
     local o = {
         title = title,
         x = finite(opts.x, DEFAULTS.x),
@@ -1496,7 +1496,7 @@ function M.panelThemeLayout(o, assetAvailable)
         layout.contentW = math.floor(layout.frameBoxW * spanX)
         layout.contentH = math.floor(layout.frameBoxH * spanY)
         layout.rowWidth = math.max(120, layout.contentW - 16)
-        layout.titleManaged = o.title ~= nil and o.titlePlacement ~= "inside"
+        layout.titleManaged = o.title ~= nil
         layout.titleOutside = layout.titleManaged
         return layout
     end
@@ -1583,27 +1583,6 @@ local function createThemeFrameWidget(inst, cls)
     return frame
 end
 
-local function addFrameHeading(p, frame, o, layout)
-    -- The template's heading is oversized and ignores our font and colour.
-    -- Leave its artwork in place and give the plaque a single bounded label.
-    frame:SetHeading(FText(""), FText(""))
-    if not layout.titleManaged then return end
-    local scale = mk("ScaleBox", p._tree)
-    scale:SetStretch(2) -- ScaleToFit
-    scale:SetStretchDirection(1) -- DownOnly
-    scale:SetVisibility(VIS_HITINVIS)
-    local tb = makePanelTitle(p, o)
-    local labelSlot = scale:SetContent(tb)
-    if labelSlot then labelSlot:SetHorizontalAlignment(({left=1, center=2, right=3})[o.titleAlign] or 1) end
-    local slot = p._frameBox:AddChildToCanvas(scale)
-    slot:SetAnchors({ Minimum = { X = 0.15, Y = 0.045 }, Maximum = { X = 0.85, Y = 0.135 } })
-    local pad = o.titlePadding
-    local dx, dy = layout.frameBoxW * 0.2, layout.frameBoxH * 0.025
-    slot:SetOffsets(margin(math.min(dx, pad.Left), math.min(dy, pad.Top),
-        math.min(dx, pad.Right), math.min(dy, pad.Bottom)))
-    p._themeOuterTitle, p._themeTitleManaged = tb, true
-end
-
 local function addSolidFrameStrips(frameBox, tree, color, thickness)
     if thickness <= 0 then return end
     local function strip(anchors, offsets)
@@ -1682,7 +1661,9 @@ local function buildPanelHost(inst, p)
                 fslot:SetOffsets(margin(0, 0, 0, 0))
             end
             pcall(function() nativeFrame:SetVisibility(VIS_HITINVIS) end)
-            addFrameHeading(p, nativeFrame, o, layout)
+            -- The native plaque owns the title, exactly like the Mods menu.
+            nativeFrame:SetHeading(FText(o.title or ""), FText(""))
+            p._themeTitleManaged = layout.titleManaged
             p._themeFrame = nativeFrame
         else
             addSolidFrameStrips(frameBox, tree, o.frame.color, o.frame.width or 0)

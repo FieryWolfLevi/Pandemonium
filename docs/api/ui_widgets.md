@@ -66,7 +66,7 @@ Mod.ui.panel("Settings")
 
 | Field | Default | Meaning |
 |---|---|---|
-| `title` | none | heading shown above the rows (or on the native frame heading plaque when a frame is enabled and `titlePlacement` is `"outside"`) |
+| `title` | none | heading above the rows or on the game's native plaque; omit for a blank frame |
 | `x`, `y` | `80`, `100` | top-left screen position in Slate units (Slate applies the viewport DPI scale); for an outer frame this stays the top-left of the expanded host |
 | `width`, `height` | `460`, `360` | panel size in Slate units (minimum 80 x 48); for an outer frame these describe the content/frame box before the frame expands the host |
 | `hidden` | `false` | create it hidden (also accepts `visible = false`) |
@@ -76,7 +76,7 @@ Mod.ui.panel("Settings")
 | `background` | none | optional panel backdrop fill with alpha; strict colour string/table. Omitted keeps the native dark backdrop |
 | `frame` | none | optional panel frame: `true` prefers the game's native frame asset with a solid fallback, or a table configures colour/width/placement/padding/asset |
 | `titleColor` | none | optional heading/title text colour |
-| `titlePlacement` | `"outside"` | `"outside"` puts the title above the framed opening (on the native heading plaque for the asset frame); `"inside"` puts it inside the framed opening above the rows |
+| `titlePlacement` | `"outside"` | Solid frames only: `"outside"` puts the title above the opening; `"inside"` puts it within the opening above the rows |
 | `titleAlign` | `"left"` | heading alignment: `"left"`, `"center"` or `"right"` |
 | `titlePadding` | none | extra heading padding: a non-negative number or `{ Left, Top, Right, Bottom }` in Slate units (0..64) |
 | `buttonBackground` | none | optional fill/background colour for this panel's button rows; accepts a colour string or table (see [Button colours](#button-colours)) |
@@ -194,7 +194,6 @@ local native = Mod.ui.panel{
     title = "Native frame", width = 460, height = 520,
     background = "#050107f0",
     frame = true,                    -- falls back to a solid frame if assets are unavailable
-    titleColor = "#ffd34e",
     titlePlacement = "outside",      -- uses the frame's heading plaque
 }
 native:button("Close", function() native:destroy() end)
@@ -231,7 +230,9 @@ rather than overflowing the host. The native frame asset uses the anchored conte
 8.5% side and 15% top / 14% bottom insets); an outer native frame expands the host so that opening
 keeps the unstyled content dimensions.
 
-The native plaque scales long headings down to fit. `examples/PanelLab` adds a title-screen
+Native frames use the game's green heading when `title` is supplied. Omit `title` or pass an
+empty string for a blank frame. Custom title styling and placement apply to non-native frames
+and unframed panels. `examples/PanelLab` adds a title-screen
 button for cycling through the background, solid frame and native frame examples.
 
 ## Subtitles
