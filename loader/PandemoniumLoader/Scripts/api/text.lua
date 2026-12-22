@@ -2000,14 +2000,27 @@ function M.forMod(m, api, Mod)
                         -- (for example override key "it" with language "pirate"). Prefer key-first
                         -- when the outer key is a known text key; otherwise keep language-first.
                         local onlyLanguages = true
+                        local innerCustom = false
                         for innerKey, innerVal in pairs(v) do
-                            if type(innerVal) ~= "string" or not isKnownLang(M.normalizeAnyLanguage(innerKey)) then
+                            local innerNorm = M.normalizeAnyLanguage(innerKey)
+                            if type(innerVal) ~= "string" or not isKnownLang(innerNorm) then
                                 onlyLanguages = false
                                 break
                             end
+                            if M.normalizeLanguage(innerNorm) == nil then innerCustom = true end
                         end
                         if onlyLanguages then
-                            looksLikeLangFirst = not isKnownTextKey(k)
+                            if isKnownTextKey(k) then
+                                looksLikeLangFirst = false
+                            elseif M.normalizeLanguage(langCode) ~= nil and innerCustom then
+                                -- Built-in outer code used as a text key with a custom/bundle
+                                -- language inside: key-first (for example it = { pirate = ... }).
+                                looksLikeLangFirst = false
+                            else
+                                -- Keep explicit custom-language-first and the existing
+                                -- built-in+built-in ambiguity as language-first.
+                                looksLikeLangFirst = true
+                            end
                         else
                             looksLikeLangFirst = true
                         end

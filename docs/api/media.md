@@ -87,7 +87,8 @@ Mod.audio.restoreAll()
   another mod's voice replacement remains even if the mod that first installed it is disabled. When several
   keys share the same displayed line, the matching base-source line or a bare key distinguishes them; if the
   lines are truly indistinguishable the lexicographically first replacement key is chosen deterministically
-  (never Lua table order).
+  (never Lua table order). If the selected replacement file cannot be played, the next matching key in that
+  order is tried.
 - Any other `SoundWave` is mirrored by watching the playing `AudioComponent`s every 100 ms; `loop` and stop
   follow the original component. The poll only runs while such replacements exist.
 - The same target can only be replaced by one mod at a time. `restoreAll()` is also called automatically when

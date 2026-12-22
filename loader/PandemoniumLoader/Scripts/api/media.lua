@@ -924,7 +924,6 @@ function M.onDialogueText(text, speaker)
         end
         warnOnce("audioVoice:" .. rep.key, rep.modId,
             "cannot play voice replacement for %s: %s", tostring(rep.target), tostring(err))
-        return nil
     end
     return nil
 end

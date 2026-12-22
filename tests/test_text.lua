@@ -1349,3 +1349,44 @@ test("text: subtitle widget switches between known vanilla lines and restores", 
         eq(subtitle.text, "First source line")
     end)
 end)
+
+test("text: key-first built-in language-code override works without a game row", function()
+    local text = newText()
+    local rows = fakeArray({ arrayTextRow("MY_KEY", "Row for key") })
+    local engine = { assets = { DA_LocalizeTextData_UI = textObject("UI", rows) }, widgets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local noRow = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { it = { pirate = "No-row Italian key override" } },
+        }))
+        eq(t.get("it", "pirate"), "No-row Italian key override")
+        eq(t.get("pirate", "it"), nil)
+        truthy(noRow:restore())
+
+        -- Explicit language-first keeps the custom language on the outside.
+        local explicit = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { pirate = { it = "Explicit language-first" } },
+        }))
+        eq(t.get("it", "pirate"), "Explicit language-first")
+        eq(t.get("pirate", "it"), nil)
+        truthy(explicit:restore())
+
+        -- Two built-in codes without a known text key stay language-first (documented ambiguity).
+        local bothBuiltin = assert(t.registerBundle({
+            overrides = { it = { fr = "Built-in outer language-first" } },
+        }))
+        eq(t.get("fr", "it"), "Built-in outer language-first")
+        eq(t.get("it", "fr"), nil)
+        truthy(bothBuiltin:restore())
+
+        -- Normal key-first remains key-first.
+        local normal = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { MY_KEY = { pirate = "Normal key-first" } },
+        }))
+        eq(t.get("MY_KEY", "pirate"), "Normal key-first")
+        truthy(normal:restore())
+    end)
+end)

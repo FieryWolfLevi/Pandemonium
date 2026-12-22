@@ -1150,3 +1150,33 @@ test("audio: duplicate voice lines choose deterministically and base lines disti
     eq(b1, "key_b.ogg")
     eq(b2, "key_b.ogg")
 end)
+
+test("audio: a failed duplicate voice file falls through to the next matching key", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key_a.ogg", "bad")
+    T.write(dir .. "voice/key_b.ogg", "good")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local originalPlay = mx.play
+        mx.play = function(id, opts)
+            if tostring(id.path):find("key_a.ogg", 1, true) then
+                return nil, "cannot decode file"
+            end
+            return originalPlay(id, opts)
+        end
+        local entries = {
+            { key = "KEY_A", text = "Shared voice line" },
+            { key = "KEY_B", text = "Shared voice line" },
+        }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {} }
+        local facade = media.forMod(m, { fs = fs }, Mod)
+        assert(facade.audio.replace("KEY_B", "voice/key_b.ogg"))
+        assert(facade.audio.replace("KEY_A", "voice/key_a.ogg"))
+        emitDialogue(env, "Shared voice line")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].id.path, dir .. "voice/key_b.ogg")
+    end)
+end)
