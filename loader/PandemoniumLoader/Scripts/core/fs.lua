@@ -4,6 +4,8 @@
 local fs = {}
 
 fs.windows = package.config:sub(1, 1) == "\\"
+-- Test seam: force the Windows rename-over-existing fallback on disposable POSIX fixtures.
+fs.windowsReplace = fs.windows
 
 function fs.norm(p)
     return (tostring(p):gsub("\\", "/"))
@@ -29,10 +31,100 @@ function fs.join(...)
     return out
 end
 
+local function errText(err)
+    if err == nil then return "unknown error" end
+    return tostring(err)
+end
+
+local function opError(op, stage, path, err)
+    return string.format("%s: %s '%s' failed: %s", op, stage, tostring(path), errText(err))
+end
+
+local function openChecked(path, mode, op, stage)
+    local ok, f, err = pcall(io.open, path, mode)
+    if not ok then return nil, opError(op, stage .. " open", path, f) end
+    if not f then return nil, opError(op, stage .. " open", path, err) end
+    return f
+end
+
+local function writeChecked(f, data, op, stage, path)
+    local ok, res, err = pcall(f.write, f, data)
+    if not ok then return false, opError(op, stage .. " write", path, res) end
+    if not res then return false, opError(op, stage .. " write", path, err) end
+    return true
+end
+
+local function flushChecked(f, op, stage, path)
+    if type(f.flush) ~= "function" then return true end
+    local ok, res, err = pcall(f.flush, f)
+    if not ok then return false, opError(op, stage .. " flush", path, res) end
+    if not res then return false, opError(op, stage .. " flush", path, err) end
+    return true
+end
+
+local function closeChecked(f, op, stage, path)
+    local ok, res, err = pcall(f.close, f)
+    if not ok then return false, opError(op, stage .. " close", path, res) end
+    if not res then return false, opError(op, stage .. " close", path, err) end
+    return true
+end
+
+local function closeQuiet(f)
+    if f ~= nil and type(f.close) == "function" then pcall(f.close, f) end
+end
+
+local function safeRemove(path)
+    local ok, res, err = pcall(os.remove, path)
+    if not ok then return false, errText(res) end
+    if res then return true end
+    return false, errText(err)
+end
+
+local function renameChecked(from, to, op)
+    local ok, res, err = pcall(os.rename, from, to)
+    if not ok then return false, opError(op, "rename", to, res) end
+    if not res then return false, opError(op, "rename", to, err) end
+    return true
+end
+
+-- Returns "absent" only when ENOENT proves absence, "file" or "directory" when
+-- the path can be classified, and "unknown" when presence/type cannot be proven.
+local function probePath(path)
+    local target = fs.norm(path)
+    if target ~= "/" and not target:match("^%a:/$") then
+        target = target:gsub("/+$", "")
+    end
+    local ok, f, err, code = pcall(io.open, target, "rb")
+    if not ok then
+        return "unknown", "open threw: " .. tostring(f)
+    end
+    if f then
+        local seekOk, pos, serr = pcall(f.seek, f, "end")
+        if seekOk and type(pos) == "number" then
+            closeQuiet(f)
+            return "file", nil
+        end
+        local readOk, data, rerr, rcode = pcall(f.read, f, 0)
+        closeQuiet(f)
+        if readOk and data == nil and (rcode == 21 or tostring(rerr):lower():find("is a directory", 1, true)) then
+            return "directory", nil
+        end
+        return "unknown", "existing path is unreadable or unclassifiable: " .. errText(rerr or serr)
+    end
+    if code == 2 then
+        return "absent", nil
+    end
+    if code == nil then
+        return "unknown", "presence probe failed without errno: " .. errText(err)
+    end
+    -- Existing but unreadable (for example write-only) or a directory whose open/read was refused.
+    return "unknown", "existing path is unreadable or unclassifiable: " .. errText(err)
+end
+
 function fs.exists(path)
-    local f = io.open(path, "rb")
-    if f then f:close(); return true end
-    return false
+    -- Conservative boolean: only proven absence returns false. Thrown or errno-less
+    -- probes are treated as existing so callers never authorize overwrite/fallback.
+    return probePath(path) ~= "absent"
 end
 
 function fs.read(path)
@@ -374,108 +466,238 @@ end
 -- ---------------------------------------------------------------------------
 
 function fs.remove(path)
-    local ok, err = os.remove(path)
-    if ok and index.available then
+    local ok, res, err = pcall(os.remove, path)
+    if not ok then return false, errText(res) end
+    if not res then return false, errText(err) end
+    if index.available then
         local rel = indexFileRel(path)
         if rel then index.files[rel] = nil end
     end
-    return ok, err
-end
-
--- Moves tmp over dst. Windows refuses to rename over an existing file, so the old dst is
--- parked as dst..".old" first and put back if the second rename fails: dst is never lost.
-local function replaceFile(tmp, dst)
-    if os.rename(tmp, dst) then return true end
-    local old = dst .. ".old"
-    os.remove(old)
-    local parked = os.rename(dst, old)
-    local ok, err = os.rename(tmp, dst)
-    if not ok then
-        if parked then os.rename(old, dst) end
-        return false, err
-    end
-    if parked then os.remove(old) end
     return true
 end
 
--- Writes data to path (via a temp file so a crash cannot leave half a file behind).
+local function backupPath(dst)
+    local base = dst .. ".old"
+    local state, detail = probePath(base)
+    if state == "absent" then return base end
+    if state == "unknown" then return nil, detail end
+    for i = 1, 1000 do
+        local candidate = base .. "." .. i
+        local cstate, cdetail = probePath(candidate)
+        if cstate == "absent" then return candidate end
+        if cstate == "unknown" then return nil, cdetail end
+    end
+    return nil, "all backup names are occupied"
+end
+
+-- Moves tmp over dst. On Windows an existing destination blocks os.rename, so it is
+-- parked under a fresh operation-owned backup name (never deleting an unrelated
+-- dst..".old") and restored if installing tmp fails. On other systems a failed
+-- rename is a real replacement error: keep the destination untouched.
+local function replaceFile(tmp, dst, op)
+    local ok, err = renameChecked(tmp, dst, op)
+    if ok then return true end
+    local firstErr = err
+    if not (fs.windows or fs.windowsReplace) then return false, firstErr end
+    local dstState, dstDetail = probePath(dst)
+    if dstState == "directory" then
+        return false, firstErr .. "; destination is a directory: '" .. dst .. "'"
+    end
+    if dstState ~= "file" then
+        if dstState == "unknown" then
+            return false, firstErr .. "; destination presence could not be established: " .. errText(dstDetail)
+        end
+        return false, firstErr
+    end
+    local backup, berr = backupPath(dst)
+    if not backup then
+        return false, firstErr .. "; could not allocate a backup path for '" .. dst .. "': " .. errText(berr)
+    end
+    local parked, perr = renameChecked(dst, backup, op)
+    if not parked then
+        return false, firstErr .. "; could not park previous file '" .. dst .. "': " .. perr
+    end
+    local ok2, err2 = renameChecked(tmp, dst, op)
+    if not ok2 then
+        local restored, rerr = renameChecked(backup, dst, op)
+        if restored then return false, err2 end
+        return false, err2 .. "; previous file remains at '" .. backup .. "' but restore failed: " .. rerr
+    end
+    safeRemove(backup)
+    return true
+end
+
+-- Chooses a temporary path owned by this operation. Existing regular files and
+-- directories at competing temp names are unrelated data and are skipped. A
+-- blocking directory at dst..".tmp" retains its legacy open/fallback behavior.
+-- Write-only/unclassifiable temps and unknown presence probes fail closed.
+local function tempPath(dst)
+    local base = dst .. ".tmp"
+    local state, detail = probePath(base)
+    if state == "absent" or state == "directory" then return base, nil end
+    if state == "unknown" then return nil, detail end
+    for i = 1, 1000 do
+        local candidate = base .. "." .. i
+        local cstate, cdetail = probePath(candidate)
+        if cstate == "absent" then return candidate, nil end
+        if cstate == "unknown" then return nil, cdetail end
+    end
+    return nil, "all temporary names are occupied"
+end
+
+-- Writes data to path via a temporary file. A write, flush, close or replacement
+-- failure preserves the previous destination; direct writing is only safe when the
+-- destination is proven absent (for example when a competing temp path blocks).
 function fs.write(path, data)
-    local tmp = path .. ".tmp"
-    local f, err = io.open(tmp, "wb")
+    local tmp, tdetail = tempPath(path)
+    if not tmp then
+        return false, "fs.write: cannot verify temporary path for '" .. tostring(path) .. "': " .. errText(tdetail)
+    end
+    local f, oerr = openChecked(tmp, "wb", "fs.write", "temporary")
     if not f then
-        -- maybe the temp name is the problem; try writing directly
-        f, err = io.open(path, "wb")
-        if not f then return false, err end
-        f:write(data)
-        f:close()
+        local dstState, dstDetail = probePath(path)
+        if dstState ~= "absent" then
+            local why = oerr .. " (existing destination preserved)"
+            if dstState == "unknown" then
+                why = oerr .. " (destination presence could not be established: " .. errText(dstDetail) .. ")"
+            end
+            return false, why
+        end
+        local g, derr = openChecked(path, "wb", "fs.write", "fallback")
+        if not g then return false, derr end
+        local ok, err = writeChecked(g, data, "fs.write", "fallback", path)
+        if ok then ok, err = flushChecked(g, "fs.write", "fallback", path) end
+        if ok then ok, err = closeChecked(g, "fs.write", "fallback", path) else closeQuiet(g) end
+        if not ok then
+            safeRemove(path)
+            return false, err
+        end
         indexAddFile(path, #data)
         return true
     end
-    local ok, werr = f:write(data)
-    f:close()
-    if not ok then os.remove(tmp); return false, werr end
-    local rok, rerr = replaceFile(tmp, path)
+    local ok, err = writeChecked(f, data, "fs.write", "temporary", tmp)
+    if ok then
+        ok, err = flushChecked(f, "fs.write", "temporary", tmp)
+    end
+    if ok then
+        ok, err = closeChecked(f, "fs.write", "temporary", tmp)
+    else
+        closeQuiet(f)
+    end
+    if not ok then
+        safeRemove(tmp)
+        return false, err
+    end
+    local rok, rerr = replaceFile(tmp, path, "fs.write")
     if not rok then
-        os.remove(tmp)
-        local g = io.open(path, "wb")
-        if not g then return false, rerr end
-        g:write(data)
-        g:close()
+        safeRemove(tmp)
+        return false, rerr
     end
     indexAddFile(path, #data)
     return true
 end
 
-local function pump(inp, out)
+local function pump(inp, out, op, srcPath, outPath, stage)
     while true do
-        local chunk = inp:read(1024 * 1024)
-        if not chunk then return true end
-        local wok, werr = out:write(chunk)
-        if not wok then return false, werr end
+        local rok, chunk, rerr = pcall(inp.read, inp, 1024 * 1024)
+        if not rok then return false, opError(op, stage .. " read", srcPath, chunk) end
+        if not chunk then
+            if rerr then return false, opError(op, stage .. " read", srcPath, rerr) end
+            return true
+        end
+        local wok, res, werr = pcall(out.write, out, chunk)
+        if not wok then return false, opError(op, stage .. " write", outPath, res) end
+        if not res then return false, opError(op, stage .. " write", outPath, werr) end
     end
 end
 
--- Chunked binary copy through a temp file (falls back to writing dst directly, like fs.write,
--- when the temp file cannot be created or moved into place). Returns true or false, err.
+-- Chunked binary copy through a temp file. Any read, write, flush, close or
+-- replacement failure preserves an existing destination. A direct fallback is used
+-- only when the temp file cannot be created and the destination is missing.
 function fs.copy(src, dst)
-    local inp, err = io.open(src, "rb")
-    if not inp then return false, err end
-    local tmp = dst .. ".tmp"
-    local out = io.open(tmp, "wb")
-    local ok, cerr, viaTmp = true, nil, false
+    local inp, oerr = openChecked(src, "rb", "fs.copy", "source")
+    if not inp then return false, oerr end
+    local tmp, tdetail = tempPath(dst)
+    if not tmp then
+        closeQuiet(inp)
+        return false, "fs.copy: cannot verify temporary path for '" .. tostring(dst) .. "': " .. errText(tdetail)
+    end
+    local out, terr = openChecked(tmp, "wb", "fs.copy", "temporary")
     if out then
-        ok, cerr = pump(inp, out)
-        out:close()
+        local ok, err = pump(inp, out, "fs.copy", src, tmp, "temporary")
+        if ok then ok, err = flushChecked(out, "fs.copy", "temporary", tmp) end
+        if ok then ok, err = closeChecked(out, "fs.copy", "temporary", tmp) else closeQuiet(out) end
         if ok then
-            local rok = replaceFile(tmp, dst)
-            if rok then viaTmp = true else os.remove(tmp) end
-        else
-            os.remove(tmp)
+            local rok, rerr = replaceFile(tmp, dst, "fs.copy")
+            if rok then
+                closeQuiet(inp)
+                indexAddFile(dst, fs.size(dst) or 0)
+                return true
+            end
+            ok, err = false, rerr
         end
+        safeRemove(tmp)
+        closeQuiet(inp)
+        return false, err
     end
-    if not viaTmp and ok then
-        -- direct write fallback; re-read the source from the start
-        inp:seek("set", 0)
-        local d, derr = io.open(dst, "wb")
-        if not d then inp:close(); return false, derr end
-        ok, cerr = pump(inp, d)
-        d:close()
-        if not ok then os.remove(dst) end
+    closeQuiet(inp)
+    local dstState, dstDetail = probePath(dst)
+    if dstState ~= "absent" then
+        if dstState == "unknown" then
+            return false, terr .. " (destination presence could not be established: " .. errText(dstDetail) .. ")"
+        end
+        return false, terr .. " (existing destination preserved)"
     end
-    inp:close()
-    if not ok then return false, cerr end
+    local src2, serr = openChecked(src, "rb", "fs.copy", "source")
+    if not src2 then return false, serr end
+    local out2, derr = openChecked(dst, "wb", "fs.copy", "fallback")
+    if not out2 then
+        closeQuiet(src2)
+        return false, derr
+    end
+    local ok, err = pump(src2, out2, "fs.copy", src, dst, "fallback")
+    if ok then ok, err = flushChecked(out2, "fs.copy", "fallback", dst) end
+    if ok then ok, err = closeChecked(out2, "fs.copy", "fallback", dst) else closeQuiet(out2) end
+    closeQuiet(src2)
+    if not ok then
+        safeRemove(dst)
+        return false, err
+    end
     indexAddFile(dst, fs.size(dst) or 0)
     return true
 end
 
--- True if the directory exists and is writable (probed by creating a file).
+-- True if the path is a directory. Read-only classification is tried first, so
+-- POSIX operations do not create any probe. On Windows where reading a directory
+-- open is refused, use the native listing host when available; otherwise use an
+-- operation-owned unique writable marker and never touch an existing .pndm_probe.
 function fs.isDir(path)
-    local probe = fs.join(path, ".pndm_probe")
-    local f = io.open(probe, "wb")
-    if not f then return false end
-    f:close()
-    os.remove(probe)
-    return true
+    local state = probePath(path)
+    if state == "directory" then return true end
+    if state == "file" or state == "absent" then return false end
+    if type(fs.dirExists) == "function" then
+        local ok, res = pcall(fs.dirExists, path)
+        if ok and res == true then return true end
+    end
+    local base = fs.join(path, ".pndm_probe")
+    local baseState = probePath(base)
+    local probe = nil
+    if baseState == "absent" then
+        probe = base
+    else
+        for i = 1, 1000 do
+            local candidate = base .. "." .. i
+            local cstate = probePath(candidate)
+            if cstate == "absent" then probe = candidate; break end
+            if cstate == "unknown" then break end
+        end
+    end
+    if not probe then return false end
+    local ok, f = pcall(io.open, probe, "wb")
+    if not ok or not f then return false end
+    local closed = pcall(f.close, f)
+    pcall(os.remove, probe)
+    return closed
 end
 
 local function safePath(path)

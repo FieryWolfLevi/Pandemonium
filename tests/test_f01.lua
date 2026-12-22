@@ -14,6 +14,7 @@ local conflictsMod = require("core.conflicts")
 local profilesMod = require("core.profiles")
 local stateMod = require("core.state")
 local ownership = require("core.ownership")
+local faults = require("fault_fs")
 local test, eq = T.test, T.eq
 
 local function newMod(dir, id)
@@ -516,6 +517,89 @@ test("profiles: failures from setEnabled are reported per mod", function()
     s.setProfile("p", { A = true }, 1)
     local res = P.apply("p")
     eq(res.ok, false); eq(res.failed[1].id, "A"); T.contains(res.failed[1].error, "unknown")
+end)
+
+test("profiles: failed state save preserves file, reports failure and retries", function()
+    local dir = T.tmpdir()
+    local path = dir .. "state.json"
+    local sibling = dir .. "unrelated.txt"
+    T.write(sibling, "unrelated-data")
+    local s = stateMod.load(fs, path)
+    s.setProfile("Base", { A = true, B = false }, 1)
+    s.setProfile("Swap", { A = false, B = true }, 2)
+    s.setActiveProfile("Base")
+    T.truthy(s.save())
+    local before = T.read(path)
+    local mods = {
+        { id = "A", enabled = true, state = "loaded" },
+        { id = "B", enabled = false, state = "disabled" },
+    }
+    local calls = {}
+    local P = profilesMod.new({
+        state = function() return s end,
+        list = function() return mods end,
+        setEnabled = function(id, v)
+            calls[#calls + 1] = (v and "+" or "-") .. id
+            for _, mm in ipairs(mods) do if mm.id == id then mm.enabled = v end end
+            return { restartRequired = false }
+        end,
+        now = function() return 3 end,
+    })
+
+    local res
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected profile close failure" }),
+    }, function()
+        res = P.apply("Swap")
+    end)
+    eq(res.ok, false)
+    local stateFailure
+    for _, failure in ipairs(res.failed) do
+        if failure.id == "(state)" then stateFailure = failure end
+    end
+    T.truthy(stateFailure, "state save failure reported")
+    T.contains(stateFailure.error, "injected profile close failure")
+    eq(table.concat(calls, ","), "-A,+B")
+    eq(T.read(path), before, "failed apply preserves previous state file")
+    eq(s.dirty, true)
+    eq(s.activeProfile, "Swap", "pending active profile retained")
+    eq(s.profiles.Swap.mods.A, false)
+    eq(s.profiles.Swap.mods.B, true)
+    eq(T.read(sibling), "unrelated-data")
+    T.falsy(fs.exists(path .. ".tmp"))
+
+    -- retry without the fault saves the pending profile/active state
+    local retry = P.apply("Swap")
+    eq(retry.ok, true)
+    eq(s.dirty, false)
+    local fresh = stateMod.load(fs, path)
+    eq(fresh.activeProfile, "Swap")
+    eq(fresh.profiles.Swap.mods.A, false)
+    eq(fresh.profiles.Swap.mods.B, true)
+    eq(fresh.profiles.Base.mods.A, true)
+
+    -- profile save failure returns nil, error and retries the pending profile
+    local beforeSave = T.read(path)
+    local saved, serr
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected profile close failure" }),
+    }, function()
+        saved, serr = P.save("Next")
+    end)
+    eq(saved, nil)
+    T.contains(tostring(serr), "injected profile close failure")
+    eq(T.read(path), beforeSave)
+    eq(s.dirty, true)
+    eq(s.profiles.Next.mods.A, false)
+    eq(s.profiles.Next.mods.B, true)
+    eq(T.read(sibling), "unrelated-data")
+    local saved2, serr2 = P.save("Next")
+    T.truthy(saved2, serr2)
+    local fresh2 = stateMod.load(fs, path)
+    eq(fresh2.activeProfile, "Next")
+    eq(fresh2.profiles.Next.mods.A, false)
+    eq(fresh2.profiles.Next.mods.B, true)
+    eq(fresh2.profiles.Swap.mods.B, true)
 end)
 
 ------------------------------------------------------------------------ registry integration
