@@ -1,0 +1,353 @@
+-- Tests for api.overlay (pure helpers + mock UE5 runtime) and Mod.assets.overlay integration.
+local overlay = require("api.overlay")
+local assets = require("api.assets")
+local fs = require("core.fs")
+local eq, test = T.eq, T.test
+
+local function vec(x, y, z) return { X = x, Y = y, Z = z } end
+local function close(a, b, eps)
+    eps = eps or 1e-4
+    if math.abs(a - b) > eps then
+        error(string.format("expected %g ≈ %g (diff %g > %g)", a, b, math.abs(a - b), eps), 2)
+    end
+end
+
+test("overlay: extractMovieStem handles urls, paths, extensions and query strings", function()
+    eq(overlay.extractMovieStem("T_FAM_DRINK_A_TYPEA_01"), "T_FAM_DRINK_A_TYPEA_01")
+    eq(overlay.extractMovieStem("file://Z:/game/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4"), "T_FAM_STANDBY_A_TYPEC_07")
+    eq(overlay.extractMovieStem("/Game/Bacchus/Movie/Fam/t_fam_cheers_a_typea.mp4?loop=1"), "T_FAM_CHEERS_A_TYPEA")
+    eq(overlay.extractMovieStem(""), nil)
+    eq(overlay.extractMovieStem(nil), nil)
+end)
+
+test("overlay: normalizeTarget handles video stems and image package paths", function()
+    local v = assert(overlay.normalizeTarget("Content/Bacchus/Movie/Fam/T_FAM_DRINK_A_TYPEA_01.mp4", "video"))
+    eq(v.stem, "T_FAM_DRINK_A_TYPEA_01")
+    eq(v.path, nil)
+
+    local img = assert(overlay.normalizeTarget("Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png", "image"))
+    eq(img.stem, "T_FAM_STAND1_I_TYPEA")
+    eq(img.path, "/game/bacchus/art/character/fam/texture/t_fam_stand/t_fam_stand1_i_typea")
+
+    local bare = assert(overlay.normalizeTarget("T_FAM_STAND2_I_TYPEA", "image"))
+    eq(bare.stem, "T_FAM_STAND2_I_TYPEA")
+    eq(bare.path, nil)
+
+    local bad, err = overlay.normalizeTarget("", "video")
+    eq(bad, nil); T.contains(err, "empty")
+end)
+
+test("overlay: resolveZOrder validates bounds and defaults to 1", function()
+    eq(overlay.resolveZOrder(nil), 1)
+    eq(overlay.resolveZOrder({}), 1)
+    eq(overlay.resolveZOrder({ zOrder = 5 }), 5)
+    local z, err = overlay.resolveZOrder({ zOrder = 0 })
+    eq(z, nil); T.contains(err, "between 0")
+    z, err = overlay.resolveZOrder({ zOrder = -1 })
+    eq(z, nil); T.contains(err, "between 0")
+    z, err = overlay.resolveZOrder({ zOrder = 1001 })
+    eq(z, nil); T.contains(err, "between 0")
+    z, err = overlay.resolveZOrder({ zOrder = "high" })
+    eq(z, nil); T.contains(err, "finite")
+    z, err = overlay.resolveZOrder({ zOrder = math.huge })
+    eq(z, nil); T.contains(err, "finite")
+end)
+
+test("overlay: depthForZOrder separates stacked layers monotonically", function()
+    close(overlay.depthForZOrder(1), 0.5)
+    close(overlay.depthForZOrder(2), 1.0)
+    close(overlay.depthForZOrder(3), 1.5)
+end)
+
+test("overlay: shouldSeekSync triggers only beyond threshold", function()
+    eq(overlay.shouldSeekSync(10000000, 10500000), false)
+    eq(overlay.shouldSeekSync(10000000, 11200000), false)
+    eq(overlay.shouldSeekSync(10000000, 11200001), true)
+    eq(overlay.shouldSeekSync(10000000, 8000000), true)
+    eq(overlay.shouldSeekSync(nil, 10000000), false)
+    eq(overlay.shouldSeekSync(10000000, nil), false)
+end)
+
+test("overlay: sameWorldKey matches streaming sublevels and rejects Boot vs MainGame", function()
+    eq(overlay.sameWorldKey("/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame", "full",
+        "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam", "full"), true)
+    eq(overlay.sameWorldKey("LV_Sandbox_MainGame", "level", "LV_Sandbox_MainGame", "level"), true)
+    eq(overlay.sameWorldKey("Boot", "level", "LV_Sandbox_MainGame", "level"), false)
+    eq(overlay.sameWorldKey("/Game/Bacchus/Maps/Boot", "full",
+        "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam", "full"), false)
+    eq(overlay.sameWorldKey(nil, nil, "LV_Sandbox_MainGame", "level"), true)
+end)
+
+test("overlay: computeFullFrameRelativeTransform avoids scZ=0.0005 singularity", function()
+    local planeBasis = {
+        center = vec(0, -244, 106.8),
+        ax = vec(0, 1, 0), ay = vec(0, 0, 1), az = vec(1, 0, 0),
+        rightVec = vec(0, 1, 0), vertVec = vec(0, 0, 1), normalVec = vec(1, 0, 0),
+        horizLen = 111.0, vertLen = 215.6,
+        scX = 1.11, scY = 2.156, scZ = 0.0005,
+    }
+    local parentBasis = {
+        center = vec(0, -244, 0),
+        ax = vec(1, 0, 0), ay = vec(0, 1, 0), az = vec(0, 0, 1),
+        rightVec = vec(0, 1, 0), vertVec = vec(0, 0, 1), normalVec = vec(1, 0, 0),
+        horizLen = 100, vertLen = 100,
+        scX = 1, scY = 1, scZ = 1,
+    }
+    local rLoc, _, rScale = overlay.computeFullFrameRelativeTransform(planeBasis, parentBasis, 0.5)
+    close(rLoc.X, 0.5)
+    close(rLoc.Y, 0.0)
+    close(rLoc.Z, 106.8)
+    close(rScale.X, 1.11)
+    close(rScale.Y, 2.156)
+    close(rScale.Z, 1.0)
+end)
+
+test("overlay: register stacks multiple mods by zOrder and unregister cleans up cleanly", function()
+    overlay._reset()
+    local e1 = assert(overlay.register({ modId = "A", kind = "video", target = "T_FAM_DRINK_A_TYPEA_01", path = "/a.mp4", zOrder = 2 }))
+    local e2 = assert(overlay.register({ modId = "B", kind = "video", target = "T_FAM_DRINK_A_TYPEA_01", path = "/b.mp4", zOrder = 1 }))
+    local e3 = assert(overlay.register({ modId = "C", kind = "video", target = "T_FAM_DRINK_A_TYPEA_01", path = "/c.mp4", zOrder = 2 }))
+
+    local active = overlay.selectActiveVideoOverlays("T_FAM_DRINK_A_TYPEA_01")
+    eq(#active, 3)
+    eq(active[1].modId, "B")
+    eq(active[2].modId, "A")
+    eq(active[3].modId, "C")
+
+    eq(overlay.unregister(e1), true)
+    eq(overlay.unregister(e1), false)
+    active = overlay.selectActiveVideoOverlays("T_FAM_DRINK_A_TYPEA_01")
+    eq(#active, 2)
+    eq(active[1].modId, "B")
+    eq(active[2].modId, "C")
+
+    overlay._reset()
+    eq(#overlay.selectActiveVideoOverlays("T_FAM_DRINK_A_TYPEA_01"), 0)
+end)
+
+----------------------------------------------------------------------------------------------
+-- Mod.assets.overlay + replaceFromFolder({ overlay = true }) integration tests
+----------------------------------------------------------------------------------------------
+local function makeMockEnv()
+    local env = { imported = {}, hooks = {}, spawned = {}, constructed = {}, midParams = {}, opened = {} }
+    local saved = {}
+    local names = {
+        "ImportTexture", "StaticFindObject", "LoadAsset", "StaticConstructObject",
+        "RegisterHook", "NotifyOnNewObject", "FindAllOf", "FindFirstOf",
+        "ExecuteWithDelay", "ExecuteInGameThread", "FName",
+    }
+    for _, n in ipairs(names) do saved[n] = rawget(_G, n) end
+    env.restore = function()
+        for _, n in ipairs(names) do rawset(_G, n, saved[n]) end
+    end
+
+    local function makeObj(cls, full)
+        local o = { _cls = cls, _full = full, bHidden = false, bHiddenInGame = false, bVisible = true }
+        function o:IsValid() return true end
+        function o:GetFullName() return full end
+        function o:GetFName() return { ToString = function() return full:match("([^%.]+)$") or full end } end
+        function o:GetWorld() return env.world end
+        function o:GetAddress() return tostring(o) end
+        return o
+    end
+
+    env.world = makeObj("World", "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame")
+    env.gi = makeObj("GameInstance", "GameInstance /Game/Bacchus/BP_GI")
+    env.gi.ReferencedObjects = { Add = function() end }
+    env.world.OwningGameInstance = env.gi
+
+    local gs = makeObj("GameplayStatics", "/Script/Engine.Default__GameplayStatics")
+    function gs:GetCurrentLevelName() return "LV_Sandbox_MainGame" end
+    function gs:GetPlayerCameraManager()
+        return { GetCameraLocation = function() return vec(200, 0, 150) end }
+    end
+    function gs:BeginDeferredActorSpawnFromClass()
+        local a = makeObj("StaticMeshActor", "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.StaticMeshActor_" .. (#env.spawned + 1))
+        local comp = makeObj("StaticMeshComponent", a._full .. ".StaticMeshComponent0")
+        function comp:SetMobility() end
+        function comp:SetCollisionEnabled() end
+        function comp:SetCastShadow() end
+        function comp:SetStaticMesh() end
+        function comp:SetVisibility() end
+        function comp:SetHiddenInGame() end
+        function comp:SetTranslucentSortPriority(p) comp.sortPriority = p end
+        function comp:SetRelativeScale3D(s) comp.relScale = s end
+        function comp:K2_SetRelativeLocationAndRotation(l, r) comp.relLoc, comp.relRot = l, r end
+        function comp:CreateDynamicMaterialInstance(_, mat)
+            local mid = makeObj("MaterialInstanceDynamic", "MID_" .. tostring(mat._full))
+            function mid:SetTextureParameterValue(k, v)
+                env.midParams[#env.midParams + 1] = { mat = mat._full, key = tostring(k), val = v }
+            end
+            function mid:SetScalarParameterValue(k, v)
+                env.midParams[#env.midParams + 1] = { mat = mat._full, key = tostring(k), val = v }
+            end
+            return mid
+        end
+        function comp:SetMaterial(_, m) comp.mat = m end
+        a.StaticMeshComponent = comp
+        function a:SetActorEnableCollision() end
+        function a:SetActorHiddenInGame(h) a.bHidden = h end
+        function a:K2_AttachToComponent(parent) a.attachedTo = parent end
+        function a:K2_DestroyActor() a.destroyed = true end
+        env.spawned[#env.spawned + 1] = a
+        return a
+    end
+    function gs:FinishSpawningActor(a) return a end
+
+    local planeMesh = makeObj("StaticMesh", "/Engine/BasicShapes/Plane.Plane")
+    local matChroma = makeObj("Material", "/Game/Bacchus/Art/Shared/BaseMaterial/BaseM_ChromaKey.BaseM_ChromaKey")
+    local matSprite = makeObj("Material", "/Game/Bacchus/Art/Shared/BaseMaterial/BaseM_SpriteMaterial.BaseM_SpriteMaterial")
+    local clsMP = makeObj("Class", "/Script/MediaAssets.MediaPlayer")
+    local clsMT = makeObj("Class", "/Script/MediaAssets.MediaTexture")
+    local clsSMA = makeObj("Class", "/Script/Engine.StaticMeshActor")
+    local objs = {
+        ["/Script/Engine.Default__GameplayStatics"] = gs,
+        ["/Script/Engine.StaticMeshActor"] = clsSMA,
+        ["/Script/MediaAssets.MediaPlayer"] = clsMP,
+        ["/Script/MediaAssets.MediaTexture"] = clsMT,
+        ["/Engine/BasicShapes/Plane.Plane"] = planeMesh,
+        ["/Game/Bacchus/Art/Shared/BaseMaterial/BaseM_ChromaKey.BaseM_ChromaKey"] = matChroma,
+        ["/Game/Bacchus/Art/Shared/BaseMaterial/BaseM_SpriteMaterial.BaseM_SpriteMaterial"] = matSprite,
+    }
+
+    local baseMp = makeObj("MediaPlayer", "/Game/Bacchus/Gameplay/Character/Fam/MP_MainGame_Fam_00.MP_MainGame_Fam_00")
+    function baseMp:IsPlaying() return true end
+    function baseMp:IsPaused() return false end
+    function baseMp:IsLooping() return true end
+    function baseMp:GetRate() return 1.0 end
+    function baseMp:GetUrl() return "file://game/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4" end
+    function baseMp:GetTime() return { Ticks = 5000000 } end
+    objs["/Game/Bacchus/Gameplay/Character/Fam/MP_MainGame_Fam_00.MP_MainGame_Fam_00"] = baseMp
+
+    local battle = makeObj("BP_BT0000_C", "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.BP_BT0000_C_1")
+    local pm = makeObj("StaticMeshComponent", battle._full .. ".PlaneMovie")
+    function pm:IsVisible() return true end
+    function pm:K2_GetComponentLocation() return vec(0, -200, 170) end
+    function pm:K2_GetComponentScale() return vec(1, 1, 1) end
+    function pm:GetForwardVector() return vec(1, 0, 0) end
+    function pm:GetRightVector() return vec(0, 1, 0) end
+    function pm:GetUpVector() return vec(0, 0, 1) end
+    battle.RootComponent = pm
+    battle.PlaneMovie = pm
+    env.battle = battle
+
+    rawset(_G, "FName", function(s) return s end)
+    rawset(_G, "ImportTexture", function(path)
+        local tex = makeObj("Texture2D", "ImportedTex:" .. path)
+        env.imported[#env.imported + 1] = tex
+        return tex
+    end)
+    rawset(_G, "StaticFindObject", function(p) return objs[p] end)
+    rawset(_G, "LoadAsset", function(p) return objs[p] end)
+    rawset(_G, "StaticConstructObject", function(cls)
+        local o = makeObj(cls._full, cls._full .. "_" .. (#env.constructed + 1))
+        if cls == clsMP then
+            function o:OpenFile(p) env.opened[#env.opened + 1] = p; return true end
+            function o:OpenUrl(p) env.opened[#env.opened + 1] = p; return true end
+            function o:Close() end
+            function o:Play() end
+            function o:Pause() end
+            function o:Seek() end
+            function o:IsPaused() return false end
+            function o:GetRate() return 1.0 end
+            function o:SetRate() end
+            function o:SetLooping() end
+            function o:GetTime() return { Ticks = 5000000 } end
+        elseif cls == clsMT then
+            function o:SetMediaPlayer(mp) o.mp = mp end
+            function o:UpdateResource() end
+        end
+        env.constructed[#env.constructed + 1] = o
+        return o
+    end)
+    rawset(_G, "RegisterHook", function(path, fn) env.hooks[path] = fn end)
+    rawset(_G, "NotifyOnNewObject", function() end)
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BP_BT0000_C" then return { battle } end
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function(cls)
+        if cls == "World" then return env.world end
+        if cls == "GameInstance" then return env.gi end
+        return nil
+    end)
+    rawset(_G, "ExecuteWithDelay", function() return true end)
+    rawset(_G, "ExecuteInGameThread", function(fn) fn() end)
+    return env
+end
+
+test("assets: overlay() opens #00FF00 video with BaseM_ChromaKey and restores cleanly", function()
+    local env = makeMockEnv()
+    local dir = T.tmpdir()
+    local rel = "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4"
+    T.write(dir .. rel, "mp4")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "OverlayMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+
+        local h, herr = Mod.assets.overlay(nil, rel, { zOrder = 2 })
+        eq(herr, nil)
+        T.truthy(h)
+        eq(h.kind, "video")
+        eq(h.overlay, true)
+        eq(h.zOrder, 2)
+        eq(h.target, "T_FAM_STANDBY_A_TYPEC_07")
+        eq(#env.opened, 1)
+        T.contains(env.opened[1], "T_FAM_STANDBY_A_TYPEC_07.mp4")
+
+        local foundChroma = false
+        for _, p in ipairs(env.midParams) do
+            if p.mat:find("BaseM_ChromaKey", 1, true) and p.key == "Texture00" then
+                foundChroma = true
+            end
+        end
+        T.truthy(foundChroma, "expected BaseM_ChromaKey Texture00 parameter binding")
+
+        eq(h:restore(), true)
+        eq(h:isActive(), false)
+        eq(#env.spawned, 1)
+        eq(env.spawned[1].bHidden, true)
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("assets: replaceFromFolder({ overlay = true }) accepts png/mp4, rejects audio/json", function()
+    local env = makeMockEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4", "mp4")
+    T.write(dir .. "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png", "png")
+    T.write(dir .. "overlays/voice/HELLO.ogg", "ogg")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m1 = { id = "ModA", dir = dir, enabled = true, cleanups = {} }
+        local ModA = { log = { warn = function() end, info = function() end } }
+        ModA.assets = assets.forMod(m1, { fs = fs }, ModA)
+
+        local count, errs = ModA.assets.replaceFromFolder("overlays", { overlay = true, zOrder = 1 })
+        eq(count, 2)
+        T.truthy(type(errs) == "table" and #errs == 1)
+        T.contains(errs[1], "only supports image")
+
+        -- Second mod can stack on the same target without conflict!
+        local m2 = { id = "ModB", dir = dir, enabled = true, cleanups = {} }
+        local ModB = { log = { warn = function() end, info = function() end } }
+        ModB.assets = assets.forMod(m2, { fs = fs }, ModB)
+        local h2, h2err = ModB.assets.replace(nil, "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4", { overlay = true, zOrder = 3 })
+        eq(h2err, nil)
+        T.truthy(h2)
+        eq(h2.overlay, true)
+        eq(h2.zOrder, 3)
+
+        -- Disabling ModA cleans up only ModA's overlays
+        m1.enabled = false
+        T.truthy(require("core.ownership").drain(m1.cleanups))
+        eq(h2:isActive(), true)
+        eq(ModB.assets.restoreAll(), 1)
+        eq(h2:isActive(), false)
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)

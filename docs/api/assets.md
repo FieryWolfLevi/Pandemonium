@@ -197,6 +197,34 @@ mod that gates optional generated files with a directory marker must check that 
 Other layouts, unsupported extensions and target collisions are collected in the second return value,
 and the remaining files are still applied.
 
+## Overlaying animations and sprites (no base-game pixels shipped)
+
+To add a hat, accessory, or visual tweak without redistributing copyrighted base-game art, ship only
+your overlay layers and draw them on top of the game's matching asset at runtime:
+
+```lua
+-- Bulk folder overlay (mirrors Content/Bacchus/... 1-to-1)
+local count, errs = Mod.assets.replaceFromFolder("overlays", { overlay = true })
+
+-- Single target overlay (optional zOrder stacks multiple mods; default 1)
+local h = Mod.assets.overlay(
+    "Content/Bacchus/Movie/Fam/T_FAM_DRINK_A_TYPEA_01.mp4",
+    "overlays/Content/Bacchus/Movie/Fam/T_FAM_DRINK_A_TYPEA_01.mp4",
+    { zOrder = 1 }
+)
+-- Later:
+if h then h:restore() end
+```
+
+Transparency is chosen automatically by file type to match what the game natively uses (no manual keying flags):
+
+- **`.mp4` video overlays** (Femme battle animations) use the game's native `#00FF00` green-screen chroma-key material (`BaseM_ChromaKey`, `Texture00`, falling back to `MI_Fam_Movie` / `BaseM_ChromaKeySimple`). Export from Krita at the matching resolution and frame rate (`2560×1440` @ `24 fps`, H.264) over a solid `#00FF00` background.
+- **`.png` image overlays** (standing bar Femme `T_FAM_STAND1_I_TYPEA` / `T_FAM_STAND2_I_TYPEA` and flipbook frames) use native RGBA alpha transparency with depth-tested `BaseM_SpriteMaterial` (`SpriteTexture`). Export from Krita with a transparent background (hide the reference layer first).
+
+Overlays attach 1:1 to `BP_BT0000_C.PlaneMovie` (battle movies and flipbooks) and `BP_LookPlayerCamera_C.RootComponent` (standing bar sprite) — no manual coordinate tables or pose math required. Multiple mods can stack overlays on the same target using `zOrder` (higher values render in front).
+
+`Mod.assets.replace(target, file, { overlay = true, zOrder = 1 })` forwards to `Mod.assets.overlay`. Audio and JSON files are rejected in overlay mode (when using `replaceFromFolder`, unsupported entries are reported in `errs` while valid overlays still load).
+
 ## Restoring and mod lifecycle
 
 Every replacement returns a handle with:
@@ -207,6 +235,8 @@ Every replacement returns a handle with:
 | `target` | the target path/key you passed (or a label for text files) |
 | `file` / `path` | the replacement file you passed / its absolute path |
 | `object` | the imported `Texture2D` for images |
+| `overlay` | `true` when installed via `overlay()` or `{ overlay = true }` |
+| `zOrder` | numeric layer order for overlay handles |
 | `count` | number of references/sources changed, when known |
 | `:restore()` | undo this replacement; returns `true, count` or `false, err` |
 | `:isActive()` | `true` while the replacement is installed |

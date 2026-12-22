@@ -18,6 +18,7 @@ local log = require("core.log")
 local coreFs = require("core.fs")
 local textMod = require("api.text")
 local engine = require("api.engine_util")
+local overlayMod = require("api.overlay")
 
 local M = {}
 M.apiVersion = require("core.version")
@@ -876,10 +877,135 @@ function M.forMod(m, api, Mod)
         return tex
     end
 
+local function restoreOverlay(h)
+    if not h.active then return false, "already restored" end
+    local ok, count, err = pcall(overlayMod.unregister, h.inner)
+    if not ok then return false, tostring(count) end
+    if count == false or (count == nil and err ~= nil) then
+        return false, tostring(err or "overlay restore failed")
+    end
+    h.active = false
+    return true, type(count) == "number" and count or 1
+end
+
+local function supersedeOverlay(id, kind, target)
+    if type(target) ~= "string" or target == "" then return true end
+    for i = #S.handles, 1, -1 do
+        local h = S.handles[i]
+        if h.active and h.overlay and h.modId == id and h.kind == kind
+            and type(h.target) == "string" and h.target:lower() == target:lower() then
+            local ok, restoreErr = h.restore(h)
+            if not ok then
+                return nil, string.format("could not replace overlay %s: %s", target, tostring(restoreErr))
+            end
+        end
+    end
+    return true
+end
+
+local function replaceOverlay(id, dir, fs, Mod, target, file, opts)
+    if type(target) ~= "string" or target == "" then
+        return nil, "overlay: give a target path/name or use an exported file path"
+    end
+    local kind, kerr = M.kindOfFile(file)
+    if not kind then return nil, kerr end
+    if kind ~= "image" and kind ~= "video" then
+        return nil, string.format(
+            "overlay only supports image (.png) and video (.mp4) files (got .%s)",
+            tostring(M.extension(file) or kind))
+    end
+    local zOrder, zerr = overlayMod.resolveZOrder(opts)
+    if not zOrder then return nil, zerr end
+
+    local abs, ferr = resolveModFile(fs, dir, file)
+    if not abs then return nil, ferr end
+
+    local superseded, serr = supersedeOverlay(id, kind, target)
+    if not superseded then return nil, serr end
+
+    local tex
+    if kind == "image" then
+        tex = S.textures[abs]
+        if not valid(tex) then
+            local ierr
+            tex, ierr = importTexture(abs, id)
+            if not tex then
+                return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+            end
+            S.textures[abs] = tex
+            pcall(engine.pinObject, tex)
+        end
+    end
+
+    local entry, rerr = overlayMod.register({
+        modId = id,
+        kind = kind,
+        target = target,
+        path = abs,
+        object = tex,
+        zOrder = zOrder,
+    })
+    if not entry then return nil, rerr or "could not register overlay" end
+
+    local h = newHandle({
+        kind = kind, overlay = true, zOrder = zOrder,
+        target = target, file = file, path = abs,
+        object = tex, inner = entry, modId = id, mod = Mod,
+    })
+    h.restore = restoreOverlay
+    h.isActive = function(self) return self.active end
+    return h
+end
+
+    -- Mod.assets.overlay(target, file, opts): stack a transparent PNG or #00FF00 green-screen MP4 on top of a game asset.
+    function assets.overlay(target, file, opts)
+        local o, oerr = checkOpts(opts)
+        if not o then return fail("overlay", "%s", oerr) end
+        if type(file) ~= "string" or file == "" then
+            return fail("overlay", "give a file name")
+        end
+        local kind, kerr = M.kindOfFile(file)
+        if not kind then return fail("overlay", "%s", tostring(kerr)) end
+        if kind ~= "image" and kind ~= "video" then
+            return fail("overlay", "overlay only supports image (.png) and video (.mp4) files (got .%s)",
+                tostring(M.extension(file) or kind))
+        end
+        local content = exportContentPath(target)
+        local fileContent = exportContentPath(file)
+        if not fileContent and type(file) == "string" then
+            local norm = file:gsub("\\", "/")
+            local _, contentEnd = ("/" .. norm:lower()):find("/content/", 1, true)
+            if contentEnd then fileContent = norm:sub(contentEnd) end
+        end
+        content = content or (target == nil and fileContent)
+        if content then
+            local sourceKind, sourceErr = M.kindOfFile(content)
+            if not sourceKind then return fail("overlay", "%s", sourceErr) end
+            local resolved, err = exportTarget(content, sourceKind)
+            if not resolved then return fail("overlay", "%s", err) end
+            if sourceKind ~= kind then
+                return fail("overlay", "exported target requires an overlay of kind %s", sourceKind)
+            end
+            target = resolved
+        end
+        if m.enabled == false then return fail("overlay", "mod is disabled") end
+        local handle, err = replaceOverlay(id, dir, fs, Mod, target, file, o)
+        if not handle then return fail("overlay", "%s", tostring(err)) end
+        ownership.defer(m, "restore overlay " .. tostring(handle.target), function()
+            if handle.active then
+                return handle:restore()
+            end
+        end)
+        return handle
+    end
+
     -- Dispatch by replacement file extension. Exported targets also carry a source extension.
     function assets.replace(target, file, opts)
         local o, oerr = checkOpts(opts)
         if not o then return fail("replace", "%s", oerr) end
+        if o.overlay == true then
+            return assets.overlay(target, file, o)
+        end
         if type(file) ~= "string" or file == "" then
             return fail("replace", "give a file name")
         end
@@ -1185,6 +1311,7 @@ end
 
 -- Test hook: clears module state. Not part of the public API.
 function M._reset()
+    overlayMod._reset()
     S.textures = {}
     S.handles = {}
     S.added = {}
