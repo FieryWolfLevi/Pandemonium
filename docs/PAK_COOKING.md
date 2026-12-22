@@ -60,7 +60,7 @@ Container metadata observed on the shipped game's `PUKEY_GODDESS_SHOT_TRICK-Wind
 2. Ensure `mod.json` does not disable paks (`"paks": false` disables staging; default is auto-detect).
 3. Launch the game. At startup, the loader copies complete triples to:
    `PUKEY_GODDESS_SHOT_TRICK/Content/Paks/~mods/PNDM_<YourModId>_<Name>_P.{pak,utoc,ucas}`
-   alongside `.pndmsig` sidecar files. Incomplete triples (missing any of `.pak`, `.utoc`, or `.ucas`) are skipped with a warning.
+   alongside `.pndmsig` sidecar files holding a full-content `v2` digest of each source file. Incomplete triples (missing any of `.pak`, `.utoc`, or `.ucas`) are skipped with a warning. On the next launch a same-size edit anywhere in a triple member (even with unchanged timestamps) is detected and staged without renaming or toggling the mod; unchanged sets are not re-copied. Failed copies and old-format/missing sidecars are handled as described under [content paks](MODDING.md#content-paks).
 4. To undo cleanly, disable or remove the mod from `Mods/` and restart the game. On restart, the loader deletes only its own `PNDM_*` (and legacy `PGST_*`) files and sidecars from `Content/Paks/~mods/`, leaving other files untouched.
 
 Do not use save/progression changes as a pak validation technique. Validate against a non-progression target (such as loading the texture path or inspecting it on the title screen).
