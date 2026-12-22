@@ -1211,6 +1211,10 @@ test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and d
         T.truthy(hooks["/Script/Engine.GameplayStatics:PlaySound2D"], "PlaySound2D hook installed")
         T.truthy(hooks["/Script/Engine.GameplayStatics:CreateSound2D"], "CreateSound2D hook installed")
         T.truthy(hooks["/Script/Engine.AudioComponent:Play"], "AudioComponent:Play hook installed")
+        T.truthy(hooks["/Script/Engine.AudioComponent:SetSound"], "AudioComponent:SetSound hook installed")
+        T.truthy(hooks["/Script/Bacchus.BCS_AudioLibrary:PlaySE"], "BCS_AudioLibrary:PlaySE hook installed")
+        T.truthy(hooks["/Script/Bacchus.BCS_AudioSubsystem:PlayManagedSE"], "BCS_AudioSubsystem:PlayManagedSE hook installed")
+        T.truthy(hooks["/Script/UMG.UserWidget:PlaySound"], "UserWidget:PlaySound hook installed")
 
         local sound = {
             IsValid = function() return true end,
@@ -1255,9 +1259,72 @@ test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and d
         hooks["/Script/Engine.AudioComponent:Play"].pre(comp)
         eq(#mx.plays, 5)
 
-        -- Restoring the last replacement unregisters all 5 direct voice hooks.
+        -- SetSound / PlaySE / PlayManagedSE / UserWidget:PlaySound trigger directly.
+        media.stopVoice()
+        hooks["/Script/Engine.AudioComponent:SetSound"].pre(comp, param(sound))
+        eq(#mx.plays, 6)
+        media.stopVoice()
+        hooks["/Script/Bacchus.BCS_AudioLibrary:PlaySE"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 7)
+        media.stopVoice()
+        hooks["/Script/Bacchus.BCS_AudioSubsystem:PlayManagedSE"].pre(nil, param(sound))
+        eq(#mx.plays, 8)
+        media.stopVoice()
+        hooks["/Script/UMG.UserWidget:PlaySound"].pre(nil, param(sound))
+        eq(#mx.plays, 9)
+
+        -- Restoring the last replacement unregisters all 9 direct voice hooks.
         T.truthy(h:restore())
-        eq(#unregCalls, 5)
+        eq(#unregCalls, 9)
+    end)
+end)
+
+test("media: NotifyOnNewObject AudioComponent catches C++ voice playback with 30ms retry and dedup", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local notified = {}
+        local pendingDelays = {}
+        _G.NotifyOnNewObject = function(cls, cb)
+            notified[cls] = cb
+            return true
+        end
+        _G.ExecuteWithDelay = function(ms, fn)
+            pendingDelays[#pendingDelays + 1] = { ms = ms, fn = fn }
+            return true
+        end
+        local mx = mockMixer(env)
+        local entries = { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = require("core.fs") }, Mod)
+        assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+
+        T.truthy(type(notified["/Script/Engine.AudioComponent"]) == "function", "AudioComponent observer installed")
+        local sound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/Voice/SYS_SETTINGS_030.SYS_SETTINGS_030" end,
+            GetName = function() return "SYS_SETTINGS_030" end,
+        }
+        -- Immediate Sound present on newly constructed AudioComponent.
+        notified["/Script/Engine.AudioComponent"]({ IsValid = function() return true end, Sound = sound })
+        eq(#mx.plays, 1)
+        -- Immediate dialogue event deduplicates cleanly.
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 1)
+
+        -- Sound assigned shortly after allocation: caught by the 30ms retry.
+        media.stopVoice()
+        local delayedComp = { IsValid = function() return true end, Sound = nil }
+        notified["/Script/Engine.AudioComponent"](delayedComp)
+        eq(#mx.plays, 1)
+        eq(#pendingDelays, 1)
+        eq(pendingDelays[1].ms, 30)
+        delayedComp.Sound = sound
+        pendingDelays[1].fn()
+        eq(#mx.plays, 2)
     end)
 end)
 

@@ -55,6 +55,7 @@ local S = {
     audioVoiceLastAt = nil,   -- os.clock() timestamp of the last trigger (for dedup)
     audioVoiceLastSource = nil, -- "sound" or "dialogue" (only dedup across different triggers)
     audioVoiceHooks = nil,    -- list of { path, pre, post } hook handles for direct voice playback hooks
+    audioCompObserver = nil,  -- nil = not tried, true/false = result (NotifyOnNewObject AudioComponent)
     audioSharedIndex = nil,   -- textApi -> { lang, baseLang, version, index } shared reverse index
     audioVoiceMods = nil,     -- cached list of distinct Mod tables with active voice replacements
     voiceSoundClass = nil,    -- cached SC_Voice SoundClass object to avoid repeated FindAllOf scans
@@ -907,6 +908,37 @@ local function unregisterVoiceHooks()
     end
 end
 
+-- Observe newly constructed UAudioComponent instances so C++-spawned voice components
+-- (e.g. BCS_ChobiCommand_Dialogue in Title Settings and intro cutscenes) trigger replacements
+-- without polling.
+function M.installAudioComponentObserver(modId)
+    if S.audioCompObserver ~= nil then return S.audioCompObserver end
+    local reg = globalFn("NotifyOnNewObject")
+    if not reg then
+        S.audioCompObserver = false
+        return false
+    end
+    local function checkComp(comp, retry)
+        if next(S.audio) == nil or not valid(comp) then return end
+        local sound = M.componentSound(comp)
+        if sound then
+            pcall(M.onVoiceSound, sound, "audioComponent")
+            return
+        end
+        if retry then
+            delay(30, function() checkComp(comp, false) end)
+        end
+    end
+    local ok = pcall(reg, "/Script/Engine.AudioComponent", function(obj)
+        checkComp(obj, true)
+    end)
+    S.audioCompObserver = ok == true
+    if not S.audioCompObserver then
+        warnOnce("audioCompObserver", modId, "cannot observe new AudioComponents; C++ dialogue voices may rely on hooks")
+    end
+    return S.audioCompObserver
+end
+
 -- Install direct playback hooks so voice replacements also trigger outside MainGame
 -- (Title screen, Settings menu, Mods panel). Safe when RegisterHook is absent.
 function M.installVoiceHooks()
@@ -943,6 +975,26 @@ function M.installVoiceHooks()
     add("/Script/Engine.AudioComponent:Play", function(self)
         if next(S.audio) == nil then return end
         pcall(M.onVoiceSound, self, "audioPlay")
+    end)
+    add("/Script/Engine.AudioComponent:SetSound", function(_, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "setSound")
+    end)
+    add("/Script/Bacchus.BCS_AudioLibrary:PlaySE", function(_, _, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "playSE")
+    end)
+    add("/Script/Bacchus.BCS_AudioSubsystem:PlayManagedSE", function(_, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "playManagedSE")
+    end)
+    add("/Script/UMG.UserWidget:PlaySound", function(_, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "widgetPlaySound")
     end)
     S.audioVoiceHooks = installed
     return #installed > 0
@@ -1497,7 +1549,10 @@ function M.forMod(m, api, Mod)
             if S.audio[key] == rep or rep.restoreError then return M.restoreAudioReplacement(rep) end
         end)
         M.installSoundObserver(id)
-        if rep.voice then M.installVoiceHooks() end
+        if rep.voice then
+            M.installVoiceHooks()
+            M.installAudioComponentObserver(id)
+        end
         if rep.voice and M.installAudioDialogueHandler(Mod, api and api.gameBus) and type(Mod and Mod.text) == "table" then
             -- The dialogue event maps the displayed text back through Mod.text.
             rep.useDialogue = true
@@ -1706,6 +1761,7 @@ function M._reset()
     S.audioVoiceShared = false
     S.audioVoiceLastKey, S.audioVoiceLastAt, S.audioVoiceLastSource = nil, nil, nil
     unregisterVoiceHooks()
+    S.audioCompObserver = nil
     S.voiceSoundClass = nil
     S.audioObserver = nil
     S.audioPoller = false
