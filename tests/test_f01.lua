@@ -602,6 +602,345 @@ test("profiles: failed state save preserves file, reports failure and retries", 
     eq(fresh2.profiles.Swap.mods.B, true)
 end)
 
+test("profiles: failed rename restores profile map, activation, dirty state and pending changes", function()
+    local function fixture(onlySolo)
+        local dir = T.tmpdir()
+        local path = dir .. "state.json"
+        local sibling = dir .. "unrelated.txt"
+        T.write(sibling, "unrelated-data")
+        local s = stateMod.load(fs, path)
+        if onlySolo then
+            s.setProfile("Base", { A = true }, 1)
+        else
+            s.setProfile("Base", { A = true, B = false }, 1)
+            s.setProfile("Swap", { A = false, B = true }, 2)
+        end
+        s.setActiveProfile("Base")
+        T.truthy(s.save())
+        local mods = {
+            { id = "A", enabled = true, state = "loaded" },
+            { id = "B", enabled = false, state = "disabled" },
+        }
+        local P = profilesMod.new({
+            state = function() return s end,
+            list = function() return mods end,
+            setEnabled = function(id, v)
+                for _, mm in ipairs(mods) do if mm.id == id then mm.enabled = v end end
+                return { restartRequired = false }
+            end,
+            now = function() return 5 end,
+        })
+        return dir, path, sibling, s, P
+    end
+    local function profileNames(s)
+        local names = {}
+        for name in pairs(s.profiles) do names[#names + 1] = name end
+        table.sort(names)
+        return table.concat(names, ",")
+    end
+    local function checkCase(c)
+        local dir, path, sibling, s, P = fixture(false)
+        local activeBefore = s.activeProfile
+        local oldProfile = s.profiles[c.old]
+        local otherName = c.old == "Swap" and "Base" or "Swap"
+        local otherProfile = s.profiles[otherName]
+        if c.predirty then
+            s.setEnabled("UnrelatedPending", false)
+            s.setGame("pending-version", "pending-build")
+        end
+        T.eq(s.dirty, c.predirty == true, c.name .. ": pre-op dirty state")
+        local before = T.read(path)
+        local ok, err, callOk = nil, nil, true
+        if c.thrown then
+            local origSave = s.save
+            s.save = function() error(c.message) end
+            callOk, ok, err = pcall(P.rename, c.old, c.next)
+            s.save = origSave
+        else
+            faults.with({
+                open = faults.open(path .. ".tmp", "wb", "close-error", { message = c.message }),
+            }, function()
+                ok, err = P.rename(c.old, c.next)
+            end)
+        end
+        T.eq(callOk, true, c.name .. ": thrown save must be returned as failure")
+        T.eq(ok, false, c.name .. ": rename must report failure")
+        T.contains(tostring(err), c.message, c.name .. ": rename error text")
+        T.eq(profileNames(s), "Base,Swap", c.name .. ": profile map restored")
+        T.truthy(s.profiles[c.old] == oldProfile, c.name .. ": original profile identity retained")
+        T.truthy(s.profiles[otherName] == otherProfile, c.name .. ": other profile identity retained")
+        T.eq(s.profiles[c.next], nil, c.name .. ": failed target must not exist")
+        T.eq(s.activeProfile, activeBefore, c.name .. ": active selection restored")
+        T.eq(s.dirty, c.predirty == true, c.name .. ": dirty state restored")
+        T.eq(T.read(path), before, c.name .. ": prior disk bytes retained")
+        T.eq(#T.read(path) > 0, true)
+        T.eq(T.read(sibling), "unrelated-data", c.name .. ": sibling intact")
+        T.falsy(fs.exists(path .. ".tmp"), c.name .. ": failed temp removed")
+        if c.predirty then
+            T.eq(s.isEnabled("UnrelatedPending"), false, c.name .. ": pending enabled change retained")
+            T.eq(s.game.version, "pending-version", c.name .. ": pending game change retained")
+        end
+        -- An unrelated save between failure and retry must not commit the failed rename.
+        s.setEnabled("UnrelatedSave", false)
+        s.setGame("saved-version", "saved-build")
+        local unrelatedOk, unrelatedErr = s.save()
+        T.truthy(unrelatedOk, tostring(unrelatedErr))
+        local between = stateMod.load(fs, path)
+        T.eq(profileNames(between), "Base,Swap", c.name .. ": unrelated save keeps profiles")
+        T.eq(between.profiles[c.old].mods.B, oldProfile.mods.B, c.name .. ": unrelated save keeps old profile")
+        T.eq(between.profiles[c.next], nil, c.name .. ": unrelated save must not commit rename")
+        T.eq(between.activeProfile, activeBefore, c.name .. ": unrelated save keeps activation")
+        T.eq(between.isEnabled("UnrelatedSave"), false, c.name .. ": unrelated pending change saved")
+        T.eq(between.game.version, "saved-version", c.name .. ": unrelated game change saved")
+        if c.predirty then
+            T.eq(between.isEnabled("UnrelatedPending"), false, c.name .. ": earlier pending change saved")
+        else
+            -- Clean rollback must not invent the unrelated pending change.
+            local marker = T.read(path)
+            T.truthy(marker)
+        end
+        -- Retry the identical public operation without the fault.
+        local rok, rerr = P.rename(c.old, c.next)
+        T.truthy(rok, tostring(rerr))
+        T.eq(s.dirty, false, c.name .. ": retry clears dirty")
+        T.eq(profileNames(s), c.expectNames, c.name .. ": retry profile names")
+        T.eq(s.profiles[c.newName or c.next] ~= nil, true)
+        T.eq(s.activeProfile, c.expectActive, c.name .. ": retry activation")
+        T.falsy(fs.exists(path .. ".tmp"), c.name .. ": retry temp removed")
+        local fresh = stateMod.load(fs, path)
+        local restarted = stateMod.load(fs, path)
+        for _, check in ipairs({ fresh, restarted }) do
+            T.eq(profileNames(check), c.expectNames, c.name .. ": persisted profile names")
+            local moved = check.profiles[c.expectNewProfile]
+            T.truthy(moved, c.name .. ": persisted renamed profile")
+            T.eq(moved.mods.A, oldProfile.mods.A, c.name .. ": moved mod A")
+            T.eq(moved.mods.B, oldProfile.mods.B, c.name .. ": moved mod B")
+            T.eq(moved.created, oldProfile.created, c.name .. ": moved created")
+            T.eq(check.profiles[otherName].mods.A, otherProfile.mods.A, c.name .. ": other profile A")
+            T.eq(check.profiles[otherName].mods.B, otherProfile.mods.B, c.name .. ": other profile B")
+            T.eq(check.activeProfile, c.expectActive, c.name .. ": persisted activation")
+            T.eq(check.isEnabled("UnrelatedSave"), false, c.name .. ": persisted unrelated save flag")
+            T.eq(check.isEnabled("UnrelatedPending"), not c.predirty, c.name .. ": persisted pending flag")
+            T.eq(check.game.version, "saved-version", c.name .. ": persisted game change")
+            T.falsy(fs.exists(path .. ".tmp"), c.name .. ": restarted temp absent")
+        end
+        T.eq(T.read(sibling), "unrelated-data", c.name .. ": sibling intact after retry")
+        T.eq(P.active(), c.expectActive, c.name .. ": public active after retry")
+    end
+
+    checkCase({ name = "inactive returned clean", old = "Swap", next = "SwapRenamed", predirty = false, thrown = false,
+        message = "injected rename failure 1", expectNames = "Base,SwapRenamed", expectNewProfile = "SwapRenamed", expectActive = "Base" })
+    checkCase({ name = "active returned predirty", old = "Base", next = "BaseRenamed", predirty = true, thrown = false,
+        message = "injected rename failure 2", expectNames = "BaseRenamed,Swap", expectNewProfile = "BaseRenamed", expectActive = "BaseRenamed" })
+    checkCase({ name = "active thrown clean", old = "Base", next = "BaseThrown", predirty = false, thrown = true,
+        message = "injected thrown rename failure 3", expectNames = "BaseThrown,Swap", expectNewProfile = "BaseThrown", expectActive = "BaseThrown" })
+    checkCase({ name = "inactive thrown predirty", old = "Swap", next = "SwapThrown", predirty = true, thrown = true,
+        message = "injected thrown rename failure 4", expectNames = "Base,SwapThrown", expectNewProfile = "SwapThrown", expectActive = "Base" })
+
+    -- A pre-existing unsaved profile in memory is an unrelated pending change and must survive failure.
+    local pendingDir, pendingPath, pendingSibling, pendingState, pendingP = fixture(false)
+    pendingState.profiles.Unsaved = { mods = { A = true }, created = 9 }
+    pendingState.dirty = true
+    local pendingBefore = T.read(pendingPath)
+    local pfok, pferr
+    faults.with({
+        open = faults.open(pendingPath .. ".tmp", "wb", "close-error", { message = "injected pending-profile failure" }),
+    }, function() pfok, pferr = pendingP.rename("Base", "BasePending") end)
+    T.eq(pfok, false); T.contains(tostring(pferr), "injected pending-profile failure")
+    T.eq(profileNames(pendingState), "Base,Swap,Unsaved")
+    T.truthy(pendingState.profiles.Unsaved.mods.A == true)
+    T.eq(pendingState.activeProfile, "Base"); T.eq(pendingState.dirty, true)
+    T.eq(pendingState.profiles.BasePending, nil); T.eq(T.read(pendingPath), pendingBefore)
+    T.truthy(pendingState.save())
+    local pendingReloaded = stateMod.load(fs, pendingPath)
+    T.truthy(pendingReloaded.profiles.Unsaved); T.eq(pendingReloaded.profiles.Unsaved.mods.A, true)
+    T.truthy(pendingReloaded.profiles.Base); T.eq(pendingReloaded.profiles.BasePending, nil)
+    T.eq(pendingReloaded.activeProfile, "Base")
+    T.eq(T.read(pendingSibling), "unrelated-data")
+
+    -- Validation, collisions and same-name renames keep their existing behavior.
+    local dir, path, sibling, s, P = fixture(false)
+    local before = T.read(path)
+    local cok, cerr = P.rename("Base", "Swap")
+    T.eq(cok, false); T.contains(tostring(cerr), "already exists")
+    T.eq(profileNames(s), "Base,Swap"); T.eq(s.activeProfile, "Base"); T.eq(s.dirty, false)
+    T.eq(T.read(path), before)
+    local iok, ierr = P.rename("Base", "  invalid")
+    T.eq(iok, false); T.contains(tostring(ierr), "invalid profile name")
+    T.eq(profileNames(s), "Base,Swap"); T.eq(s.dirty, false); T.eq(T.read(path), before)
+    local uok, uerr = P.rename("Missing", "New")
+    T.eq(uok, false); T.contains(tostring(uerr), "unknown profile")
+    T.eq(T.read(path), before)
+    T.truthy(P.rename("Base", "Base"))
+    T.eq(profileNames(s), "Base,Swap"); T.eq(s.activeProfile, "Base"); T.eq(s.dirty, false)
+    T.eq(T.read(path), before, "no-op same-name rename does not rewrite bytes")
+    s.setEnabled("Pending", false)
+    before = T.read(path)
+    local sok, serr
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected same-name failure" }),
+    }, function()
+        sok, serr = P.rename("Base", "Base")
+    end)
+    T.eq(sok, false); T.contains(tostring(serr), "injected same-name failure")
+    T.eq(profileNames(s), "Base,Swap"); T.eq(s.activeProfile, "Base"); T.eq(s.dirty, true)
+    T.eq(s.isEnabled("Pending"), false); T.eq(T.read(path), before)
+    T.truthy(P.rename("Base", "Base")); T.eq(s.dirty, false)
+    local fresh = stateMod.load(fs, path)
+    T.eq(fresh.isEnabled("Pending"), false); T.eq(fresh.profiles.Base.mods.A, true)
+end)
+
+test("profiles: failed delete restores profile map, activation, dirty state and pending changes", function()
+    local function fixture(solo)
+        local dir = T.tmpdir()
+        local path = dir .. "state.json"
+        local sibling = dir .. "unrelated.txt"
+        T.write(sibling, "unrelated-data")
+        local s = stateMod.load(fs, path)
+        if solo then
+            s.setProfile("Solo", { A = true, B = false }, 7)
+            s.setActiveProfile("Solo")
+        else
+            s.setProfile("Base", { A = true, B = false }, 1)
+            s.setProfile("Other", { A = false, B = true }, 2)
+            s.setProfile("Side", { A = true, C = true }, 3)
+            s.setActiveProfile("Base")
+        end
+        T.truthy(s.save())
+        local mods = {
+            { id = "A", enabled = true, state = "loaded" },
+            { id = "B", enabled = false, state = "disabled" },
+        }
+        local P = profilesMod.new({
+            state = function() return s end,
+            list = function() return mods end,
+            setEnabled = function(id, v)
+                for _, mm in ipairs(mods) do if mm.id == id then mm.enabled = v end end
+                return { restartRequired = false }
+            end,
+            now = function() return 5 end,
+        })
+        return dir, path, sibling, s, P
+    end
+    local function profileNames(s)
+        local names = {}
+        for name in pairs(s.profiles) do names[#names + 1] = name end
+        table.sort(names)
+        return table.concat(names, ",")
+    end
+    local function checkCase(c)
+        local dir, path, sibling, s, P = fixture(c.solo == true)
+        local activeBefore = s.activeProfile or ""
+        local victim = s.profiles[c.victim]
+        local beforeNames = profileNames(s)
+        local otherName = c.other
+        local otherProfile = otherName and s.profiles[otherName] or nil
+        if c.predirty then
+            s.setEnabled("UnrelatedPending", false)
+            s.setGame("pending-version", "pending-build")
+        end
+        T.eq(s.dirty, c.predirty == true, c.name .. ": pre-op dirty state")
+        local before = T.read(path)
+        local ok, err, callOk = nil, nil, true
+        if c.thrown then
+            local origSave = s.save
+            s.save = function() error(c.message) end
+            callOk, ok, err = pcall(P.delete, c.victim)
+            s.save = origSave
+        else
+            faults.with({
+                open = faults.open(path .. ".tmp", "wb", "close-error", { message = c.message }),
+            }, function()
+                ok, err = P.delete(c.victim)
+            end)
+        end
+        T.eq(callOk, true, c.name .. ": thrown save must be returned as failure")
+        T.eq(ok, false, c.name .. ": delete must report failure")
+        T.contains(tostring(err), c.message, c.name .. ": delete error text")
+        T.eq(profileNames(s), beforeNames, c.name .. ": profile map restored")
+        T.truthy(s.profiles[c.victim] == victim, c.name .. ": deleted profile identity restored")
+        if otherName then
+            T.truthy(s.profiles[otherName] == otherProfile, c.name .. ": other profile identity retained")
+        end
+        T.eq(s.activeProfile, c.activeBefore, c.name .. ": active selection restored")
+        T.eq(s.dirty, c.predirty == true, c.name .. ": dirty state restored")
+        T.eq(T.read(path), before, c.name .. ": prior disk bytes retained")
+        T.eq(T.read(sibling), "unrelated-data", c.name .. ": sibling intact")
+        T.falsy(fs.exists(path .. ".tmp"), c.name .. ": failed temp removed")
+        if c.predirty then
+            T.eq(s.isEnabled("UnrelatedPending"), false, c.name .. ": pending enabled change retained")
+            T.eq(s.game.version, "pending-version", c.name .. ": pending game change retained")
+        end
+        -- An unrelated save between failure and retry must not commit the failed deletion.
+        s.setEnabled("UnrelatedSave", false)
+        s.setGame("saved-version", "saved-build")
+        local unrelatedOk, unrelatedErr = s.save()
+        T.truthy(unrelatedOk, tostring(unrelatedErr))
+        local between = stateMod.load(fs, path)
+        T.eq(profileNames(between), c.expectBeforeNames or beforeNames, c.name .. ": unrelated save keeps profile")
+        T.eq(between.profiles[c.victim] ~= nil, true, c.name .. ": unrelated save keeps victim")
+        T.eq(between.profiles[c.victim].mods.A, victim.mods.A, c.name .. ": unrelated save keeps victim mods")
+        T.eq(between.activeProfile, c.activeBefore, c.name .. ": unrelated save keeps activation")
+        T.eq(between.isEnabled("UnrelatedSave"), false, c.name .. ": unrelated pending change saved")
+        T.eq(between.game.version, "saved-version", c.name .. ": unrelated game change saved")
+        if c.predirty then
+            T.eq(between.isEnabled("UnrelatedPending"), false, c.name .. ": earlier pending change saved")
+        end
+        -- Retry the identical public operation without the fault.
+        local rok, rerr = P.delete(c.victim)
+        T.eq(rok, true, tostring(rerr))
+        T.eq(s.dirty, false, c.name .. ": retry clears dirty")
+        T.eq(s.profiles[c.victim], nil, c.name .. ": retry removes victim")
+        T.eq(profileNames(s), c.expectNames, c.name .. ": retry profile names")
+        T.eq(s.activeProfile or "", c.expectActive, c.name .. ": retry activation")
+        T.falsy(fs.exists(path .. ".tmp"), c.name .. ": retry temp removed")
+        local fresh = stateMod.load(fs, path)
+        local restarted = stateMod.load(fs, path)
+        for _, check in ipairs({ fresh, restarted }) do
+            T.eq(profileNames(check), c.expectNames, c.name .. ": persisted profile names")
+            T.eq(check.profiles[c.victim], nil, c.name .. ": persisted victim absent")
+            T.eq(check.activeProfile or "", c.expectActive, c.name .. ": persisted activation")
+            if otherName then
+                T.eq(check.profiles[otherName].mods.A, otherProfile.mods.A, c.name .. ": other profile A")
+                T.eq(check.profiles[otherName].mods.B, otherProfile.mods.B, c.name .. ": other profile B")
+            end
+            T.eq(check.isEnabled("UnrelatedSave"), false, c.name .. ": persisted unrelated save flag")
+            T.eq(check.isEnabled("UnrelatedPending"), not c.predirty, c.name .. ": persisted pending flag")
+            T.eq(check.game.version, "saved-version", c.name .. ": persisted game change")
+            T.falsy(fs.exists(path .. ".tmp"), c.name .. ": restarted temp absent")
+        end
+        T.eq(T.read(sibling), "unrelated-data", c.name .. ": sibling intact after retry")
+        T.eq(P.active() or "", c.expectActive, c.name .. ": public active after retry")
+    end
+
+    checkCase({ name = "inactive returned clean", victim = "Other", other = "Base", predirty = false, thrown = false,
+        activeBefore = "Base", expectBeforeNames = "Base,Other,Side", expectNames = "Base,Side", expectActive = "Base",
+        message = "injected delete failure 1" })
+    checkCase({ name = "active returned predirty", victim = "Base", other = "Other", predirty = true, thrown = false,
+        activeBefore = "Base", expectBeforeNames = "Base,Other,Side", expectNames = "Other,Side", expectActive = "",
+        message = "injected delete failure 2" })
+    checkCase({ name = "inactive thrown clean", victim = "Other", other = "Base", predirty = false, thrown = true,
+        activeBefore = "Base", expectBeforeNames = "Base,Other,Side", expectNames = "Base,Side", expectActive = "Base",
+        message = "injected thrown delete failure 3" })
+    checkCase({ name = "active thrown predirty", victim = "Base", other = "Other", predirty = true, thrown = true,
+        activeBefore = "Base", expectBeforeNames = "Base,Other,Side", expectNames = "Other,Side", expectActive = "",
+        message = "injected thrown delete failure 4" })
+    checkCase({ name = "last profile returned predirty", victim = "Solo", other = nil, predirty = true, thrown = false,
+        solo = true, activeBefore = "Solo", expectBeforeNames = "Solo", expectNames = "", expectActive = "",
+        message = "injected delete failure 5" })
+    checkCase({ name = "last profile thrown clean", victim = "Solo", other = nil, predirty = false, thrown = true,
+        solo = true, activeBefore = "Solo", expectBeforeNames = "Solo", expectNames = "", expectActive = "",
+        message = "injected thrown delete failure 6" })
+
+    -- Unknown profile deletion keeps its public error shape without touching state.
+    local dir, path, sibling, s, P = fixture(false)
+    local before = T.read(path)
+    local uok, uerr = P.delete("Missing")
+    T.eq(uok, false); T.contains(tostring(uerr), "unknown profile")
+    T.eq(profileNames(s), "Base,Other,Side"); T.eq(s.activeProfile, "Base"); T.eq(s.dirty, false)
+    T.eq(T.read(path), before)
+end)
+
 ------------------------------------------------------------------------ registry integration
 
 local function loaderPaths(base)
@@ -613,6 +952,84 @@ local function addMod(env, id, lua)
     T.write(env.root .. id .. "/mod.json", assert(json.encode({ format = 1, id = id, name = id, version = "1.0", api = "^1.4.0", lua = "main.lua" })))
     T.write(env.root .. id .. "/main.lua", lua)
 end
+
+test("registry: failed profile rename and delete preserve public profiles and retry after restart", function()
+    local base = T.tmpdir()
+    local env = { root = base .. "Mods/", paths = loaderPaths(base) }
+    env.R = Registry.new({ modsRoot = env.root, pakDir = base .. "Paks/~mods/", paths = env.paths })
+    addMod(env, "Alpha", "return true")
+    addMod(env, "Beta", "return true")
+    addMod(env, "Gamma", "return true")
+    env.R.boot()
+    local P = env.R.profiles()
+    local statePath = env.paths.state
+    local sibling = env.root .. "Alpha/keep.txt"
+    T.write(sibling, "unrelated-data")
+    T.truthy(P.save("Base"))
+    local saved = env.R.setEnabled("Gamma", false)
+    eq(type(saved), "table")
+    T.truthy(P.save("Other"))
+    local enabledAgain = env.R.setEnabled("Gamma", true)
+    eq(type(enabledAgain), "table")
+
+    -- Failed rename reports an error and leaves the public profile and activation untouched.
+    local before = T.read(statePath)
+    local ok, err
+    faults.with({
+        open = faults.open(statePath .. ".tmp", "wb", "close-error", { message = "injected registry rename failure" }),
+    }, function() ok, err = P.rename("Base", "Renamed") end)
+    eq(ok, false); T.contains(tostring(err), "injected registry rename failure")
+    T.truthy(P.get("Base")); eq(P.get("Renamed"), nil); eq(P.active(), "Other")
+    eq(P.get("Base").mods.Gamma, true)
+    eq(env.R.get("Gamma").enabled, true)
+    eq(T.read(statePath), before, "failed registry rename preserves disk bytes")
+
+    -- An unrelated public save between failure and retry must not commit the failed rename.
+    local res, uerr = env.R.setEnabled("Gamma", false)
+    eq(type(res), "table"); eq(uerr, nil)
+    local disk = stateMod.load(fs, statePath)
+    T.truthy(disk.profiles.Base); eq(disk.profiles.Renamed, nil); eq(disk.activeProfile, "Other")
+    eq(disk.isEnabled("Gamma"), false)
+
+    T.truthy(P.rename("Base", "Renamed"))
+    eq(P.get("Base"), nil); T.truthy(P.get("Renamed")); eq(P.active(), "Other")
+    eq(P.get("Renamed").mods.Gamma, true)
+
+    -- Failed deletion of the active profile leaves it public and active.
+    before = T.read(statePath)
+    local dok, derr
+    faults.with({
+        open = faults.open(statePath .. ".tmp", "wb", "close-error", { message = "injected registry delete failure" }),
+    }, function() dok, derr = P.delete("Other") end)
+    eq(dok, false); T.contains(tostring(derr), "injected registry delete failure")
+    T.truthy(P.get("Other")); eq(P.active(), "Other")
+    eq(P.get("Other").mods.Gamma, false)
+    eq(T.read(statePath), before, "failed registry delete preserves disk bytes")
+
+    -- An unrelated public save between failure and retry must not commit the failed deletion.
+    local r2, u2 = env.R.setEnabled("Gamma", true)
+    eq(type(r2), "table"); eq(u2, nil)
+    local disk2 = stateMod.load(fs, statePath)
+    T.truthy(disk2.profiles.Other); eq(disk2.activeProfile, "Other")
+    eq(disk2.isEnabled("Gamma"), true)
+
+    T.truthy(P.delete("Other"))
+    eq(P.get("Other"), nil); eq(P.active(), nil)
+    eq(P.get("Renamed").mods.Gamma, true)
+
+    -- A fresh registry on the same disposable files observes the retried operations.
+    local R2 = Registry.new({ modsRoot = env.root, pakDir = base .. "Paks/~mods/", paths = env.paths })
+    R2.boot()
+    local P2 = R2.profiles()
+    eq(P2.active(), nil)
+    eq(P2.get("Other"), nil)
+    T.truthy(P2.get("Renamed"))
+    eq(P2.get("Renamed").mods.Gamma, true)
+    eq(P2.get("Renamed").mods.Alpha, true)
+    eq(R2.get("Gamma").enabled, true)
+    eq(R2.get("Alpha").state, "loaded")
+    eq(T.read(sibling), "unrelated-data")
+end)
 
 test("registry: Mod.loader sees mods, conflicts and applies profiles; shared effects follow enable state", function()
     local base = T.tmpdir()
