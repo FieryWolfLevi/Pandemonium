@@ -1,5 +1,14 @@
 # PandemoniumLoader changelog
 
+## 1.3.3
+
+- **Panel controls (#35):** Centre button text with native padding. Set panel or row colours, tint the original artwork, or use solid fills with hover and press feedback. Checkboxes inherit the panel's button styling. Ordinary button clicks and checkbox changes no longer rebuild the panel.
+- **Panel themes:** Configure backdrop opacity, inner or outer frames, padding and title placement, alignment and colour. The optional native frame uses one fitted heading. See `examples/PanelLab` and the updated Lua annotations.
+- **Sliders:** Keep the readout and callbacks in sync with thumb movement even when the game omits the change event. Preserve arrow controls without repositioning the thumb mid-drag.
+- **State and profiles:** Check file writes, flushes and closes. Keep unsaved state retryable and restore the profile list and active selection if a rename or deletion cannot be saved.
+- **Pak mods:** Detect same-size edits in the middle of files and repair incomplete or modified staged copies.
+- **Maintenance:** Update the release action to 3.0.6 (#31), installer `eframe` to 0.38.1 (#32), audio decoding for Symphonia 0.6.1 (#33) and the updater's `base64` test dependency to 0.23.1 (#34). Refresh third-party notices.
+
 ## 1.3.2
 
 - **Crash fix:** `Mod.enum` and `GetEnum` no longer stall or crash the game on lookup. Unknown names return `nil, err`.
