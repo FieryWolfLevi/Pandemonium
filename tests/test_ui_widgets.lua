@@ -461,7 +461,7 @@ test("ui widgets: title-visible leases mark hosts focusable and restore nested f
     assert(ok, err)
 end)
 
-test("ui widgets: slider steppers and drag update in place; teardown removes delegated handlers", function()
+test("ui widgets: slider steppers/drag and checkbox native activation update in place; teardown removes delegated handlers", function()
     local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf",
         "RegisterHook", "ExecuteWithDelay", "BindDelegate", "FText", "FName" }
     local saved = {}
@@ -474,6 +474,7 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
         local created = 0
         local nextBind = 0
         local ownedNames = {}
+        local checkboxBindUnavailable = false
         local function newSlot()
             local s = { Padding = { Left = 0, Top = 0, Right = 0, Bottom = 0 },
                 VerticalAlignment = 2, HorizontalAlignment = 2 }
@@ -528,7 +529,18 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
             function w:SetShadowOffset() end
             function w:SetShadowColorAndOpacity() end
             function w:SetFont(f) self._font = f.Size end
-            function w:SetIsChecked(v) self._checked = v end
+            function w:SetIsChecked(v)
+                self._checked = v
+                if self._notifyOnSet then
+                    for _, handle in ipairs(self._checkboxBindingsList or {}) do
+                        local entry = (self._checkboxBindings or {})[handle]
+                        if entry and not entry.removed then
+                            entry.cb({ get = function() return v end })
+                        end
+                    end
+                end
+            end
+            function w:IsChecked() return self._checked == true end
             function w:SetMinValue(v) self._minValue = v end
             function w:SetMaxValue(v) self._maxValue = v end
             function w:SetStepSize(v) self._stepSize = v end
@@ -561,6 +573,25 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
                 entry.removed = true
                 w._removedHandles = w._removedHandles or {}
                 w._removedHandles[#w._removedHandles + 1] = handle
+                return true
+            end
+            w.OnCheckStateChanged = { _adds = 0 }
+            function w.OnCheckStateChanged:Add(cb)
+                if checkboxBindUnavailable then return nil end
+                nextBind = nextBind + 1
+                self._adds = self._adds + 1
+                w._checkboxBindings = w._checkboxBindings or {}
+                w._checkboxBindings[nextBind] = { cb = cb, removed = false }
+                w._checkboxBindingsList = w._checkboxBindingsList or {}
+                w._checkboxBindingsList[#w._checkboxBindingsList + 1] = nextBind
+                return nextBind
+            end
+            function w.OnCheckStateChanged:Remove(handle)
+                local entry = (w._checkboxBindings or {})[handle]
+                if not entry or entry.removed then return false end
+                entry.removed = true
+                w._checkboxRemoved = w._checkboxRemoved or {}
+                w._checkboxRemoved[#w._checkboxRemoved + 1] = handle
                 return true
             end
             return w
@@ -629,12 +660,15 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
         end
         _G.ExecuteWithDelay = function(_, fn) fn() end
         _G.BindDelegate = function(obj, property, cb)
-            eq(property, "OnValueChanged")
+            T.truthy(property == "OnValueChanged" or property == "OnCheckStateChanged",
+                "unexpected delegate property " .. tostring(property))
             nextBind = nextBind + 1
-            obj._bindings = obj._bindings or {}
-            obj._bindings[nextBind] = { cb = cb, removed = false }
-            obj._bindingsList = obj._bindingsList or {}
-            obj._bindingsList[#obj._bindingsList + 1] = nextBind
+            local bindings = property == "OnCheckStateChanged" and "_checkboxBindings" or "_bindings"
+            local list = property == "OnCheckStateChanged" and "_checkboxBindingsList" or "_bindingsList"
+            obj[bindings] = obj[bindings] or {}
+            obj[bindings][nextBind] = { cb = cb, removed = false }
+            obj[list] = obj[list] or {}
+            obj[list][#obj[list] + 1] = nextBind
             return nextBind
         end
 
@@ -751,7 +785,7 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
         end
         T.truthy(choiceButton)
         map[choiceButton:GetFullName()]()
-        eq(content._clearCount, beforeRedraw, "button click rebuilt the panel")
+        eq(content._clearCount, beforeRedraw, "button click must not rebuild the panel")
         map[choiceButton:GetFullName()]()
         eq(clicks, 2)
         local overlay = rows._children[3]
@@ -771,24 +805,71 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
         eq(p._rowRefs[sliderRow.id].slider, oldSlider)
         T.truthy(not oldSlider._bindings[oldHandle].removed)
 
+        -- Native checkbox activation (keyboard/gamepad/accessibility) uses the
+        -- bound OnCheckStateChanged delegate, updates the stored row value and
+        -- invokes the callback once without rebuilding the panel.
+        local cbRow = st.rows[3]
+        local cbRef = p._rowRefs[cbRow.id]
+        T.truthy(cbRef and cbRef.checkbox == check)
+        eq(check.Font.Size, 20)
+        eq(overlay._children[1]._label._text, "QA Toggle")
+        eq(#check._checkboxBindingsList, 1)
+        T.truthy(check._checkboxBindings[check._checkboxBindingsList[1]])
+        local checkEntry = check._checkboxBindings[check._checkboxBindingsList[1]]
+        local function activateNative(checked)
+            check._checked = checked
+            checkEntry.cb({ get = function() return checked end })
+        end
+        activateNative(true)
+        eq(cbRow.value, true); eq(check._checked, true); eq(toggles[3], true)
+        eq(#toggles, 3)
+        -- A later pointer row click toggles from the synchronised stored value.
+        toggle()
+        eq(cbRow.value, false); eq(check._checked, false); eq(toggles[4], false)
+        -- A game version that broadcasts from programmatic SetIsChecked still
+        -- runs the row callback exactly once (re-entrancy guard plus value check).
+        check._notifyOnSet = true
+        toggle()
+        eq(cbRow.value, true); eq(check._checked, true); eq(toggles[5], true)
+        eq(#toggles, 5, "programmatic SetIsChecked must not run the row callback twice")
+        check._notifyOnSet = nil
+        -- A native activation to the current value is idempotent; a real change
+        -- runs once and keeps row/native/callback state consistent.
+        activateNative(true)
+        eq(#toggles, 5)
+        activateNative(false)
+        eq(cbRow.value, false); eq(check._checked, false); eq(toggles[6], false)
+        eq(#toggles, 6)
+        eq(created, widgetsBefore)
+        eq(rows._clearCount, rowClears)
+        eq(content._clearCount, beforeRedraw)
+
         -- An explicit structural change must still rebuild and release old delegates.
+        local oldCheck = p._rowRefs[cbRow.id].checkbox
+        local oldCheckHandle = oldCheck._checkboxBindingsList[1]
         p:text("New row")
         eq(content._clearCount, beforeRedraw + 1)
         T.truthy(oldSlider._bindings[oldHandle].removed, "old slider delegate removed on redraw")
+        T.truthy(oldCheck._checkboxBindings[oldCheckHandle].removed, "old checkbox delegate removed on redraw")
         T.truthy(p._rowRefs[sliderRow.id].slider ~= oldSlider, "redraw builds fresh slider widget")
         eq(p._rowRefs[sliderRow.id].slider._value, sliderRow.value)
+        T.truthy(p._rowRefs[cbRow.id].checkbox ~= oldCheck, "redraw builds fresh checkbox widget")
 
-        -- explicit destroy tears down the new delegate and button registration
+        -- explicit destroy tears down the new delegates and button registration
         local newSlider = p._rowRefs[sliderRow.id].slider
         local newHandle = newSlider._bindingsList[1]
+        local newCheck = p._rowRefs[cbRow.id].checkbox
+        local newCheckHandle = newCheck._checkboxBindingsList[1]
         local newMinusKey = p._rowRefs[sliderRow.id].minus:GetFullName()
         eq(type(map[newMinusKey]), "function")
         p:destroy()
         T.truthy(newSlider._bindings[newHandle].removed)
+        T.truthy(newCheck._checkboxBindings[newCheckHandle].removed)
         eq(stopped, true)
         eq(map[newMinusKey], nil)
         eq(p._host, nil); eq(p._root, nil)
         eq(#p._sliderBinds, 0)
+        eq(#p._checkboxBinds, 0)
 
         -- automatic mod-disable cleanup destroys a reopened panel and its delegate
         local p2 = U.panel({ title = "Cleanup Panel" })
@@ -817,6 +898,41 @@ test("ui widgets: slider steppers and drag update in place; teardown removes del
         local fallbackHandle = p3._sliderBinds[1].handle
         p3:destroy()
         T.truthy(fallbackSlider._bindings[fallbackHandle].removed)
+
+        -- Checkbox delegate property Add/Remove fallback binds and unbinds too.
+        local p4 = U.panel({ hidden = true })
+        local p4Toggles = {}
+        p4:checkbox("Fallback checkbox", false, function(v) p4Toggles[#p4Toggles + 1] = v end)
+        p4:show()
+        local p4Row = p4._state.rows[1]
+        local p4Ref = p4._rowRefs[p4Row.id]
+        local p4Check = p4Ref.checkbox
+        eq(p4Check.OnCheckStateChanged._adds, 1)
+        eq(#p4._checkboxBinds, 1)
+        local p4Handle = p4._checkboxBinds[1].handle
+        local p4Entry = p4Check._checkboxBindings[p4Check._checkboxBindingsList[1]]
+        p4Entry.cb({ get = function() return true end })
+        eq(p4Row.value, true); eq(p4Check._checked, true); eq(#p4Toggles, 1)
+        p4:destroy()
+        T.truthy(p4Check._checkboxBindings[p4Handle].removed)
+
+        -- When neither native binding path is available, warn once and keep the
+        -- pointer row working (bounded pointer-only fallback).
+        checkboxBindUnavailable = true
+        local p5 = U.panel({ hidden = true })
+        local p5Toggles = {}
+        p5:checkbox("Pointer-only checkbox", false, function(v) p5Toggles[#p5Toggles + 1] = v end)
+        p5:show()
+        eq(p5._inst.warned.checkbox_bind, true)
+        eq(#p5._checkboxBinds, 0)
+        local p5Overlay = p5._rows._children[1]
+        local p5Bg = p5Overlay._children[1]
+        map[p5Bg:GetFullName()]()
+        eq(p5._state.rows[1].value, true)
+        eq(p5._rowRefs[p5._state.rows[1].id].checkbox._checked, true)
+        eq(#p5Toggles, 1)
+        p5:destroy()
+        checkboxBindUnavailable = false
         _G.BindDelegate = savedBind
     end)
     package.loaded["api.ui_widgets"] = previousWidgets
@@ -1437,6 +1553,9 @@ test("ui widgets: native style helpers mutate fresh reflected style and reject r
         Normal = { ResourceObject = sentinel, DrawAs = 3, TintColor = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 } },
         Hovered = { ResourceObject = sentinel, DrawAs = 3, TintColor = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 } },
         Pressed = { ResourceObject = sentinel, DrawAs = 3, TintColor = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 } },
+        NormalForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
+        HoveredForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
+        PressedForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
         NormalPadding = { Left = 8, Top = 0, Right = 8, Bottom = 0 },
         PressedPadding = { Left = 8, Top = 2, Right = 8, Bottom = 0 },
     }
@@ -1512,11 +1631,8 @@ test("ui widgets: native style helpers mutate fresh reflected style and reject r
     eq(stored.Normal.TintColor.SpecifiedColor.G, 1)
     eq(stored.Hovered.TintColor.SpecifiedColor.G, 0)
 
-    -- Direct pure helpers also preserve horizontal padding and change only the requested brush.
+    -- Direct pure helper changes only the requested brush.
     local style = deepcopy(template)
-    eq(W.zeroVerticalPadding(style, "PressedPadding"), true)
-    eq(style.PressedPadding.Top, 0); eq(style.PressedPadding.Bottom, 0)
-    eq(style.PressedPadding.Left, 8); eq(style.PressedPadding.Right, 8)
     eq(W.setBrushSolidColor(style, "Normal", { R = 1, G = 0, B = 0, A = 1 }), true)
     eq(style.Normal.TintColor.SpecifiedColor.R, 1); eq(style.Normal.TintColor.SpecifiedColor.G, 0)
     eq(style.Normal.DrawAs, 1); eq(style.Normal.ResourceObject, nil)
@@ -1550,6 +1666,98 @@ test("ui widgets: native style helpers mutate fresh reflected style and reject r
     -- A failing label setter is reported false.
     local badLabel = {}
     eq(W.applyButtonText(outer, badLabel, textColor), false)
+end)
+
+-- H30 triage: a failed foreground-style assignment is a partial style failure.
+-- applyButtonStyle must report it and applyAttachedButtonStyle must warn once with
+-- nav_style_fill, while still applying the working fields and calling SetStyle fail-soft.
+test("ui widgets: foreground style failure is reported and warns through attached style", function()
+    local function brush()
+        return { ResourceObject = { texture = true }, DrawAs = 3,
+            TintColor = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 } }
+    end
+    local function foreground()
+        return { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }
+    end
+    local function setup(failPressed)
+        local current = {
+            Normal = brush(), Hovered = brush(), Pressed = brush(),
+            NormalForeground = foreground(), HoveredForeground = foreground(),
+            NormalPadding = { Left = 8, Top = 0, Right = 8, Bottom = 0 },
+            PressedPadding = { Left = 8, Top = 2, Right = 8, Bottom = 0 },
+        }
+        if failPressed then
+            setmetatable(current, {
+                __index = function(_, k)
+                    if k == "PressedForeground" then return foreground() end
+                end,
+                __newindex = function(_, k, v)
+                    if k == "PressedForeground" then error("foreground style setter rejected") end
+                    rawset(_, k, v)
+                end,
+            })
+        else
+            current.PressedForeground = foreground()
+        end
+        local setStyleCalls, stored = 0, nil
+        local widget = setmetatable({
+            IsValid = function() return true end,
+            SetStyle = function(_, st) setStyleCalls = setStyleCalls + 1; stored = st end,
+        }, {
+            __index = function(_, k)
+                if k == "WidgetStyle" then return current end
+            end,
+        })
+        return widget, current, function() return setStyleCalls, stored end
+    end
+    local color = { R = 1, G = 0.8, B = 0.2, A = 0.7 }
+
+    -- Partial failure: PressedForeground rejects both assignment paths; the other
+    -- foregrounds and the background states are still applied and SetStyle still runs.
+    local widget, current, calls = setup(true)
+    eq(W.applyButtonStyle(widget, { background = { R = 0.2, G = 0.4, B = 0.6, A = 1 }, color = color }), false,
+        "a failed foreground style setter must be reported")
+    local styleCalls, stored = calls()
+    eq(styleCalls, 1, "SetStyle still runs fail-soft")
+    T.truthy(stored == current)
+    eq(current.NormalForeground.SpecifiedColor.R, 1)
+    eq(current.NormalForeground.SpecifiedColor.G, 0.8)
+    eq(current.NormalForeground.SpecifiedColor.B, 0.2)
+    eq(current.NormalForeground.SpecifiedColor.A, 0.7)
+    eq(current.HoveredForeground.SpecifiedColor.A, 0.7)
+    eq(current.Normal.TintColor.SpecifiedColor.R, 0.2)
+    eq(current.Normal.TintColor.SpecifiedColor.G, 0.4)
+    eq(current.Normal.TintColor.SpecifiedColor.B, 0.6)
+    eq(current.Normal.DrawAs, 1); eq(current.Normal.ResourceObject, nil)
+    for _, name in ipairs({ "Hovered", "Pressed" }) do
+        local applied = current[name].TintColor.SpecifiedColor
+        eq(current[name].DrawAs, 1); eq(current[name].ResourceObject, nil)
+        eq(applied.A, 1)
+        T.truthy(applied.R ~= 1 or applied.G ~= 1 or applied.B ~= 1,
+            name .. " background must still be applied after the foreground failure")
+    end
+
+    -- applyAttachedButtonStyle propagates the false result and warns once with the
+    -- existing stable nav_style_fill key; it does not hide the failure.
+    local inst = { warnings = {} }
+    function inst:warn(key, fmt, ...) self.warnings[#self.warnings + 1] = { key = key, fmt = fmt, args = { ... } } end
+    local btn = { NavButton = widget }
+    eq(W.applyAttachedButtonStyle(inst, btn, { color = color }), false)
+    eq(#inst.warnings, 1)
+    eq(inst.warnings[1].key, "nav_style_fill")
+    eq(calls(), 2, "the attached pass still calls SetStyle fail-soft")
+
+    -- Complete foreground fields still succeed with no warning.
+    local okWidget, okCurrent, okCalls = setup(false)
+    eq(W.applyButtonStyle(okWidget, { color = color }), true)
+    eq(okCalls(), 1)
+    eq(okCurrent.NormalForeground.SpecifiedColor.G, 0.8)
+    eq(okCurrent.HoveredForeground.SpecifiedColor.B, 0.2)
+    eq(okCurrent.PressedForeground.SpecifiedColor.A, 0.7)
+    local okInst = { warnings = {} }
+    function okInst:warn(key) self.warnings[#self.warnings + 1] = { key = key } end
+    eq(W.applyAttachedButtonStyle(okInst, { NavButton = okWidget }, { color = color }), true)
+    eq(#okInst.warnings, 0)
 end)
 
 test("ui widgets: derived hover/pressed colours are readable and preserve requested alpha", function()
@@ -1842,6 +2050,7 @@ test("ui widgets: makeNavButton warns nav/nav_style/nav_style_text and stays usa
         slot.SetHorizontalAlignment = function(self, v) self._ha = v end
         local inner = newWidget("UINavButtonBase")
         inner.WidgetStyle = { Normal = {}, Hovered = {}, Pressed = {},
+            NormalForeground = {}, HoveredForeground = {}, PressedForeground = {},
             NormalPadding = { Left = 8, Top = 0, Right = 8, Bottom = 0 },
             PressedPadding = { Left = 8, Top = 2, Right = 8, Bottom = 0 } }
         inner.SetStyle = function(self, st) self._styleSet = (self._styleSet or 0) + 1 end
@@ -1871,4 +2080,96 @@ test("ui widgets: makeNavButton warns nav/nav_style/nav_style_text and stays usa
     end)
     for _, name in ipairs(globals) do rawset(_G, name, saved[name]) end
     assert(okTest, errTest)
+end)
+
+-- H30 triage: tint-only mode must fall back to style.tint for Hovered when hoverTint is
+-- absent; hoverTint alone overrides only Hovered and leaves Normal/Pressed on the native
+-- texture. This is the regression test for the withdrawn "tint-only hover skipped" claim.
+test("ui widgets: tint-only hover falls back to tint and hoverTint alone overrides only hover", function()
+    local function deepcopy(v)
+        if type(v) ~= "table" then return v end
+        local o = {}
+        for k, x in pairs(v) do o[k] = deepcopy(x) end
+        return o
+    end
+    local sentinel = { texture = true }
+    local function makeTemplate()
+        local function brush(r, g, b, a)
+            return { ResourceObject = sentinel, DrawAs = 3,
+                TintColor = { SpecifiedColor = { R = r, G = g, B = b, A = a }, ColorUseRule = 0 } }
+        end
+        return {
+            Normal = brush(1, 1, 1, 1),
+            Hovered = brush(1, 1, 1, 1),
+            Pressed = brush(1, 1, 1, 1),
+            NormalForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
+            HoveredForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
+            PressedForeground = { SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 },
+            NormalPadding = { Left = 8, Top = 0, Right = 8, Bottom = 0 },
+            PressedPadding = { Left = 8, Top = 2, Right = 8, Bottom = 0 },
+        }
+    end
+    local function apply(style)
+        local stored = deepcopy(makeTemplate())
+        local widget = setmetatable({
+            IsValid = function() return true end,
+            SetStyle = function(_, st) stored = deepcopy(st) end,
+        }, {
+            __index = function(_, k)
+                if k == "WidgetStyle" then return deepcopy(stored) end
+            end,
+        })
+        eq(W.applyButtonStyle(widget, style), true)
+        return stored
+    end
+    local function rgb(state) return state.TintColor.SpecifiedColor end
+    local function checkNativeTexture(brush, r, g, b, a)
+        T.truthy(brush.ResourceObject and brush.ResourceObject.texture == true, "tint must keep the native texture")
+        eq(brush.DrawAs, 3, "tint must keep the native DrawAs")
+        eq(brush.TintColor.ColorUseRule, 0)
+        eq(rgb(brush).R, r); eq(rgb(brush).G, g); eq(rgb(brush).B, b); eq(rgb(brush).A, a)
+    end
+
+    -- tint alone: Normal, Hovered and Pressed all get the requested tint, with no hoverTint.
+    local tint = { R = 0.2, G = 0.4, B = 0.6, A = 0.8 }
+    local tintOnly = apply({ tint = tint })
+    T.truthy(tintOnly.Hovered.TintColor.SpecifiedColor.R == tint.R,
+        "Hovered must fall back to style.tint when hoverTint is absent")
+    for _, name in ipairs({ "Normal", "Hovered", "Pressed" }) do
+        checkNativeTexture(tintOnly[name], tint.R, tint.G, tint.B, tint.A)
+    end
+    -- tint alone through panel/row option resolution reaches the same three states.
+    local opts = W.normalizeOptions({ buttonTint = "#336699" })
+    local resolved = W.resolveButtonStyle(opts, W.normalizeButtonOptions({}))
+    eq(resolved.background, nil)
+    eq(resolved.tint.R, srgbByte(0x33))
+    eq(resolved.hoverTint, nil)
+    local fromOptions = apply(resolved)
+    for _, name in ipairs({ "Normal", "Hovered", "Pressed" }) do
+        eq(rgb(fromOptions[name]).R, srgbByte(0x33)); eq(rgb(fromOptions[name]).G, srgbByte(0x66))
+        eq(rgb(fromOptions[name]).B, srgbByte(0x99))
+        T.truthy(fromOptions[name].ResourceObject and fromOptions[name].ResourceObject.texture == true)
+        eq(fromOptions[name].DrawAs, 3)
+    end
+
+    -- hoverTint alone: only Hovered changes; Normal/Pressed keep their native texture colour.
+    local hover = { R = 0.9, G = 0.1, B = 0.3, A = 0.5 }
+    local hoverOnly = apply({ hoverTint = hover })
+    checkNativeTexture(hoverOnly.Hovered, hover.R, hover.G, hover.B, hover.A)
+    checkNativeTexture(hoverOnly.Normal, 1, 1, 1, 1)
+    checkNativeTexture(hoverOnly.Pressed, 1, 1, 1, 1)
+    -- hoverTint alone through panel defaults resolves without tint/background.
+    local hoverOpts = W.normalizeOptions({ buttonHoverTint = "#ffcb73" })
+    local hoverResolved = W.resolveButtonStyle(hoverOpts, W.normalizeButtonOptions({}))
+    eq(hoverResolved.background, nil); eq(hoverResolved.tint, nil)
+    eq(hoverResolved.hoverTint.R, srgbByte(0xff)); eq(hoverResolved.hoverTint.G, srgbByte(0xcb))
+    eq(hoverResolved.hoverTint.B, srgbByte(0x73))
+    local hoverFromOptions = apply(hoverResolved)
+    eq(rgb(hoverFromOptions.Hovered).R, srgbByte(0xff)); eq(rgb(hoverFromOptions.Hovered).G, srgbByte(0xcb))
+    eq(rgb(hoverFromOptions.Hovered).B, srgbByte(0x73))
+    eq(hoverFromOptions.Normal.TintColor.SpecifiedColor.R, 1)
+    eq(hoverFromOptions.Normal.TintColor.SpecifiedColor.G, 1)
+    eq(hoverFromOptions.Normal.TintColor.SpecifiedColor.B, 1)
+    eq(hoverFromOptions.Pressed.TintColor.SpecifiedColor.R, 1)
+    eq(hoverFromOptions.Pressed.TintColor.SpecifiedColor.A, 1)
 end)

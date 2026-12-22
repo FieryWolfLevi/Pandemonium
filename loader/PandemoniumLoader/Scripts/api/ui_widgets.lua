@@ -415,7 +415,10 @@ local function normalizeFrame(raw, o, warnings)
     end
     -- A bare `frame = true` (or an empty table) prefers the game's native frame
     -- asset, like the Mods menu. Naming a solid-border field selects the
-    -- configurable Slate border unless `asset = true` is explicit.
+    -- configurable Slate border unless `asset = true` is explicit. With
+    -- `asset = true` the solid color/width/padding fields are accepted but
+    -- ignored while the native frame is used; they apply only to the solid
+    -- fallback when the native asset is unavailable or cannot be created.
     local solidField = src.color ~= nil or src.width ~= nil or src.padding ~= nil
     local useAsset
     if raw == true then useAsset = true
@@ -695,12 +698,18 @@ local function rowById(st, id)
     end
 end
 
+local function setCheckboxValue(st, id, value)
+    local row = rowById(st, id)
+    if not row or row.kind ~= "checkbox" then return nil end
+    row.value = value == true
+    return row.value
+end
+
 ---Flips a checkbox row. Returns the new value, or nil when the row is gone/wrong kind.
 function M.toggleCheckbox(st, id)
     local row = rowById(st, id)
     if not row or row.kind ~= "checkbox" then return nil end
-    row.value = not row.value
-    return row.value
+    return setCheckboxValue(st, id, not row.value)
 end
 
 ---Sets a slider row, clamped to its range. Returns the stored value or nil.
@@ -1085,21 +1094,6 @@ local function setBrushColor(style, state, color, solid)
     return okTint and okRes and okDraw
 end
 
-local function zeroVerticalPadding(style, name)
-    local okRead, pad = pcall(function() return style[name] end)
-    if not okRead or pad == nil then return false end
-    local left, right = 0, 0
-    pcall(function() left = tonumber(pad.Left) or 0; right = tonumber(pad.Right) or 0 end)
-    local ok = pcall(function() style[name] = { Left = left, Top = 0, Right = right, Bottom = 0 } end)
-    if not ok then
-        ok = pcall(function()
-            pad.Top = 0; pad.Bottom = 0; pad.Left = left; pad.Right = right
-            style[name] = pad
-        end)
-    end
-    return ok
-end
-
 local function setStyleForeground(style, name, color)
     local okRead, value = pcall(function() return style[name] end)
     if not okRead or value == nil then return false end
@@ -1145,7 +1139,9 @@ local function applyButtonStyle(buttonWidget, style)
     end
     if style.color ~= nil then
         for _, name in ipairs({ "NormalForeground", "HoveredForeground", "PressedForeground" }) do
-            setStyleForeground(current, name, style.color)
+            if not setStyleForeground(current, name, style.color) then
+                okAll = false
+            end
         end
     end
     local okSet = pcall(function() buttonWidget:SetStyle(current) end)
@@ -1483,6 +1479,8 @@ function M.panelThemeLayout(o, assetAvailable)
     }
     if not frame then return layout end
 
+    -- The native frame path uses the game's anchored opening and ignores the
+    -- solid color/width/padding fields; those are used by the solid fallback.
     layout.assetFrame = frame.asset == true and assetAvailable == true
     if layout.assetFrame then
         local spanX = 1 - 2 * ASSET_FRAME_AX
@@ -1692,19 +1690,34 @@ local function clearButtons(p)
     p._buttonKeys = {}
 end
 
-local function sliderDelegate(slider, event)
-    local ok, delegate = pcall(function() return slider[event] end)
+local function widgetDelegate(widget, event)
+    local ok, delegate = pcall(function() return widget[event] end)
     if ok and delegate ~= nil then return delegate end
     return nil
 end
 
-local function unbindSliderEvent(slider, event, handle)
-    if type(handle) ~= "number" or not slider then return end
+local function unbindWidgetEvent(widget, event, handle)
+    if type(handle) ~= "number" or not widget then return end
     pcall(function()
-        if not valid(slider) then return end
-        local delegate = sliderDelegate(slider, event)
+        if not valid(widget) then return end
+        local delegate = widgetDelegate(widget, event)
         if delegate and type(delegate.Remove) == "function" then delegate:Remove(handle) end
     end)
+end
+
+local function bindWidgetEvent(widget, event, handler)
+    local bind = rawget(_G, "BindDelegate")
+    if type(bind) == "function" then
+        local ok, handle = pcall(bind, widget, event, handler)
+        if ok and type(handle) == "number" then return handle end
+    end
+    -- Fallback to the delegate property userdata returned by the reflection API.
+    local delegate = widgetDelegate(widget, event)
+    if delegate and type(delegate.Add) == "function" then
+        local ok, handle = pcall(function() return delegate:Add(handler) end)
+        if ok and type(handle) == "number" then return handle end
+    end
+    return nil
 end
 
 local function clearSliderBinds(p)
@@ -1713,9 +1726,16 @@ local function clearSliderBinds(p)
         p._sliderTimer = nil
     end
     for _, binding in ipairs(p._sliderBinds or {}) do
-        unbindSliderEvent(binding.slider, binding.event or "OnValueChanged", binding.handle)
+        unbindWidgetEvent(binding.slider, binding.event or "OnValueChanged", binding.handle)
     end
     p._sliderBinds = {}
+end
+
+local function clearCheckboxBinds(p)
+    for _, binding in ipairs(p._checkboxBinds or {}) do
+        unbindWidgetEvent(binding.checkbox, binding.event or "OnCheckStateChanged", binding.handle)
+    end
+    p._checkboxBinds = {}
 end
 
 local function newButton(p, text, w, h, fn, fontSize, style)
@@ -1762,20 +1782,66 @@ local function emitWarnings(inst, warnings, prefix)
     end
 end
 
+local function checkboxCallbackValue(checkbox, param)
+    if type(param) == "boolean" then return param end
+    if param ~= nil then
+        -- Native dynamic multicast delegates pass a param wrapper with :get().
+        local okGet, value = pcall(function() return param:get() end)
+        if okGet and type(value) == "boolean" then return value end
+        if okGet and type(value) == "number" then return value ~= 0 end
+    end
+    -- Defensive fallback for a callback dispatched without a parameter.
+    local okChecked, value = pcall(function() return checkbox:IsChecked() end)
+    if okChecked and type(value) == "boolean" then return value end
+    return nil
+end
+
+local function acceptCheckboxValue(p, ref, value)
+    local row = ref.row
+    if not p._state.visible or p._state.destroyed or p._rowRefs[row.id] ~= ref
+        or p._updatingCheckboxes[row.id] or type(value) ~= "boolean" or row.value == value then return end
+    local stored = setCheckboxValue(p._state, row.id, value)
+    if stored == nil then return end
+    if valid(ref.checkbox) then
+        -- Guard the programmatic synchronisation so a game version that
+        -- broadcasts OnCheckStateChanged from SetIsChecked cannot run the row
+        -- callback a second time.
+        p._updatingCheckboxes[row.id] = true
+        pcall(function() ref.checkbox:SetIsChecked(stored) end)
+        p._updatingCheckboxes[row.id] = nil
+    end
+    if type(row.fn) == "function" then
+        local ok, err = pcall(row.fn, stored)
+        if not ok then p._inst:warn("callback", "checkbox '%s' handler failed: %s", row.label, tostring(err)) end
+    end
+end
+
+local function bindCheckboxValue(p, ref, checkbox)
+    local handle = bindWidgetEvent(checkbox, "OnCheckStateChanged", function(param)
+        if p._rowRefs[ref.row.id] == ref then
+            acceptCheckboxValue(p, ref, checkboxCallbackValue(checkbox, param))
+        end
+    end)
+    if type(handle) == "number" then
+        p._checkboxBinds[#p._checkboxBinds + 1] = {
+            checkbox = checkbox, handle = handle, event = "OnCheckStateChanged",
+        }
+    else
+        p._inst:warn("checkbox_bind", "native checkbox state change binding unavailable; using pointer activation only")
+    end
+end
+
 local function buildCheckboxRow(p, row)
     local o = p._state.opts
     local style = M.resolveButtonStyle(o)
     local width = p._rowWidth or math.max(120, o.width - 52)
     local ov = mk("Overlay", p._tree)
     local cb = mk("CheckBox", p._tree)
+    local ref = { row = row, kind = "checkbox", checkbox = cb }
     local bg = newButton(p, row.label, width, 48, function()
-        local v = M.toggleCheckbox(p._state, row.id)
-        if v ~= nil and valid(cb) then pcall(function() cb:SetIsChecked(v) end) end
-        if v ~= nil and type(row.fn) == "function" then
-            local ok, err = pcall(row.fn, v)
-            if not ok then p._inst:warn("callback", "checkbox '%s' handler failed: %s", row.label, tostring(err)) end
-        end
+        acceptCheckboxValue(p, ref, not row.value)
     end, nil, style)
+    ref.button = bg
     if bg then
         local slot = ov:AddChildToOverlay(bg)
         if slot then
@@ -1796,6 +1862,8 @@ local function buildCheckboxRow(p, row)
     end
     if not bg then ov:SetVisibility(VIS_HITINVIS) end
     addV(p._rows, ov, 8)
+    p._rowRefs[row.id] = ref
+    bindCheckboxValue(p, ref, cb)
     if bg then M.applyAttachedButtonStyle(p._inst, bg, style) end
 end
 
@@ -1837,21 +1905,6 @@ local function sliderCallbackValue(slider, param)
     return tonumber(raw)
 end
 
-local function bindSliderEvent(slider, event, handler)
-    local bind = rawget(_G, "BindDelegate")
-    if type(bind) == "function" then
-        local ok, handle = pcall(bind, slider, event, handler)
-        if ok and type(handle) == "number" then return handle end
-    end
-    -- Fallback to the delegate property userdata returned by the reflection API.
-    local delegate = sliderDelegate(slider, event)
-    if delegate and type(delegate.Add) == "function" then
-        local ok, handle = pcall(function() return delegate:Add(handler) end)
-        if ok and type(handle) == "number" then return handle end
-    end
-    return nil
-end
-
 local function acceptSliderValue(p, ref, value)
     local row = ref.row
     if not p._state.visible or p._state.destroyed or p._rowRefs[row.id] ~= ref
@@ -1875,7 +1928,7 @@ end
 local function bindSliderValue(p, row, slider)
     local ref = p._rowRefs[row.id]
     ref.lastNative = sliderCallbackValue(slider, nil) or row.value
-    local handle = bindSliderEvent(slider, "OnValueChanged", function(param)
+    local handle = bindWidgetEvent(slider, "OnValueChanged", function(param)
         if p._rowRefs[row.id] == ref then acceptSliderValue(p, ref, sliderCallbackValue(slider, param)) end
     end)
     if type(handle) == "number" then
@@ -1960,6 +2013,7 @@ local function renderPanelUnsafe(p)
     if not st.visible then return true end
 
     clearSliderBinds(p)
+    clearCheckboxBinds(p)
     clearButtons(p)
     p._rowRefs = {}
     pcall(function() p._content:ClearChildren() end)
@@ -1997,7 +2051,8 @@ local function createPanel(inst, opts)
     inst.panelSeq = (inst.panelSeq or 0) + 1
     emitWarnings(inst, warnings, "panel" .. tostring(inst.panelSeq))
     local st = { opts = o, rows = {}, nextId = 1, visible = not o.hidden, destroyed = false }
-    local p = { _state = st, _inst = inst, _buttonKeys = {}, _sliderBinds = {}, _rowRefs = {}, _updatingSliders = {} }
+    local p = { _state = st, _inst = inst, _buttonKeys = {}, _sliderBinds = {}, _checkboxBinds = {},
+        _rowRefs = {}, _updatingSliders = {}, _updatingCheckboxes = {} }
 
     function p:text(s)
         if not st.destroyed then
@@ -2051,6 +2106,7 @@ local function createPanel(inst, opts)
         if st.destroyed then return p end
         st.visible = false
         clearSliderBinds(p)
+        clearCheckboxBinds(p)
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
         if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then pcall(function() p._host:SetVisibility(VIS_COLLAPSED) end) end
@@ -2062,6 +2118,7 @@ local function createPanel(inst, opts)
         st.destroyed = true
         st.visible = false
         clearSliderBinds(p)
+        clearCheckboxBinds(p)
         clearButtons(p)
         p._rowRefs = {}
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
@@ -2912,7 +2969,6 @@ end
 function M.setBrushSolidColor(style, state, color)
     return setBrushColor(style, state, color, true)
 end
-M.zeroVerticalPadding = zeroVerticalPadding
 M.applyButtonStyle = applyButtonStyle
 M.applyButtonText = applyButtonText
 M.styleNavButton = styleNavButton

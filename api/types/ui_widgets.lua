@@ -17,13 +17,13 @@
 ---Frame placement relative to the content: "inner" keeps the panel width/height and insets content; "outer" grows the host to preserve the unstyled content dimensions.
 ---@alias Pndm.UIFramePlacement "inner"|"outer"
 
----Optional panel frame. `frame = true` prefers the game's native WB_Common_Frame_C asset and falls back to a solid frame. A table naming color/width/padding uses the configurable solid frame unless asset=true is set.
+---Optional panel frame. `frame = true` prefers the game's native WB_Common_Frame_C asset and falls back to a solid frame. A table naming color/width/padding uses the configurable solid frame unless asset=true is set. With asset=true the supplied color/width/padding fields are ignored while the native frame is used; they apply only to the solid fallback when the native asset is unavailable or cannot be created.
 ---@class Pndm.UIFrameOptions
----@field color? Pndm.UIColor frame colour with alpha (hex sRGB or linear table; default cool grey linear {0.66, 0.66, 0.72, 1})
----@field width? number border thickness in Slate units, natively DPI-scaled (default 2, 0..64; clamped to fit inner panels)
+---@field color? Pndm.UIColor frame colour with alpha (hex sRGB or linear table; default cool grey linear {0.66, 0.66, 0.72, 1}); ignored while asset=true uses the native frame
+---@field width? number border thickness in Slate units, natively DPI-scaled (default 2, 0..64; clamped to fit inner panels); ignored while asset=true uses the native frame
 ---@field placement? Pndm.UIFramePlacement "inner" (default) or "outer"
----@field padding? number|Pndm.UIPadding extra gap in Slate units between the frame and content (default 0, 0..64)
----@field asset? boolean prefer the native WB_Common_Frame_C asset when true; default false when color/width/padding is given, otherwise true
+---@field padding? number|Pndm.UIPadding extra gap in Slate units between the frame and content (default 0, 0..64); ignored while asset=true uses the native frame
+---@field asset? boolean prefer the native WB_Common_Frame_C asset when true; default false when color/width/padding is given, otherwise true. When true, supplied color/width/padding are used only for the solid fallback
 
 ---Four-sided padding in Slate units (natively DPI-scaled). A single non-negative number is also accepted where padding is documented.
 ---@class Pndm.UIPadding
@@ -48,7 +48,7 @@
 ---@field buttonTint? Pndm.UIColor multiply the native button textures by this colour
 ---@field buttonHoverTint? Pndm.UIColor hover tint (or hover fill for solid backgrounds)
 ---@field background? Pndm.UIColor optional panel backdrop fill with alpha (hex sRGB or linear table); omitted keeps the native dark backdrop
----@field frame? boolean|Pndm.UIFrameOptions optional panel frame (default none); true prefers the native frame asset, a table configures the frame
+---@field frame? boolean|Pndm.UIFrameOptions optional panel frame (default none); true prefers the native frame asset, a table configures the frame (asset=true uses the native frame and ignores solid color/width/padding while available)
 ---@field titleColor? Pndm.UIColor optional heading/title text colour
 ---@field titlePlacement? Pndm.UITitlePlacement Solid frames only: "outside" (default) or "inside".
 ---@field titleAlign? Pndm.UITitleAlign heading alignment (default "left")
@@ -66,7 +66,7 @@
 ---@class Pndm.UIPanel
 ---@field text fun(self: Pndm.UIPanel, str: string): Pndm.UIPanel add a wrapped text row
 ---@field button fun(self: Pndm.UIPanel, label: string, fn?: fun(), opts?: Pndm.UIButtonOptions): Pndm.UIPanel add a button; fn runs on click, opts overrides background/color
----@field checkbox fun(self: Pndm.UIPanel, label: string, value?: boolean, fn?: fun(value: boolean)): Pndm.UIPanel add a checkbox row; fn receives the new value
+---@field checkbox fun(self: Pndm.UIPanel, label: string, value?: boolean, fn?: fun(value: boolean)): Pndm.UIPanel add a checkbox row; fn receives the new value once from pointer clicks or native checkbox state changes
 ---@field slider fun(self: Pndm.UIPanel, label: string, min: number, max: number, value?: number, fn?: fun(value: number), step?: number): Pndm.UIPanel add a slider row; fn receives the clamped value
 ---@field show fun(self: Pndm.UIPanel): Pndm.UIPanel show the panel
 ---@field hide fun(self: Pndm.UIPanel): Pndm.UIPanel hide the panel (keeps its rows)

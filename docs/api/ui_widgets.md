@@ -74,7 +74,7 @@ Mod.ui.panel("Settings")
 | `pause` | `false` | pause the game while the panel is visible |
 | `z` | `1000` | viewport Z order |
 | `background` | none | optional panel backdrop fill with alpha; strict colour string/table. Omitted keeps the native dark backdrop |
-| `frame` | none | optional panel frame: `true` prefers the game's native frame asset with a solid fallback, or a table configures colour/width/placement/padding/asset |
+| `frame` | none | optional panel frame: `true` prefers the game's native frame asset with a solid fallback, or a table configures colour/width/placement/padding/asset (with `asset = true` the native frame is used and supplied solid fields are ignored while it is available) |
 | `titleColor` | none | optional heading/title text colour |
 | `titlePlacement` | `"outside"` | Solid frames only: `"outside"` puts the title above the opening; `"inside"` puts it within the opening above the rows |
 | `titleAlign` | `"left"` | heading alignment: `"left"`, `"center"` or `"right"` |
@@ -95,7 +95,7 @@ colours even when panel button defaults are set.
 |---|---|
 | `panel:text(str)` | add a wrapped text row |
 | `panel:button(label, fn, opts?)` | add a button; `fn()` runs when clicked; optional `opts` can override `background`, `color`, `tint` and `hoverTint` for this row |
-| `panel:checkbox(label, value, fn)` | add a checkbox row; `fn(newValue)` runs when toggled |
+| `panel:checkbox(label, value, fn)` | add a checkbox row; `fn(newValue)` runs once when toggled by the pointer row or a native checkbox state change |
 | `panel:slider(label, min, max, value, fn)` | add a slider row with `<` / `>` buttons; `fn(newValue)` receives the clamped value |
 | `panel:show()` | show the panel |
 | `panel:hide()` | hide the panel but keep its rows |
@@ -216,9 +216,12 @@ local outer = Mod.ui.panel{
 | `width` | `2` | border thickness in Slate units (Slate applies the DPI scale); `0` draws no strips, negative/non-finite/invalid values warn and fall back to `2`, values above `64` are clamped to `64`, and an inner frame is further clamped so minimum content bounds remain |
 | `placement` | `"inner"` | `"inner"` keeps the panel `width`/`height` and insets content by `width` plus `padding`; `"outer"` preserves the unstyled content dimensions and expands the host by `2*width` plus horizontal/vertical padding plus the reserved outside-title row (40 Slate units plus title padding when a separate title is shown), growing right/down from `x,y` without clipping content |
 | `padding` | `0` | extra gap between the frame and content as a non-negative number or `{ Left, Top, Right, Bottom }`, in Slate units (0..64) |
-| `asset` | see below | prefer the game's native `WB_Common_Frame_C` widget when `true`. `frame = true`, `frame = {}` and tables naming only `placement` prefer it; naming `color`, `width` or `padding` selects the configurable solid frame unless `asset = true` is explicit. If the asset is unavailable or creation fails, the panel warns once and uses the solid frame |
+| `asset` | see below | prefer the game's native `WB_Common_Frame_C` widget when `true`. `frame = true`, `frame = {}` and tables naming only `placement` prefer it; naming `color`, `width` or `padding` selects the configurable solid frame unless `asset = true` is explicit. While `asset = true` selects the native frame, supplied solid `color`, `width` and `padding` fields are accepted but ignored. If the asset is unavailable or creation fails, the panel warns once and uses the solid frame with those fields (or their defaults) |
 
-Unknown frame/panel option names warn and are ignored. Frame strips and the native frame
+With `asset = true` (including a bare `frame = true`), the native frame is used and supplied
+solid `color`, `width` and `padding` values are ignored; they are used only when the native asset
+is unavailable or creation fails and the solid frame fallback is built. Unknown frame/panel option
+names warn and are ignored. Frame strips and the native frame
 widget are hit-test invisible, so decoration does not steal pointer input. The native asset is
 stretched with anchored canvas slots (`0..1`) and the frame strips use anchored edges; no
 texture size or aspect ratio is forced. Content anchors/slots and frame thickness use native Slate
@@ -313,8 +316,15 @@ local ok, handle = Mod.ui.title.customize({
 UMG Button `OnClicked` delegates cannot be bound from Lua yet. Buttons therefore use the game's native
 navigation-button widget, and clicks are observed through one hook on the game's navigation component - the
 same mechanism the loader's own Mods menu uses. A click handler runs on a later tick, so it is safe for a
-callback to add or remove widgets. Checkboxes use a clickable row with a real UMG checkbox as its state
-indicator. Sliders bind the native `OnValueChanged` delegate (via `BindDelegate`, with the delegate
+callback to add or remove widgets. Checkbox rows label the full-row native navigation button and use a real
+UMG checkbox as the state indicator. A pointer click on the row toggles the stored value, synchronises the
+native checkbox and runs the row callback once without rebuilding the panel. The native checkbox
+`OnCheckStateChanged` delegate is also bound (via `BindDelegate`, with the delegate property
+`Add`/`Remove` fallback) when available, so keyboard, gamepad or accessibility activation updates the
+stored row value and runs the same callback once; programmatic `SetIsChecked` synchronisation is guarded
+so it cannot fire a duplicate callback. If the native state-change binding is unavailable, the panel logs
+one `checkbox_bind` warning and checkbox rows remain pointer-driven. Sliders bind the native
+`OnValueChanged` delegate (via `BindDelegate`, with the delegate
 property `Add`/`Remove` fallback) when available; dragging the thumb and the `<` / `>` steppers both
 update the stored/label value in place, snapping to the row step. A user drag callback does not write
 the snapped value back with `SetValue` under the pointer, so the native thumb follows the drag; stepper
