@@ -49,6 +49,8 @@ local S = {
     audioVoice = nil,-- PndmAudio handle of the voice played by the dialogue event
     audioVoiceOff = nil, -- unsubscribe function for the dialogue event
     audioVoiceTried = false,
+    audioVoiceShared = false, -- handler is on the loader-owned shared game bus
+    audioVoiceReset = false,  -- test _reset is draining replacements
     audioObserver = nil, -- nil = not tried, true/false = result
     audioPoller = false, -- true while the 100 ms mirror poll is armed
     skipIntro = false,
@@ -814,6 +816,9 @@ function M.stopVoice()
 end
 
 -- Reverse index of one replacement's text table, cached until the text table changes.
+-- The dialogue event carries the base/engine-culture source text (for example English or
+-- Japanese) while a custom language such as "pirate" changes only the displayed text, so the
+-- index covers both the active language and the base game language.
 function M.replacementIndex(rep)
     local Mod = rep and rep.Mod
     local textApi = Mod and Mod.text
@@ -826,24 +831,51 @@ function M.replacementIndex(rep)
         end
         if Mod.lang and type(Mod.lang.current) == "function" then lang = Mod.lang.current() or "en" end
     end)
+    local textModule
+    local okMod, loaded = pcall(require, "api.text")
+    if okMod and type(loaded) == "table" then textModule = loaded end
+    local baseLang = nil
+    if textModule then
+        local detected
+        if type(textModule.detectGameLanguage) == "function" then
+            local okD, value = pcall(textModule.detectGameLanguage)
+            if okD then detected = value end
+        end
+        if type(textModule.normalizeLanguage) == "function" then
+            if type(detected) == "string" and detected ~= "" then
+                baseLang = textModule.normalizeLanguage(detected)
+            end
+            if not baseLang then baseLang = textModule.normalizeLanguage(lang) end
+        end
+    end
+    baseLang = baseLang or (type(lang) == "string" and lang ~= "" and lang or "en")
     local version = 0
     if type(textApi.version) == "function" then
         local ok, v = pcall(textApi.version)
         if ok and type(v) == "number" then version = v end
     end
     local cached = rep.index
-    if cached and cached.lang == lang and cached.version == version then return cached.index end
-    local entries
-    if type(textApi.entries) == "function" then
-        local ok, v = pcall(textApi.entries, lang)
-        if ok and type(v) == "table" then entries = v end
+    if cached and cached.lang == lang and cached.baseLang == baseLang and cached.version == version then
+        return cached.index
     end
-    if entries == nil and type(textApi.find) == "function" then
+    local entries = {}
+    local function addEntries(code)
+        if type(code) ~= "string" or code == "" or type(textApi.entries) ~= "function" then return end
+        local ok, v = pcall(textApi.entries, code)
+        if ok and type(v) == "table" then
+            for i = 1, #v do entries[#entries + 1] = v[i] end
+        end
+    end
+    addEntries(lang)
+    if baseLang ~= lang then addEntries(baseLang) end
+    if #entries == 0 and type(textApi.find) == "function" then
         local ok, v = pcall(textApi.find, "")
-        if ok and type(v) == "table" then entries = v end
+        if ok and type(v) == "table" then
+            for i = 1, #v do entries[#entries + 1] = v[i] end
+        end
     end
-    local index = M.buildReverseIndex(entries or {})
-    rep.index = { lang = lang, version = version, index = index }
+    local index = M.buildReverseIndex(entries)
+    rep.index = { lang = lang, baseLang = baseLang, version = version, index = index }
     return index
 end
 
@@ -882,7 +914,8 @@ function M.installAudioDialogueHandler(Mod, bus)
     if S.audioVoiceTried then return false end
     if not (Mod and Mod.game and type(Mod.game.on) == "function") then return false end
     S.audioVoiceTried = true
-    local ok, off = pcall(bus and bus.on or Mod.game.on, "dialogue", function(text)
+    local shared = type(bus) == "table" and type(bus.on) == "function"
+    local ok, off = pcall(shared and bus.on or Mod.game.on, "dialogue", function(text)
         pcall(M.onDialogueText, text)
     end)
     if not ok then
@@ -891,7 +924,36 @@ function M.installAudioDialogueHandler(Mod, bus)
         return false
     end
     S.audioVoiceOff = off or true
+    S.audioVoiceShared = shared and type(off) == "function"
     return true
+end
+
+-- Re-subscribe when the mod that happened to install the shared dialogue handler disables
+-- while another mod's voice replacement is still active. The loader-owned bus handler never
+-- needs this; the per-mod Mod.game.on fallback gets a fresh subscription owned by a live mod.
+local function rebindAudioDialogueHandler()
+    if S.audioVoiceReset then return false end
+    if S.audioVoiceShared then return true end
+    local chosen
+    for _, rep in pairs(S.audio) do
+        if rep.voice and rep.useDialogue and rep.Mod then
+            local owner = rep.ownerMod
+            if owner == nil or owner.enabled ~= false then chosen = rep; break end
+        end
+    end
+    if not chosen then
+        for _, rep in pairs(S.audio) do
+            if rep.voice and rep.Mod then
+                local owner = rep.ownerMod
+                if owner == nil or owner.enabled ~= false then chosen = rep; break end
+            end
+        end
+    end
+    if not chosen then return false end
+    local off = S.audioVoiceOff
+    S.audioVoiceOff, S.audioVoiceTried, S.audioVoiceShared = nil, false, false
+    if type(off) == "function" then pcall(off) end
+    return M.installAudioDialogueHandler(chosen.Mod, chosen.bus)
 end
 
 function M.restoreAudioReplacement(rep)
@@ -905,9 +967,10 @@ function M.restoreAudioReplacement(rep)
         function() if rep.mirror then return M.stopMirror(rep) end end,
         function() if S.audioVoiceOwner == rep then return M.stopVoice() end end,
     }
-    if next(S.audio) == nil then
+    local last = next(S.audio) == nil
+    if last then
         local off = S.audioVoiceOff
-        S.audioVoiceOff, S.audioVoiceTried = nil, false
+        S.audioVoiceOff, S.audioVoiceTried, S.audioVoiceShared = nil, false, false
         if type(off) == "function" then undo[#undo + 1] = off end
     end
     local ok, err = ownership.drain(undo)
@@ -919,6 +982,10 @@ function M.restoreAudioReplacement(rep)
         rep.index = nil
         rep.loadedSound = nil
         rep.Mod = nil
+        rep.bus = nil
+        if not last and not S.audioVoiceReset and S.audioVoiceOff ~= nil then
+            pcall(rebindAudioDialogueHandler)
+        end
     end
     return ok, err
 end
@@ -1224,7 +1291,8 @@ function M.forMod(m, api, Mod)
 
         local rep = {
             key = key, name = M.basename(path), target = path, abs = abs, rel = relFile,
-            modId = id, ownerMod = m, Mod = Mod, opts = type(opts) == "table" and opts or {},
+            modId = id, ownerMod = m, Mod = Mod, bus = api and api.gameBus,
+            opts = type(opts) == "table" and opts or {},
             voice = M.isVoicePath(path), muted = {}, sequence = S.audioSequence,
         }
         S.audio[key] = rep
@@ -1427,11 +1495,14 @@ end
 
 -- Test hook: clears module state. Not part of the public API.
 function M._reset()
+    S.audioVoiceReset = true
     for _, rep in pairs(S.audio) do pcall(M.restoreAudioReplacement, rep) end
+    S.audioVoiceReset = false
     S.audio = {}
     S.audioVoice, S.audioVoiceOwner = nil, nil
     S.audioVoiceOff = nil
     S.audioVoiceTried = false
+    S.audioVoiceShared = false
     S.audioObserver = nil
     S.audioPoller = false
     S.repl = {}

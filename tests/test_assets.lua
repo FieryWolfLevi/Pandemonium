@@ -784,3 +784,86 @@ test("assets: partial native restoration reports failure and still restores earl
         eq(video:isActive(), false)
     end)
 end)
+
+test("assets: replaceFromFolder maps direct voice, Game and text folders", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "replace/voice/VOICE_DIRECT.ogg", "ogg")
+    T.write(dir .. "replace/Game/Bacchus/Art/UI/T_Direct.png", "png")
+    T.write(dir .. "replace/text/System.json", [[{ "MYMOD_DIRECT": { "en": "Hi" } }]])
+    env.assets["/Game/Bacchus/Art/UI/T_Direct"] = env.oldTex
+    env.assets["/Game/Bacchus/Art/UI/T_Direct.T_Direct"] = env.oldTex
+    env.textRemove = true
+    local audioCalls = {}
+    local audio = {
+        replace = function(target, file)
+            audioCalls[#audioCalls + 1] = { target = target, file = file }
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local mod = newMod(env, "MYMOD", dir, newConflicts(), { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("replace/voice")
+        eq(n, 1); eq(errs, nil)
+        eq(audioCalls[1].target, "VOICE_DIRECT")
+        T.contains(audioCalls[1].file, "replace/voice/VOICE_DIRECT.ogg")
+
+        n, errs = mod.assets.replaceFromFolder("replace/Game/Bacchus/Art")
+        eq(n, 1); eq(errs, nil)
+        eq(env.replaceCalls[1].old, env.oldTex)
+
+        n, errs = mod.assets.replaceFromFolder("replace/text")
+        eq(n, 1); eq(errs, nil)
+        eq(env.textAdds[1].group, "System")
+        eq(env.textAdds[1].key, "MYMOD_DIRECT")
+
+        local restored, detail = mod.assets.restoreAll()
+        eq(restored, 3, tostring(detail))
+        eq(detail, nil)
+        eq(mod.assets.restore("VOICE_DIRECT"), false)
+
+        -- A direct folder below a parent directory named Game still finds the replace/ layout.
+        T.write(dir .. "Game/Project/replace/voice/ABS_VOICE.ogg", "ogg")
+        n, errs = mod.assets.replaceFromFolder(dir .. "Game/Project/replace/voice")
+        eq(n, 1); eq(errs, nil)
+        eq(audioCalls[#audioCalls].target, "ABS_VOICE")
+        eq(mod.assets.restore("ABS_VOICE"), true)
+    end)
+end)
+
+test("assets: direct replaceFromFolder layouts report negatives and collisions", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "bad/voice/not-audio.png", "png")
+    T.write(dir .. "bad/Game/Bacchus/Art/T_Mesh.uasset", "mesh")
+    T.write(dir .. "bad/text/System.txt", "txt")
+    T.write(dir .. "collide/voice/COLLIDE.ogg", "ogg")
+    local audio = {
+        replace = function(target, file)
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local conflicts = newConflicts()
+        local mod = newMod(env, "MYMOD", dir, conflicts, { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("bad/voice")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "voice/ only accepts audio files")
+
+        n, errs = mod.assets.replaceFromFolder("bad/Game")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "unsupported asset type '.uasset'")
+
+        n, errs = mod.assets.replaceFromFolder("bad/text")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "unsupported asset type '.txt'")
+
+        n, errs = mod.assets.replaceFromFolder("collide/voice")
+        eq(n, 1); eq(errs, nil)
+        local other = newMod(env, "OTHER", dir, conflicts, { audio = audio })
+        n, errs = other.assets.replaceFromFolder("collide/voice")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "already used by MYMOD")
+        mod.assets.restoreAll()
+    end)
+end)

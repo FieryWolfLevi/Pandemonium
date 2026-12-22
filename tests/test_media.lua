@@ -166,8 +166,9 @@ local function mockMixer(env)
 end
 
 -- A Mod table with just what api.media needs: a text snapshot and a dialogue event bus.
-local function modWithText(env, entries, id, dir, lang)
-    local handlers, offs = {}, {}
+local function modWithText(env, entries, id, dir, lang, owner)
+    local handlers = env.handlers or {}
+    local offs = {}
     local Mod = {
         id = id or "M",
         lang = { current = function() return lang or "en" end },
@@ -177,6 +178,7 @@ local function modWithText(env, entries, id, dir, lang)
         },
         game = {
             on = function(name, fn)
+                if owner and owner.enabled == false then return function() return false end end
                 handlers[name] = handlers[name] or {}
                 table.insert(handlers[name], fn)
                 local off = function()
@@ -186,6 +188,9 @@ local function modWithText(env, entries, id, dir, lang)
                     return false
                 end
                 offs[#offs + 1] = off
+                if owner then
+                    return require("core.ownership").subscription(owner, "game event " .. tostring(name), off)
+                end
                 return off
             end,
         },
@@ -901,5 +906,202 @@ test("audio: repeated replace/restore cycles do not accumulate mod cleanups", fu
             eq(#m.cleanups, 0)
             eq(wave.Volume, 1)
         end
+    end)
+end)
+
+test("audio: custom language voice replacement matches base source and custom text", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    local oldText = package.loaded["api.text"]
+    package.loaded["api.text"] = nil
+    local textMod = require("api.text")
+    local LANGS = textMod.LANGUAGES
+    local function mkArray(values)
+        local methods = {
+            GetArrayNum = function(self) return #self.values end,
+            ForEach = function(self, fn) for i, v in ipairs(self.values) do fn(i, v) end end,
+        }
+        return setmetatable({ values = values }, {
+            __index = function(self, k)
+                if type(k) == "number" then return self.values[k] end
+                return methods[k]
+            end,
+            __tostring = function(self) return "TArray(" .. #self.values .. ")" end,
+        })
+    end
+    local function mkStruct(fields)
+        return setmetatable({ fields = fields }, {
+            __index = function(self, k) return self.fields[k] end,
+            __tostring = function() return "TStruct" end,
+        })
+    end
+    local function mkRow(key, en, ja)
+        local values = {}
+        for i, code in ipairs(LANGS) do
+            if code == "en" then values[i] = en
+            elseif code == "ja" then values[i] = ja or en
+            else values[i] = en end
+        end
+        return mkStruct({ Key = key, Texts = mkArray(values) })
+    end
+    local run = function()
+        withEnv(env, function()
+            media._reset()
+            local mx = mockMixer(env)
+            env.culture = "ja-JP"
+            local lib = {
+                IsValid = function() return true end,
+                GetCurrentLanguage = function() return env.culture end,
+                SetCurrentLanguage = function(_, code) env.culture = code; return true end,
+            }
+            env.sounds["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib
+            local asset = {
+                Languages = mkArray(LANGS),
+                LocalizeTexts = mkArray({ mkRow("KEY", "Base English line", "日本語のセリフ") }),
+                IsValid = function() return true end,
+                GetName = function() return "DA_LocalizeTextData_UI" end,
+                GetFullName = function() return "/Game/Bacchus/Text/DA_LocalizeTextData_UI.DA_LocalizeTextData_UI" end,
+            }
+            env.sounds["/Game/Bacchus/Text/DA_LocalizeTextData_UI"] = asset
+
+            local m = { id = "M", dir = dir, cleanups = {} }
+            local Mod = { id = "M", log = { warn = function() end }, lang = { current = function() return env.culture end } }
+            local textFacade = textMod.forMod(m, { fs = fs }, Mod)
+            Mod.text = textFacade
+            local bus = require("api.game_events").new()
+            Mod.game = { bus = bus, on = function(name, fn) return bus.on(name, fn) end }
+            local facade = media.forMod(m, { fs = fs, gameBus = bus }, Mod)
+            local h = assert(facade.audio.replace("KEY", "voice/key.ogg"))
+
+            local bundle = assert(textFacade.registerBundle({
+                language = { code = "pirate", name = "Pirate", fallback = "en" },
+                overrides = { KEY = { pirate = "Pirate line for KEY" } },
+            }))
+            T.truthy(bundle)
+            T.truthy(textFacade.setLanguage("pirate"))
+            eq(env.culture, "ja-JP", "custom language keeps the base game culture")
+            eq(textFacade.get("KEY", "ja"), "日本語のセリフ", "custom override does not poison the base column")
+            eq(textFacade.get("KEY", "pirate"), "Pirate line for KEY")
+
+            local function emit(text)
+                local before = #mx.plays
+                bus.emit("dialogue", text, "Femme")
+                return #mx.plays > before, #mx.plays > 0 and mx.plays[#mx.plays].id.path:match("([^/]+)$") or nil
+            end
+
+            local played, file = emit("日本語のセリフ")
+            T.truthy(played, "original base-culture source text triggers the voice replacement")
+            eq(file, "key.ogg")
+
+            played, file = emit("Pirate line for KEY")
+            T.truthy(played, "active custom-language display text also triggers")
+            eq(file, "key.ogg")
+
+            played, file = emit("KEY")
+            T.truthy(played, "a bare key still triggers")
+            eq(file, "key.ogg")
+
+            local before = #mx.plays
+            emit("Base English line")
+            eq(#mx.plays, before, "a different language's line does not trigger")
+
+            -- Built-in ja behaviour is retained: no ja override, the source ja line matches.
+            T.truthy(textFacade.setLanguage("ja"))
+            eq(env.culture, "ja")
+            played, file = emit("日本語のセリフ")
+            T.truthy(played, "built-in ja source text triggers the voice replacement")
+            eq(file, "key.ogg")
+
+            T.truthy(h:restore())
+            T.truthy(bundle:restore())
+        end)
+    end
+    local ok, err = xpcall(run, debug.traceback)
+    package.loaded["api.text"] = oldText
+    if not ok then error(err, 0) end
+end)
+
+test("audio: disabling the first voice mod keeps a later mod's dialogue handler", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/keyA.ogg", "ogg")
+    T.write(dir .. "voice/keyB.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local mA = { id = "A", dir = dir, cleanups = {}, enabled = true }
+        local mB = { id = "B", dir = dir, cleanups = {}, enabled = true }
+        local ModA = modWithText(env, { { key = "KEY_A", text = "Line A" } }, "A", dir, "en", mA)
+        local ModB = modWithText(env, { { key = "KEY_B", text = "Line B" } }, "B", dir, "en", mB)
+        local modA = media.forMod(mA, { fs = fs }, ModA)
+        local modB = media.forMod(mB, { fs = fs }, ModB)
+        local hA = assert(modA.audio.replace("KEY_A", "voice/keyA.ogg"))
+        local hB = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].id.path, dir .. "voice/keyB.ogg")
+
+        -- Disable A: its game.on subscription is unsubscribed, while B's replacement remains.
+        mA.enabled = false
+        local ok, err = require("core.ownership").drain(mA.cleanups)
+        T.truthy(ok, tostring(err))
+
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, 2, "B's voice replacement still has a dialogue handler")
+        eq(mx.plays[2].id.path, dir .. "voice/keyB.ogg")
+
+        -- Disabling A must not leave a handler for A's removed replacement.
+        local before = #mx.plays
+        emitDialogue(env, "Line A")
+        eq(#mx.plays, before)
+
+        -- Restoring the last replacement removes the handler cleanly and leaves no cleanup.
+        T.truthy(hB:restore())
+        eq(#mB.cleanups, 0)
+        before = #mx.plays
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, before)
+
+        -- Replacing again after teardown installs a fresh working handler.
+        local hB2 = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, before + 1)
+        T.truthy(hB2:restore())
+        eq(#mB.cleanups, 0)
+        local _ = hA
+    end)
+end)
+
+test("audio: shared dialogue bus keeps the handler when the first mod disables", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/keyA.ogg", "ogg")
+    T.write(dir .. "voice/keyB.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local bus = require("api.game_events").new()
+        local mA = { id = "A", dir = dir, cleanups = {}, enabled = true }
+        local mB = { id = "B", dir = dir, cleanups = {}, enabled = true }
+        local ModA = modWithText(env, { { key = "KEY_A", text = "Line A" } }, "A", dir, "en", mA)
+        local ModB = modWithText(env, { { key = "KEY_B", text = "Line B" } }, "B", dir, "en", mB)
+        local modA = media.forMod(mA, { fs = fs, gameBus = bus }, ModA)
+        local modB = media.forMod(mB, { fs = fs, gameBus = bus }, ModB)
+        local hA = assert(modA.audio.replace("KEY_A", "voice/keyA.ogg"))
+        local hB = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, 1)
+
+        mA.enabled = false
+        local ok, err = require("core.ownership").drain(mA.cleanups)
+        T.truthy(ok, tostring(err))
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, 2)
+        T.truthy(hB:restore())
+        local before = #mx.plays
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, before)
+        local _ = hA
     end)
 end)

@@ -187,8 +187,11 @@ targets. The `assets_export/` prefix is optional; `Content/...` paths work as th
 Legacy `Game/` paths lose the file extension and become `/Game/...` asset paths. `voice/` accepts only audio
 files directly below it and uses the file name without extension as the dialogue key. `text/` accepts
 only `.json`; a base name that is a known text group (`System.json`, `Event.json`, ...) selects that
-group. Other layouts and unsupported extensions are collected in the second return value, and the
-remaining files are still applied.
+group. You can also point `replaceFromFolder` directly at one of those layouts—for example
+`replaceFromFolder("replace/voice")`, `replaceFromFolder("replace/Game/Bacchus/Art")` or
+`replaceFromFolder("replace/text")`; the consumed `voice/`, `Game/` or `text/` prefix is kept when
+mapping each file. Other layouts, unsupported extensions and target collisions are collected in
+the second return value, and the remaining files are still applied.
 
 ## Restoring and mod lifecycle
 

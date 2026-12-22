@@ -22,7 +22,7 @@ ja  en  zh-hans  zh-hant  ko  fr  de  pl  ru  pt-br  es  es-419  it  tr  th
 | Call | |
 |---|---|
 | `Mod.text.get(key, lang?, args?)` | Text for `key` in `lang` (e.g. `"ja"`, `"uk"`, `"ar"`). Default: the current active language. Falls back to English, then `nil` when the key does not exist |
-| `Mod.text.format(keyOrText, args?, lang?)` | Resolves `keyOrText` (or uses literal template) and interpolates `{0}`, `{name}`, `{{name}}` tokens |
+| `Mod.text.format(keyOrText, args?, lang?)` | Resolves `keyOrText`; when it is not a known key it is used as a literal template. Interpolates `{0}`, `{name}`, `{{name}}` and printf tokens |
 | `Mod.text.shape(str, lang?, opts?)` | Shapes Arabic (contextual forms + RTL visual order) or normalizes Ukrainian text |
 | `Mod.text.registerBundle(spec)` | Registers selectable custom languages, mod-owned `modText` (`<MODID>_...`), and vanilla `overrides` / `files`. Returns a `handle` with `:restore()` |
 | `Mod.text.setLanguage(code)` | Switches the runtime active language (`nil` reverts to the game's language) |
@@ -123,8 +123,8 @@ to every row.
 `Mod.text.registerBundle(spec)` registers selectable custom languages, mod-owned `modText`, and vanilla text `overrides` or `files` in one call, returning a handle with `:restore()` / `:unregister()`.
 
 - **Startup & disable lifecycle:** `Mod.text.setLanguage(code)` sets a loader-side override that takes precedence over the game's saved language setting, so startup does not overwrite it back to `"en"`. When a mod is disabled or its bundle is unregistered (and no other mod owns that language), the loader automatically clears the active override back to the base language and notifies `onLanguageChanged` listeners.
-- **Live UI text:** overrides are applied to the game's live UMG `TextBlock`s whose current string matches the source row for the key, including widgets rebuilt after the switch (new `TextBlock`s are observed) and dialogue text. `Mod.text.setLanguage(code)` for one of the 15 base languages also switches the engine culture through `KismetInternationalizationLibrary:SetCurrentLanguage`, so the game rebuilds its own UI in that language; `setLanguage(nil)` restores the previous culture. `bundle:restore()`, `bundle:unregister()` and mod disable put the original widget strings back and restore the previous language.
-- **Asset rows:** an override is also written into the live `LocalizeTextData` row's `Texts` column (and restored later) so `Mod.text.get`/`entries` and other mods see it. A base language uses its own column; a custom language uses the current game-language column. The game itself bakes its `FText` string tables when the cooked assets load, so mutating a row after load does not change already-baked game strings; the widget layer above is what changes the running UI. `BCS_LocalizedTextSubsystem:GetLocalizedText` is post-hooked for runtimes/game code that call it, but the shipped game content does not reference that function.
+- **Live UI text:** overrides are applied to the game's live UMG `TextBlock` and `RichTextBlock` widgets whose source string matches the row for the key. A `SetText` hook translates source lines immediately, including widgets created before or after registration, rebuilt tabs, buttons and dynamic dialogue lines; independent text updates (a new line that is not an overridden source) are left alone and are preserved when a bundle restores. Widgets rebuilt after a switch are also observed through the new-object listener. `Mod.text.setLanguage(code)` for one of the 15 base languages also switches the engine culture through `KismetInternationalizationLibrary:SetCurrentLanguage`, so the game rebuilds its own UI in that language; `setLanguage(nil)` restores the previous culture. `bundle:restore()`, `bundle:unregister()` and mod disable put the original widget strings back and restore the previous language.
+- **Asset rows:** an override for the base/engine language is written into the live `LocalizeTextData` row's `Texts` column (and restored later) so base-language `Mod.text.get`/`entries` and other mods see it. A base language uses its own column. A custom language keeps the game's engine culture and never writes into a base game-language column: base-language reads keep the base override or original text, while the custom text is served by `Mod.text.get`/`entries` and the hook/widget layer. The game itself bakes its `FText` string tables when the cooked assets load, so mutating a row after load does not change already-baked game strings; the widget layer above is what changes the running UI. `BCS_LocalizedTextSubsystem:GetLocalizedText` is post-hooked for runtimes/game code that call it, but the shipped game content does not reference that function.
 - **Custom-language scope:** the shipped assets have a fixed 15-entry `Languages` array. A registered custom language (for example `"pirate"`) keeps the game's own culture and is served by `Mod.text.get` / `Mod.text.format` and by the live widget layer; it is **not** appended as a 16th asset column, and the game's own Language Settings picker is not extended.
 - **JSON format for `files` vs `overrides`:**
   - `files = { pirate = "translations/pirate.json" }` expects the **group-nested** JSON shape matching exported `en.json` (`{ "UI": { "UI_START": "..." }, "Battle": { ... } }`). Top-level keys that are not one of the 17 group names are skipped.
@@ -145,7 +145,8 @@ Mod.text.setLanguage("pirate")
   and queued writes may stay unapplied. Invalid input to `add` returns `false, err`.
 - Only add rows to a table that the game actually reads for the feature you are using. For example,
   use `System` for generic messages and `UI` for menu text.
-- The live widget layer matches exact vanilla strings. If two overridden keys share one source
-  string with different translations, the widget is left unchanged instead of picking one by table
-  order. If a translated widget's text is replaced independently (for example a new dialogue line),
-  restoring the bundle keeps the new text and releases that binding.
+- The live widget layer matches exact source strings for `TextBlock` and `RichTextBlock`. If two
+  overridden keys share one source string with different translations, the widget is left unchanged
+  instead of picking one by table order. If a translated widget's text is replaced independently
+  (for example a new dialogue line), restoring the bundle keeps the new text and releases that
+  binding.

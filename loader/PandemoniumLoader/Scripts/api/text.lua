@@ -90,9 +90,12 @@ local S = {
     languageListeners = {},  -- array of { fn, alive, modId }
     localizedTextHooked = nil,
     engineCulture = nil,     -- engine culture before the first setLanguage switch
-    widgetBinds = {},        -- widget full name -> { widget, key, group }
+    widgetBinds = {},        -- widget full name -> { widget, key, group, applied }
     widgetApplyPending = false,
     widgetHook = false,
+    widgetSuppress = false,   -- set while this module calls widget:SetText itself
+    widgetMap = nil,          -- cached source -> override entry map for the active language
+    widgetMapKey = nil,
     injectedButtons = {},    -- array of { widget, button, code }
 }
 
@@ -830,29 +833,31 @@ local function restoreLiveRow(group, key)
 end
 
 -- Writes the desired overrides for one group and restores rows this group no longer needs.
+-- Only the base/engine language is written into asset rows. A custom language (for example
+-- "pirate") keeps the game culture and is served by the hook/widget layer, so its text never
+-- replaces the base column that other mods and base-language readers see.
 applyLiveGroup = function(group, meta)
-    local lang, custom = M.effectiveLanguage()
+    local active, custom = M.effectiveLanguage()
+    local lang = (active and not custom) and active or (M.normalizeLanguage(M.detectGameLanguage()) or "en")
     local desired = {}
-    if lang then
-        for key, stack in pairs(S.overrides) do
-            if #stack > 0 then
-                local entryGroup = S.overrideGroups[key]
-                if entryGroup == nil then
-                    if stack[#stack].group then
-                        entryGroup = stack[#stack].group
-                    elseif mapFind(meta, key) ~= nil then
-                        -- The bundle did not name a group; this asset owns the key.
-                        entryGroup = group
-                    end
-                    if entryGroup then S.overrideGroups[key] = entryGroup end
+    for key, stack in pairs(S.overrides) do
+        if #stack > 0 then
+            local entryGroup = S.overrideGroups[key]
+            if entryGroup == nil then
+                if stack[#stack].group then
+                    entryGroup = stack[#stack].group
+                elseif mapFind(meta, key) ~= nil then
+                    -- The bundle did not name a group; this asset owns the key.
+                    entryGroup = group
                 end
-                if entryGroup == group then
-                    local value = overrideValue(key, lang)
-                    if value then
-                        local column = lang
-                        if custom or not meta.index[lang] then
-                            column = M.normalizeLanguage(M.detectGameLanguage()) or "en"
-                        end
+                if entryGroup then S.overrideGroups[key] = entryGroup end
+            end
+            if entryGroup == group then
+                local value = overrideValue(key, lang)
+                if value then
+                    local column = lang
+                    if not meta.index[column] then column = "en" end
+                    if meta.index[column] then
                         desired[key] = { value = value, column = column }
                     end
                 end
@@ -946,12 +951,24 @@ function M.restoreEngineCulture()
     return M.setEngineCulture(culture)
 end
 
+local WIDGET_CLASSES = { "TextBlock", "RichTextBlock" }
+
 local function textBlocks()
     local fao = rawget(_G, "FindAllOf")
     if type(fao) ~= "function" then return {} end
-    local ok, list = pcall(fao, "TextBlock")
-    if ok and type(list) == "table" then return list end
-    return {}
+    local out, seen = {}, {}
+    for _, cls in ipairs(WIDGET_CLASSES) do
+        local ok, list = pcall(fao, cls)
+        if ok and type(list) == "table" then
+            for _, widget in ipairs(list) do
+                if not seen[widget] then
+                    seen[widget] = true
+                    out[#out + 1] = widget
+                end
+            end
+        end
+    end
+    return out
 end
 
 local function widgetName(widget)
@@ -976,6 +993,69 @@ local function vanillaText(group, key, lang)
     return rowValue(row, lang, meta) or rowValue(row, "en", meta)
 end
 
+-- Source string -> override entry map for the active language. Shared by the refresh pass and
+-- the live TextBlock:SetText hook. Ambiguous source strings (different targets) are false.
+local function widgetMapFor(lang, gameLang)
+    local cacheKey = tostring(lang) .. "|" .. tostring(gameLang) .. "|" .. tostring(S.version)
+    if S.widgetMap and S.widgetMapKey == cacheKey then return S.widgetMap end
+    local map = {}
+    for key, stack in pairs(S.overrides) do
+        if #stack > 0 then
+            local target = overrideValue(key, lang)
+            if target then
+                local group = S.overrideGroups[key] or M.locateOverrideGroup(key)
+                if group then
+                    local source = vanillaText(group, key, gameLang)
+                    if type(source) == "string" and source ~= "" and source ~= target then
+                        local entry = { target = target, key = key, group = group }
+                        local previous = map[source]
+                        if previous == nil then
+                            map[source] = entry
+                        elseif previous == false then
+                            -- Already ambiguous; keep the marker without indexing it.
+                        elseif previous.target ~= target then
+                            -- Two different keys share this source string; leave widgets alone.
+                            map[source] = false
+                        elseif previous.key > key then
+                            -- Same translation from multiple keys: keep a stable binding owner.
+                            map[source] = entry
+                        end
+                    end
+                end
+            end
+        end
+    end
+    S.widgetMap = map
+    S.widgetMapKey = tostring(lang) .. "|" .. tostring(gameLang) .. "|" .. tostring(S.version)
+    return map
+end
+
+-- All internal widget writes go through here so the SetText hook never re-translates a restore
+-- or a refresh pass.
+local function setWidgetText(widget, value)
+    local previous = S.widgetSuppress
+    S.widgetSuppress = true
+    local ok, err = pcall(function() widget:SetText(ftext(value)) end)
+    S.widgetSuppress = previous
+    return ok, err
+end
+
+local function bindWidget(widget, entry, shaped)
+    local name = widgetName(widget)
+    if not name then return nil end
+    S.widgetBinds[name] = { widget = widget, key = entry.key, group = entry.group, applied = shaped }
+    return name
+end
+
+local function applyWidgetToObject(widget, entry, lang, current)
+    local shaped = M.shape(entry.target, lang)
+    if shaped == current then return false end
+    local ok = setWidgetText(widget, shaped)
+    if not ok then return false end
+    bindWidget(widget, entry, shaped)
+    return true
+end
+
 -- Replaces live TextBlock text whose current string equals the vanilla row for an overridden key.
 -- Bound widgets are returned to their vanilla text first so a culture switch or restore cannot
 -- leave the previous replacement behind.
@@ -991,7 +1071,7 @@ function M.restoreWidgetOverrides()
         if current and bind.applied and current == bind.applied then
             local source = vanillaText(bind.group, bind.key, gameLang)
             if type(source) == "string" and source ~= "" and source ~= current then
-                if pcall(function() widget:SetText(ftext(source)) end) then
+                if setWidgetText(widget, source) then
                     restored = restored + 1
                     bind.applied = source
                 end
@@ -1012,64 +1092,72 @@ function M.applyWidgetOverrides()
     local lang = M.effectiveLanguage()
     if not lang then return 0 end
     local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
-    local map = {}
-    for key, stack in pairs(S.overrides) do
-        if #stack > 0 then
-            local target = overrideValue(key, lang)
-            if target then
-                local group = S.overrideGroups[key] or M.locateOverrideGroup(key)
-                if group then
-                    local source = vanillaText(group, key, gameLang)
-                    if type(source) == "string" and source ~= "" and source ~= target then
-                        local entry = { target = target, key = key, group = group }
-                        local previous = map[source]
-                        if previous == nil then
-                            map[source] = entry
-                        elseif previous == false then
-                            -- Already ambiguous; keep the marker without indexing it.
-                        elseif previous.target ~= target then
-                            -- Two different keys share this source string; the widget cannot tell
-                            -- which row it belongs to, so leave it unchanged instead of picking a
-                            -- translation by Lua table iteration order.
-                            map[source] = false
-                        elseif previous.key > key then
-                            -- Same translation from multiple keys: keep a stable binding owner.
-                            map[source] = entry
-                        end
-                    end
-                end
-            end
-        end
-    end
+    local map = widgetMapFor(lang, gameLang)
     if next(map) == nil then return 0 end
     local applied = 0
     for _, widget in ipairs(textBlocks()) do
         if isObject(widget) then
             local current = widgetText(widget)
             local entry = current and map[current] or nil
-            if entry then
-                local name = widgetName(widget)
-                local shaped = M.shape(entry.target, lang)
-                if name and pcall(function() widget:SetText(ftext(shaped)) end) then
-                    S.widgetBinds[name] = {
-                        widget = widget, key = entry.key, group = entry.group, applied = shaped,
-                    }
-                    applied = applied + 1
-                end
+            if type(entry) == "table" and applyWidgetToObject(widget, entry, lang, current) then
+                applied = applied + 1
             end
         end
     end
     return applied
 end
+
+-- Translates a source string that the game is setting through UMG.TextBlock:SetText /
+-- UMG.RichTextBlock:SetText before the original setter runs. Internal calls are suppressed.
+local function onWidgetSetText(widget, textParam, ctx)
+    if S.widgetSuppress then return end
+    if not isObject(widget) then return end
+    if next(S.overrides) == nil then return end
+    local value = unwrap(textParam)
+    local current = textOf(value)
+    if type(current) ~= "string" or current == "" then return end
+    local lang = M.effectiveLanguage()
+    if not lang then return end
+    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local entry = widgetMapFor(lang, gameLang)[current]
+    if type(entry) ~= "table" then return end
+    local shaped = M.shape(entry.target, lang)
+    if shaped == current then return end
+    local setter = textParam and textParam.set
+    if type(setter) ~= "function" then return end
+    local ok = pcall(setter, textParam, ftext(shaped))
+    if not ok then return end
+    bindWidget(widget, entry, shaped)
+end
+
 local function ensureWidgetHook()
     if S.widgetHook then return end
     S.widgetHook = true
-    local reg = rawget(_G, "NotifyOnNewObject")
-    if type(reg) ~= "function" then return end
-    pcall(reg, "/Script/UMG.TextBlock", function(obj)
-        if not isObject(obj) or next(S.overrides) == nil then return end
-        M.scheduleWidgetOverrides(250)
-    end)
+    local reg = rawget(_G, "RegisterHook")
+    if type(reg) == "function" then
+        for _, cls in ipairs(WIDGET_CLASSES) do
+            pcall(reg, "/Script/UMG." .. cls .. ":SetText", onWidgetSetText)
+        end
+    end
+    local notify = rawget(_G, "NotifyOnNewObject")
+    if type(notify) == "function" then
+        for _, cls in ipairs(WIDGET_CLASSES) do
+            pcall(notify, "/Script/UMG." .. cls, function(obj)
+                if not isObject(obj) or next(S.overrides) == nil then return end
+                local lang = M.effectiveLanguage()
+                if lang then
+                    local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+                    local map = widgetMapFor(lang, gameLang)
+                    local current = widgetText(obj)
+                    local entry = current and map[current] or nil
+                    if type(entry) == "table" then
+                        pcall(applyWidgetToObject, obj, entry, lang, current)
+                    end
+                end
+                M.scheduleWidgetOverrides(250)
+            end)
+        end
+    end
 end
 
 function M.scheduleWidgetOverrides(delayMs, attempts)
@@ -1542,10 +1630,7 @@ function M.forMod(m, api, Mod)
         if resolved ~= nil then
             return M.interpolate(resolved, args)
         end
-        if keyOrText:find("{") or keyOrText:find("%%") or keyOrText:find("%s") then
-            return M.interpolate(keyOrText, args)
-        end
-        return nil
+        return M.interpolate(keyOrText, args)
     end
 
     function t.shape(str, lang, opts)

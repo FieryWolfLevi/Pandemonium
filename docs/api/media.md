@@ -79,9 +79,12 @@ Mod.audio.restoreAll()
 ```
 
 - A bare key or a path under `/Game/Bacchus/Audio/Voice/` is a **voice** replacement. It is triggered by the
-  dialogue event: the displayed text is mapped back to its text key through `Mod.text` in the current language,
-  then the file plays on the `"voice"` bus while the game's own voice is silent. Starting a new line stops the
-  previous mod voice.
+  dialogue event when the event carries the key itself, the base/engine-language source line, or the active
+  language's text or override. With a custom language such as `"pirate"`, the displayed text may be Pirate while
+  the game's dialogue event still carries the base-culture source line; both match, and base-language reads
+  are not changed by the custom language. The file plays on the `"voice"` bus while the game's own voice is
+  silent. Starting a new line stops the previous mod voice. The shared dialogue handler stays active while
+  another mod's voice replacement remains even if the mod that first installed it is disabled.
 - Any other `SoundWave` is mirrored by watching the playing `AudioComponent`s every 100 ms; `loop` and stop
   follow the original component. The poll only runs while such replacements exist.
 - The same target can only be replaced by one mod at a time. `restoreAll()` is also called automatically when

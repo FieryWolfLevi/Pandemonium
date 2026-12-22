@@ -133,6 +133,27 @@ local function exportContentPath(path)
     if rel:lower():sub(1, 8) == "content/" then return rel:sub(9) end
 end
 
+-- When replaceFromFolder starts inside a direct documented layout (Game/..., voice/ or
+-- text/), return the consumed layout prefix so each relative file still maps to its target.
+local function directLayoutPrefix(folder)
+    if type(folder) ~= "string" then return nil end
+    local norm = folder:gsub("\\", "/"):gsub("^/+", ""):gsub("/+$", "")
+    if norm == "" then return nil end
+    local padded = "/" .. norm .. "/"
+    local lower = padded:lower()
+    -- Prefer the layout below a replace/ folder; an absolute path may contain unrelated
+    -- parent segments such as a directory named Game.
+    local replaceAt = lower:find("/replace/", 1, true)
+    local searchFrom = replaceAt and (replaceAt + #"/replace/" - 1) or 1
+    local first = nil
+    for _, name in ipairs({ "game/", "voice/", "text/" }) do
+        local at = lower:find("/" .. name, searchFrom, true)
+        if at and (first == nil or at < first) then first = at end
+    end
+    if not first then return nil end
+    return padded:sub(first + 1)
+end
+
 local function exportTarget(content, kind)
     if kind == "text" then
         return nil, "exported Content JSON contains DataTable rows; use text/<Group>.json for text replacements"
@@ -1065,6 +1086,7 @@ function M.forMod(m, api, Mod)
             root = coreFs.join(dir or "", folder)
         end
         local contentPrefix = exportContentPath(folder .. "/")
+        local directPrefix = contentPrefix == nil and directLayoutPrefix(folder) or nil
 
         local files, errs = {}, {}
         local function walk(path, relDir, depth)
@@ -1111,7 +1133,14 @@ function M.forMod(m, api, Mod)
         table.sort(files)
         local count = 0
         for _, rel in ipairs(files) do
-            local layoutPath = contentPrefix and ("Content/" .. contentPrefix .. rel) or rel
+            local layoutPath
+            if contentPrefix then
+                layoutPath = "Content/" .. contentPrefix .. rel
+            elseif directPrefix then
+                layoutPath = directPrefix .. rel
+            else
+                layoutPath = rel
+            end
             local target, kind, terr = M.targetFromRelative(layoutPath)
             if not target then
                 errs[#errs + 1] = rel .. ": " .. tostring(terr)
