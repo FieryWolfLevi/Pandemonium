@@ -48,4 +48,56 @@ function E.delay(ms, fn)
     return false
 end
 
+-- UE 5.8 garbage collection keeps a cached GRoots array updated only when MarkRootAsDirty() runs.
+-- Adding runtime-imported textures or modified data assets to UGameInstance.ReferencedObjects
+-- guarantees UE 5.8 traces them as live roots across level transitions without GC eviction.
+local pinnedObjects = {}
+local cachedGameInstance = nil
+
+local function pinKey(obj)
+    local ok, addr = pcall(function() return obj:GetAddress() end)
+    if ok and addr ~= nil and addr ~= 0 then return addr end
+    return obj
+end
+
+local function findGameInstance()
+    if E.valid(cachedGameInstance) then return cachedGameInstance end
+    cachedGameInstance = nil
+    local world = E.findFirst("World")
+    if E.valid(world) then
+        local ok, gi = pcall(function() return world.OwningGameInstance end)
+        if ok and E.valid(gi) then
+            cachedGameInstance = gi
+            return gi
+        end
+    end
+    local gi = E.findFirst("GameInstance")
+    if E.valid(gi) then
+        cachedGameInstance = gi
+        return gi
+    end
+    return nil
+end
+
+function E.pinObject(obj)
+    if not E.valid(obj) then return false end
+    local key = pinKey(obj)
+    if pinnedObjects[key] then return true end
+    local gi = findGameInstance()
+    if not gi then return false end
+    local okRefs, refs = pcall(function() return gi.ReferencedObjects end)
+    if not okRefs or refs == nil then return false end
+    local okAdd = pcall(function() refs:Add(obj) end)
+    if okAdd then
+        pinnedObjects[key] = true
+        return true
+    end
+    return false
+end
+
+function E._resetPins()
+    pinnedObjects = {}
+    cachedGameInstance = nil
+end
+
 return E

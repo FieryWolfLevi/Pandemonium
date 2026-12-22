@@ -916,3 +916,50 @@ test("assets: replaceFromFolder warns when an existing folder has no files", fun
         T.contains(joined, "empty")
     end)
 end)
+
+test("assets: texture() pins imported Texture2D in GameInstance.ReferencedObjects once", function()
+    local engineUtil = require("api.engine_util")
+    engineUtil._resetPins()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "art/hat.png", "png")
+    local pinned = {}
+    local gi = {
+        IsValid = function() return true end,
+        ReferencedObjects = {
+            Add = function(_, obj) pinned[#pinned + 1] = obj end,
+        },
+    }
+    local world = {
+        IsValid = function() return true end,
+        OwningGameInstance = gi,
+    }
+    local fakeTex = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xDEADBEEF end,
+        GetFullName = function() return "Texture2D Transient.hat" end,
+    }
+    withEnv(env, function()
+        local origImp = _G.ImportTexture
+        local origFind = _G.FindFirstOf
+        _G.ImportTexture = function() return fakeTex end
+        _G.FindFirstOf = function(cls)
+            if cls == "World" then return world end
+            if cls == "GameInstance" then return gi end
+            return origFind and origFind(cls) or nil
+        end
+        local ok, err = pcall(function()
+            local mod = newMod(env, "M", dir, newConflicts())
+            local t1 = assert(mod.assets.texture("art/hat.png"))
+            local t2 = assert(mod.assets.texture("art/hat.png"))
+            eq(t1, fakeTex)
+            eq(t2, fakeTex)
+            eq(#pinned, 1)
+            eq(pinned[1], fakeTex)
+        end)
+        _G.ImportTexture = origImp
+        _G.FindFirstOf = origFind
+        engineUtil._resetPins()
+        if not ok then error(err, 0) end
+    end)
+end)

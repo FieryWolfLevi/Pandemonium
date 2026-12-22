@@ -292,7 +292,10 @@ local function importTexture(abs, modId)
     local firstErr
     if imp then
         local ok, tex, err = pcall(imp, abs)
-        if ok and valid(tex) then return tex end
+        if ok and valid(tex) then
+            pcall(engine.pinObject, tex)
+            return tex
+        end
         firstErr = ok and tostring(err or tex) or tostring(tex)
     end
 
@@ -311,7 +314,10 @@ local function importTexture(abs, modId)
             if not valid(imported) then error("could not import " .. tostring(full)) end
             return imported
         end)
-        if ok and valid(tex) then return tex end
+        if ok and valid(tex) then
+            pcall(engine.pinObject, tex)
+            return tex
+        end
         firstErr = firstErr or (ok and tostring(err) or tostring(tex))
     end
     return nil, firstErr or "ImportTexture is unavailable"
@@ -866,6 +872,7 @@ function M.forMod(m, api, Mod)
             return fail("texture", "could not import %s: %s", path, tostring(err))
         end
         S.textures[abs] = tex
+        pcall(engine.pinObject, tex)
         return tex
     end
 

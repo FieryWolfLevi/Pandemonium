@@ -9,6 +9,7 @@ local ownership = require("core.ownership")
 -- Also support map-backed tables and alternate row layouts.
 local log = require("core.log")
 local shaping = require("api.text_shaping")
+local engine = require("api.engine_util")
 
 local M = {}
 
@@ -942,6 +943,7 @@ applyLiveGroup = function(group, meta)
             local ok, res = pcall(rawget(_G, "RefreshLocalizeTextData"), meta.obj)
             if ok and res == true then
                 S.nativeLocalizeSynced = true
+                pcall(engine.pinObject, meta.obj)
                 if not S.nativeLocalizeLogged then
                     S.nativeLocalizeLogged = true
                     if log and type(log.info) == "function" then
