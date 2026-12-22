@@ -51,6 +51,10 @@ local S = {
     audioVoiceTried = false,
     audioVoiceShared = false, -- handler is on the loader-owned shared game bus
     audioVoiceReset = false,  -- test _reset is draining replacements
+    audioVoiceLastKey = nil,  -- last replacement key started by a voice/dialogue trigger
+    audioVoiceLastAt = nil,   -- os.clock() timestamp of the last trigger (for dedup)
+    audioVoiceLastSource = nil, -- "sound" or "dialogue" (only dedup across different triggers)
+    audioVoiceHooks = nil,    -- list of { pre, post } hook handles for RegisterVoice/SpawnSound2D/PlaySound2D
     audioObserver = nil, -- nil = not tried, true/false = result
     audioPoller = false, -- true while the 100 ms mirror poll is armed
     skipIntro = false,
@@ -808,11 +812,120 @@ end
 ---------------------------------------------------------------------------------------------------
 -- voice replacement via the dialogue event
 ---------------------------------------------------------------------------------------------------
+local VOICE_DEDUP_SECONDS = 0.15
+
+local function clockNow()
+    local ok, t = pcall(os.clock)
+    return (ok and type(t) == "number") and t or 0
+end
+
+local function isRecentVoiceKey(key, source)
+    if not key or S.audioVoiceLastKey ~= key or S.audioVoiceLastAt == nil then return false end
+    -- Only deduplicate across different trigger sources (e.g., SpawnSound2D + onDialogueText,
+    -- or RegisterVoice + SpawnSound2D). Two consecutive dialogue events for the same line always play.
+    if source and S.audioVoiceLastSource == source then return false end
+    local delta = clockNow() - S.audioVoiceLastAt
+    return delta >= 0 and delta < VOICE_DEDUP_SECONDS
+end
+
 function M.stopVoice()
     if S.audioVoice == nil then return false end
     local ok, err = M.stopAudio(S.audioVoice)
-    if ok then S.audioVoice, S.audioVoiceOwner = nil, nil end
+    if ok then
+        S.audioVoice, S.audioVoiceOwner = nil, nil
+        S.audioVoiceLastKey, S.audioVoiceLastAt, S.audioVoiceLastSource = nil, nil, nil
+    end
     return ok, err
+end
+
+-- Look up an active voice replacement for a USoundWave or UAudioComponent.
+function M.findVoiceReplacementBySound(soundOrComp)
+    if not soundOrComp then return nil end
+    local sound = soundOrComp
+    local compSound = M.componentSound(soundOrComp)
+    if compSound then sound = compSound end
+    local path = M.assetPathOf(sound)
+    local key = path and M.nameKey(path) or M.nameKey(objectName(sound) or "")
+    if key == "" then return nil end
+    local rep = S.audio[key]
+    if rep and rep.voice then return rep end
+    return nil
+end
+
+-- Play the active replacement for a voice key or asset path (used by direct playback hooks
+-- and the Mods panel welcome voice). Returns handle, rep or nil, err.
+function M.playReplacementForKey(keyOrPath, source)
+    if type(keyOrPath) ~= "string" or keyOrPath == "" then return nil, "voice key required" end
+    local key = M.nameKey(keyOrPath)
+    local rep = key ~= "" and S.audio[key] or nil
+    if not rep then return nil, nil end
+    M.stopVoice()
+    local handle, err = M.playFile(rep.abs, M.playbackOptions(rep, nil))
+    if handle then
+        S.audioVoice, S.audioVoiceOwner = handle, rep
+        S.audioVoiceLastKey, S.audioVoiceLastAt = rep.key, clockNow()
+        S.audioVoiceLastSource = source or "sound"
+        return handle, rep
+    end
+    warnOnce("audioVoice:" .. rep.key, rep.modId,
+        "cannot play voice replacement for %s: %s", tostring(rep.target), tostring(err))
+    return nil, err
+end
+
+-- Direct voice playback trigger (BCS_VoiceEffectSubsystem:RegisterVoice, SpawnSound2D, PlaySound2D).
+function M.onVoiceSound(soundOrComp, source)
+    if next(S.audio) == nil then return nil end
+    local rep = M.findVoiceReplacementBySound(soundOrComp)
+    if not rep then return nil end
+    local tag = source or "sound"
+    if isRecentVoiceKey(rep.key, tag) then return rep.key end
+    local handle = M.playReplacementForKey(rep.key, tag)
+    return handle and rep.key or nil
+end
+
+local function unregisterVoiceHooks()
+    local hooks = S.audioVoiceHooks
+    S.audioVoiceHooks = nil
+    if type(hooks) ~= "table" then return end
+    local unreg = globalFn("UnregisterHook")
+    if not unreg then return end
+    for _, h in ipairs(hooks) do
+        if type(h) == "table" and h.path then
+            pcall(unreg, h.path, h.pre, h.post)
+        end
+    end
+end
+
+-- Install direct playback hooks so voice replacements also trigger outside MainGame
+-- (Title screen, Settings menu, Mods panel). Safe when RegisterHook is absent.
+function M.installVoiceHooks()
+    if S.audioVoiceHooks ~= nil then return #S.audioVoiceHooks > 0 end
+    local reg = globalFn("RegisterHook")
+    if not reg then return false end
+    local installed = {}
+    local function add(path, pre)
+        local ok, preId, postId = pcall(reg, path, pre)
+        if ok then
+            installed[#installed + 1] = { path = path, pre = preId, post = postId }
+        end
+    end
+    add("/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice", function(_, voiceParam)
+        if next(S.audio) == nil then return end
+        local voice = paramValue(voiceParam)
+        pcall(M.onVoiceSound, voice, "registerVoice")
+    end)
+    add("/Script/Engine.GameplayStatics:SpawnSound2D", function(_, _, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "spawnSound")
+    end)
+    add("/Script/Engine.GameplayStatics:PlaySound2D", function(_, _, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "playSound")
+    end)
+    S.audioVoiceHooks = installed
+    return #installed > 0
 end
 
 -- Reverse index of one replacement's text table, cached until the text table changes.
@@ -901,8 +1014,10 @@ end
 -- distinguishable only by their base source text or a bare key; same-line duplicates pick the
 -- lexicographically first key.
 function M.onDialogueText(text, speaker)
-    M.stopVoice()
-    if next(S.audio) == nil then return nil end
+    if next(S.audio) == nil then
+        M.stopVoice()
+        return nil
+    end
     local eventKey = type(text) == "string" and M.nameKey(text) or ""
     local matches = {}
     for _, rep in pairs(S.audio) do
@@ -916,10 +1031,16 @@ function M.onDialogueText(text, speaker)
         if aExact ~= bExact then return aExact end
         return a.key < b.key
     end)
+    if matches[1] and isRecentVoiceKey(matches[1].key, "dialogue") then
+        return matches[1].key
+    end
+    M.stopVoice()
     for _, rep in ipairs(matches) do
         local handle, err = M.playFile(rep.abs, M.playbackOptions(rep, nil))
         if handle then
             S.audioVoice, S.audioVoiceOwner = handle, rep
+            S.audioVoiceLastKey, S.audioVoiceLastAt = rep.key, clockNow()
+            S.audioVoiceLastSource = "dialogue"
             return rep.key
         end
         warnOnce("audioVoice:" .. rep.key, rep.modId,
@@ -991,6 +1112,7 @@ function M.restoreAudioReplacement(rep)
         local off = S.audioVoiceOff
         S.audioVoiceOff, S.audioVoiceTried, S.audioVoiceShared = nil, false, false
         if type(off) == "function" then undo[#undo + 1] = off end
+        undo[#undo + 1] = function() unregisterVoiceHooks() end
     end
     local ok, err = ownership.drain(undo)
     rep.restoreError = err
@@ -1319,6 +1441,7 @@ function M.forMod(m, api, Mod)
             if S.audio[key] == rep or rep.restoreError then return M.restoreAudioReplacement(rep) end
         end)
         M.installSoundObserver(id)
+        if rep.voice then M.installVoiceHooks() end
         if rep.voice and M.installAudioDialogueHandler(Mod, api and api.gameBus) and type(Mod and Mod.text) == "table" then
             -- The dialogue event maps the displayed text back through Mod.text.
             rep.useDialogue = true
@@ -1522,6 +1645,8 @@ function M._reset()
     S.audioVoiceOff = nil
     S.audioVoiceTried = false
     S.audioVoiceShared = false
+    S.audioVoiceLastKey, S.audioVoiceLastAt, S.audioVoiceLastSource = nil, nil, nil
+    unregisterVoiceHooks()
     S.audioObserver = nil
     S.audioPoller = false
     S.repl = {}

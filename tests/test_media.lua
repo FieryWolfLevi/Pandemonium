@@ -1180,3 +1180,67 @@ test("audio: a failed duplicate voice file falls through to the next matching ke
         eq(mx.plays[1].id.path, dir .. "voice/key_b.ogg")
     end)
 end)
+
+test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and dedup with dialogue", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    local unregCalls = {}
+    withEnv(env, function()
+        media._reset()
+        local hooks = {}
+        local origReg = _G.RegisterHook
+        _G.RegisterHook = function(path, pre, post)
+            hooks[path] = { pre = pre, post = post }
+            if origReg then pcall(origReg, path, pre, post) end
+            return 10, 20
+        end
+        _G.UnregisterHook = function(path, preId, postId)
+            unregCalls[#unregCalls + 1] = path
+            return true
+        end
+        local mx = mockMixer(env)
+        local entries = { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = fs }, Mod)
+        local h = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+
+        T.truthy(hooks["/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice"], "RegisterVoice hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:SpawnSound2D"], "SpawnSound2D hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:PlaySound2D"], "PlaySound2D hook installed")
+
+        local sound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/Voice/SYS_SETTINGS_030.SYS_SETTINGS_030" end,
+            GetName = function() return "SYS_SETTINGS_030" end,
+        }
+        local comp = {
+            IsValid = function() return true end,
+            Sound = sound,
+        }
+
+        local function param(v) return { get = function() return v end } end
+        -- RegisterVoice triggers replacement even without MainGame dialogue event.
+        hooks["/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice"].pre(nil, param(comp))
+        eq(#mx.plays, 1)
+
+        -- Immediate dialogue event for the same line deduplicates instead of restarting.
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 1)
+
+        -- SpawnSound2D triggers replacement directly by SoundWave.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:SpawnSound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 2)
+
+        -- PlaySound2D triggers replacement directly by SoundWave.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:PlaySound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 3)
+
+        -- Restoring the last replacement unregisters all 3 direct voice hooks.
+        T.truthy(h:restore())
+        eq(#unregCalls, 3)
+    end)
+end)

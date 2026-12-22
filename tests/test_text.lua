@@ -158,6 +158,7 @@ local function withEngine(engine, fn)
         return engine.static and engine.static[path] or nil
     end
     _G.FindAllOf = function(className)
+        if engine.byClass and engine.byClass[className] then return engine.byClass[className] end
         if className == "TextBlock" then return engine.widgets or {} end
         if className == "RichTextBlock" then return engine.richWidgets or {} end
         return {}
@@ -1388,5 +1389,70 @@ test("text: key-first built-in language-code override works without a game row",
         }))
         eq(t.get("MY_KEY", "pirate"), "Normal key-first")
         truthy(normal:restore())
+    end)
+end)
+
+test("text: BCS_FitTextBlock and CommonTextBlock stay translated across scheduled refreshes", function()
+    local text = newText()
+    local fit = fakeTextBlock("Settings", "fit_settings")
+    local common = fakeTextBlock("Audio", "common_audio")
+    local hiddenSub = fakeTextBlock("", "unlisted_fit")
+    local rows = fakeArray({
+        arrayTextRow("KEY_SETTINGS", "Settings"),
+        arrayTextRow("KEY_AUDIO", "Audio"),
+        arrayTextRow("KEY_BACK", "Back"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = {}, -- FindAllOf("TextBlock") is exact-class-only and misses subclasses!
+        byClass = {
+            BCS_FitTextBlock = { fit },
+            CommonTextBlock = { common },
+        },
+        manualDelays = true,
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = {
+                KEY_SETTINGS = { pirate = "Rigging" },
+                KEY_AUDIO = { pirate = "Shanties" },
+                KEY_BACK = { pirate = "Avast" },
+            },
+        }))
+        truthy(t.setLanguage("pirate"))
+        eq(fit.text, "Rigging")
+        eq(common.text, "Shanties")
+
+        -- Simulate SetText hook firing on a subclass widget that FindAllOf misses completely.
+        local hook = engine.hooks["/Script/UMG.TextBlock:SetText"]
+        truthy(hook and hook.pre, "TextBlock:SetText base hook registered")
+        hiddenSub:SetText("Back")
+        eq(hiddenSub.text, "Avast")
+
+        -- Scheduled routine applyWidgetOverrides MUST NOT revert hiddenSub back to English!
+        text.applyWidgetOverrides()
+        eq(fit.text, "Rigging")
+        eq(common.text, "Shanties")
+        eq(hiddenSub.text, "Avast")
+
+        -- If the game resets the widget back to English, a routine pass re-applies the override.
+        fit.text = "Settings"
+        text.applyWidgetOverrides()
+        eq(fit.text, "Rigging")
+
+        -- SetLanguageByIndex post-hook is registered and refreshes overrides cleanly.
+        local langHook = engine.hooks["/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex"]
+        truthy(langHook and langHook.post, "SetLanguageByIndex post-hook registered")
+        fit.text = "Settings"
+        langHook.post()
+        eq(fit.text, "Rigging")
+
+        -- Explicit restore DOES return all subclasses back to English.
+        truthy(h:restore())
+        eq(fit.text, "Settings")
+        eq(common.text, "Audio")
+        eq(hiddenSub.text, "Back")
     end)
 end)

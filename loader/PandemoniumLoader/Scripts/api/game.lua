@@ -1082,14 +1082,31 @@ HOOKS = {
         end)
     end,
     dialogue = function()
-        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:RelayDialogueRequestChanged", function(_, req)
-            local r = param(req)
-            if not r then return end
-            local ok, t, speaker = pcall(function() return text(r.Text), r.Speaker:ToString() end)
-            if not ok then return end
-            local _, replacement = bus.emit("dialogue", t, speaker)
-            if replacement then M.showDialogueText(replacement) end
-        end)
+        local lastReqId, lastText, lastSpeaker, lastSource, lastAt = nil, nil, nil, nil, -1
+        local function makeHandler(source)
+            return function(_, req)
+                local r = param(req)
+                if not r then return end
+                local ok, t, speaker = pcall(function() return text(r.Text), r.Speaker:ToString() end)
+                if not ok then return end
+                local okId, reqId = pcall(function() return r.RequestID end)
+                if not okId or type(reqId) ~= "number" then reqId = nil end
+                local now = os.clock()
+                if source ~= lastSource then
+                    if reqId and reqId ~= 0 and reqId == lastReqId and t == lastText and (now - lastAt) < 0.25 then
+                        return
+                    end
+                    if not reqId and t == lastText and speaker == lastSpeaker and (now - lastAt) < 0.15 then
+                        return
+                    end
+                end
+                lastReqId, lastText, lastSpeaker, lastSource, lastAt = reqId, t, speaker, source, now
+                local _, replacement = bus.emit("dialogue", t, speaker)
+                if replacement then M.showDialogueText(replacement) end
+            end
+        end
+        hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:RelayDialogueRequestChanged", makeHandler("relay"))
+        hookOnce("/Script/Bacchus.BCS_DialogueSubsystem:ChangeCurrentDialogueForRequest", makeHandler("subsystem"))
     end,
     trickUsed = function()
         -- object parameters are only readable in the PRE callback (post callbacks get nil)

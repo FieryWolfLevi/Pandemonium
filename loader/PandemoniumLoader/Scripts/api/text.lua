@@ -96,6 +96,7 @@ local S = {
     widgetSuppress = false,   -- set while this module calls widget:SetText itself
     widgetMap = nil,          -- cached source -> override entry map for the active language
     widgetMapKey = nil,
+    widgetAppliedKey = nil,   -- lang|gameLang|version of the last applied widget pass
     injectedButtons = {},    -- array of { widget, button, code }
 }
 
@@ -951,7 +952,19 @@ function M.restoreEngineCulture()
     return M.setEngineCulture(culture)
 end
 
-local WIDGET_CLASSES = { "TextBlock", "RichTextBlock" }
+-- FindAllOf in pndm-ue is exact-class-only, so enumerate the TextBlock and RichTextBlock
+-- subclasses the game uses (verified in discovery.sqlite).
+local WIDGET_CLASSES = {
+    "TextBlock",
+    "BCS_FitTextBlock",
+    "CommonTextBlock",
+    "CommonNumericTextBlock",
+    "CommonDateTimeTextBlock",
+    "RichTextBlock",
+    "CommonRichTextBlock",
+}
+-- RegisterHook and NotifyOnNewObject walk SuperStruct in pndm-ue, so base classes cover subclasses.
+local WIDGET_BASE_CLASSES = { "TextBlock", "RichTextBlock" }
 
 local function textBlocks()
     local fao = rawget(_G, "FindAllOf")
@@ -1087,20 +1100,46 @@ function M.restoreWidgetOverrides()
 end
 
 -- Returns the number of widgets changed.
-function M.applyWidgetOverrides()
-    M.restoreWidgetOverrides()
+-- Routine passes (same active language, game language, and override version) do NOT revert bound
+-- widgets first, so widgets whose text was already replaced via SetText never flash or jump back
+-- to English during scheduled refreshes. Pass { restoreFirst = true } when overrides or the
+-- active language actually changed.
+function M.applyWidgetOverrides(opts)
     local lang = M.effectiveLanguage()
-    if not lang then return 0 end
     local gameLang = M.normalizeLanguage(M.detectGameLanguage()) or "en"
+    local currentKey = lang and (tostring(lang) .. "|" .. tostring(gameLang) .. "|" .. tostring(S.version)) or nil
+    local needRestore = (opts and opts.restoreFirst == true)
+        or (not lang)
+        or (S.widgetAppliedKey ~= nil and S.widgetAppliedKey ~= currentKey)
+    if needRestore then
+        M.restoreWidgetOverrides()
+    end
+    S.widgetAppliedKey = currentKey
+    if not lang then return 0 end
     local map = widgetMapFor(lang, gameLang)
     if next(map) == nil then return 0 end
-    local applied = 0
+    local applied, seen = 0, {}
+    local function tryApply(widget)
+        if not isObject(widget) or seen[widget] then return end
+        seen[widget] = true
+        local current = widgetText(widget)
+        local entry = current and map[current] or nil
+        if type(entry) == "table" and applyWidgetToObject(widget, entry, lang, current) then
+            applied = applied + 1
+        end
+    end
     for _, widget in ipairs(textBlocks()) do
-        if isObject(widget) then
+        tryApply(widget)
+    end
+    -- Also prune dead bindings and re-apply any bound widget whose text reverted to a vanilla source.
+    for name, bind in pairs(S.widgetBinds) do
+        local widget = bind.widget
+        if not isObject(widget) then
+            S.widgetBinds[name] = nil
+        else
             local current = widgetText(widget)
-            local entry = current and map[current] or nil
-            if type(entry) == "table" and applyWidgetToObject(widget, entry, lang, current) then
-                applied = applied + 1
+            if current ~= bind.applied then
+                tryApply(widget)
             end
         end
     end
@@ -1135,13 +1174,22 @@ local function ensureWidgetHook()
     S.widgetHook = true
     local reg = rawget(_G, "RegisterHook")
     if type(reg) == "function" then
-        for _, cls in ipairs(WIDGET_CLASSES) do
+        for _, cls in ipairs(WIDGET_BASE_CLASSES) do
             pcall(reg, "/Script/UMG." .. cls .. ":SetText", onWidgetSetText)
         end
+        pcall(reg, "/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex", nil, function()
+            S.widgetMap = nil
+            S.widgetMapKey = nil
+            S.widgetAppliedKey = nil
+            if next(S.overrides) ~= nil then
+                pcall(M.applyWidgetOverrides, { restoreFirst = true })
+                M.scheduleWidgetOverrides(250, 2)
+            end
+        end)
     end
     local notify = rawget(_G, "NotifyOnNewObject")
     if type(notify) == "function" then
-        for _, cls in ipairs(WIDGET_CLASSES) do
+        for _, cls in ipairs(WIDGET_BASE_CLASSES) do
             pcall(notify, "/Script/UMG." .. cls, function(obj)
                 if not isObject(obj) or next(S.overrides) == nil then return end
                 local lang = M.effectiveLanguage()
@@ -1187,7 +1235,7 @@ end
 function M.refreshTextOverrides()
     M.syncLiveOverrides()
     ensureWidgetHook()
-    return M.applyWidgetOverrides()
+    return M.applyWidgetOverrides({ restoreFirst = true })
 end
 
 local function valuesFor(meta, langs, shape, wrapText)
