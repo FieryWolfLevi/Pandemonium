@@ -998,7 +998,12 @@ pub fn refresh_localize_text_data<M: Memory, S: NameSource>(
         return Err("RefreshLocalizeTextData: target address is not readable".to_string());
     }
     let _diag = ops.enter_call("RefreshLocalizeTextData");
-    ops.call_thiscall_void(target, object.raw())
+    ops.call_thiscall_void(target, object.raw())?;
+    // Pin modified LocalizeTextData assets so UE GC does not unload and reload
+    // them from disk across level transitions (e.g., Title -> Battle), which
+    // would re-run vanilla PostLoad and overwrite custom translations.
+    reflection.add_to_root(object)?;
+    Ok(())
 }
 
 /// First live world-context object: a `PlayerController`, `GameInstance` or
@@ -1768,6 +1773,83 @@ mod tests {
         let err = refresh_localize_text_data(&mut reflection, &FakeOps, ObjPtr::from_raw(other))
             .unwrap_err();
         assert!(err.contains("LocalizeTextData"), "{err}");
+    }
+
+    #[test]
+    fn refresh_localize_text_data_roots_asset_and_invokes_register_fn() {
+        use crate::objects::EINTERNAL_ROOT_SET;
+        struct RecordingOps(RefCell<Vec<(usize, usize)>>);
+        impl EngineOps for RecordingOps {
+            fn find_name(&self, _name: &str) -> Option<(u32, u32)> {
+                None
+            }
+            fn fname_to_string(&self, _index: u32, _number: u32) -> Option<String> {
+                None
+            }
+            fn malloc(&self, _size: usize) -> Option<usize> {
+                None
+            }
+            fn free(&self, _ptr: usize) {}
+            fn process_event(&self, _object: usize, _function: usize, _parms: *mut u8) {}
+            fn call_thiscall_void(&self, target: usize, this: usize) -> Result<(), String> {
+                self.0.borrow_mut().push((target, this));
+                Ok(())
+            }
+            fn string_to_text(
+                &self,
+                _layouts: &Layouts,
+                _memory: &dyn Memory,
+                _text: &str,
+            ) -> Option<Vec<u8>> {
+                None
+            }
+            fn text_to_string(
+                &self,
+                _layouts: &Layouts,
+                _memory: &dyn Memory,
+                _text: &[u8],
+            ) -> Option<String> {
+                None
+            }
+            fn call_step(&self, _step: CallStep) {}
+        }
+
+        let mut world = World::new();
+        let class = world.class("LocalizeTextData");
+        let asset = world.object("DA_LocalizeTextData_Battle", class, 0, 0);
+        let vtable = world.allocate(0x100);
+        let thunk = world.allocate(0x40);
+        let target = world.allocate(0x40);
+        world.put_ptr(asset, vtable);
+        world.put_ptr(vtable + POST_LOAD_VTABLE_SLOT * 8, thunk);
+
+        let rel = (target as isize - (thunk as isize + 27)) as i32;
+        let mut code = vec![
+            0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x82, 0x65, 0x95, 0xfd,
+            0x48, 0x8b, 0xcb, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xe9,
+        ];
+        code.extend_from_slice(&rel.to_le_bytes());
+        code.resize(32, 0xcc);
+        world.memory.0.borrow_mut()[thunk..thunk + 32].copy_from_slice(&code);
+
+        let ops = RecordingOps(RefCell::new(Vec::new()));
+        let mut reflection = world.reflect();
+        refresh_localize_text_data(&mut reflection, &ops, ObjPtr::from_raw(asset)).unwrap();
+
+        assert_eq!(*ops.0.borrow(), vec![(target, asset)]);
+        assert_eq!(
+            world.read_u32_at(asset + 0x08) & RF_MARK_AS_ROOT_SET,
+            RF_MARK_AS_ROOT_SET
+        );
+        let index = reflection
+            .array()
+            .internal_index(ObjPtr::from_raw(asset))
+            .unwrap();
+        let item_flags = CHUNK + index as usize * 0x18 + 0x04;
+        assert_eq!(
+            world.read_u32_at(item_flags) & EINTERNAL_ROOT_SET,
+            EINTERNAL_ROOT_SET
+        );
     }
 
     #[test]

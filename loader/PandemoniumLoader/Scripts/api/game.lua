@@ -1083,6 +1083,21 @@ HOOKS = {
     end,
     dialogue = function()
         local lastReqId, lastText, lastSpeaker, lastSource, lastAt = nil, nil, nil, nil, -1
+        local function emitLine(source, t, speaker, reqId)
+            if type(t) ~= "string" or t == "" then return end
+            local now = os.clock()
+            if source ~= lastSource then
+                if reqId and reqId ~= 0 and reqId == lastReqId and t == lastText and (now - lastAt) < 0.25 then
+                    return
+                end
+                if not reqId and t == lastText and (speaker == "" or speaker == lastSpeaker or lastSpeaker == "") and (now - lastAt) < 0.25 then
+                    return
+                end
+            end
+            lastReqId, lastText, lastSpeaker, lastSource, lastAt = reqId, t, speaker, source, now
+            local _, replacement = bus.emit("dialogue", t, speaker)
+            if replacement then M.showDialogueText(replacement) end
+        end
         local function makeHandler(source)
             return function(_, req)
                 local r = param(req)
@@ -1091,22 +1106,27 @@ HOOKS = {
                 if not ok then return end
                 local okId, reqId = pcall(function() return r.RequestID end)
                 if not okId or type(reqId) ~= "number" then reqId = nil end
-                local now = os.clock()
-                if source ~= lastSource then
-                    if reqId and reqId ~= 0 and reqId == lastReqId and t == lastText and (now - lastAt) < 0.25 then
-                        return
-                    end
-                    if not reqId and t == lastText and speaker == lastSpeaker and (now - lastAt) < 0.15 then
-                        return
-                    end
+                emitLine(source, t, speaker, reqId)
+            end
+        end
+        local function makeTextHandler(source)
+            return function(_, textParam, reqIdParam)
+                local raw = param(textParam)
+                if raw == nil then return end
+                local ok, t = pcall(text, raw)
+                if not ok then return end
+                local reqId = nil
+                if reqIdParam ~= nil then
+                    local okId, v = pcall(param, reqIdParam)
+                    if okId and type(v) == "number" then reqId = v end
                 end
-                lastReqId, lastText, lastSpeaker, lastSource, lastAt = reqId, t, speaker, source, now
-                local _, replacement = bus.emit("dialogue", t, speaker)
-                if replacement then M.showDialogueText(replacement) end
+                emitLine(source, t, "", reqId)
             end
         end
         hookOnce("/Script/Bacchus.BCS_MainGameSubsystem:RelayDialogueRequestChanged", makeHandler("relay"))
         hookOnce("/Script/Bacchus.BCS_DialogueSubsystem:ChangeCurrentDialogueForRequest", makeHandler("subsystem"))
+        hookOnce("/Script/Bacchus.BCS_DialogueSubsystem:ChangeCurrentDialogueText", makeTextHandler("subsystemText"))
+        hookOnce("/Script/Bacchus.BCS_DialogueSubsystem:ChangeCurrentDialogueTextForRequest", makeTextHandler("subsystemTextReq"))
     end,
     trickUsed = function()
         -- object parameters are only readable in the PRE callback (post callbacks get nil)

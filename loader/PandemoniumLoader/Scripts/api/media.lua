@@ -54,7 +54,9 @@ local S = {
     audioVoiceLastKey = nil,  -- last replacement key started by a voice/dialogue trigger
     audioVoiceLastAt = nil,   -- os.clock() timestamp of the last trigger (for dedup)
     audioVoiceLastSource = nil, -- "sound" or "dialogue" (only dedup across different triggers)
-    audioVoiceHooks = nil,    -- list of { pre, post } hook handles for RegisterVoice/SpawnSound2D/PlaySound2D
+    audioVoiceHooks = nil,    -- list of { path, pre, post } hook handles for direct voice playback hooks
+    audioSharedIndex = nil,   -- textApi -> { lang, baseLang, version, index } shared reverse index
+    audioVoiceMods = nil,     -- cached list of distinct Mod tables with active voice replacements
     voiceSoundClass = nil,    -- cached SC_Voice SoundClass object to avoid repeated FindAllOf scans
     audioObserver = nil, -- nil = not tried, true/false = result
     audioPoller = false, -- true while the 100 ms mirror poll is armed
@@ -821,7 +823,7 @@ end
 ---------------------------------------------------------------------------------------------------
 -- voice replacement via the dialogue event
 ---------------------------------------------------------------------------------------------------
-local VOICE_DEDUP_SECONDS = 0.15
+local VOICE_DEDUP_SECONDS = 0.35
 
 local function clockNow()
     local ok, t = pcall(os.clock)
@@ -881,7 +883,7 @@ function M.playReplacementForKey(keyOrPath, source)
     return nil, err
 end
 
--- Direct voice playback trigger (BCS_VoiceEffectSubsystem:RegisterVoice, SpawnSound2D, PlaySound2D).
+-- Direct voice playback trigger (RegisterVoice, SpawnSound2D, PlaySound2D, CreateSound2D, AudioComponent:Play).
 function M.onVoiceSound(soundOrComp, source)
     if next(S.audio) == nil then return nil end
     local rep = M.findVoiceReplacementBySound(soundOrComp)
@@ -933,16 +935,26 @@ function M.installVoiceHooks()
         local sound = paramValue(soundParam)
         pcall(M.onVoiceSound, sound, "playSound")
     end)
+    add("/Script/Engine.GameplayStatics:CreateSound2D", function(_, _, soundParam)
+        if next(S.audio) == nil then return end
+        local sound = paramValue(soundParam)
+        pcall(M.onVoiceSound, sound, "createSound")
+    end)
+    add("/Script/Engine.AudioComponent:Play", function(self)
+        if next(S.audio) == nil then return end
+        pcall(M.onVoiceSound, self, "audioPlay")
+    end)
     S.audioVoiceHooks = installed
     return #installed > 0
 end
 
--- Reverse index of one replacement's text table, cached until the text table changes.
--- The dialogue event carries the base/engine-culture source text (for example English or
--- Japanese) while a custom language such as "pirate" changes only the displayed text, so the
--- index covers both the active language and the base game language.
-function M.replacementIndex(rep)
-    local Mod = rep and rep.Mod
+-- Shared reverse index for a Mod's text table, cached per textApi until language or table version
+-- changes. Sharing one index avoids calling detectGameLanguage() and copying the full text table
+-- once per registered voice replacement (which caused 5+ second freezes with 600+ replacements).
+-- The dialogue event carries the base/engine-culture source text (for example English or Japanese)
+-- while a custom language such as "pirate" changes only the displayed text, so the index covers
+-- both the active language and the base game language.
+function M.sharedTextIndex(Mod)
     local textApi = Mod and Mod.text
     if type(textApi) ~= "table" then return {} end
     local lang = "en"
@@ -982,7 +994,8 @@ function M.replacementIndex(rep)
         local ok, v = pcall(textApi.version)
         if ok and type(v) == "number" then version = v end
     end
-    local cached = rep.index
+    S.audioSharedIndex = S.audioSharedIndex or {}
+    local cached = S.audioSharedIndex[textApi]
     if cached and cached.lang == lang and cached.baseLang == baseLang and cached.version == version then
         return cached.index
     end
@@ -1003,8 +1016,12 @@ function M.replacementIndex(rep)
         end
     end
     local index = M.buildReverseIndex(entries)
-    rep.index = { lang = lang, baseLang = baseLang, version = version, index = index }
+    S.audioSharedIndex[textApi] = { lang = lang, baseLang = baseLang, version = version, index = index }
     return index
+end
+
+function M.replacementIndex(rep)
+    return M.sharedTextIndex(rep and rep.Mod)
 end
 
 -- True when the displayed line belongs to the replacement target. A bare key in the event is accepted too.
@@ -1017,6 +1034,19 @@ function M.textMatchesReplacement(rep, text)
     return false
 end
 
+local function activeVoiceMods()
+    if S.audioVoiceMods ~= nil then return S.audioVoiceMods end
+    local list, seen = {}, {}
+    for _, rep in pairs(S.audio) do
+        if rep.voice and rep.useDialogue and rep.Mod and not seen[rep.Mod] then
+            seen[rep.Mod] = true
+            list[#list + 1] = rep.Mod
+        end
+    end
+    S.audioVoiceMods = list
+    return list
+end
+
 -- Dialogue event handler: a new line always stops the previous mod voice; if the line is a replaced
 -- voice, its file starts on the "voice" bus. Selection is deterministic: exact key matches win,
 -- then sorted replacement keys. Duplicate displayed/base lines that name different keys remain
@@ -1027,11 +1057,26 @@ function M.onDialogueText(text, speaker)
         M.stopVoice()
         return nil
     end
-    local eventKey = type(text) == "string" and M.nameKey(text) or ""
-    local matches = {}
-    for _, rep in pairs(S.audio) do
-        if rep.voice and rep.useDialogue and M.textMatchesReplacement(rep, text) then
+    if type(text) ~= "string" or text == "" then
+        M.stopVoice()
+        return nil
+    end
+    local eventKey = M.nameKey(text)
+    local matches, seenKeys = {}, {}
+    local function addMatch(rep)
+        if rep and rep.voice and rep.useDialogue and not seenKeys[rep.key] then
+            seenKeys[rep.key] = true
             matches[#matches + 1] = rep
+        end
+    end
+    if eventKey ~= "" then
+        addMatch(S.audio[eventKey])
+    end
+    for _, Mod in ipairs(activeVoiceMods()) do
+        local keys = M.keysForText(M.sharedTextIndex(Mod), text)
+        for _, key in ipairs(keys) do
+            local k = M.nameKey(key)
+            if k ~= "" then addMatch(S.audio[k]) end
         end
     end
     table.sort(matches, function(a, b)
@@ -1108,6 +1153,7 @@ end
 function M.restoreAudioReplacement(rep)
     if not rep then return false, "audio replacement is unavailable" end
     if S.audio[rep.key] == rep then S.audio[rep.key] = nil end
+    S.audioVoiceMods = nil
     local undo = {
         function()
             local _, err = M.restoreMutes(rep)
@@ -1446,6 +1492,7 @@ function M.forMod(m, api, Mod)
             voice = M.isVoicePath(path), muted = {}, sequence = S.audioSequence,
         }
         S.audio[key] = rep
+        S.audioVoiceMods = nil
         rep.cleanupEntry = ownership.defer(m, "audio replacement " .. tostring(target), function()
             if S.audio[key] == rep or rep.restoreError then return M.restoreAudioReplacement(rep) end
         end)
@@ -1454,6 +1501,7 @@ function M.forMod(m, api, Mod)
         if rep.voice and M.installAudioDialogueHandler(Mod, api and api.gameBus) and type(Mod and Mod.text) == "table" then
             -- The dialogue event maps the displayed text back through Mod.text.
             rep.useDialogue = true
+            S.audioVoiceMods = nil
         elseif rep.voice then
             -- No event source or no text index: fall back to the AudioComponent poll.
             rep.poll = true
@@ -1650,6 +1698,8 @@ function M._reset()
     for _, rep in pairs(S.audio) do pcall(M.restoreAudioReplacement, rep) end
     S.audioVoiceReset = false
     S.audio = {}
+    S.audioSharedIndex = nil
+    S.audioVoiceMods = nil
     S.audioVoice, S.audioVoiceOwner = nil, nil
     S.audioVoiceOff = nil
     S.audioVoiceTried = false

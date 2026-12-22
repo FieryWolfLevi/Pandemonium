@@ -99,6 +99,11 @@ local S = {
     widgetAppliedKey = nil,   -- lang|gameLang|version of the last applied widget pass
     nativeLocalizeSynced = false, -- true once RefreshLocalizeTextData succeeded
     nativeLocalizeFailed = false, -- true if RefreshLocalizeTextData errored
+    nativeLocalizeLogged = false, -- true once native refresh status has been logged
+    nativeLocalizeWarned = false, -- true once native refresh failure has been logged
+    cachedCulture = nil,          -- cached KismetInternationalizationLibrary:GetCurrentLanguage()
+    cachedCultureLib = nil,
+    pendingGroupSync = {},        -- group -> true while post-PostLoad re-sync timers are armed
     settingsHooked = false,       -- post-hook on BCS_UserSettingsSubsystem:SetLanguageByIndex
     injectedButtons = {},    -- array of { widget, button, code }
 }
@@ -599,6 +604,7 @@ local function ensureGroup(group, debug, warnOnce)
     local meta = S.assets[group]
     if validMeta(meta) then return meta end
     S.assets[group] = nil
+    S.liveRows[group] = nil
     local fresh, err = loadGroup(group, debug)
     if not fresh then
         warnOnce("asset:" .. group, "text table %s unavailable: %s", group, tostring(err))
@@ -893,6 +899,24 @@ applyLiveGroup = function(group, meta)
     end
     local changed = 0
     local rows = S.liveRows[group]
+    local wantCustom = useNative and custom == true
+    -- Drift probe: if UE reloaded/deserialized the asset out from under us,
+    -- the recorded row's live value will no longer match what we wrote.
+    if rows then
+        for key, entry in pairs(desired) do
+            local rec = rows[key]
+            if rec and rec.lang == entry.column and rec.value == entry.value and rec.forCustom == wantCustom then
+                local texts = arrayTexts(meta, key)
+                local idx = meta.index[entry.column]
+                local liveVal = (texts and idx) and textOf(field(texts, idx)) or nil
+                if liveVal ~= entry.value then
+                    S.liveRows[group] = nil
+                    rows = nil
+                end
+                break
+            end
+        end
+    end
     if rows then
         for key in pairs(rows) do
             if desired[key] == nil then
@@ -903,11 +927,11 @@ applyLiveGroup = function(group, meta)
     end
     for key, entry in pairs(desired) do
         local rec = S.liveRows[group] and S.liveRows[group][key]
-        if not rec or rec.lang ~= entry.column or rec.value ~= entry.value or rec.forCustom ~= (useNative and custom == true) then
+        if not rec or rec.lang ~= entry.column or rec.value ~= entry.value or rec.forCustom ~= wantCustom then
             -- Restore the previous language column first so switching languages cannot leave a
             -- stale override behind in the old column.
             if rec and rec.lang ~= entry.column then restoreLiveRow(group, key) end
-            if writeLiveRow(meta, key, entry.column, entry.value, useNative and custom == true) then
+            if writeLiveRow(meta, key, entry.column, entry.value, wantCustom) then
                 changed = changed + 1
             end
         end
@@ -918,8 +942,20 @@ applyLiveGroup = function(group, meta)
             local ok, res = pcall(rawget(_G, "RefreshLocalizeTextData"), meta.obj)
             if ok and res == true then
                 S.nativeLocalizeSynced = true
+                if not S.nativeLocalizeLogged then
+                    S.nativeLocalizeLogged = true
+                    if log and type(log.info) == "function" then
+                        pcall(log.info, "[text] native localization refresh active (%s)", group)
+                    end
+                end
             else
                 S.nativeLocalizeFailed = true
+                if not S.nativeLocalizeWarned then
+                    S.nativeLocalizeWarned = true
+                    if log and type(log.warn) == "function" then
+                        pcall(log.warn, "[text] native localization refresh failed (%s): %s", group, tostring(res))
+                    end
+                end
             end
         end
     end
@@ -959,9 +995,20 @@ end
 
 function M.engineCulture()
     local lib = engineLibrary()
-    if not lib then return nil end
+    if not lib then
+        S.cachedCulture = nil
+        S.cachedCultureLib = nil
+        return nil
+    end
+    if S.cachedCultureLib == lib and S.cachedCulture ~= nil then
+        return S.cachedCulture
+    end
     local ok, value = pcall(function() return lib:GetCurrentLanguage() end)
-    if ok and type(value) == "string" and value ~= "" then return value end
+    if ok and type(value) == "string" and value ~= "" then
+        S.cachedCulture = value
+        S.cachedCultureLib = lib
+        return value
+    end
     return nil
 end
 
@@ -970,6 +1017,8 @@ function M.setEngineCulture(code)
     if not lib or type(code) ~= "string" or code == "" then return false end
     local culture = CULTURE_CODES[code] or code
     local ok, res = pcall(function() return lib:SetCurrentLanguage(culture, false) end)
+    S.cachedCulture = nil
+    S.cachedCultureLib = nil
     return ok and res ~= false
 end
 
@@ -1218,6 +1267,8 @@ local function ensureSettingsHook()
     if type(reg) ~= "function" then return end
     S.settingsHooked = true
     pcall(reg, "/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex", nil, function()
+        S.cachedCulture = nil
+        S.cachedCultureLib = nil
         S.widgetMap = nil
         S.widgetMapKey = nil
         S.widgetAppliedKey = nil
@@ -1474,22 +1525,56 @@ function M.forMod(m, api, Mod)
     local function installObjectHook()
         if hookInstalled then return end
         hookInstalled = true
+        local function scheduleGroupResync(group)
+            if S.pendingGroupSync[group] then return end
+            local sched = rawget(_G, "ExecuteWithDelay")
+            if type(sched) ~= "function" then return end
+            S.pendingGroupSync[group] = true
+            local execGT = rawget(_G, "ExecuteInGameThread")
+            local function run(clear)
+                local fn = function()
+                    if clear then S.pendingGroupSync[group] = nil end
+                    if next(S.overrides) == nil then return end
+                    local meta = ensureGroup(group, debugApi, warnOnce)
+                    if not meta then return end
+                    if added[group] then applyGroup(group, meta) end
+                    local changed = applyLiveGroup(group, meta)
+                    if changed and changed > 0 then
+                        indexCache = nil
+                        S.version = S.version + 1
+                    end
+                end
+                if type(execGT) == "function" then
+                    pcall(execGT, fn)
+                else
+                    pcall(fn)
+                end
+            end
+            pcall(sched, 100, function() run(false) end)
+            pcall(sched, 400, function() run(true) end)
+        end
         local function onNew(obj)
             if not isObject(obj) then return end
             local group = groupOfObject(obj)
             if not group then return end
             S.assets[group] = nil
+            S.liveRows[group] = nil
             indexCache = nil
             S.version = S.version + 1
             local meta = ensureGroup(group, debugApi, warnOnce)
-            if not meta then return end
-            if added[group] then applyGroup(group, meta) end
-            local changed = applyLiveGroup(group, meta)
-            if changed and changed > 0 then
-                indexCache = nil
-                S.version = S.version + 1
+            if meta then
+                if added[group] then applyGroup(group, meta) end
+                local changed = applyLiveGroup(group, meta)
+                if changed and changed > 0 then
+                    indexCache = nil
+                    S.version = S.version + 1
+                end
             end
-            if next(S.overrides) ~= nil then M.scheduleWidgetOverrides(200) end
+            -- NotifyOnNewObject can fire before PostLoad deserializes LocalizeTexts from the pak.
+            if next(S.overrides) ~= nil then
+                scheduleGroupResync(group)
+                M.scheduleWidgetOverrides(200)
+            end
         end
         if Mod and type(Mod.onObject) == "function" then
             local handle = Mod.onObject(PATHS.class, onNew)
@@ -1578,6 +1663,8 @@ function M.forMod(m, api, Mod)
 
     function t.setLanguage(code)
         if m.enabled == false then return false, "mod is disabled" end
+        S.cachedCulture = nil
+        S.cachedCultureLib = nil
         local prev = t.currentLanguage()
         if code == nil then
             S.activeLanguage = nil

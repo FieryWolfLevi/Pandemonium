@@ -1513,3 +1513,64 @@ test("text: RefreshLocalizeTextData pushes custom language natively and skips wi
     _G.RefreshLocalizeTextData = savedRefresh
     if not ok then error(err, 0) end
 end)
+
+test("text: reloaded LocalizeTextData asset re-applies custom overrides and calls RefreshLocalizeTextData", function()
+    local text = newText()
+    local refreshed = {}
+    local savedRefresh = _G.RefreshLocalizeTextData
+    _G.RefreshLocalizeTextData = function(obj)
+        refreshed[#refreshed + 1] = obj
+        return true
+    end
+    local function makeBattleAsset()
+        local r = fakeArray({
+            arrayTextRow("BTL_LOCK_IN", "Lock In"),
+            arrayTextRow("BTL_CHANGE", "Change"),
+        })
+        return textObject("Battle", r), r
+    end
+    local asset1, rows1 = makeBattleAsset()
+    local engine = {
+        assets = { DA_LocalizeTextData_Battle = asset1 },
+        widgets = {},
+        manualDelays = true,
+    }
+    local ok, err = pcall(function()
+        withEngine(engine, function()
+            local t = facade(text, makeMod("MyMod", "en"))
+            assert(t.registerBundle({
+                language = { code = "pirate", name = "Pirate" },
+                overrides = {
+                    BTL_LOCK_IN = { pirate = "Make Fast" },
+                    BTL_CHANGE = { pirate = "Swap 'Em" },
+                },
+            }))
+            truthy(t.setLanguage("pirate"))
+            eq(#refreshed, 1)
+            eq(refreshed[1], asset1)
+            eq(rows1[1].Texts[2], "Make Fast")
+
+            -- Simulate UE GC/reload returning a brand-new asset instance with vanilla English rows.
+            local asset2, rows2 = makeBattleAsset()
+            engine.assets.DA_LocalizeTextData_Battle = asset2
+            asset1.IsValid = function() return false end
+            -- ensureGroup() re-applies overrides on reload automatically, so the second pass inside syncLiveOverrides sees 0 delta.
+            eq(text.syncLiveOverrides(), 0)
+            eq(#refreshed, 2)
+            eq(refreshed[2], asset2)
+            eq(rows2[1].Texts[2], "Make Fast")
+            eq(rows2[2].Texts[2], "Swap 'Em")
+
+            -- Simulate silent PostLoad deserialization resetting live rows in place.
+            rows2[1].Texts[2] = "Lock In"
+            rows2[2].Texts[2] = "Change"
+            eq(text.syncLiveOverrides(), 2)
+            eq(#refreshed, 3)
+            eq(refreshed[3], asset2)
+            eq(rows2[1].Texts[2], "Make Fast")
+            eq(rows2[2].Texts[2], "Swap 'Em")
+        end)
+    end)
+    _G.RefreshLocalizeTextData = savedRefresh
+    if not ok then error(err, 0) end
+end)

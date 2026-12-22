@@ -1209,6 +1209,8 @@ test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and d
         T.truthy(hooks["/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice"], "RegisterVoice hook installed")
         T.truthy(hooks["/Script/Engine.GameplayStatics:SpawnSound2D"], "SpawnSound2D hook installed")
         T.truthy(hooks["/Script/Engine.GameplayStatics:PlaySound2D"], "PlaySound2D hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:CreateSound2D"], "CreateSound2D hook installed")
+        T.truthy(hooks["/Script/Engine.AudioComponent:Play"], "AudioComponent:Play hook installed")
 
         local sound = {
             IsValid = function() return true end,
@@ -1239,9 +1241,72 @@ test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and d
         hooks["/Script/Engine.GameplayStatics:PlaySound2D"].pre(nil, nil, param(sound))
         eq(#mx.plays, 3)
 
-        -- Restoring the last replacement unregisters all 3 direct voice hooks.
+        -- CreateSound2D triggers replacement and deduplicates with AudioComponent:Play + dialogue.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:CreateSound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 4)
+        hooks["/Script/Engine.AudioComponent:Play"].pre(comp)
+        eq(#mx.plays, 4)
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 4)
+
+        -- AudioComponent:Play also triggers directly when it fires first.
+        media.stopVoice()
+        hooks["/Script/Engine.AudioComponent:Play"].pre(comp)
+        eq(#mx.plays, 5)
+
+        -- Restoring the last replacement unregisters all 5 direct voice hooks.
         T.truthy(h:restore())
-        eq(#unregCalls, 3)
+        eq(#unregCalls, 5)
+    end)
+end)
+
+test("media: onDialogueText builds one shared reverse index across 60 voice replacements", function()
+    media._reset()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    local entries = {}
+    for i = 1, 60 do
+        local key = string.format("SYS_LINE_%03d", i)
+        entries[i] = { key = key, text = "Line number " .. i }
+        T.write(dir .. "voice/" .. key .. ".ogg", "ogg")
+    end
+    local fs = require("core.fs")
+    withEnv(env, function()
+        mockMixer(env)
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local entriesCalls = 0
+        local origEntries = Mod.text.entries
+        Mod.text.entries = function(lang)
+            entriesCalls = entriesCalls + 1
+            return origEntries(lang)
+        end
+        local textModule = require("api.text")
+        local detectCalls = 0
+        local origDetect = textModule.detectGameLanguage
+        textModule.detectGameLanguage = function(...)
+            detectCalls = detectCalls + 1
+            return origDetect(...)
+        end
+        local ok, err = pcall(function()
+            local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+            local facade = media.forMod(m, { fs = fs }, Mod)
+            for i = 1, 60 do
+                local key = string.format("SYS_LINE_%03d", i)
+                assert(facade.audio.replace(key, "voice/" .. key .. ".ogg"))
+            end
+            eq(media.onDialogueText("Line number 42"), "sys_line_042")
+            eq(entriesCalls, 1)
+            eq(detectCalls, 1)
+            -- Subsequent dialogue lookup reuses the shared index without rebuilding
+            -- (detectGameLanguage is checked once per dialogue line against text.lua's cache,
+            -- not once per registered voice replacement).
+            eq(media.onDialogueText("Line number 17"), "sys_line_017")
+            eq(entriesCalls, 1)
+            eq(detectCalls, 2)
+        end)
+        textModule.detectGameLanguage = origDetect
+        if not ok then error(err, 0) end
     end)
 end)
 
