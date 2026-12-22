@@ -8,6 +8,7 @@
 - **State and profiles:** Check file writes, flushes and closes. Keep unsaved state retryable and restore the profile list and active selection if a rename or deletion cannot be saved.
 - **Pak mods:** Detect same-size edits in the middle of files and repair incomplete or modified staged copies.
 - **Maintenance:** Update the release action to 3.0.6 (#31), installer `eframe` to 0.38.1 (#32), audio decoding for Symphonia 0.6.1 (#33) and the updater's `base64` test dependency to 0.23.1 (#34). Refresh third-party notices.
+- **Examples:** Update the example mod and `LuaConsole` manifests and the starter manifest/docs to target game 1.0.2.
 
 ## 1.3.2
 

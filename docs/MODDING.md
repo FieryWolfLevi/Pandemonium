@@ -363,7 +363,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | Souls, player, coins | Permanent-soul drink unlocks; `Mod.game.player.getCoins/addCoins/setCoins`; `Mod.ui.confirmSpend{cost=...}` | Partly tested: coins and `confirmSpend` | [souls and economy](api/souls_economy.md) |
 | Run lifecycle and coin sources | `Mod.run` / `Mod.route` reset on new game, game over and endings; events `bunny`, `soulAcquired` | Experimental | [lifecycle](api/lifecycle.md) |
 | World, FX, console | `Mod.world.*`, `Mod.world.light`, `Mod.world.fog`, `Mod.fx.motionBlur`, `Mod.console(cmd)` | Experimental | [world and motion blur](api/world.md) |
-| UI widgets | `Mod.ui.toast/panel/subtitle/message/confirmSpend/overlay`, `Mod.ui.title.addButton/addScreen` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
+| UI widgets | `Mod.ui.toast/panel/subtitle/banner/message/confirm/confirmSpend/spendPrompt/choiceModal/settingsPanel/overlay`, `Mod.ui.title.*` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
 | Trophies and routes | `Mod.trophies.*`, `Mod.route.*` | Tested (pure Lua, no game access) | [trophies](api/trophies.md), [route](api/route.md) |
 | Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | `Mod.endings.trigger` handles custom definitions only; vanilla ending detection is experimental | [endings](api/endings.md), [modes](api/modes.md) |
 | Persistent storage | `Mod.storage.open/namespace/list/delete` | Tested: versioned JSON stores, `saveNamespace` isolation, schema migrations | [storage](api/storage.md) |

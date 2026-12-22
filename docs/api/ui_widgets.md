@@ -234,8 +234,8 @@ rather than overflowing the host. The native frame asset uses the anchored conte
 keeps the unstyled content dimensions.
 
 Native frames use the game's green heading when `title` is supplied. Omit `title` or pass an
-empty string for a blank frame. Custom title styling and placement apply to non-native frames
-and unframed panels. `examples/PanelLab` adds a title-screen
+empty string for a blank frame. Custom title colour, alignment and padding apply to non-native
+frames and unframed panels; `titlePlacement` affects only solid frames. `examples/PanelLab` adds a title-screen
 button for cycling through the background, solid frame and native frame examples.
 
 ## Subtitles
