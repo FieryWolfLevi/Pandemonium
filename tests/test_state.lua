@@ -72,3 +72,261 @@ test("errortoast: rate limit, naming and message trimming", function()
     T.truthy(#et.format("M", string.rep("z", 500)) < 160)
     et.nameOf = function(id) return id end
 end)
+
+local json = require("core.json")
+local faults = require("fault_fs")
+local function combineOpen(...)
+    local wrappers = { ... }
+    return function(original)
+        local fn = original
+        for i = #wrappers, 1, -1 do fn = wrappers[i](fn) end
+        return fn
+    end
+end
+
+test("state: failed temporary close preserves the previous 212-byte state and retries", function()
+    local root = T.tmpdir()
+    local path = root .. "state.json"
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-state")
+    local s = state.load(fs, path)
+    local modA, modB = "H50ModAlpha", "H50ModB2"
+    s.setProfile("H50Stable", { [modA] = true, [modB] = false }, 1)
+    s.setActiveProfile("H50Stable")
+    T.truthy(s.save())
+    local before = T.read(path)
+    eq(#before, 212, "baseline state fixture is 212 bytes")
+    T.write(sibling, "unrelated-state")
+    s.setEnabled(modA, true)
+    s.setEnabled(modB, false)
+    local called, closed = false, false
+    local ok, err
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-partial", { bytes = 1, message = "injected flush failure" }),
+    }, function()
+        ok, err = s.save()
+        called = true
+        closed = true
+    end)
+    T.truthy(called); T.truthy(closed)
+    eq(ok, false)
+    T.contains(tostring(err), "injected flush failure")
+    eq(s.dirty, true, "dirty state must be retained")
+    eq(T.read(path), before, "previous state file must be byte-identical")
+    eq(#T.read(path), 212)
+    eq(T.read(sibling), "unrelated-state")
+    T.falsy(fs.exists(path .. ".tmp"), "failed temporary file must be discarded")
+    -- retry without the fault persists the complete pending state
+    local rok, rerr = s.save()
+    T.truthy(rok, rerr)
+    eq(s.dirty, false)
+    local fresh = state.load(fs, path)
+    eq(fresh.isEnabled(modA), true)
+    eq(fresh.isEnabled(modB), false)
+    eq(fresh.activeProfile, "H50Stable")
+    eq(fresh.profiles.H50Stable.mods[modA], true)
+    eq(fresh.profiles.H50Stable.mods[modB], false)
+    eq(T.read(sibling), "unrelated-state")
+end)
+
+test("state: write, flush, close and replacement errors preserve bytes and dirty state", function()
+    local root = T.tmpdir()
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-state")
+    local cases = {
+        { "write", "write-error", "injected write failure" },
+        { "write", "write-throw", "injected write exception" },
+        { "open", "flush-error", "injected flush failure" },
+        { "open", "flush-throw", "injected flush exception" },
+        { "open", "close-error", "injected close failure" },
+        { "open", "close-throw", "injected close exception" },
+        { "open", "close-partial", "injected close failure" },
+        { "rename", "error", "injected replace failure" },
+        { "rename", "throw", "injected replace exception" },
+    }
+    for i, case in ipairs(cases) do
+        local path = root .. ("case_" .. i .. ".json")
+        local s = state.load(fs, path)
+        s.setProfile("Base", { A = true, B = false }, 1)
+        s.setProfile("Changed", { A = false, B = true }, 2)
+        s.setActiveProfile("Base")
+        T.truthy(s.save())
+        local before = T.read(path)
+        local backup = path .. ".old"
+        T.write(backup, "unrelated-old")
+        s.setEnabled("A", false); s.setEnabled("B", true)
+        s.setActiveProfile("Changed")
+        local ok, err
+        local behavior = case[2]
+        local overrides
+        if case[1] == "write" then
+            overrides = { open = faults.open(path .. ".tmp", "wb", behavior, { message = case[3] }) }
+        elseif case[1] == "open" then
+            overrides = { open = faults.open(path .. ".tmp", "wb", behavior, { message = case[3] }) }
+        else
+            overrides = { rename = faults.rename(path .. ".tmp", path, behavior, { message = case[3] }) }
+        end
+        faults.with(overrides, function()
+            ok, err = s.save()
+        end)
+        eq(ok, false, case[2] .. " must fail")
+        T.contains(tostring(err), case[3])
+        eq(s.dirty, true, case[2] .. " keeps dirty state")
+        eq(T.read(path), before, case[2] .. " preserves previous bytes")
+        eq(T.read(backup), "unrelated-old", case[2] .. " preserves unrelated .old")
+        eq(T.read(sibling), "unrelated-state")
+        T.falsy(fs.exists(path .. ".tmp"))
+        local rok, rerr = s.save()
+        T.truthy(rok, rerr)
+        eq(s.dirty, false)
+        local fresh = state.load(fs, path)
+        eq(fresh.isEnabled("A"), false)
+        eq(fresh.isEnabled("B"), true)
+        eq(fresh.activeProfile, "Changed")
+    end
+end)
+
+test("state: missing destination, blocked temp and fallback errors preserve state", function()
+    local root = T.tmpdir()
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-state")
+
+    -- missing destination writes normally
+    local missing = root .. "missing.json"
+    local m = state.load(fs, missing)
+    m.setEnabled("X", false)
+    local mok, merr = m.save()
+    T.truthy(mok, merr)
+    eq(state.load(fs, missing).isEnabled("X"), false)
+    eq(T.read(sibling), "unrelated-state")
+
+    -- competing temp directory with an existing destination: fail and preserve both
+    local path = root .. "blocked.json"
+    local s = state.load(fs, path)
+    s.setProfile("Base", { A = true }, 1)
+    s.setProfile("Blocked", { A = false }, 2)
+    s.setActiveProfile("Base")
+    T.truthy(s.save())
+    local before = T.read(path)
+    T.write(path .. ".tmp/block", "x")
+    s.setEnabled("A", false)
+    s.setActiveProfile("Blocked")
+    local ok, err = s.save()
+    eq(ok, false)
+    T.contains(tostring(err), "temp")
+    eq(s.dirty, true)
+    eq(T.read(path), before)
+    eq(T.read(path .. ".tmp/block"), "x")
+    eq(T.read(sibling), "unrelated-state")
+    os.execute("rm -rf '" .. path .. ".tmp'")
+    local rok, rerr = s.save()
+    T.truthy(rok, rerr)
+    local fresh = state.load(fs, path)
+    eq(fresh.isEnabled("A"), false)
+    eq(fresh.activeProfile, "Blocked")
+
+    -- blocked temp with a missing destination: safe direct fallback
+    local path2 = root .. "fallback.json"
+    T.write(path2 .. ".tmp/block", "x")
+    local s2 = state.load(fs, path2)
+    s2.setEnabled("Only", false)
+    local ok2, err2 = s2.save()
+    T.truthy(ok2, err2)
+    eq(state.load(fs, path2).isEnabled("Only"), false)
+    eq(T.read(path2 .. ".tmp/block"), "x")
+    eq(T.read(sibling), "unrelated-state")
+
+    -- blocked temp + missing destination + fallback close failure removes partial output
+    local path3 = root .. "fallback_close.json"
+    T.write(path3 .. ".tmp/block", "x")
+    local s3 = state.load(fs, path3)
+    s3.setEnabled("Only", false)
+    local ok3, err3
+    faults.with({
+        open = faults.open(path3, "wb", "close-error", { message = "injected fallback close failure" }),
+    }, function()
+        ok3, err3 = s3.save()
+    end)
+    eq(ok3, false)
+    T.contains(tostring(err3), "injected fallback close failure")
+    eq(s3.dirty, true)
+    T.falsy(fs.exists(path3))
+    eq(T.read(path3 .. ".tmp/block"), "x")
+    eq(T.read(sibling), "unrelated-state")
+    os.execute("rm -rf '" .. path3 .. ".tmp'")
+    local r3, re3 = s3.save()
+    T.truthy(r3, re3)
+    eq(state.load(fs, path3).isEnabled("Only"), false)
+
+    -- blocked temp + missing destination + fallback open failure reports the fallback error
+    local path4 = root .. "fallback_open.json"
+    T.write(path4 .. ".tmp/block", "x")
+    local s4 = state.load(fs, path4)
+    s4.setEnabled("Only", false)
+    local ok4, err4
+    faults.with({
+        open = combineOpen(
+            faults.open(path4 .. ".tmp", "wb", "open-error", { message = "injected temp open failure" }),
+            faults.open(path4, "wb", "open-error", { message = "injected fallback open failure" })
+        ),
+    }, function()
+        ok4, err4 = s4.save()
+    end)
+    eq(ok4, false)
+    T.contains(tostring(err4), "injected fallback open failure")
+    eq(s4.dirty, true)
+    T.falsy(fs.exists(path4))
+    eq(T.read(path4 .. ".tmp/block"), "x")
+    os.execute("rm -rf '" .. path4 .. ".tmp'")
+    local r4, re4 = s4.save()
+    T.truthy(r4, re4)
+    eq(state.load(fs, path4).isEnabled("Only"), false)
+end)
+
+test("state: competing regular temporary file is preserved on save, failure and retry", function()
+    local root = T.tmpdir()
+    local path = root .. "state.json"
+    local competing = path .. ".tmp"
+    local owned = path .. ".tmp.1"
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-state")
+    local s = state.load(fs, path)
+    s.setProfile("Base", { A = true }, 1)
+    s.setActiveProfile("Base")
+    T.truthy(s.save())
+    local before = T.read(path)
+    T.write(competing, "competing-state-temp")
+    s.setActiveProfile("Changed")
+    s.setProfile("Changed", { A = false }, 2)
+    local ok, err = s.save()
+    T.truthy(ok, err)
+    eq(T.read(competing), "competing-state-temp", "competing temp preserved on success")
+    eq(T.read(sibling), "unrelated-state")
+    T.falsy(fs.exists(owned), "operation-owned temp cleaned on success")
+    eq(state.load(fs, path).activeProfile, "Changed")
+
+    local afterSuccess = T.read(path)
+    T.write(competing, "competing-state-temp")
+    s.setActiveProfile("Base")
+    local fok, ferr
+    faults.with({
+        open = faults.open(owned, "wb", "close-error", { message = "injected competing state close failure" }),
+    }, function()
+        fok, ferr = s.save()
+    end)
+    eq(fok, false)
+    T.contains(tostring(ferr), "injected competing state close failure")
+    eq(s.dirty, true)
+    eq(T.read(path), afterSuccess)
+    eq(T.read(competing), "competing-state-temp")
+    eq(T.read(sibling), "unrelated-state")
+    T.falsy(fs.exists(owned))
+
+    local rok, rerr = s.save()
+    T.truthy(rok, rerr)
+    eq(s.dirty, false)
+    eq(T.read(competing), "competing-state-temp")
+    eq(T.read(sibling), "unrelated-state")
+    T.falsy(fs.exists(owned))
+    eq(state.load(fs, path).activeProfile, "Base")
+end)
