@@ -1456,3 +1456,60 @@ test("text: BCS_FitTextBlock and CommonTextBlock stay translated across schedule
         eq(hiddenSub.text, "Back")
     end)
 end)
+
+test("text: RefreshLocalizeTextData pushes custom language natively and skips widget SetText hooks", function()
+    local text = newText()
+    local uiAsset = textObject("UI", fakeArray({
+        arrayTextRow("KEY_SETTINGS", "Settings"),
+        arrayTextRow("KEY_BACK", "Back"),
+    }))
+    local refreshed = {}
+    local savedRefresh = rawget(_G, "RefreshLocalizeTextData")
+    _G.RefreshLocalizeTextData = function(obj)
+        refreshed[#refreshed + 1] = obj
+        return true
+    end
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = uiAsset },
+        widgets = {},
+        manualDelays = true,
+    }
+    local ok, err = pcall(function()
+        withEngine(engine, function()
+            local t = facade(text, makeMod("MyMod", "en"))
+            local h = assert(t.registerBundle({
+                language = { code = "pirate", name = "Pirate" },
+                overrides = {
+                    KEY_SETTINGS = { pirate = "Rigging" },
+                    KEY_BACK = { pirate = "Avast" },
+                },
+            }))
+            truthy(t.setLanguage("pirate"))
+
+            -- Native refresh was invoked with DA_LocalizeTextData_UI.
+            truthy(#refreshed >= 1, "RefreshLocalizeTextData called on activation")
+            eq(refreshed[#refreshed], uiAsset)
+
+            -- No TextBlock/RichTextBlock SetText hooks or widget notifiers installed!
+            eq(engine.hooks["/Script/UMG.TextBlock:SetText"], nil)
+            eq(engine.hooks["/Script/UMG.RichTextBlock:SetText"], nil)
+            truthy(engine.hooks["/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex"] ~= nil)
+
+            -- Active custom language reads Pirate; base English reads remain pristine.
+            eq(t.get("KEY_SETTINGS", "pirate"), "Rigging")
+            eq(t.get("KEY_SETTINGS", "en"), "Settings")
+            local enByKey = {}
+            for _, row in ipairs(t.entries("en")) do enByKey[row.key] = row.text end
+            eq(enByKey.KEY_SETTINGS, "Settings")
+            eq(enByKey.KEY_BACK, "Back")
+
+            -- Restore writes originals back and triggers RefreshLocalizeTextData again.
+            local beforeRestore = #refreshed
+            truthy(h:restore())
+            truthy(#refreshed > beforeRestore, "RefreshLocalizeTextData called on restore")
+            eq(t.get("KEY_SETTINGS", "en"), "Settings")
+        end)
+    end)
+    _G.RefreshLocalizeTextData = savedRefresh
+    if not ok then error(err, 0) end
+end)

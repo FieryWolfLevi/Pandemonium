@@ -1244,3 +1244,27 @@ test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and d
         eq(#unregCalls, 3)
     end)
 end)
+
+test("media: voiceVolume caches SC_Voice SoundClass across repeated calls", function()
+    media._reset()
+    local env = makeEnv()
+    local sc = env.makeObj("SC_Voice", "SoundClass", "/Game/Bacchus/Audio/SC_Voice")
+    sc.Properties = { Volume = 0.75 }
+    local scans = 0
+    withEnv(env, function()
+        local origFindAll = _G.FindAllOf
+        _G.FindAllOf = function(cls)
+            if cls == "SoundClass" then
+                scans = scans + 1
+                return { sc }
+            end
+            return origFindAll(cls)
+        end
+        eq(media.voiceVolume(), 0.75)
+        eq(media.voiceVolume(), 0.75)
+        sc.Properties.Volume = 0.5
+        eq(media.voiceVolume(), 0.5)
+        eq(scans, 1)
+    end)
+    media._reset()
+end)

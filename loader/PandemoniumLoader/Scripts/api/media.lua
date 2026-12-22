@@ -55,6 +55,7 @@ local S = {
     audioVoiceLastAt = nil,   -- os.clock() timestamp of the last trigger (for dedup)
     audioVoiceLastSource = nil, -- "sound" or "dialogue" (only dedup across different triggers)
     audioVoiceHooks = nil,    -- list of { pre, post } hook handles for RegisterVoice/SpawnSound2D/PlaySound2D
+    voiceSoundClass = nil,    -- cached SC_Voice SoundClass object to avoid repeated FindAllOf scans
     audioObserver = nil, -- nil = not tried, true/false = result
     audioPoller = false, -- true while the 100 ms mirror poll is armed
     skipIntro = false,
@@ -235,15 +236,23 @@ end
 -- The game's voice volume (0..2), or 1 when no setting can be found. untested property names;
 -- every lookup is optional and a miss just means "full volume".
 function M.voiceVolume()
-    for _, sc in ipairs(findAll(PATHS.soundClass)) do
-        local name = objectName(sc) or ""
-        local full = (fullName(sc) or ""):lower()
-        if name:lower() == PATHS.voiceSoundClass:lower()
-            or full:find("/" .. PATHS.voiceSoundClass:lower() .. ".", 1, true) then
-            local props = readProp(sc, "Properties")
-            local v = props ~= nil and readProp(props, "Volume") or readProp(sc, "Volume")
-            if type(v) == "number" then return M.clampVolume(v) end
+    if not valid(S.voiceSoundClass) then
+        S.voiceSoundClass = nil
+        for _, sc in ipairs(findAll(PATHS.soundClass)) do
+            local name = objectName(sc) or ""
+            local full = (fullName(sc) or ""):lower()
+            if name:lower() == PATHS.voiceSoundClass:lower()
+                or full:find("/" .. PATHS.voiceSoundClass:lower() .. ".", 1, true) then
+                S.voiceSoundClass = sc
+                break
+            end
         end
+    end
+    if valid(S.voiceSoundClass) then
+        local sc = S.voiceSoundClass
+        local props = readProp(sc, "Properties")
+        local v = props ~= nil and readProp(props, "Volume") or readProp(sc, "Volume")
+        if type(v) == "number" then return M.clampVolume(v) end
     end
     for _, path in ipairs(PATHS.gameSettings) do
         local settings = staticObject(path)
@@ -1647,6 +1656,7 @@ function M._reset()
     S.audioVoiceShared = false
     S.audioVoiceLastKey, S.audioVoiceLastAt, S.audioVoiceLastSource = nil, nil, nil
     unregisterVoiceHooks()
+    S.voiceSoundClass = nil
     S.audioObserver = nil
     S.audioPoller = false
     S.repl = {}

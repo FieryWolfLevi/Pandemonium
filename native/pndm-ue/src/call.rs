@@ -177,6 +177,11 @@ pub trait EngineOps {
     fn call_error(&self, _message: &str) {}
     /// `UObject::ProcessEvent(this, function, params)`.  Game thread only.
     fn process_event(&self, object: usize, function: usize, parms: *mut u8);
+    /// Invoke a native `void (this)` member function on the game thread.
+    /// Returns `Err` when unsupported by the backend.
+    fn call_thiscall_void(&self, _target: usize, _this: usize) -> Result<(), String> {
+        Err("call_thiscall_void is not supported by this backend".to_string())
+    }
     /// `KismetTextLibrary:Conv_StringToText` on the CDO.
     ///
     /// The returned bytes are the engine's own `FText` value.  Its length is

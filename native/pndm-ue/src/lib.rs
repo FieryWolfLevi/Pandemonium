@@ -73,12 +73,13 @@ pub use objects::{
     flags_mark_garbage, flags_mark_template, is_class_meta_class_name, object_class_name,
     object_path, ObjPtr, ObjectArray, ObjectIter, ObjectRef, SlotSnapshot, StrictObjectRef,
     RF_ARCHETYPE_OBJECT, RF_BEGIN_DESTROYED, RF_CLASS_DEFAULT_OBJECT, RF_FINISH_DESTROYED,
-    RF_MIRRORED_GARBAGE,
+    RF_MIRRORED_GARBAGE, EINTERNAL_ROOT_SET,
 };
 pub use properties::{Property, PropertyKind, Value};
 pub use references::{
-    import_texture, ReferenceChange, ReferenceMatch, ReferenceOptions, ReplaceReport,
-    DEFAULT_MAX_REFERENCERS, MAX_CONTAINER_ELEMENTS, MAX_REFERENCERS, MAX_REFERENCE_DEPTH,
+    import_texture, refresh_localize_text_data, resolve_localize_register_fn, ReferenceChange,
+    ReferenceMatch, ReferenceOptions, ReplaceReport, DEFAULT_MAX_REFERENCERS,
+    MAX_CONTAINER_ELEMENTS, MAX_REFERENCERS, MAX_REFERENCE_DEPTH,
 };
 pub use reflect::{DataTableRow, EnumEntry, FunctionInfo, Reflection};
 pub use retry::{retry_until, RetryFailure, RetryLog, RetryPolicy};
