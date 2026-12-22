@@ -128,7 +128,7 @@ to every row.
 - **Custom-language scope:** the shipped assets have a fixed 15-entry `Languages` array. A registered custom language (for example `"pirate"`) keeps the game's own culture and is served by `Mod.text.get` / `Mod.text.format` and by the live widget layer; it is **not** appended as a 16th asset column, and the game's own Language Settings picker is not extended.
 - **JSON format for `files` vs `overrides`:**
   - `files = { pirate = "translations/pirate.json" }` expects the **group-nested** JSON shape matching exported `en.json` (`{ "UI": { "UI_START": "..." }, "Battle": { ... } }`). Top-level keys that are not one of the 17 group names are skipped.
-  - `overrides` accepts **both** flat (`{ pirate = { KEY = "..." } }` or `{ KEY = { pirate = "..." } }`) and group-nested (`{ pirate = { UI = { KEY = "..." } } }`) Lua tables.
+  - `overrides` accepts **both** flat (`{ pirate = { KEY = "..." } }` or `{ KEY = { pirate = "..." } }`) and group-nested (`{ pirate = { UI = { KEY = "..." } } }`) Lua tables. When a language code is also a text key (for example a key named `it` with language `pirate`), an outer key that is a known text key is treated as key-first; otherwise the language-first shape is used.
 
 ```lua
 local bundle = Mod.text.registerBundle({
@@ -145,8 +145,10 @@ Mod.text.setLanguage("pirate")
   and queued writes may stay unapplied. Invalid input to `add` returns `false, err`.
 - Only add rows to a table that the game actually reads for the feature you are using. For example,
   use `System` for generic messages and `UI` for menu text.
-- The live widget layer matches exact source strings for `TextBlock` and `RichTextBlock`. If two
-  overridden keys share one source string with different translations, the widget is left unchanged
-  instead of picking one by table order. If a translated widget's text is replaced independently
-  (for example a new dialogue line), restoring the bundle keeps the new text and releases that
-  binding.
+- The live widget layer matches exact source strings for `TextBlock` and `RichTextBlock`. Every
+  overridden key whose source is that string counts as a claim, including a key whose override is
+  unchanged/equal to the source. If another key shares the source with a different target, the widget
+  is left unchanged instead of picking one by table order or letting the differing key overwrite the
+  unchanged one; two keys with the same differing target still translate. If a translated widget's
+  text is replaced independently (for example a new dialogue line), restoring the bundle keeps the
+  new text and releases that binding.

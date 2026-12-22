@@ -190,8 +190,12 @@ only `.json`; a base name that is a known text group (`System.json`, `Event.json
 group. You can also point `replaceFromFolder` directly at one of those layouts—for example
 `replaceFromFolder("replace/voice")`, `replaceFromFolder("replace/Game/Bacchus/Art")` or
 `replaceFromFolder("replace/text")`; the consumed `voice/`, `Game/` or `text/` prefix is kept when
-mapping each file. Other layouts, unsupported extensions and target collisions are collected in
-the second return value, and the remaining files are still applied.
+mapping each file. Files and folder names starting with `.` are hidden and ignored by the scan, so a
+mod that gates optional generated files with a directory marker must check that marker itself (with
+`io.open(Mod.dir ...)`) and log a clear warning when it is missing. If a scan finds zero files,
+`replaceFromFolder` still returns `0` with no error for an empty folder but logs an `[assets]` warning.
+Other layouts, unsupported extensions and target collisions are collected in the second return value,
+and the remaining files are still applied.
 
 ## Restoring and mod lifecycle
 

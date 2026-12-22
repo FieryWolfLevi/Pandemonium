@@ -1105,3 +1105,48 @@ test("audio: shared dialogue bus keeps the handler when the first mod disables",
         local _ = hA
     end)
 end)
+
+test("audio: duplicate voice lines choose deterministically and base lines distinguish keys", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key_a.ogg", "ogg")
+    T.write(dir .. "voice/key_b.ogg", "ogg")
+    local activeEntries = {
+        { key = "KEY_B", text = "Same Pirate line" },
+        { key = "KEY_A", text = "Same Pirate line" },
+    }
+    local baseEntries = {
+        { key = "KEY_A", text = "Base A line" },
+        { key = "KEY_B", text = "Base B line" },
+    }
+    local function run(order)
+        local winner, baseWinner
+        withEnv(env, function()
+            media._reset()
+            local mx = mockMixer(env)
+            local Mod = modWithText(env, activeEntries, "M", dir, "en")
+            Mod.text.currentLanguage = function() return "pirate" end
+            Mod.text.entries = function(lang)
+                if lang == "pirate" then return activeEntries end
+                return baseEntries
+            end
+            local m = { id = "M", dir = dir, cleanups = {} }
+            local facade = media.forMod(m, { fs = fs }, Mod)
+            for _, key in ipairs(order) do
+                assert(facade.audio.replace(key, "voice/" .. key:lower() .. ".ogg"))
+            end
+            emitDialogue(env, "Same Pirate line")
+            winner = mx.plays[1] and mx.plays[1].id.path:match("([^/]+)$") or nil
+            mx.plays = {}
+            emitDialogue(env, "Base B line")
+            baseWinner = mx.plays[1] and mx.plays[1].id.path:match("([^/]+)$") or nil
+        end)
+        return winner, baseWinner
+    end
+    local w1, b1 = run({ "KEY_B", "KEY_A" })
+    local w2, b2 = run({ "KEY_A", "KEY_B" })
+    eq(w1, "key_a.ogg")
+    eq(w2, "key_a.ogg")
+    eq(b1, "key_b.ogg")
+    eq(b2, "key_b.ogg")
+end)

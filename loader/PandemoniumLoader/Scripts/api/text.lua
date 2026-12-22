@@ -1006,7 +1006,7 @@ local function widgetMapFor(lang, gameLang)
                 local group = S.overrideGroups[key] or M.locateOverrideGroup(key)
                 if group then
                     local source = vanillaText(group, key, gameLang)
-                    if type(source) == "string" and source ~= "" and source ~= target then
+                    if type(source) == "string" and source ~= "" then
                         local entry = { target = target, key = key, group = group }
                         local previous = map[source]
                         if previous == nil then
@@ -1891,6 +1891,13 @@ function M.forMod(m, api, Mod)
         }
     end
 
+    local function isKnownTextKey(key)
+        if type(key) ~= "string" or key == "" then return false end
+        if ownGroup(key) or S.overrides[key] ~= nil or S.modEntries[key] ~= nil then return true end
+        if M.locateOverrideGroup(key) ~= nil then return true end
+        return lookupGameRaw(key, "en") ~= nil
+    end
+
     function t.registerBundle(spec)
         if m.enabled == false then return nil, "mod is disabled" end
         if type(spec) ~= "table" then return nil, "registerBundle expects a table" end
@@ -1982,8 +1989,30 @@ function M.forMod(m, api, Mod)
                 if type(v) ~= "table" then return nil, "overrides['" .. tostring(k) .. "'] must be a table" end
                 local langCode = M.normalizeAnyLanguage(k)
                 local firstKey, firstVal = next(v)
-                local looksLikeLangFirst = langCode ~= nil and isKnownLang(langCode)
-                    and (firstKey == nil or type(firstVal) == "string" or (type(firstVal) == "table" and M.canonicalGroup(firstKey) ~= nil))
+                local looksLikeLangFirst = false
+                if langCode ~= nil and isKnownLang(langCode) then
+                    if firstKey == nil then
+                        looksLikeLangFirst = true
+                    elseif type(firstVal) == "table" and M.canonicalGroup(firstKey) ~= nil then
+                        looksLikeLangFirst = true
+                    else
+                        -- Language-code outer keys and language-code inner keys are shape-ambiguous
+                        -- (for example override key "it" with language "pirate"). Prefer key-first
+                        -- when the outer key is a known text key; otherwise keep language-first.
+                        local onlyLanguages = true
+                        for innerKey, innerVal in pairs(v) do
+                            if type(innerVal) ~= "string" or not isKnownLang(M.normalizeAnyLanguage(innerKey)) then
+                                onlyLanguages = false
+                                break
+                            end
+                        end
+                        if onlyLanguages then
+                            looksLikeLangFirst = not isKnownTextKey(k)
+                        else
+                            looksLikeLangFirst = true
+                        end
+                    end
+                end
                 if looksLikeLangFirst then
                     for innerKey, innerVal in pairs(v) do
                         local grp = M.canonicalGroup(innerKey)

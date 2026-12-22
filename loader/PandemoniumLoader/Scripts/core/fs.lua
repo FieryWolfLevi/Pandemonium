@@ -326,10 +326,15 @@ local function childName(entry, prefix)
 end
 
 -- Roots whose complete contents the native index is authoritative for.
--- `Mods` covers the mod id plus the depth the native walker records
--- (`MAX_MOD_DEPTH` = 3 folders below each mod); `~mods` is flat.
+-- `Mods` covers the mod id plus the depth the native walker lists. The native
+-- walker records directory markers up to MAX_MOD_DEPTH (3) below each mod, so
+-- it has only *listed* directories up to 3 levels below `Mods` (for example
+-- `Mods/MyMod/replace/Content`). A directory at depth 4 or deeper may carry a
+-- marker but its children were never read; treating it as authoritative would
+-- hide deeper files such as `replace/Content/Bacchus/Audio/Voice/KEY.ogg`.
+-- `~mods` is flat.
 local MODS_ROOT = "Mods"
-local MAX_MOD_COVER_DEPTH = 4
+local MAX_MOD_COVER_DEPTH = 3
 
 local function coveredRoots()
     if not index.dirs then return nil end
@@ -393,9 +398,11 @@ local function indexList(path, wantDirs)
     if not loadIndex() then return nil end
     local rel = resolveIndexDir(path)
     local covered = indexCovers(path)
-    if rel == nil then
-        return covered and {} or nil
-    end
+    -- An index marker at the depth limit may exist without its children being
+    -- recorded. Only answer from the index when this path is fully covered;
+    -- otherwise fall back to the native/legacy real listing.
+    if not covered then return nil end
+    if rel == nil then return {} end
 
     local prefix = rel == "" and "" or rel .. "/"
     if rel ~= "" and not index.dirs[rel] then

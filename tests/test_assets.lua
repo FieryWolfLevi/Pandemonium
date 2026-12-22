@@ -867,3 +867,52 @@ test("assets: direct replaceFromFolder layouts report negatives and collisions",
         mod.assets.restoreAll()
     end)
 end)
+
+test("assets: replaceFromFolder finds deep voice layouts despite a shallow fsindex marker", function()
+    local env = makeEnv()
+    local root = T.tmpdir()
+    local modDir = root .. "Mods/MyMod/"
+    T.write(modDir .. "replace/Content/Bacchus/Audio/Voice/KEY.ogg", "ogg")
+    T.write(root .. "cache/fsindex.txt", table.concat({
+        "D\tMods",
+        "D\tMods/MyMod",
+        "D\tMods/MyMod/replace",
+        "D\tMods/MyMod/replace/Content",
+        "D\tMods/MyMod/replace/Content/Bacchus",
+    }, "\n") .. "\n")
+    fs.useIndex(root .. "cache/fsindex.txt", root)
+    local calls = {}
+    local audio = {
+        replace = function(target, file)
+            calls[#calls + 1] = { target = target, file = file }
+            return audioHandle(env)
+        end,
+    }
+    local ok, err = pcall(function()
+        withEnv(env, function()
+            local mod = newMod(env, "MyMod", modDir, newConflicts(), { audio = audio })
+            local n, errs = mod.assets.replaceFromFolder("replace", { bus = "voice" })
+            eq(n, 1); eq(errs, nil)
+            eq(calls[1].target, "KEY")
+            T.contains(calls[1].file, "replace/Content/Bacchus/Audio/Voice/KEY.ogg")
+            mod.assets.restoreAll()
+        end)
+    end)
+    fs.useIndex(nil, nil)
+    if not ok then error(err, 0) end
+end)
+
+test("assets: replaceFromFolder warns when an existing folder has no files", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.truthy(fs.mkdirs(dir .. "empty"))
+    withEnv(env, function()
+        local mod = newMod(env, "M", dir, newConflicts())
+        local before = #T.logs
+        local n, errs = mod.assets.replaceFromFolder("empty")
+        eq(n, 0); eq(errs, nil)
+        local joined = table.concat(T.logs, "\n", before + 1)
+        T.contains(joined, "no replacement files found")
+        T.contains(joined, "empty")
+    end)
+end)

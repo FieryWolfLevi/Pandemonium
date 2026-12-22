@@ -848,7 +848,13 @@ function M.replacementIndex(rep)
             if not baseLang then baseLang = textModule.normalizeLanguage(lang) end
         end
     end
-    baseLang = baseLang or (type(lang) == "string" and lang ~= "" and lang or "en")
+    if not baseLang then
+        baseLang = "en"
+        if type(lang) == "string" and lang ~= "" and textModule
+            and type(textModule.normalizeLanguage) == "function" then
+            baseLang = textModule.normalizeLanguage(lang) or "en"
+        end
+    end
     local version = 0
     if type(textApi.version) == "function" then
         local ok, v = pcall(textApi.version)
@@ -890,21 +896,35 @@ function M.textMatchesReplacement(rep, text)
 end
 
 -- Dialogue event handler: a new line always stops the previous mod voice; if the line is a replaced
--- voice, its file starts on the "voice" bus.
+-- voice, its file starts on the "voice" bus. Selection is deterministic: exact key matches win,
+-- then sorted replacement keys. Duplicate displayed/base lines that name different keys remain
+-- distinguishable only by their base source text or a bare key; same-line duplicates pick the
+-- lexicographically first key.
 function M.onDialogueText(text, speaker)
     M.stopVoice()
     if next(S.audio) == nil then return nil end
+    local eventKey = type(text) == "string" and M.nameKey(text) or ""
+    local matches = {}
     for _, rep in pairs(S.audio) do
         if rep.voice and rep.useDialogue and M.textMatchesReplacement(rep, text) then
-            local handle, err = M.playFile(rep.abs, M.playbackOptions(rep, nil))
-            if handle then
-                S.audioVoice, S.audioVoiceOwner = handle, rep
-                return rep.key
-            end
-            warnOnce("audioVoice:" .. rep.key, rep.modId,
-                "cannot play voice replacement for %s: %s", tostring(rep.target), tostring(err))
-            return nil
+            matches[#matches + 1] = rep
         end
+    end
+    table.sort(matches, function(a, b)
+        local aExact = eventKey ~= "" and a.key == eventKey
+        local bExact = eventKey ~= "" and b.key == eventKey
+        if aExact ~= bExact then return aExact end
+        return a.key < b.key
+    end)
+    for _, rep in ipairs(matches) do
+        local handle, err = M.playFile(rep.abs, M.playbackOptions(rep, nil))
+        if handle then
+            S.audioVoice, S.audioVoiceOwner = handle, rep
+            return rep.key
+        end
+        warnOnce("audioVoice:" .. rep.key, rep.modId,
+            "cannot play voice replacement for %s: %s", tostring(rep.target), tostring(err))
+        return nil
     end
     return nil
 end

@@ -89,7 +89,7 @@ PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/
   PandemoniumLoader.log        run log (truncated every start)
   config/state.json            enabled flags, load order, loader settings
   cache/offsets.json           engine offsets keyed by executable hash
-  cache/fsindex.txt            startup snapshot of Mods/ and Content/Paks/~mods
+  cache/fsindex.txt            startup shallow snapshot of Mods/ and Content/Paks/~mods (deeper folders use the native directory listing)
   update/pending/              verified, staged self-update
   update/previous/             rollback copy of the last update
   update/boot-ok               boot-success marker

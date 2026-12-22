@@ -162,7 +162,15 @@ local function withEngine(engine, fn)
         if className == "RichTextBlock" then return engine.richWidgets or {} end
         return {}
     end
-    _G.ExecuteWithDelay = function(_, fn) if type(fn) == "function" then fn() end end
+    _G.ExecuteWithDelay = function(_, fn)
+        if type(fn) ~= "function" then return end
+        if engine.manualDelays then
+            engine.delayed = engine.delayed or {}
+            engine.delayed[#engine.delayed + 1] = fn
+        else
+            fn()
+        end
+    end
     _G.NotifyOnNewObject = function(class, cb)
         engine.notifications = engine.notifications or {}
         engine.notifications[#engine.notifications + 1] = { class = class, cb = cb }
@@ -1161,4 +1169,183 @@ test("text: format returns tokenless literal templates and still resolves keys",
     eq(t.format("Plain literal"), "Plain literal")
     eq(t.format("Hello {name}", { name = "Ann" }), "Hello Ann")
     h:restore()
+end)
+
+test("text: typed TextBlock lines translate once the full source line arrives", function()
+    local text = newText()
+    local widget = fakeTextBlock("", "typed")
+    local rows = fakeArray({ arrayTextRow("KEY_TYPED", "Typed source line") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { KEY_TYPED = { h12 = "Typed custom line" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        widget:SetText("Typed ")
+        eq(widget.text, "Typed ")
+        widget:SetText("Typed source line")
+        eq(widget.text, "Typed custom line")
+        truthy(h:restore())
+        eq(widget.text, "Typed source line")
+    end)
+end)
+
+test("text: equal and differing duplicate source claims are ambiguous, never overwritten", function()
+    local text = newText()
+    local equal = fakeTextBlock("Unchanged line", "w_equal")
+    local bothEqual = fakeTextBlock("Both equal line", "w_both_equal")
+    local sameTarget = fakeTextBlock("Shared line", "w_same_target")
+    local rows = fakeArray({
+        arrayTextRow("KEY_EQUAL", "Unchanged line"),
+        arrayTextRow("KEY_DIFFER", "Unchanged line"),
+        arrayTextRow("KEY_BOTH_A", "Both equal line"),
+        arrayTextRow("KEY_BOTH_B", "Both equal line"),
+        arrayTextRow("KEY_SAME_A", "Shared line"),
+        arrayTextRow("KEY_SAME_B", "Shared line"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { equal, bothEqual, sameTarget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_EQUAL = { h12 = "Unchanged line" },
+                KEY_DIFFER = { h12 = "Different target" },
+                KEY_BOTH_A = { h12 = "Both equal line" },
+                KEY_BOTH_B = { h12 = "Both equal line" },
+                KEY_SAME_A = { h12 = "Same target" },
+                KEY_SAME_B = { h12 = "Same target" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        -- An equal-intent row still claims its source, so the differing key cannot overwrite it.
+        eq(equal.text, "Unchanged line")
+        eq(bothEqual.text, "Both equal line")
+        -- Same source, same differing target remains translatable.
+        eq(sameTarget.text, "Same target")
+
+        -- The live hook must not inherit the differing translation either.
+        equal:SetText("Unchanged line")
+        eq(equal.text, "Unchanged line")
+        sameTarget:SetText("Shared line")
+        eq(sameTarget.text, "Same target")
+
+        truthy(h:restore())
+        eq(equal.text, "Unchanged line")
+        eq(bothEqual.text, "Both equal line")
+        eq(sameTarget.text, "Shared line")
+    end)
+end)
+
+test("text: key-first override with a language-code key is not misclassified", function()
+    local text = newText()
+    local rows = fakeArray({
+        arrayTextRow("it", "Row for it"),
+        arrayTextRow("MY_KEY", "Row for key"),
+    })
+    local engine = { assets = { DA_LocalizeTextData_UI = textObject("UI", rows) }, widgets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local first = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { it = { pirate = "Italian key override" } },
+        }))
+        eq(t.get("it", "pirate"), "Italian key override")
+        eq(t.get("pirate", "it"), nil)
+        truthy(first:restore())
+
+        local explicit = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { pirate = { it = "Explicit language-first" } },
+        }))
+        eq(t.get("it", "pirate"), "Explicit language-first")
+        truthy(explicit:restore())
+
+        local normal = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { MY_KEY = { pirate = "Normal key-first" } },
+        }))
+        eq(t.get("MY_KEY", "pirate"), "Normal key-first")
+        truthy(normal:restore())
+    end)
+end)
+
+test("text: RichTextBlock notifier translates its initial text without waiting for the timer", function()
+    local text = newText()
+    local rows = fakeArray({ arrayTextRow("KEY_START", "New Game") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        richWidgets = {},
+        manualDelays = true,
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { KEY_START = { h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        local richNotify
+        for _, item in ipairs(engine.notifications or {}) do
+            if item.class == "/Script/UMG.RichTextBlock" then richNotify = item.cb end
+        end
+        truthy(richNotify, "RichTextBlock observer registered")
+        local rich = fakeRichTextBlock("New Game", "rich_notify")
+        engine.richWidgets[#engine.richWidgets + 1] = rich
+        local pending = #(engine.delayed or {})
+        richNotify(rich)
+        eq(rich.text, "Custom Start", "initial rich text applied before the scheduled pass")
+        T.truthy(#(engine.delayed or {}) > 0, "a follow-up pass is pending or coalesced")
+        eq(#(engine.delayed or {}), pending, "notify coalesces behind an already pending pass")
+        -- Running the pending pass does not overwrite or duplicate the result.
+        local queue = engine.delayed or {}
+        engine.delayed = {}
+        for _, fn in ipairs(queue) do fn() end
+        eq(rich.text, "Custom Start")
+        truthy(h:restore())
+        eq(rich.text, "New Game")
+    end)
+end)
+
+test("text: subtitle widget switches between known vanilla lines and restores", function()
+    local text = newText()
+    local subtitle = fakeTextBlock("First source line", "subtitle")
+    local rows = fakeArray({
+        arrayTextRow("KEY_FIRST", "First source line"),
+        arrayTextRow("KEY_SECOND", "Second source line"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { subtitle },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_FIRST = { h12 = "First custom line" },
+                KEY_SECOND = { h12 = "Second custom line" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(subtitle.text, "First custom line")
+        subtitle:SetText("Second source line")
+        eq(subtitle.text, "Second custom line")
+        subtitle:SetText("First source line")
+        eq(subtitle.text, "First custom line")
+        truthy(h:restore())
+        eq(subtitle.text, "First source line")
+    end)
 end)

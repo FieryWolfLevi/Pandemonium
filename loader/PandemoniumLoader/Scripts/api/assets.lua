@@ -1159,6 +1159,16 @@ function M.forMod(m, api, Mod)
                 end
             end
         end
+        if count == 0 then
+            local msg = string.format(
+                "replaceFromFolder: no replacement files found in %s%s", tostring(folder),
+                (#errs > 0) and " (only errors were reported)" or " (is the folder empty or hidden by a dotfile/marker?)")
+            if Mod and Mod.log and type(Mod.log.warn) == "function" then
+                Mod.log.warn("[assets] %s", msg)
+            else
+                log.modWarn(id, "[assets] %s", msg)
+            end
+        end
         return count, (#errs > 0) and errs or nil
     end
 

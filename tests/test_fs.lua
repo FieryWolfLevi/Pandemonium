@@ -1431,3 +1431,60 @@ test("write and copy: simulated Windows directory open/read refusals are fail-cl
         eq(table.concat(fs.listFiles(tmp), ","), ".pndm_probe,block")
     end
 end)
+
+test("fsindex: deeper mod folders fall back when the index only holds shallow depth", function()
+    local root = T.tmpdir()
+    local mods = root .. "Mods/"
+    T.write(mods .. "A/replace/Content/Bacchus/Audio/Voice/KEY.ogg", "ogg")
+    T.write(root .. "cache/fsindex.txt", table.concat({
+        "D\tMods",
+        "D\tMods/A",
+        "D\tMods/A/replace",
+        "D\tMods/A/replace/Content",
+        "D\tMods/A/replace/Content/Bacchus",
+    }, "\n") .. "\n")
+    fs.useIndex(root .. "cache/fsindex.txt", root)
+    -- The index marker for Bacchus does not list its children; deeper folders must
+    -- use the real filesystem fallback instead of reporting the index as empty.
+    eq(lines(fs.listDirs(mods .. "A/replace/Content/Bacchus")), "Audio")
+    eq(lines(fs.listDirs(mods .. "A/replace/Content/Bacchus/Audio")), "Voice")
+    eq(lines(fs.listFiles(mods .. "A/replace/Content/Bacchus/Audio/Voice")), "KEY.ogg")
+    -- A listed shallow directory is still authoritative (it has no files).
+    eq(lines(fs.listFiles(mods .. "A/replace/Content")), "")
+    fs.useIndex(nil, nil)
+end)
+
+test("fsindex: deep absolute drive paths use native listDir instead of an incomplete index", function()
+    local root = "S:/game"
+    local mods = root .. "/Mods/"
+    local indexDir = T.tmpdir()
+    T.write(indexDir .. "fsindex.txt", table.concat({
+        "D\tMods",
+        "D\tMods/PirateSpeak",
+        "D\tMods/PirateSpeak/replace",
+        "D\tMods/PirateSpeak/replace/Content",
+        "D\tMods/PirateSpeak/replace/Content/Bacchus",
+    }, "\n") .. "\n")
+    local pndm = rawget(_G, "PNDM")
+    local oldList = pndm.listDir
+    local calls = {}
+    pndm.listDir = function(path)
+        calls[#calls + 1] = path
+        local dirs, files = {}, {}
+        if path:match("/Bacchus$") then dirs = { "Audio" }
+        elseif path:match("/Audio$") then dirs = { "Voice" }
+        elseif path:match("/Voice$") then files = { "KEY.ogg" }
+        end
+        return dirs, files
+    end
+    local ok, err = pcall(function()
+        fs.useIndex(indexDir .. "fsindex.txt", root)
+        eq(lines(fs.listDirs(mods .. "PirateSpeak/replace/Content/Bacchus")), "Audio")
+        eq(lines(fs.listDirs(mods .. "PirateSpeak/replace/Content/Bacchus/Audio")), "Voice")
+        eq(lines(fs.listFiles(mods .. "PirateSpeak/replace/Content/Bacchus/Audio/Voice")), "KEY.ogg")
+    end)
+    fs.useIndex(nil, nil)
+    pndm.listDir = oldList
+    if not ok then error(err, 0) end
+    T.truthy(#calls >= 3, "deeper directories used native listDir")
+end)

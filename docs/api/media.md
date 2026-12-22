@@ -84,7 +84,10 @@ Mod.audio.restoreAll()
   the game's dialogue event still carries the base-culture source line; both match, and base-language reads
   are not changed by the custom language. The file plays on the `"voice"` bus while the game's own voice is
   silent. Starting a new line stops the previous mod voice. The shared dialogue handler stays active while
-  another mod's voice replacement remains even if the mod that first installed it is disabled.
+  another mod's voice replacement remains even if the mod that first installed it is disabled. When several
+  keys share the same displayed line, the matching base-source line or a bare key distinguishes them; if the
+  lines are truly indistinguishable the lexicographically first replacement key is chosen deterministically
+  (never Lua table order).
 - Any other `SoundWave` is mirrored by watching the playing `AudioComponent`s every 100 ms; `loop` and stop
   follow the original component. The poll only runs while such replacements exist.
 - The same target can only be replaced by one mod at a time. `restoreAll()` is also called automatically when
