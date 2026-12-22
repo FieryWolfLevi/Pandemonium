@@ -174,6 +174,7 @@
 ---@field onReset fun(fn: fun(ctx: Pndm.RunResetContext)): fun() returns an unsubscribe function
 ---@field started fun(): number|nil creation time of the current run
 ---@field load fun(): table load the backing record for the current run
+---@field handlers table[] internal reset handler records, managed by onReset/close
 ---@field track fun(state: table): boolean internal lifecycle position tracking
 ---@field onGameStart fun(state: table): boolean internal start notification that can reset run data
 ---@field close fun() detach the run store and clear reset handlers

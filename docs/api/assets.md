@@ -17,6 +17,8 @@ the replacement kind.
 | `.mp4` | redirects the video behind a media texture or `FileMediaSource` through `Mod.media.replace` |
 | `.json` | queues localized rows through `Mod.text` for map-backed tables |
 
+
+`Mod.assets.apiVersion` returns the loader's mod API semver, the same string as `Mod.apiVersion`.
 Meshes, animations, blueprints and other cooked assets cannot be built from a loose file at runtime. Those
 need a content pak (`MyMod/paks/X.pak` + `.utoc` + `.ucas`); `Mod.assets.replace` says so instead of
 pretending to support them.

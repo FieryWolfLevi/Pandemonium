@@ -29,6 +29,11 @@ end)
 The first run of a session is adopted, not reset. See [souls and economy](souls_economy.md) for the
 full `Mod.run` API.
 
+The shared detector's event names are `newGame`, `gameOver`, `ending` and `runReset`.
+Mods normally observe the matching high-level callbacks: `Mod.run.onReset`, `Mod.route.clearRun`
+and `Mod.endings.on("ending", fn)`. A `gameOver` boundary with zero lives and the `END_000`
+ending that follows it are coalesced into one run reset.
+
 ## Routes and endings
 
 `Mod.route.clearRun()` is called automatically on every boundary above; `"save"` routes are untouched.

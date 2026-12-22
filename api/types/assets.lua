@@ -36,6 +36,7 @@
 -----------------------------------------------------------------------------------------------
 
 ---@class Pndm.Assets
+---@field apiVersion string same as Mod.apiVersion
 ---@field texture fun(path: string): userdata|nil, string|nil PNG/JPG/BMP/TGA -> Texture2D, cached for the session
 ---@field replace fun(target: string|userdata|nil, file: string, opts?: Pndm.AssetReplaceOptions): Pndm.AssetHandle|nil, string|nil replace by exported path (optional assets_export/ prefix or Content/ shorthand), legacy path/key, or live object; nil target infers from an exported file path; extension selects image/audio/video/text; JSON adds localized rows, not DataTables
 ---@field add fun(name: string, file: string): userdata|string|nil, string|nil import an image (Texture2D) or audio file (PndmAudio id) and register it under `name`
