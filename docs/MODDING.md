@@ -27,6 +27,7 @@ extensions so the files don't end in `.txt`. You don't need a separate Lua insta
   "name": "My Mod",
   "version": "1.0.0",
   "api": "1.x",
+  "game": "1.0.2",
   "lua": "main.lua",
   "settings": [
     { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }
@@ -114,7 +115,7 @@ If you use newer features, narrow the range to match the API you need.
 | `id` | yes | letters, digits, `_`; must equal the folder name |
 | `name`, `version` | yes | text |
 | `api` | recommended | semver range of the **mod API** your mod needs: `^1.0`, `~1.1`, `>=1.1`, `1.1.0`, `1.x`, or several joined by spaces (`>=1.1 <2`). Not satisfied by the loader's `Mod.apiVersion`: the mod is not loaded (state `error`, "needs mod API ^2.0, loader has 1.x"). Missing: warning "no api declared", treated as `^1.0` |
-| `game` | no | game version the mod was tested on (`"1.0.1"`). A different running game version still loads the mod but shows a warning (newer: "may break"; older: "may not work") |
+| `game` | no | game version the mod was tested on (`"1.0.2"`). A different running game version still loads the mod but shows a warning (newer: "may break"; older: "may not work") |
 | `author`, `description` | no | text |
 | `icon` | no | relative path of a square PNG (128x128 recommended) shown in the Mods menu. If omitted, `icon.png` is used when it exists; otherwise a placeholder with the mod's initial is shown |
 | `lua` | no | relative path of the entry script. If omitted, `main.lua` is used when it exists |

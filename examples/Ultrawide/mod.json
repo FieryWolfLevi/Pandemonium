@@ -5,7 +5,7 @@
   "name": "Ultrawide",
   "version": "1.4.4",
   "api": "^1.0",
-  "game": "1.0.1",
+  "game": "1.0.2",
   "author": "FieryWolfLevi",
   "description": "Adds ultrawide and non-16:9 support: removes camera letterboxing, rescales videos and overlays, repositions frame-bound HUD controls and slices framed skill cut-ins. Does nothing at 16:9.",
   "lua": "main.lua",
