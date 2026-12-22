@@ -1318,6 +1318,61 @@ T.test("souls: acquire grants permanent and next-round souls and isActive reflec
     soulsMod._clear()
 end)
 
+T.test("souls: acquire rejects invalid opts.duration without mutating ownership", function()
+    soulsMod._clear()
+    local greed = soulObj("/Game/Bacchus/Gameplay/MainGame/Soul/DA_Soul_Unique_Greed_01.DA_Soul_Unique_Greed_01", {
+        SoulID = 101, SoulName = "Greed", RequiredCoin = 50, SpawnPoint = 1, bPermanent = true,
+        FixedSpotCandidates = { GetArrayNum = function() return 0 end },
+    })
+    local acquireCalls, pendingAdds = 0, 0
+    local counts = makeMap()
+    local pending = { _s = {} }
+    pending.GetArrayNum = function(self) return #self._s end
+    pending.Add = function(self, v) pendingAdds = pendingAdds + 1; self._s[#self._s + 1] = v end
+    pending.RemoveAt = function(self, i) table.remove(self._s, i + 1); return true end
+    function pending:ForEach(fn) for i, v in ipairs(self._s) do fn(v) end end
+    local ss = {
+        IsValid = function() return true end,
+        AcquiredSoulCounts = counts, PendingNextRoundSoulIDs = pending, SoulCache = makeMap(),
+        AcquireSoul = function(self, id) acquireCalls = acquireCalls + 1; return true end,
+        IsSoulAcquired = function() return acquireCalls > 0 end,
+        GetSoulAcquiredCount = function() return acquireCalls end,
+    }
+    local m = newRecord("SoulBadDuration")
+    local Mod = { game = {} }
+    withGlobals({
+        FindAllOf = function(cls) if cls == "BCS_SoulDataAsset" then return { greed } end return {} end,
+        FindFirstOf = function(cls) if cls == "BCS_SoulSubsystem" then return ss end return nil end,
+        GetEnum = function() return { WallMirror = 1, ToiletMirror = 2 } end,
+        FName = function(s) return s end,
+        FText = function(s) return { ToString = function() return s end } end,
+        ExecuteInGameThread = function(fn) fn() end,
+        RegisterHook = function() return 1 end,
+    }, function()
+        local ext = soulsMod.forMod(m, {}, Mod)
+        Mod.game.souls = ext.souls
+        local invalid = { "forever", "", "rounds", false, 0, 1.5, {}, function() end }
+        for i = 1, #invalid do
+            local ok, err = Mod.game.souls.acquire(101, { duration = invalid[i] })
+            T.eq(ok, false, "invalid duration[" .. i .. "] was accepted")
+            T.contains(tostring(err), "invalid duration")
+            T.eq(acquireCalls, 0, "rejected duration must not acquire the soul")
+            T.eq(pendingAdds, 0, "rejected duration must not queue a next-round grant")
+            T.eq(Mod.game.souls.isActive(101), false)
+            T.eq(#Mod.game.souls.getAcquired(), 0)
+        end
+        -- Valid explicit durations and the soul default are preserved.
+        T.eq(Mod.game.souls.acquire(101, { duration = "permanent" }), true)
+        T.eq(acquireCalls, 1)
+        T.eq(Mod.game.souls.isActive(101), true)
+        T.eq(Mod.game.souls.acquire(101, { duration = "next_round" }), true)
+        T.eq(pendingAdds, 1)
+        T.eq(Mod.game.souls.acquire(101), true)
+        T.eq(acquireCalls, 2)
+    end)
+    soulsMod._clear()
+end)
+
 -----------------------------------------------------------------------------------------------
 -- Mod.game.tricks.addFromFile / give
 -----------------------------------------------------------------------------------------------

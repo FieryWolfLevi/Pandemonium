@@ -2183,7 +2183,13 @@ function M.forMod(m, api, Mod)
         opts = type(opts) == "table" and opts or {}
         local soulKey, info, entry = resolveSoulKey(ref)
         if not soulKey or not info then return false, "souls.acquire: soul not found: " .. tostring(ref) end
-        local duration = opts.duration ~= nil and M.durationName(opts.duration) or info.duration
+        local duration
+        if opts.duration ~= nil then
+            duration = M.durationName(opts.duration)
+            if duration == nil then return false, "souls.acquire: invalid duration" end
+        else
+            duration = info.duration
+        end
         if duration == nil then return false, "souls.acquire: invalid duration" end
         if duration == "unknown" then duration = "permanent" end
         if entry and not valid(entry.obj) then realizeAll() end
