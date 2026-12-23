@@ -511,21 +511,38 @@ test("overlay: world transition recreates MediaPlayer and MediaTexture (live and
         GetAddress = function() return 0x1000 end,
         OwningGameInstance = env.gi,
     }
+    local levelA = {
+        IsValid = function() return true end,
+        GetFullName = function() return "Level /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame:PersistentLevel" end,
+        GetOuter = function() return worldA end,
+    }
     local worldB = {
         IsValid = function() return true end,
         GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
         GetAddress = function() return 0x2000 end,
         OwningGameInstance = env.gi,
     }
+    local levelB = {
+        IsValid = function() return true end,
+        GetFullName = function() return "Level /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame:PersistentLevel" end,
+        GetOuter = function() return worldB end,
+    }
+    local curLevelObj = levelA
     env.world = worldA
+    -- Simulate UE5 Shipping: AActor::GetWorld() is NOT reflected (returns nil); GetOuter() chain gives UWorld.
+    function env.battle:GetWorld() return nil end
+    function env.battle:GetOuter() return curLevelObj end
+    function env.battle:GetAddress() return 0xAA01 end
+
     local closedCount = 0
     local origSF = rawget(_G, "StaticFindObject")
     local gs = origSF("/Script/Engine.Default__GameplayStatics")
     local origBegin = gs.BeginDeferredActorSpawnFromClass
     function gs:BeginDeferredActorSpawnFromClass(...)
         local a = origBegin(self, ...)
-        local spawnWorld = env.world
-        function a:GetWorld() return spawnWorld end
+        local spawnLevel = curLevelObj
+        function a:GetWorld() return nil end
+        function a:GetOuter() return spawnLevel end
         return a
     end
     function gs:GetCurrentLevelName()
@@ -561,8 +578,10 @@ test("overlay: world transition recreates MediaPlayer and MediaTexture (live and
         eq(mtList[1].NewStyleOutput, true)
         eq(mtList[1].boundMp, mpList[1])
 
-        -- 1. Live old actor same-name level reload (LV_Sandbox_MainGame worldA -> worldB)
+        -- 1. Live old actor same-name level reload (LV_Sandbox_MainGame levelA/worldA -> levelB/worldB + new battle actor addr)
+        curLevelObj = levelB
         env.world = worldB
+        function env.battle:GetAddress() return 0xBB02 end
         local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
         T.truthy(onPlay)
         onPlay(env.battle, nil)
@@ -669,7 +688,7 @@ test("overlay: tickBattleCheck auto-discovers streamed BP_LookPlayerCamera_C wit
             GetFullName = function() return "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam.BP_LookPlayerCamera_C_1" end,
             GetFName = function() return { ToString = function() return "BP_LookPlayerCamera_C_1" end } end,
             GetWorld = function() return env.world end,
-            GetAddress = function() return "search_auto_1" end,
+            GetAddress = function() return 0x5555 end,
         }
         search.Plane = {
             bHiddenInGame = false, bVisible = true,
@@ -714,6 +733,26 @@ test("overlay: tickBattleCheck auto-discovers streamed BP_LookPlayerCamera_C wit
         T.truthy(ranCheck, "expected 250ms tickBattleCheck timer to be scheduled")
         eq(#env.imported, 1, "expected tickBattleCheck to discover BP_LookPlayerCamera_C and load PNG")
         eq(#env.spawned, 1, "expected search overlay slot actor to spawn")
+
+        -- Streaming sublevel stability: subsequent ticks for the same BP_LookPlayerCamera_C address
+        -- must NOT respawn the slot actor even when slot actor outer is LV_Sandbox_MainGame.
+        local spawnedWorld = {
+            IsValid = function() return true end,
+            GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
+            GetAddress = function() return 0x1000 end,
+        }
+        local spawnedLevel = {
+            IsValid = function() return true end,
+            GetFullName = function() return "Level /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.PersistentLevel" end,
+            GetOuter = function() return spawnedWorld end,
+        }
+        local s1 = env.spawned[1]
+        function s1:GetWorld() return nil end
+        function s1:GetOuter() return spawnedLevel end
+        function search:GetWorld() return nil end
+        local nextCheck = timers[#timers]
+        nextCheck.fn()
+        eq(#env.spawned, 1, "expected search slot NOT to respawn on streaming sublevel")
     end)
     env.restore()
     if not ok then error(err, 0) end

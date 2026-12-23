@@ -445,13 +445,39 @@ end
 -- world & basis helpers
 ---------------------------------------------------------------------------------------------------
 
+local function objAddr(obj)
+    if not valid(obj) then return nil end
+    local addr = safeCall(function() return obj:GetAddress() end)
+    if addr ~= nil and addr ~= 0 then
+        return tostring(addr)
+    end
+    return nil
+end
+
+local function outerWorldObject(actor)
+    if not valid(actor) then return nil end
+    local cur = actor
+    for _ = 1, 6 do
+        local outer = safeCall(function() return cur:GetOuter() end)
+        if not valid(outer) then break end
+        local fn = fullName(outer) or ""
+        if fn:sub(1, 6) == "World " then
+            return outer
+        end
+        cur = outer
+    end
+    local w = safeCall(function() return actor:GetWorld() end)
+    if valid(w) then return w end
+    return nil
+end
+
 local function worldKey(actor)
     if not valid(actor) then return nil, nil end
-    local w = safeCall(function() return actor:GetWorld() end)
+    local w = outerWorldObject(actor)
     if valid(w) then
-        local addr = safeCall(function() return w:GetAddress() end)
-        if addr ~= nil and addr ~= 0 then
-            return tostring(addr), "world_ptr"
+        local addr = objAddr(w)
+        if addr then
+            return addr, "world_ptr"
         end
     end
     local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
@@ -673,6 +699,7 @@ local function destroySlot(slot)
     slot.lastPlaneLoc = nil
     slot.zOrder = nil
     slot.depthSign = nil
+    slot.ownerActorAddr = nil
 end
 
 local function findLiveInstance(classShort)
@@ -688,10 +715,15 @@ end
 
 local function ensureVideoSlot(idx, refActor, planeMovie)
     local slot = S.videoSlots[idx]
+    local refAddr = objAddr(refActor)
     if slot and valid(slot.actor) and valid(slot.comp) then
-        local match = sameWorldActors(slot.actor, refActor)
-        if not match then
+        if slot.ownerActorAddr ~= nil and refAddr ~= nil and slot.ownerActorAddr ~= refAddr then
             destroySlot(slot)
+        else
+            local match = sameWorldActors(slot.actor, refActor)
+            if not match then
+                destroySlot(slot)
+            end
         end
     end
     ensureSharedAssets()
@@ -722,6 +754,7 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
         end
         slot.actor, slot.comp = actor, comp
         slot.attachedParent = nil
+        slot.ownerActorAddr = refAddr
     end
 
     local outer = (not valid(slot.mp) or not valid(slot.mt)) and findOuter(refActor) or nil
@@ -971,10 +1004,17 @@ end
 
 local function ensureSpriteSlot(pool, idx, refActor, spawnLoc)
     local slot = pool[idx]
+    local refAddr = objAddr(refActor)
     if slot and valid(slot.actor) and valid(slot.comp) then
-        local match = sameWorldActors(slot.actor, refActor)
-        if not match then
-            destroySlot(slot)
+        if slot.ownerActorAddr ~= nil and refAddr ~= nil then
+            if slot.ownerActorAddr ~= refAddr then
+                destroySlot(slot)
+            end
+        else
+            local match = sameWorldActors(slot.actor, refActor)
+            if not match then
+                destroySlot(slot)
+            end
         end
     end
     ensureSharedAssets()
@@ -992,6 +1032,7 @@ local function ensureSpriteSlot(pool, idx, refActor, spawnLoc)
             return nil
         end
         slot.actor, slot.comp = actor, comp
+        slot.ownerActorAddr = refAddr
         slot.attachedParent = nil
         slot.mid = nil
         slot.currentTex = nil
@@ -1229,13 +1270,15 @@ syncBattleOverlays = function(force)
                             local slotWorld = valid(openSlot.actor) and (select(1, worldKey(openSlot.actor)) or "nil") or "nil"
                             local pmLoc = valid(openPm) and safeCall(function() return openPm:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                             local sLoc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
+                            local sSc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentScale() end) or { X = 0, Y = 0, Z = 0 }
                             local actHid = valid(openSlot.actor) and isActorHidden(openSlot.actor) or nil
                             logInfoOnce(checkKey,
-                                "video check world=%s slotWorld=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) depthSign=%s vis=%s actHid=%s",
-                                openWorld, tostring(slotWorld), tostring(openStem), tostring(r), tostring(p),
+                                "video check world=%s slotWorld=%s ownerAddr=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f) depthSign=%s vis=%s actHid=%s",
+                                openWorld, tostring(slotWorld), tostring(openSlot.ownerActorAddr), tostring(openStem), tostring(r), tostring(p),
                                 tostring(mtW), tostring(mtH),
                                 pmLoc.X, pmLoc.Y, pmLoc.Z,
                                 sLoc.X, sLoc.Y, sLoc.Z,
+                                sSc.X, sSc.Y, sSc.Z,
                                 tostring(openSlot.depthSign), tostring(openSlot.visible), tostring(actHid))
                         end
                     end)
