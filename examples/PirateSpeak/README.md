@@ -3,7 +3,7 @@
 Ahoy, matey! This mod transforms **PUKEY GODDESS SHOT TRICK** (*Drunken Goddess Reflux*) into full Pirate Speak and demonstrates PandemoniumAPI's runtime asset overlay pipeline:
 
 - **Full Text Translation**: All 1,447 game strings across all 17 text groups (`UI`, `Drink`, `Trick`, `FamRule`, `SoulsSkill`, `Bar_Souls`, `Bar_Femme`, `BarTalk`, `Battle`, `Event`, `Help`, `Item`, `Past`, `System`, `Trophy`, `EndingCall`, `DEMO`) registered as a selectable `"Pirate"` (`"Pirate Speak"`) language bundle.
-- **Chroma-Key Pirate Hat Overlays**: Ships 50 hand-drawn `#00FF00` green-screen `.mp4` overlay clips under `overlays/Content/Bacchus/Movie/Fam/` and loads them automatically at runtime with `Mod.assets.replaceFromFolder("overlays", { overlay = true })` — compositing the pirate hat on top of Femme's original animations without redistributing any game videos, textures, or `.uasset` files.
+- **Chroma-Key Pirate Hat Overlays**: Ships **50** hand-drawn `#00FF00` green-screen zero-latency `.mp4` overlay clips under `overlays/Content/Bacchus/Movie/Fam/` and **67** transparent RGBA PNG overlays (bar standing sprites + battle flipbooks) under `overlays/Content/Bacchus/Art/Character/Fam/Texture/`, loaded automatically at runtime with `Mod.assets.replaceFromFolder("overlays", { overlay = true })` — compositing the pirate hat on top of Femme's original animations without redistributing any game videos, textures, or `.uasset` files.
 - **Optional Pirate-Japanese Voice Dub (`VOICEVOX:春歌ナナ`)**: Includes the complete Pirate-Japanese voice script (`tools/pirate_ja_voices.json`) and a local batch generator (`tools/generate_voices.py`) for **VOICEVOX**. When local original voice WAVs are available, the generator calibrates each line against the original clip for voiced duration, punctuation pauses, leading/trailing silence, median pitch, intonation range, and loudness.
 
 ## Installation
@@ -11,21 +11,24 @@ Ahoy, matey! This mod transforms **PUKEY GODDESS SHOT TRICK** (*Drunken Goddess 
 1. Copy the `PirateSpeak` folder into `<game>/Mods/PirateSpeak/`.
 2. Launch the game and enable or disable **Pirate Speak Translation** in the Mods menu.
 
-## Authoring & Rebuilding Video Overlays
+## Authoring & Rebuilding Overlays
 
-`tools/overlay_frames.py` splits reference `.mp4` clips into deduplicated key frames for drawing in Krita (or another image editor) and reassembles transparent PNGs onto a `#00FF00` chroma-key background matching each clip's exact resolution, frame rate, and frame count:
+Two one-command scripts wrap `tools/overlay_frames.py` (which also exposes `stats` and `preview`):
 
-1. Extract unique frames from your own local reference `.mp4` clips (do not distribute the reference videos):
+1. **Create all reference images** (deduplicated `.mp4` key frames + static/flipbook `PNG_Overlays/` + manifests; do not distribute reference game art):
    ```sh
-   python3 tools/overlay_frames.py extract --input <path-to-reference-Movie/Fam> --frames krita_frames
+   python3 tools/extract_overlays.py --input <path-to-Movie/Fam> --png-input <path-to-Fam/Texture>
    ```
-2. Draw your overlay additions on a transparent layer above each `krita_frames/<clip>/ref_XXXX.png` and export RGBA PNGs as `krita_frames/<clip>/overlay_XXXX.png` (or overwrite `ref_XXXX.png` with transparent RGBA artwork; `build` and `stats` auto-detect both).
-3. Check progress and rebuild the `#00FF00` green-screen `.mp4` overlays into `overlays/Content/Bacchus/Movie/Fam/`:
+2. Draw your overlay additions on a transparent layer in Krita and save RGBA PNGs (either as `krita_frames/<clip>/overlay_XXXX.png` or overwriting `ref_XXXX.png` / `PNG_Overlays/.../*.png` with transparent RGBA artwork; delete any blank frames you do not need).
+3. **Build all overlays into `overlays/`** (`#00FF00` green-screen zero-latency `.mp4`s + only edited RGBA PNGs — untouched originals are automatically skipped via SHA-256):
+   ```sh
+   python3 tools/build_overlays.py
+   ```
+4. Check progress or preview a clip anytime:
    ```sh
    python3 tools/overlay_frames.py stats
-   python3 tools/overlay_frames.py build
    ```
-4. Launch or reload the game — `main.lua` loads everything under `overlays/` with `{ overlay = true }`.
+5. Launch or reload the game — `main.lua` loads everything under `overlays/` with `{ overlay = true }`.
 
 ## Generating the Pirate-Japanese Voice Dub (Optional)
 

@@ -40,12 +40,13 @@ from PIL import Image
 SCRIPT_DIR = Path(__file__).resolve().parent
 MOD_DIR = SCRIPT_DIR.parent
 DEFAULT_INPUT = MOD_DIR / "krita_reference" / "Content" / "Bacchus" / "Movie" / "Fam"
+DEFAULT_PNG_INPUT = MOD_DIR / "krita_reference" / "Content" / "Bacchus" / "Art" / "Character" / "Fam" / "Texture"
 DEFAULT_FRAMES = MOD_DIR / "krita_frames"
 DEFAULT_OUTPUT = MOD_DIR / "overlays" / "Content" / "Bacchus" / "Movie" / "Fam"
 
 ANALYSIS_W = 320
 ANALYSIS_H = 180
-RAM_CACHE_LIMIT = 16
+RAM_CACHE_LIMIT = 32
 
 
 def parse_bg(text: str) -> tuple[int, int, int]:
@@ -281,7 +282,79 @@ def cmd_extract(args: argparse.Namespace) -> int:
         f"\nDone: {extracted_clips} extracted, {skipped_clips} skipped | "
         f"{total_raw} total frames -> {total_unique} unique frames (-{pct_all:.1f}%)"
     )
+    png_input = Path(args.png_input).resolve()
+    if not args.clip and png_input.is_dir():
+        rc = extract_png_overlays(png_input, frames_root, args.overwrite, args.force, args.include_trick)
+        if rc != 0:
+            return rc
     print(f"Frames folder: {frames_root}")
+    return 0
+
+
+def extract_png_overlays(
+    png_input: Path,
+    frames_root: Path,
+    overwrite: bool,
+    force: bool,
+    include_trick: bool,
+) -> int:
+    dst_base = frames_root / "PNG_Overlays"
+    manifest_path = dst_base / "png_manifest.json"
+    dst_base.mkdir(parents=True, exist_ok=True)
+
+    existing_orig: dict[str, str] = {}
+    if manifest_path.is_file():
+        old = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for item in old.get("files", []):
+            existing_orig[str(item["rel"])] = str(item["orig_sha256"])
+
+    entries: list[dict[str, Any]] = []
+    copied = 0
+    skipped = 0
+    for subdir in sorted(png_input.iterdir()):
+        if not subdir.is_dir():
+            continue
+        if subdir.name == "T_FAM_TRICK" and not include_trick:
+            continue
+        for src in sorted(subdir.rglob("*.png")):
+            rel = src.relative_to(png_input).as_posix()
+            orig_sha = sha256_file(src)
+            dst = dst_base / rel
+            if dst.exists():
+                cur_sha = sha256_file(dst)
+                ref_sha = existing_orig.get(rel, orig_sha)
+                is_edited = cur_sha != ref_sha
+                if overwrite:
+                    if is_edited and not force:
+                        print(
+                            f"ERROR: refusing to overwrite edited PNG overlay {dst}. Pass --force to override.",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    shutil.copy2(src, dst)
+                    copied += 1
+                else:
+                    skipped += 1
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                copied += 1
+            with Image.open(src) as im:
+                w, h = im.size
+            entries.append({
+                "rel": rel,
+                "orig_sha256": orig_sha,
+                "width": w,
+                "height": h,
+            })
+
+    manifest = {
+        "target_prefix": "Content/Bacchus/Art/Character/Fam/Texture",
+        "count": len(entries),
+        "files": entries,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"PNG overlays: {copied} copied, {skipped} skipped ({len(entries)} tracked in PNG_Overlays/png_manifest.json)")
     return 0
 
 
@@ -693,7 +766,9 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--pixel-diff", type=int, default=20, help="Per-channel difference threshold (0..255, default 20)")
     pe.add_argument("--frac-diff", type=float, default=0.001, help="Fraction of pixels that must differ (default 0.001)")
     pe.add_argument("--overwrite", action="store_true", help="Re-extract clips that already have manifest.json")
-    pe.add_argument("--force", action="store_true", help="Allow --overwrite even when existing ref_*.png frames have alpha transparency")
+    pe.add_argument("--force", action="store_true", help="Allow --overwrite even when existing ref_*.png or PNG_Overlays files have been edited")
+    pe.add_argument("--png-input", default=str(DEFAULT_PNG_INPUT), help="Folder containing static/flipbook reference PNG folders")
+    pe.add_argument("--include-trick", action="store_true", help="Also include T_FAM_TRICK/ FX sprites in PNG_Overlays/")
     pe.set_defaults(func=cmd_extract)
 
     pb = sub.add_parser("build", help="Reassemble overlay_*.png (or transparent ref_*.png) frames into #00FF00 green-screen overlay .mp4s.")
@@ -725,9 +800,9 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args.func(args)
 
 
