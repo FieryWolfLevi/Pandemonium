@@ -43,6 +43,7 @@
 -----------------------------------------------------------------------------------------------
 
 ---@class Pndm.Assets
+---@field apiVersion string same as Mod.apiVersion
 ---@field texture fun(path: string): userdata|nil, string|nil PNG/JPG/BMP/TGA -> Texture2D, cached for the session
 ---@field replace fun(target: string|userdata|nil, file: string, opts?: Pndm.AssetReplaceOptions): Pndm.AssetHandle|nil, string|nil replace by exported path (optional assets_export/ prefix or Content/ shorthand), legacy path/key, or live object; nil target infers from an exported file path; extension selects image/audio/video/text; JSON adds localized rows, not DataTables; pass { overlay = true } to overlay .png/.mp4 on top
 ---@field overlay fun(target: string|nil, file: string, opts?: Pndm.AssetOverlayOptions): Pndm.AssetHandle|nil, string|nil overlay a transparent RGBA .png (BaseM_SpriteMaterial) or #00FF00 green-screen .mp4 (BaseM_ChromaKey) on top of a matching game asset without replacing or redistributing base-game pixels

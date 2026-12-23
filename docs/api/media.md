@@ -38,6 +38,9 @@ end
 | `Mod.audio.stopAll()` | stops the sounds started through `Mod.audio`; returns how many were stopped. It does not touch the game's music or ambience |
 | `Mod.audio.list(prefix?)` | sorted asset paths of the currently loaded `SoundWave` assets, optionally filtered by a case-insensitive substring |
 
+
+Both `Mod.audio.apiVersion` and `Mod.media.apiVersion` return the loader's mod API semver,
+the same string as `Mod.apiVersion`.
 Sounds must already be loaded or loadable. `list()` sees loaded assets only, so a fresh key may not appear there
 until the game loaded it; `play()`/`voice()` try to load the asset on demand.
 

@@ -10,6 +10,40 @@ as the API reference.
 
 For project-relative exported asset names used by `Mod.assets`, see the [asset export guide](../ASSET_EXPORT.md).
 
+## Returned handle types
+
+Many APIs return small handle tables. Their LuaLS classes are listed below; the shared methods
+also appear on the handle objects returned by the API call (for example `handle:restore()`,
+`handle:isActive()`, `handle:stop()` or `handle:cancel()`). See the individual guides for the
+fields and cleanup rules.
+
+| Handle type | Returned by |
+|---|---|
+| `AnimationChainHandle` | `Mod.anim.chain` |
+| `AssetHandle` | `Mod.assets.replace` |
+| `AudioReplaceHandle` | `Mod.audio.replace` |
+| `CutsceneHandle` | `Mod.cutscene.play` |
+| `DialogueHandle` | `Mod.dialogue.add` |
+| `DialogueInjectChoiceHandle` | `Mod.dialogue.injectChoice` |
+| `DrinkModifierHandle` | `Mod.game.drinks.nextModifier` |
+| `EffectHandle` | `Mod.effects.apply` |
+| `ExtensionHandle` | `Mod.game.levels.extend` |
+| `FindReadyHandle` | `Mod.findWhenReady` |
+| `HookHandle` | `Mod.hook` |
+| `InputActionHandle` | `Mod.input.bindAction` |
+| `InspectorWatchHandle` | `Mod.debug.inspector.watch` |
+| `InteractableHandle` | `Mod.world.addInteractable` |
+| `KeyHandle` | `Mod.keys.bind` |
+| `ObjectHookHandle` | `Mod.onObject` |
+| `SafeHookHandle` | `Mod.safe.hook` |
+| `SafePatchHandle` | `Mod.safe.patchProperty` |
+| `SpawnedActorHandle` | `Mod.world.spawnActor` |
+| `StorageHandle` | `Mod.storage.open` |
+| `TextBundleHandle` | `Mod.text.registerBundle` |
+| `TimerHandle` | `Mod.timer.after` |
+| `UITitleHandle` | `Mod.ui.title.customize` |
+
+
 | Page | Topic |
 |---|---|
 | [anim](anim.md) | Animation montages |
