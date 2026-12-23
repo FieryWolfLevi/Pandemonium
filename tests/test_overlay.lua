@@ -1077,3 +1077,75 @@ test("overlay: findSearchActorFast uses GameplayStatics:GetAllActorsOfClass out-
     overlay._reset()
     if not ok then error(err, 0) end
 end)
+
+test("overlay: findSearchActorFast skips stale Boot world/PC and queries live MainGame world", function()
+    overlay._reset()
+    local searchActor = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x5EA8C2 end,
+        GetFullName = function() return "BP_LookPlayerCamera_C /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.BP_LookPlayerCamera_C_1" end,
+    }
+    local bootWorld = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xB00701 end,
+        GetFullName = function() return "World /Game/Bacchus/Maps/Boot.Boot" end,
+    }
+    local mainWorld = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x6A3E01 end,
+        GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
+    }
+    local bootPc = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xB00702 end,
+        GetFullName = function() return "BP_PlayerController_Boot_C /Game/Bacchus/Maps/Boot.Boot.PersistentLevel.BP_PlayerController_Boot_C_0" end,
+    }
+    local fakeClass = { IsValid = function() return true end }
+    local queried = {}
+    local fakeGs = {
+        IsValid = function() return true end,
+        GetAllActorsOfClass = function(_, ctx, cls)
+            queried[#queried + 1] = ctx
+            if ctx == mainWorld and cls == fakeClass then
+                return nil, { searchActor }
+            end
+            return nil, {}
+        end,
+    }
+
+    local savedSf = rawget(_G, "StaticFindObject")
+    local savedLoad = rawget(_G, "LoadAsset")
+    local savedFindFirst = rawget(_G, "FindFirstOf")
+    local savedFindAll = rawget(_G, "FindAllOf")
+    _G.StaticFindObject = function(path)
+        if path == "/Script/Engine.Default__GameplayStatics" then return fakeGs end
+        return nil
+    end
+    _G.LoadAsset = function(path)
+        if path == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then
+            return fakeClass
+        end
+        return nil
+    end
+    _G.FindFirstOf = function(cls)
+        if cls == "PlayerController" then return bootPc end
+        return nil
+    end
+    _G.FindAllOf = function(cls)
+        if cls == "World" then return { bootWorld, mainWorld } end
+        return {}
+    end
+
+    local ok, err = pcall(function()
+        local found = overlay._findSearchActorFast()
+        eq(found, searchActor)
+        eq(queried[1], mainWorld, "expected live MainGame world to be queried before Boot world/PC")
+    end)
+
+    _G.StaticFindObject = savedSf
+    _G.LoadAsset = savedLoad
+    _G.FindFirstOf = savedFindFirst
+    _G.FindAllOf = savedFindAll
+    overlay._reset()
+    if not ok then error(err, 0) end
+end)

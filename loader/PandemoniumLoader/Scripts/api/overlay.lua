@@ -54,6 +54,7 @@ local S = {
     cachedMediaPlayers = nil,
     searchActor = nil,
     inSearchMode = false,
+    searchLoadWorlds = {},
     hooksInstalled = false,
     searchNotifyInstalled = false,
     battleNotifyInstalled = false,
@@ -711,40 +712,104 @@ local function findLiveInstance(classShort)
     return nil
 end
 
+local function isBootWorld(world)
+    local fn = fullName(world) or ""
+    return fn:find("Boot", 1, true) ~= nil
+end
+
+local function isGameplayWorld(world)
+    local fn = fullName(world) or ""
+    return fn:find("MainGame", 1, true) ~= nil or fn:find("SearchMode", 1, true) ~= nil
+end
+
 local function findSearchActorFast()
     if isLiveActor(S.searchActor) then return S.searchActor end
     local sf = globalFn("StaticFindObject")
-    local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
-    if not valid(cls) and S.inSearchMode then
-        local load = globalFn("LoadAsset")
-        if load then cls = safeCall(load, CLASS_SEARCH_FAM) end
+    local liveWorlds, otherWorlds = {}, {}
+    local hasGameplayWorld = false
+    for _, w in ipairs(engine.findAll("World")) do
+        if valid(w) then
+            if isBootWorld(w) then
+                otherWorlds[#otherWorlds + 1] = w
+            else
+                liveWorlds[#liveWorlds + 1] = w
+                if isGameplayWorld(w) then hasGameplayWorld = true end
+            end
+        end
     end
+
+    local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
+    if not valid(cls) then
+        local shouldLoad = S.inSearchMode
+        if not shouldLoad and hasGameplayWorld then
+            for _, w in ipairs(liveWorlds) do
+                local key = objAddr(w) or w
+                if not S.searchLoadWorlds[key] then
+                    S.searchLoadWorlds[key] = true
+                    shouldLoad = true
+                    break
+                end
+            end
+        end
+        if shouldLoad then
+            local load = globalFn("LoadAsset")
+            if load then cls = safeCall(load, CLASS_SEARCH_FAM) end
+        end
+    end
+
     if valid(cls) then
         local gs = sf and safeCall(sf, "/Script/Engine.Default__GameplayStatics") or nil
-        local worldCtx = (isLiveActor(S.battleActor) and S.battleActor)
-            or engine.findFirst("PlayerController")
-            or engine.findFirst("GameInstance")
-            or engine.findFirst("BCS_MainGameSubsystem")
-            or engine.findFirst("World")
-        if valid(gs) and valid(worldCtx) then
-            -- Void UFunction with CPF_OutParm OutActors: pndm-lua returns (nil, OutActors).
-            local ok, _, actors = pcall(function() return gs:GetAllActorsOfClass(worldCtx, cls) end)
-            if ok and actors ~= nil then
-                if type(actors) == "table" then
-                    for _, actor in ipairs(actors) do
-                        if isLiveActor(actor) then return actor end
-                    end
-                else
-                    local n = safeCall(function() return actors:GetArrayNum() end) or 0
-                    for i = 1, n do
-                        local actor = safeCall(function() return actors[i] end)
-                        if isLiveActor(actor) then return actor end
+        if valid(gs) then
+            local contexts, seenCtx = {}, {}
+            local function addCtx(ctx)
+                if not valid(ctx) then return end
+                local key = objAddr(ctx) or ctx
+                if not seenCtx[key] then
+                    seenCtx[key] = true
+                    contexts[#contexts + 1] = ctx
+                end
+            end
+            if isLiveActor(S.battleActor) then addCtx(S.battleActor) end
+            for _, w in ipairs(liveWorlds) do addCtx(w) end
+            for _, w in ipairs(otherWorlds) do addCtx(w) end
+            addCtx(engine.findFirst("PlayerController"))
+            addCtx(engine.findFirst("BCS_MainGameSubsystem"))
+            addCtx(engine.findFirst("GameInstance"))
+
+            for _, worldCtx in ipairs(contexts) do
+                -- Void UFunction with CPF_OutParm OutActors: pndm-lua returns (nil, OutActors).
+                local ok, _, actors = pcall(function() return gs:GetAllActorsOfClass(worldCtx, cls) end)
+                if ok and actors ~= nil then
+                    if type(actors) == "table" then
+                        for _, actor in ipairs(actors) do
+                            if isLiveActor(actor) then
+                                logInfoOnce("search_src:getall",
+                                    "search actor found via GetAllActorsOfClass (%s)",
+                                    tostring(fullName(worldCtx) or "?"))
+                                return actor
+                            end
+                        end
+                    else
+                        local n = safeCall(function() return actors:GetArrayNum() end) or 0
+                        for i = 1, n do
+                            local actor = safeCall(function() return actors[i] end)
+                            if isLiveActor(actor) then
+                                logInfoOnce("search_src:getall",
+                                    "search actor found via GetAllActorsOfClass (%s)",
+                                    tostring(fullName(worldCtx) or "?"))
+                                return actor
+                            end
+                        end
                     end
                 end
             end
         end
     end
-    return findLiveInstance("BP_LookPlayerCamera_C")
+    local fallback = findLiveInstance("BP_LookPlayerCamera_C")
+    if fallback then
+        logInfoOnce("search_src:findall", "search actor found via FindAllOf fallback")
+    end
+    return fallback
 end
 
 -- Test seam: expose fast search actor discovery for unit tests.
@@ -1798,6 +1863,7 @@ function M._reset()
     S.cachedMediaPlayers = nil
     S.searchActor = nil
     S.inSearchMode = false
+    S.searchLoadWorlds = {}
     S.hooksInstalled = false
     S.searchNotifyInstalled = false
     S.battleNotifyInstalled = false

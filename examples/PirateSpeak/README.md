@@ -4,7 +4,7 @@ Ahoy, matey! This mod transforms **PUKEY GODDESS SHOT TRICK** (*Drunken Goddess 
 
 - **Full Text Translation**: All 1,447 game strings across all 17 text groups (`UI`, `Drink`, `Trick`, `FamRule`, `SoulsSkill`, `Bar_Souls`, `Bar_Femme`, `BarTalk`, `Battle`, `Event`, `Help`, `Item`, `Past`, `System`, `Trophy`, `EndingCall`, `DEMO`) registered as a selectable `"Pirate"` (`"Pirate Speak"`) language bundle.
 - **Chroma-Key Pirate Hat Overlays**: Ships **50** hand-drawn `#00FF00` green-screen zero-latency `.mp4` overlay clips under `overlays/Content/Bacchus/Movie/Fam/` and **67** transparent RGBA PNG overlays (bar standing sprites + battle flipbooks) under `overlays/Content/Bacchus/Art/Character/Fam/Texture/`, loaded automatically at runtime with `Mod.assets.replaceFromFolder("overlays", { overlay = true })` — compositing the pirate hat on top of Femme's original animations without redistributing any game videos, textures, or `.uasset` files.
-- **Optional Pirate-Japanese Voice Dub (`VOICEVOX:春歌ナナ`)**: Includes the complete Pirate-Japanese voice script (`tools/pirate_ja_voices.json`) and a local batch generator (`tools/generate_voices.py`) for **VOICEVOX**. When local original voice WAVs are available, the generator calibrates each line against the original clip for voiced duration, punctuation pauses, leading/trailing silence, median pitch, intonation range, and loudness.
+- **Pirate-Japanese Voice Dub (`VOICEVOX:春歌ナナ`)**: Includes the complete Pirate-Japanese voice script (`tools/pirate_ja_voices.json`) and a local batch generator (`tools/generate_voices.py`) for **VOICEVOX**. When local original voice WAVs are available, the generator calibrates each line against the original clip for voiced duration, punctuation pauses, leading/trailing silence, median pitch, intonation range, and loudness.
 
 ## Installation
 
@@ -35,7 +35,7 @@ Two one-command scripts wrap `tools/overlay_frames.py` (which also exposes `stat
    ```
 5. Launch or reload the game — `main.lua` loads everything under `overlays/` with `{ overlay = true }`.
 
-## Generating the Pirate-Japanese Voice Dub (Optional)
+## Generating the Pirate-Japanese Voice Dub
 
 1. Start a local [VOICEVOX](https://voicevox.hiroshiba.jp/) Engine (default `http://127.0.0.1:50021`) and make sure `ffmpeg` is on your `PATH` (or pass `--format wav`). Install `numpy` (`python3 -m pip install numpy`) to enable per-clip calibration.
 2. Run:
