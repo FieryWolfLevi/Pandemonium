@@ -711,6 +711,45 @@ local function findLiveInstance(classShort)
     return nil
 end
 
+local function findSearchActorFast()
+    if isLiveActor(S.searchActor) then return S.searchActor end
+    local sf = globalFn("StaticFindObject")
+    local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
+    if not valid(cls) and S.inSearchMode then
+        local load = globalFn("LoadAsset")
+        if load then cls = safeCall(load, CLASS_SEARCH_FAM) end
+    end
+    if valid(cls) then
+        local gs = sf and safeCall(sf, "/Script/Engine.Default__GameplayStatics") or nil
+        local worldCtx = (isLiveActor(S.battleActor) and S.battleActor)
+            or engine.findFirst("PlayerController")
+            or engine.findFirst("GameInstance")
+            or engine.findFirst("BCS_MainGameSubsystem")
+            or engine.findFirst("World")
+        if valid(gs) and valid(worldCtx) then
+            -- Void UFunction with CPF_OutParm OutActors: pndm-lua returns (nil, OutActors).
+            local ok, _, actors = pcall(function() return gs:GetAllActorsOfClass(worldCtx, cls) end)
+            if ok and actors ~= nil then
+                if type(actors) == "table" then
+                    for _, actor in ipairs(actors) do
+                        if isLiveActor(actor) then return actor end
+                    end
+                else
+                    local n = safeCall(function() return actors:GetArrayNum() end) or 0
+                    for i = 1, n do
+                        local actor = safeCall(function() return actors[i] end)
+                        if isLiveActor(actor) then return actor end
+                    end
+                end
+            end
+        end
+    end
+    return findLiveInstance("BP_LookPlayerCamera_C")
+end
+
+-- Test seam: expose fast search actor discovery for unit tests.
+M._findSearchActorFast = findSearchActorFast
+
 ---------------------------------------------------------------------------------------------------
 -- video slot management (battle PlaneMovie, #00FF00 chroma key via BaseM_ChromaKey)
 ---------------------------------------------------------------------------------------------------
@@ -1332,7 +1371,7 @@ local function syncSearchOverlays(force)
     local actor = S.searchActor
     if not isLiveActor(actor) then
         if S.inSearchMode then
-            actor = findLiveInstance("BP_LookPlayerCamera_C")
+            actor = findSearchActorFast()
             S.searchActor = actor
         end
     end
@@ -1482,14 +1521,10 @@ local function tickBattleCheck()
                     syncSearchOverlays(false)
                 end
             else
-                local sf = globalFn("StaticFindObject")
-                local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
-                if valid(cls) then
-                    local found = findLiveInstance("BP_LookPlayerCamera_C")
-                    if found then
-                        S.searchActor = found
-                        syncSearchOverlays(true)
-                    end
+                local found = findSearchActorFast()
+                if found then
+                    S.searchActor = found
+                    syncSearchOverlays(true)
                 end
             end
         end

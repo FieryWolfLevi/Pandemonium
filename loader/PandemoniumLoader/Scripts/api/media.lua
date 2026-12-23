@@ -43,6 +43,7 @@ local PATHS = {
 
 local S = {
     repl = {},       -- lower-case source/texture name -> replacement record (video)
+    savedOwner = {}, -- FileMediaSource address -> owning replacement record (O(1) lookup)
     playing = {},    -- AudioComponents started through this module
     sounds = {},     -- lower-case asset key -> true (sounds started through this module)
     audio = {},      -- lower-case SoundWave name -> audio replacement record
@@ -1284,6 +1285,7 @@ function M.applyReplacement(rep, src, textureAlias, skipReload)
         rep.saved[a] = { obj = src, path = current }
         rep.savedOrder = rep.savedOrder or {}
         rep.savedOrder[#rep.savedOrder + 1] = a
+        S.savedOwner[a] = rep
     end
     local wanted = nativeReplacementPath(rep)
     if M.samePath(current, wanted) then return false end
@@ -1297,16 +1299,44 @@ function M.applyReplacement(rep, src, textureAlias, skipReload)
     return true
 end
 
--- Applies all replacements to all sources and to the source of each matching media texture.
-function M.applyAll()
+local function findRepForSourceFast(src)
+    if not valid(src) or next(S.repl) == nil then return nil end
+    local a = address(src) or src
+    local owned = S.savedOwner[a]
+    if owned and S.repl[owned.key] == owned then return owned end
+    local name = objectName(src)
+    if name then
+        local byName = S.repl[M.nameKey(name)]
+        if byName then return byName end
+    end
+    local path = M.sourcePath(src)
+    if type(path) == "string" and path ~= "" then
+        local byPath = S.repl[M.nameKey(path)]
+        if byPath then return byPath end
+    end
+    for key, rep in pairs(S.repl) do
+        if M.sourceMatches(src, key) then return rep end
+    end
+    return nil
+end
+
+-- Patches all currently loaded FileMediaSource objects in O(N) time.
+function M.applyAllSources(skipReload)
+    if next(S.repl) == nil then return 0 end
     local n = 0
-    local sources = findAll("FileMediaSource")
-    for _, src in ipairs(sources) do
-        for _, rep in pairs(S.repl) do
-            local ok = M.applyReplacement(rep, src)
+    for _, src in ipairs(findAll("FileMediaSource")) do
+        local rep = findRepForSourceFast(src)
+        if rep then
+            local ok = M.applyReplacement(rep, src, nil, skipReload)
             if ok then n = n + 1 end
         end
     end
+    return n
+end
+
+-- Applies all replacements to all sources and to the source of each matching media texture.
+function M.applyAll()
+    local n = M.applyAllSources(false)
     for _, tex in ipairs(findAll("MediaTexture")) do
         local key = M.nameKey(objectName(tex) or "")
         local rep = S.repl[key]
@@ -1324,23 +1354,24 @@ function M.applyAll()
 end
 
 function M.findReplacementForSource(src)
-    for key, rep in pairs(S.repl) do
-        local a = address(src) or src
-        if rep.saved[a] or M.sourceMatches(src, key) then return rep end
+    return findRepForSourceFast(src)
+end
+
+local function patchSourceForOpen(srcParam)
+    local src = paramValue(srcParam)
+    if not valid(src) then return end
+    local rep = findRepForSourceFast(src)
+    if rep then
+        pcall(M.applyReplacement, rep, src, nil, true)
     end
-    return nil
 end
 
 local function installHooks(modId)
+    local reg = globalFn("RegisterHook")
     if S.observers.openSource == nil then
-        local reg = globalFn("RegisterHook")
         if reg then
             local ok = pcall(reg, PATHS.mediaPlayer .. ":OpenSource", function(_, srcParam)
-                local src = paramValue(srcParam)
-                if not valid(src) then return end
-                for _, rep in pairs(S.repl) do
-                    pcall(M.applyReplacement, rep, src, nil, true)
-                end
+                patchSourceForOpen(srcParam)
             end, nil)
             S.observers.openSource = ok or false
             if not ok then warnOnce("hookOpenSource", modId, "cannot hook MediaPlayer:OpenSource; replacements apply on creation only") end
@@ -1348,10 +1379,52 @@ local function installHooks(modId)
             S.observers.openSource = false
         end
     end
-    if S.observers.source == nil then
-        local reg = globalFn("NotifyOnNewObject")
+    if S.observers.openSourceWithOptions == nil then
         if reg then
-            local ok = pcall(reg, PATHS.fileMediaSource, function()
+            local ok = pcall(reg, PATHS.mediaPlayer .. ":OpenSourceWithOptions", function(_, srcParam)
+                patchSourceForOpen(srcParam)
+            end, nil)
+            S.observers.openSourceWithOptions = ok or false
+        else
+            S.observers.openSourceWithOptions = false
+        end
+    end
+    if S.observers.openSourceLatent == nil then
+        if reg then
+            local ok = pcall(reg, PATHS.mediaPlayer .. ":OpenSourceLatent", function(_, _, _, srcParam)
+                patchSourceForOpen(srcParam)
+            end, nil)
+            S.observers.openSourceLatent = ok or false
+        else
+            S.observers.openSourceLatent = false
+        end
+    end
+    if S.observers.bcsHandlerOpenSource == nil then
+        if reg then
+            local ok = pcall(reg, "/Script/Bacchus.BCS_MediaPlayerHandler:OpenSource", function(selfParam)
+                pcall(M.applyAllSources, true)
+                local handler = paramValue(selfParam)
+                if valid(handler) then
+                    local cur = readProp(handler, "CurrentMediaSource")
+                    if valid(cur) then
+                        local rep = findRepForSourceFast(cur)
+                        if rep then pcall(M.applyReplacement, rep, cur, nil, true) end
+                    end
+                end
+            end, nil)
+            S.observers.bcsHandlerOpenSource = ok or false
+        else
+            S.observers.bcsHandlerOpenSource = false
+        end
+    end
+    if S.observers.source == nil then
+        local notify = globalFn("NotifyOnNewObject")
+        if notify then
+            local ok = pcall(notify, PATHS.fileMediaSource, function(obj)
+                if valid(obj) then
+                    local rep = findRepForSourceFast(obj)
+                    if rep then pcall(M.applyReplacement, rep, obj, nil, true) end
+                end
                 delay(0, function() pcall(M.applyAll) end)
                 delay(100, function() pcall(M.applyAll) end)
             end)
@@ -1361,9 +1434,9 @@ local function installHooks(modId)
         end
     end
     if S.observers.texture == nil then
-        local reg = globalFn("NotifyOnNewObject")
-        if reg then
-            local ok = pcall(reg, PATHS.mediaTexture, function()
+        local notify = globalFn("NotifyOnNewObject")
+        if notify then
+            local ok = pcall(notify, PATHS.mediaTexture, function()
                 delay(0, function() pcall(M.applyAll) end)
             end)
             S.observers.texture = ok or false
@@ -1371,6 +1444,106 @@ local function installHooks(modId)
             S.observers.texture = false
         end
     end
+end
+
+local function restoreVideoRep(rep)
+    rep.restoring = true
+    local n, errors = 0, {}
+    for i = #rep.savedOrder, 1, -1 do
+        local addr = rep.savedOrder[i]
+        local saved = rep.saved[addr]
+        local ok, err = ownership.run(function()
+            if not valid(saved.obj) then return true end
+            local current = M.sourcePath(saved.obj)
+            if current == nil then return false, "current media path unavailable" end
+            if M.samePath(current, nativeReplacementPath(rep)) then
+                saved.players = saved.players or M.referencingPlayers(saved.obj)
+                local changed, detail = M.setSourcePath(saved.obj, saved.path)
+                if not changed then return false, detail end
+                if M.sourcePath(saved.obj) ~= saved.path then return false, "media path read-back differs" end
+                n = n + 1
+            end
+            local undo = {}
+            for _, player in ipairs(saved.players or {}) do
+                undo[#undo + 1] = function()
+                    if valid(player) then return M.reloadPlayer(player, saved.obj) end
+                end
+            end
+            return ownership.drain(undo)
+        end)
+        if ok then
+            table.remove(rep.savedOrder, i)
+            rep.saved[addr] = nil
+            if S.savedOwner[addr] == rep then S.savedOwner[addr] = nil end
+        else
+            errors[#errors + 1] = err
+        end
+    end
+    if #errors > 0 then return false, table.concat(errors, "; ") end
+    ownership.removeCleanup(rep.ownerMod, rep.cleanupEntry)
+    rep.cleanupEntry = nil
+    rep.ownerMod = nil
+    rep.saved = {}
+    rep.savedOrder = {}
+    S.repl[rep.key] = nil
+    return true, n
+end
+
+-- Internal helper for api/assets.lua: redirects a game FileMediaSource to a trusted
+-- pre-composited video inside PandemoniumLoader/cache/overlays/. Refcounted across mods
+-- sharing the same cached output file.
+function M.replaceCachedOverlay(m, name, absPath)
+    if type(m) ~= "table" or m.enabled == false then return nil, "mod is disabled" end
+    if type(name) ~= "string" or name == "" then return nil, "invalid video name" end
+    if type(absPath) ~= "string" or absPath == "" then return nil, "invalid cached video path" end
+    local key = M.nameKey(name)
+    if key == "" then return nil, "invalid video name" end
+    local prev = S.repl[key]
+    if prev then
+        if prev.restoring then return nil, name .. " still needs restoration" end
+        if prev.sharedCache and M.samePath(prev.abs, absPath) then
+            prev.sharedMods = prev.sharedMods or {}
+            prev.sharedMods[m.id] = m
+            installHooks(m.id)
+            return true, 0
+        end
+        if prev.modId ~= m.id then
+            return nil, name .. " is already replaced by mod " .. tostring(prev.modId)
+        end
+    end
+    S.repl[key] = {
+        key = key, name = name, abs = absPath, rel = absPath,
+        modId = m.id, ownerMod = m,
+        sharedCache = true, sharedMods = { [m.id] = m },
+        saved = prev and prev.saved or {}, savedOrder = prev and prev.savedOrder or {},
+    }
+    installHooks(m.id)
+    local n = 0
+    local ok, count = pcall(M.applyAll)
+    if ok then n = count end
+    return true, n
+end
+
+function M.restoreCachedOverlay(modId, name)
+    if type(name) ~= "string" or name == "" then return false, "invalid video name" end
+    local key = M.nameKey(name)
+    local rep = S.repl[key]
+    if not rep then return false, "not replaced" end
+    if not rep.sharedCache then
+        if rep.modId ~= modId then return false, "replaced by mod " .. tostring(rep.modId) end
+        return restoreVideoRep(rep)
+    end
+    if not rep.sharedMods or not rep.sharedMods[modId] then
+        return false, "not owned by mod " .. tostring(modId)
+    end
+    rep.sharedMods[modId] = nil
+    local nextId, nextMod = next(rep.sharedMods)
+    if nextId ~= nil then
+        rep.modId = nextId
+        rep.ownerMod = nextMod
+        return true, 0
+    end
+    return restoreVideoRep(rep)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1659,45 +1832,7 @@ function M.forMod(m, api, Mod)
         local rep = S.repl[key]
         if not rep then return false, "not replaced" end
         if rep.modId ~= id then return false, "replaced by mod " .. tostring(rep.modId) end
-        rep.restoring = true
-        local n, errors = 0, {}
-        for i = #rep.savedOrder, 1, -1 do
-            local addr = rep.savedOrder[i]
-            local saved = rep.saved[addr]
-            local ok, err = ownership.run(function()
-                if not valid(saved.obj) then return true end
-                local current = M.sourcePath(saved.obj)
-                if current == nil then return false, "current media path unavailable" end
-                if M.samePath(current, nativeReplacementPath(rep)) then
-                    saved.players = saved.players or M.referencingPlayers(saved.obj)
-                    local changed, detail = M.setSourcePath(saved.obj, saved.path)
-                    if not changed then return false, detail end
-                    if M.sourcePath(saved.obj) ~= saved.path then return false, "media path read-back differs" end
-                    n = n + 1
-                end
-                local undo = {}
-                for _, player in ipairs(saved.players or {}) do
-                    undo[#undo + 1] = function()
-                        if valid(player) then return M.reloadPlayer(player, saved.obj) end
-                    end
-                end
-                return ownership.drain(undo)
-            end)
-            if ok then
-                table.remove(rep.savedOrder, i)
-                rep.saved[addr] = nil
-            else
-                errors[#errors + 1] = err
-            end
-        end
-        if #errors > 0 then return false, table.concat(errors, "; ") end
-        ownership.removeCleanup(rep.ownerMod, rep.cleanupEntry)
-        rep.cleanupEntry = nil
-        rep.ownerMod = nil
-        rep.saved = {}
-        rep.savedOrder = {}
-        S.repl[key] = nil
-        return true, n
+        return restoreVideoRep(rep)
     end
 
     function media.list()
@@ -1766,6 +1901,7 @@ function M._reset()
     S.audioObserver = nil
     S.audioPoller = false
     S.repl = {}
+    S.savedOwner = {}
     S.playing = {}
     S.sounds = {}
     S.skipIntro = false

@@ -823,3 +823,257 @@ test("examples/PirateSpeak: registers pirate bundle, switches language, and load
     eq(folderCalls[1].folder, "overlays")
     eq(folderCalls[1].opts.overlay, true)
 end)
+
+---------------------------------------------------------------------------------------------------
+-- pre-composited video overlay cache, strengthened media hooks, and fast search actor discovery
+---------------------------------------------------------------------------------------------------
+
+test("overlay cache: hit routes through media.replaceCachedOverlay without spawning 3D planes", function()
+    local media = require("api.media")
+    assets._reset()
+    media._reset()
+    overlay._reset()
+
+    local tmp = T.tmpdir()
+    local cacheDir = tmp .. "/cache/overlays/"
+    local modDir = tmp .. "/Mods/PirateSpeak/"
+    fs.mkdirs(cacheDir)
+    fs.mkdirs(modDir .. "overlays")
+    local relVideo = "overlays/T_FAM_STANDBY_A_TYPEA_03.mp4"
+    local cachedName = "T_FAM_STANDBY_A_TYPEA_03_abcdef123456.mp4"
+    local cachedAbs = cacheDir .. cachedName
+    fs.write(modDir .. relVideo, "overlay-mp4")
+    fs.write(cachedAbs, "composited-mp4")
+    fs.write(cacheDir .. "index.json", require("core.json").encode({
+        version = 1,
+        videos = {
+            T_FAM_STANDBY_A_TYPEA_03 = {
+                file = cachedName,
+                sha256 = "abcdef123456",
+                sources = { { mod = "PirateSpeak", rel = relVideo, sha256 = "111" } },
+            },
+        },
+    }))
+
+    local origPath = "./Movies/T_FAM_STANDBY_A_TYPEA_03.mp4"
+    local fakeSource = {
+        FilePath = origPath,
+        IsValid = function() return true end,
+        GetFName = function() return { ToString = function() return "T_FAM_STANDBY_A_TYPEA_03" end } end,
+        GetFullName = function() return "FileMediaSource /Game/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEA_03.T_FAM_STANDBY_A_TYPEA_03" end,
+        GetAddress = function() return 0xBEEF01 end,
+    }
+    local savedPndm = rawget(_G, "PNDM")
+    local savedFindAll = rawget(_G, "FindAllOf")
+    local savedReg = rawget(_G, "RegisterHook")
+    local hooks = {}
+    _G.PNDM = { paths = { cache = tmp .. "/cache/" } }
+    _G.FindAllOf = function(cls)
+        if cls == "FileMediaSource" then return { fakeSource } end
+        return {}
+    end
+    _G.RegisterHook = function(path, fn)
+        hooks[path] = fn
+        return true
+    end
+
+    local ok, err = pcall(function()
+        local modRec = { id = "PirateSpeak", dir = modDir, enabled = true }
+        local modLog = { info = function() end, warn = function() end, error = function() end }
+        local facade = assets.forMod(modRec, { fs = fs }, { log = modLog })
+        local h, herr = facade.overlay("Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEA_03.mp4", relVideo)
+        T.truthy(h, herr)
+        eq(h.cached, true)
+        eq(h.overlay, true)
+        eq(h.kind, "video")
+        eq(fakeSource.FilePath, cachedAbs)
+        -- No runtime 3D video overlay plane should be registered in api.overlay.
+        eq(#overlay.selectActiveVideoOverlays("T_FAM_STANDBY_A_TYPEA_03"), 0)
+        -- Strengthened hooks must be registered.
+        T.truthy(hooks["/Script/MediaAssets.MediaPlayer:OpenSourceWithOptions"], "expected OpenSourceWithOptions hook")
+        T.truthy(hooks["/Script/Bacchus.BCS_MediaPlayerHandler:OpenSource"], "expected BCS_MediaPlayerHandler:OpenSource hook")
+
+        -- Hook redirects a freshly seen source even when invoked via OpenSourceWithOptions.
+        local lateSource = {
+            FilePath = origPath,
+            IsValid = function() return true end,
+            GetFName = function() return { ToString = function() return "T_FAM_STANDBY_A_TYPEA_03" end } end,
+            GetFullName = function() return "FileMediaSource /Game/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEA_03.T_FAM_STANDBY_A_TYPEA_03" end,
+            GetAddress = function() return 0xBEEF02 end,
+        }
+        hooks["/Script/MediaAssets.MediaPlayer:OpenSourceWithOptions"](nil, { get = function() return lateSource end })
+        eq(lateSource.FilePath, cachedAbs)
+
+        -- Restoring reverts both patched FileMediaSources.
+        local rok, rerr = h:restore()
+        T.truthy(rok, rerr)
+        eq(fakeSource.FilePath, origPath)
+        eq(lateSource.FilePath, origPath)
+    end)
+
+    _G.PNDM = savedPndm
+    _G.FindAllOf = savedFindAll
+    _G.RegisterHook = savedReg
+    assets._reset()
+    media._reset()
+    overlay._reset()
+    os.execute('rm -rf "' .. tmp .. '"')
+    if not ok then error(err, 0) end
+end)
+
+test("overlay cache: refcounts shared cached video across two mods", function()
+    local media = require("api.media")
+    assets._reset()
+    media._reset()
+    overlay._reset()
+
+    local tmp = T.tmpdir()
+    local cacheDir = tmp .. "/cache/overlays/"
+    local dirA = tmp .. "/Mods/ModA/"
+    local dirB = tmp .. "/Mods/ModB/"
+    fs.mkdirs(cacheDir)
+    fs.mkdirs(dirA .. "overlays")
+    fs.mkdirs(dirB .. "overlays")
+    local rel = "overlays/T_FAM_SHARED.mp4"
+    local cachedName = "T_FAM_SHARED_999999999999.mp4"
+    local cachedAbs = cacheDir .. cachedName
+    fs.write(dirA .. rel, "a")
+    fs.write(dirB .. rel, "b")
+    fs.write(cachedAbs, "composited")
+    fs.write(cacheDir .. "index.json", require("core.json").encode({
+        version = 1,
+        videos = {
+            T_FAM_SHARED = {
+                file = cachedName,
+                sha256 = "999999999999",
+                sources = {
+                    { mod = "ModA", rel = rel, sha256 = "aaa" },
+                    { mod = "ModB", rel = rel, sha256 = "bbb" },
+                },
+            },
+        },
+    }))
+
+    local origPath = "./Movies/T_FAM_SHARED.mp4"
+    local fakeSource = {
+        FilePath = origPath,
+        IsValid = function() return true end,
+        GetFName = function() return { ToString = function() return "T_FAM_SHARED" end } end,
+        GetFullName = function() return "FileMediaSource /Game/Bacchus/Movie/Fam/T_FAM_SHARED.T_FAM_SHARED" end,
+        GetAddress = function() return 0xCAFE01 end,
+    }
+    local savedPndm = rawget(_G, "PNDM")
+    local savedFindAll = rawget(_G, "FindAllOf")
+    _G.PNDM = { paths = { cache = tmp .. "/cache/" } }
+    _G.FindAllOf = function(cls) return cls == "FileMediaSource" and { fakeSource } or {} end
+
+    local ok, err = pcall(function()
+        local logStub = { info = function() end, warn = function() end, error = function() end }
+        local fA = assets.forMod({ id = "ModA", dir = dirA, enabled = true }, { fs = fs }, { log = logStub })
+        local fB = assets.forMod({ id = "ModB", dir = dirB, enabled = true }, { fs = fs }, { log = logStub })
+        local hA = assert(fA.overlay("T_FAM_SHARED", rel))
+        local hB = assert(fB.overlay("T_FAM_SHARED", rel))
+        eq(hA.cached, true)
+        eq(hB.cached, true)
+        eq(fakeSource.FilePath, cachedAbs)
+
+        assert(hA:restore())
+        eq(fakeSource.FilePath, cachedAbs, "ModB still active; source must stay patched")
+
+        assert(hB:restore())
+        eq(fakeSource.FilePath, origPath, "all mods restored; source must revert")
+    end)
+
+    _G.PNDM = savedPndm
+    _G.FindAllOf = savedFindAll
+    assets._reset()
+    media._reset()
+    overlay._reset()
+    os.execute('rm -rf "' .. tmp .. '"')
+    if not ok then error(err, 0) end
+end)
+
+test("overlay cache: miss falls back to runtime api.overlay registration", function()
+    local media = require("api.media")
+    assets._reset()
+    media._reset()
+    overlay._reset()
+
+    local tmp = T.tmpdir()
+    local modDir = tmp .. "/Mods/SoloMod/"
+    fs.mkdirs(modDir .. "overlays")
+    local rel = "overlays/T_FAM_MISS.mp4"
+    fs.write(modDir .. rel, "overlay")
+
+    local savedPndm = rawget(_G, "PNDM")
+    _G.PNDM = { paths = { cache = tmp .. "/nonexistent_cache/" } }
+
+    local ok, err = pcall(function()
+        local logStub = { info = function() end, warn = function() end, error = function() end }
+        local f = assets.forMod({ id = "SoloMod", dir = modDir, enabled = true }, { fs = fs }, { log = logStub })
+        local h = assert(f.overlay("T_FAM_MISS", rel))
+        eq(h.cached, nil)
+        eq(h.overlay, true)
+        eq(#overlay.selectActiveVideoOverlays("T_FAM_MISS"), 1)
+        assert(h:restore())
+    end)
+
+    _G.PNDM = savedPndm
+    assets._reset()
+    media._reset()
+    overlay._reset()
+    os.execute('rm -rf "' .. tmp .. '"')
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: findSearchActorFast uses GameplayStatics:GetAllActorsOfClass out-param", function()
+    overlay._reset()
+    local searchActor = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x5EA8C1 end,
+        bIsEditorOnlyActor = false,
+    }
+    local fakeClass = { IsValid = function() return true end }
+    local fakePc = { IsValid = function() return true end }
+    local fakeGs = {
+        IsValid = function() return true end,
+        GetAllActorsOfClass = function(_, ctx, cls)
+            if ctx == fakePc and cls == fakeClass then
+                return nil, { searchActor }
+            end
+            return nil, {}
+        end,
+    }
+
+    local savedSf = rawget(_G, "StaticFindObject")
+    local savedFindFirst = rawget(_G, "FindFirstOf")
+    local savedFindAll = rawget(_G, "FindAllOf")
+    _G.StaticFindObject = function(path)
+        if path == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then
+            return fakeClass
+        end
+        if path == "/Script/Engine.Default__GameplayStatics" then
+            return fakeGs
+        end
+        return nil
+    end
+    _G.FindFirstOf = function(cls)
+        if cls == "PlayerController" then return fakePc end
+        return nil
+    end
+    _G.FindAllOf = function(cls)
+        if cls == "PlayerController" then return { fakePc } end
+        return {} -- Simulate GUObjectArray sweep not having reached BP_LookPlayerCamera_C yet.
+    end
+
+    local ok, err = pcall(function()
+        local found = overlay._findSearchActorFast()
+        eq(found, searchActor)
+    end)
+
+    _G.StaticFindObject = savedSf
+    _G.FindFirstOf = savedFindFirst
+    _G.FindAllOf = savedFindAll
+    overlay._reset()
+    if not ok then error(err, 0) end
+end)

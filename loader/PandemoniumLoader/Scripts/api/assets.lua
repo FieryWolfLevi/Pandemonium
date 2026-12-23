@@ -16,8 +16,10 @@ local ownership = require("core.ownership")
 -- nil, err. Pure helpers live on M and are unit tested without the game.
 local log = require("core.log")
 local coreFs = require("core.fs")
+local loaderPaths = require("core.paths")
 local textMod = require("api.text")
 local engine = require("api.engine_util")
+local mediaMod = require("api.media")
 local overlayMod = require("api.overlay")
 
 local M = {}
@@ -50,6 +52,8 @@ local S = {
     owner = {},    -- target -> modId when no shared conflict registry is available
     watch = { installed = false, pending = false, trigger = nil, throttleMs = PATHS.throttleMs },
     warned = {},
+    overlayCache = nil, -- nil = unread, false = absent/invalid, table = { dir, videos }
+    cachedVideoLogged = false,
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -903,7 +907,67 @@ local function supersedeOverlay(id, kind, target)
     return true
 end
 
-local function replaceOverlay(id, dir, fs, Mod, target, file, opts)
+local function overlayCacheDir(fs, modDir)
+    local cacheRoot = loaderPaths.get("cache")
+    if type(cacheRoot) == "string" and cacheRoot ~= "" then
+        return fs.join(cacheRoot, "overlays") .. "/"
+    end
+    if type(modDir) == "string" and modDir ~= "" then
+        local norm = modDir:gsub("\\", "/")
+        local root = norm:match("^(.*)/[Mm][Oo][Dd][Ss]/")
+        if root and root ~= "" then
+            return root .. "/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/cache/overlays/"
+        end
+    end
+    return nil
+end
+
+local function loadOverlayCache(fs, modDir)
+    if S.overlayCache ~= nil then return S.overlayCache end
+    if not fs or type(fs.read) ~= "function" then
+        S.overlayCache = false
+        return false
+    end
+    local cacheDir = overlayCacheDir(fs, modDir)
+    if not cacheDir then
+        S.overlayCache = false
+        return false
+    end
+    local jsonMod = require("core.json")
+    local raw = fs.read(cacheDir .. "index.json")
+    if type(raw) ~= "string" or raw == "" then
+        S.overlayCache = false
+        return false
+    end
+    local ok, data = pcall(jsonMod.decode, raw)
+    if not ok or type(data) ~= "table" or data.version ~= 1 or type(data.videos) ~= "table" then
+        S.overlayCache = false
+        return false
+    end
+    S.overlayCache = { dir = cacheDir, videos = data.videos }
+    return S.overlayCache
+end
+
+local function cacheEntryHasMod(entry, modId)
+    if type(entry) ~= "table" or type(entry.sources) ~= "table" then return false end
+    local needle = tostring(modId or ""):lower()
+    for _, src in ipairs(entry.sources) do
+        if type(src) == "table" and type(src.mod) == "string" and src.mod:lower() == needle then
+            return true
+        end
+    end
+    return false
+end
+
+local function restoreCachedVideoOverlay(h)
+    if not h.active then return false, "already restored" end
+    local ok, count, err = mediaMod.restoreCachedOverlay(h.modId, h.stem)
+    if not ok then return false, tostring(err or count or "cached video restore failed") end
+    h.active = false
+    return true, type(count) == "number" and count or 1
+end
+
+local function replaceOverlay(m, id, dir, fs, Mod, target, file, opts)
     if type(target) ~= "string" or target == "" then
         return nil, "overlay: give a target path/name or use an exported file path"
     end
@@ -922,6 +986,36 @@ local function replaceOverlay(id, dir, fs, Mod, target, file, opts)
 
     local superseded, serr = supersedeOverlay(id, kind, target)
     if not superseded then return nil, serr end
+
+    -- Prefer pre-composited native single-plane cache for video overlays when available.
+    if kind == "video" and type(overlayMod.extractMovieStem) == "function" then
+        local stem = overlayMod.extractMovieStem(target)
+        local cache = stem and loadOverlayCache(fs, dir) or false
+        if cache then
+            local entry = cache.videos[stem] or cache.videos[stem:upper()]
+            if entry and type(entry.file) == "string" and entry.file ~= ""
+                and cacheEntryHasMod(entry, id) then
+                local cachedAbs = cache.dir .. entry.file
+                if not (fs.exists and not fs.exists(cachedAbs)) then
+                    local ok, countOrErr = mediaMod.replaceCachedOverlay(m, stem, cachedAbs)
+                    if ok then
+                        if not S.cachedVideoLogged then
+                            S.cachedVideoLogged = true
+                            log.info("[assets] pre-composited video overlay cache active (%s)", cache.dir)
+                        end
+                        local h = newHandle({
+                            kind = "video", overlay = true, cached = true, zOrder = zOrder,
+                            target = target, stem = stem, file = file, path = cachedAbs,
+                            count = countOrErr, modId = id, mod = Mod,
+                        })
+                        h.restore = restoreCachedVideoOverlay
+                        h.isActive = function(self) return self.active end
+                        return h
+                    end
+                end
+            end
+        end
+    end
 
     local tex, loader
     if kind == "image" then
@@ -995,7 +1089,7 @@ end
             target = resolved
         end
         if m.enabled == false then return fail("overlay", "mod is disabled") end
-        local handle, err = replaceOverlay(id, dir, fs, Mod, target, file, o)
+        local handle, err = replaceOverlay(m, id, dir, fs, Mod, target, file, o)
         if not handle then return fail("overlay", "%s", tostring(err)) end
         ownership.defer(m, "restore overlay " .. tostring(handle.target), function()
             if handle.active then
@@ -1324,6 +1418,8 @@ function M._reset()
     S.owner = {}
     S.watch = { installed = false, pending = false, trigger = nil, throttleMs = PATHS.throttleMs }
     S.warned = {}
+    S.overlayCache = nil
+    S.cachedVideoLogged = false
 end
 
 return M
