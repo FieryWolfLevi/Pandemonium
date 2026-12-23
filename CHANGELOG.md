@@ -8,7 +8,9 @@
 - **State and profiles:** Check file writes, flushes and closes. Keep unsaved state retryable and restore the profile list and active selection if a rename or deletion cannot be saved.
 - **Pak mods:** Detect same-size edits in the middle of files and repair incomplete or modified staged copies.
 - **Maintenance:** Update the release action to 3.0.6 (#31), installer `eframe` to 0.38.1 (#32), audio decoding for Symphonia 0.6.1 (#33) and the updater's `base64` test dependency to 0.23.1 (#34). Refresh third-party notices.
-- **Examples:** Update the example mod and `LuaConsole` manifests and the starter manifest/docs to target game 1.0.2.
+- **Translations, live localization & voice fixes:** Use native `ULocalizeTextData` refresh, hook `SetLanguageByIndex`, skip `SYS_VERSION_*` entries during translation overrides, pin imported textures and text assets in `ReferencedObjects` to prevent GC eviction, observe new `AudioComponent` instances plus UI/SE audio hooks so C++-triggered voices (Title Settings and intro cutscene) play replacements, and reduce `onEnterRoom` polling hitches.
+- **Asset overlays & pre-load video cache:** Add `Mod.assets.overlay` and `Mod.assets.replaceFromFolder(..., { overlay = true })` to stack transparent PNG and `#00FF00` green-screen `.mp4` overlays without redistributing game files. Add `PandemoniumInstaller pndm overlays build` / `status` (pure-Rust UE5 `.pak` v11/v12 reader + host `ffmpeg` pre-compositor caching under `PandemoniumLoader/cache/overlays/`) for instant zero-drift single-plane video playback, strengthen `MediaPlayer:OpenSourceWithOptions`, `OpenSourceLatent` and `BCS_MediaPlayerHandler:OpenSource` hooks, and discover `BP_LookPlayerCamera_C` immediately via `GameplayStatics:GetAllActorsOfClass`.
+- **Examples:** Add [PirateSpeak](examples/PirateSpeak) (Pirate Speak translation, 50 video + 67 PNG pirate-hat overlays, Krita frame tools and optional VOICEVOX dub generator). Update the example mod and `LuaConsole` manifests and the starter manifest/docs to target game 1.0.2.
 
 ## 1.3.2
 

@@ -9,7 +9,12 @@ Ahoy, matey! This mod transforms **PUKEY GODDESS SHOT TRICK** (*Drunken Goddess 
 ## Installation
 
 1. Copy the `PirateSpeak` folder into `<game>/Mods/PirateSpeak/`.
-2. Launch the game and enable or disable **Pirate Speak Translation** in the Mods menu.
+2. *(Recommended, requires `ffmpeg` on `PATH`)* Pre-composite the video overlays against your local game `.pak` for instant, zero-drift single-plane playback on Pre-Duel and Battle screens:
+   ```sh
+   PandemoniumInstaller pndm overlays build
+   ```
+   This writes a local SHA-256 cache under `<game>/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/cache/overlays/` (subsequent runs reuse cached clips in milliseconds) and works on both Windows and Linux/Steam Deck. If skipped, the loader automatically falls back to runtime overlays.
+3. Launch the game and enable or disable **Pirate Speak Translation** in the Mods menu.
 
 ## Authoring & Rebuilding Overlays
 

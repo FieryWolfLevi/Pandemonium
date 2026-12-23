@@ -225,6 +225,17 @@ Overlays attach 1:1 to `BP_BT0000_C.PlaneMovie` (battle movies and flipbooks) an
 
 `Mod.assets.replace(target, file, { overlay = true, zOrder = 1 })` forwards to `Mod.assets.overlay`. Audio and JSON files are rejected in overlay mode (when using `replaceFromFolder`, unsupported entries are reported in `errs` while valid overlays still load).
 
+### Pre-composited video overlay cache (recommended for `.mp4` overlays)
+
+Players can run the native host compositor once after installing or updating video overlay mods:
+
+```sh
+PandemoniumInstaller pndm overlays build [--game DIR] [--force]
+PandemoniumInstaller pndm overlays status [--game DIR]
+```
+
+Using a pure-Rust UE5 `.pak` v11/v12 reader and host `ffmpeg` (without modifying or unpacking the game `.pak`), it composites enabled mods' `#00FF00` `.mp4` overlays onto the matching base clips inside `<game>/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/cache/overlays/` with a SHA-256 `index.json`. When a cached clip matches the active mod, `Mod.assets.overlay` redirects `FileMediaSource` directly to native single-plane playback (instant load, zero drift, works on Pre-Duel and Battle) and falls back automatically to runtime overlays otherwise. See `examples/PirateSpeak` for a complete working example.
+
 ## Restoring and mod lifecycle
 
 Every replacement returns a handle with:

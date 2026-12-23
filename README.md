@@ -48,6 +48,7 @@ Copy any folder from `examples/` into your `Mods/` folder:
 | [MyMod](examples/MyMod) | Shows a greeting with a configurable hotkey |
 | [NewDrinks](examples/NewDrinks/README.md) | Adds Sinoff Ice (random strength, freezing screen effect, sound) and Sinoff Classic |
 | [PanelLab](examples/PanelLab) | Shows panel backgrounds, title colours and inner/outer frames |
+| [PirateSpeak](examples/PirateSpeak) | Pirate Speak translation, 50 video + 67 PNG pirate-hat overlays (`overlay = true`) and optional VOICEVOX dub tools |
 | [SkipIntro](examples/SkipIntro) | Skips the startup notice and opening movie; configurable in settings |
 | [Ultrawide](examples/Ultrawide) | Removes letterboxing and fits menus/videos on non-16:9 displays |
 
