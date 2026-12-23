@@ -7,7 +7,7 @@
   "api": "^1.4",
   "game": "1.0.2",
   "author": "FieryWolfLevi",
-  "description": "Ahoy! Translates the game into Pirate Speak, overlays Femme's animations with a hand-drawn pirate hat via Mod.assets.replaceFromFolder(..., { overlay = true }), and includes the Pirate-Japanese VOICEVOX dub script and generator.",
+  "description": "Ahoy! Translates the game into Pirate Speak, overlays Femme's animations with a pirate hat via Mod.assets.replaceFromFolder(..., { overlay = true }), and includes the Pirate-Japanese VOICEVOX dub script and generator.",
   "license": "MIT",
   "lua": "main.lua"
 }
