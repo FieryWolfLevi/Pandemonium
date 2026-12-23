@@ -501,6 +501,160 @@ test("overlay: tickVideoSync does not Seek while MediaPlayer IsReady() is false"
     if not ok then error(err, 0) end
 end)
 
+test("overlay: world transition recreates MediaPlayer and MediaTexture (live and GC'd old actor)", function()
+    local env = makeMockEnv()
+    local curLevel = "Boot"
+    local closedCount = 0
+    local origSF = rawget(_G, "StaticFindObject")
+    local gs = origSF("/Script/Engine.Default__GameplayStatics")
+    local origBegin = gs.BeginDeferredActorSpawnFromClass
+    function gs:BeginDeferredActorSpawnFromClass(...)
+        local a = origBegin(self, ...)
+        a._spawnLevel = curLevel
+        return a
+    end
+    function gs:GetCurrentLevelName(actor)
+        return (actor and actor._spawnLevel) or curLevel
+    end
+
+    local mpList, mtList = {}, {}
+    local origConstruct = rawget(_G, "StaticConstructObject")
+    rawset(_G, "StaticConstructObject", function(cls)
+        local o = origConstruct(cls)
+        if cls._full:find("MediaPlayer", 1, true) then
+            function o:Close() closedCount = closedCount + 1 end
+            mpList[#mpList + 1] = o
+        elseif cls._full:find("MediaTexture", 1, true) then
+            o.boundMp = nil
+            function o:SetMediaPlayer(mp) o.boundMp = mp end
+            mtList[#mtList + 1] = o
+        end
+        return o
+    end)
+
+    local dir = T.tmpdir()
+    local rel = "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4"
+    T.write(dir .. rel, "mp4")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "WorldMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        assert(Mod.assets.overlay(nil, rel))
+        eq(#mpList, 1)
+        eq(#mtList, 1)
+        eq(mtList[1].NewStyleOutput, true)
+        eq(mtList[1].boundMp, mpList[1])
+
+        -- 1. Live old actor world mismatch (Boot -> LV_Sandbox_MainGame)
+        curLevel = "LV_Sandbox_MainGame"
+        local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        T.truthy(onPlay)
+        onPlay(env.battle, nil)
+        eq(#mpList, 2, "expected new MediaPlayer after world change")
+        eq(#mtList, 2, "expected new MediaTexture after world change")
+        eq(mtList[2].NewStyleOutput, true)
+        eq(mtList[2].boundMp, mpList[2])
+        T.truthy(closedCount >= 1, "expected old MediaPlayer to be closed on destroySlot")
+
+        -- 2. GC'd / invalidated old actor (OpenLevel destroyed actor before sameWorldActors ran)
+        local lastSpawned = env.spawned[#env.spawned]
+        function lastSpawned:IsValid() return false end
+        local prevClosed = closedCount
+        onPlay(env.battle, nil)
+        eq(#mpList, 3, "expected new MediaPlayer when old slot actor was GC'd")
+        eq(#mtList, 3, "expected new MediaTexture when old slot actor was GC'd")
+        eq(mtList[3].NewStyleOutput, true)
+        eq(mtList[3].boundMp, mpList[3])
+        T.truthy(closedCount > prevClosed, "expected previous MediaPlayer to be closed on respawn")
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: tickBattleCheck auto-discovers streamed BP_LookPlayerCamera_C without OnStartSearchMode", function()
+    local env = makeMockEnv()
+    local timers = {}
+    rawset(_G, "ExecuteWithDelay", function(ms, fn)
+        timers[#timers + 1] = { ms = ms, fn = fn }
+        return true
+    end)
+
+    local dir = T.tmpdir()
+    T.write(dir .. "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png", "png")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "AutoBarMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+
+        local count, errs = Mod.assets.replaceFromFolder("overlays", { overlay = true })
+        eq(count, 1)
+        eq(errs, nil)
+        eq(#env.imported, 0, "expected 0 eager ImportTexture calls at registration time")
+
+        -- Now simulate LV_Sandbox_SearchMode_Fam streaming in with BP_LookPlayerCamera_C.
+        local searchCls = {
+            IsValid = function() return true end,
+            GetFullName = function() return "BlueprintGeneratedClass /Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" end,
+            GetFName = function() return { ToString = function() return "BP_LookPlayerCamera_C" end } end,
+        }
+        local search = {
+            bHidden = false,
+            IsValid = function() return true end,
+            GetFullName = function() return "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam.BP_LookPlayerCamera_C_1" end,
+            GetFName = function() return { ToString = function() return "BP_LookPlayerCamera_C_1" end } end,
+            GetWorld = function() return env.world end,
+            GetAddress = function() return "search_auto_1" end,
+        }
+        search.Plane = {
+            bHiddenInGame = false, bVisible = true,
+            IsValid = function() return true end,
+            IsVisible = function() return true end,
+            K2_GetComponentLocation = function() return vec(0, -244, 106.8) end,
+            K2_GetComponentScale = function() return vec(1.11, 2.156, 0.0005) end,
+            GetForwardVector = function() return vec(0, 1, 0) end,
+            GetRightVector = function() return vec(0, 0, 1) end,
+            GetUpVector = function() return vec(1, 0, 0) end,
+        }
+        search.RootComponent = {
+            bHiddenInGame = false, bVisible = true,
+            IsValid = function() return true end,
+            IsVisible = function() return true end,
+            K2_GetComponentLocation = function() return vec(0, -244, 0) end,
+            K2_GetComponentScale = function() return vec(1, 1, 1) end,
+            GetForwardVector = function() return vec(1, 0, 0) end,
+            GetRightVector = function() return vec(0, 1, 0) end,
+            GetUpVector = function() return vec(0, 0, 1) end,
+        }
+        local origSF = rawget(_G, "StaticFindObject")
+        rawset(_G, "StaticFindObject", function(p)
+            if p == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then return searchCls end
+            return origSF(p)
+        end)
+        local origFindAll = rawget(_G, "FindAllOf")
+        rawset(_G, "FindAllOf", function(cls)
+            if cls == "BP_LookPlayerCamera_C" then return { search } end
+            return origFindAll(cls)
+        end)
+
+        -- Run ONLY the 250ms tickBattleCheck callback (not the 3000ms prewarm).
+        local ranCheck = false
+        for _, t in ipairs(timers) do
+            if t.ms == 250 then
+                ranCheck = true
+                t.fn()
+                break
+            end
+        end
+        T.truthy(ranCheck, "expected 250ms tickBattleCheck timer to be scheduled")
+        eq(#env.imported, 1, "expected tickBattleCheck to discover BP_LookPlayerCamera_C and load PNG")
+        eq(#env.spawned, 1, "expected search overlay slot actor to spawn")
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
 test("examples/PirateSpeak: registers pirate bundle, switches language, and loads overlays with overlay=true", function()
     local bundleArgs, setLang, folderCalls = nil, nil, {}
     local env = setmetatable({

@@ -33,7 +33,7 @@ local SEEK_COOLDOWN_SEC = 0.75
 local VIDEO_SYNC_INTERVAL_MS = 100
 local FLIPBOOK_SYNC_INTERVAL_MS = 50
 local SEARCH_SYNC_INTERVAL_MS = 500
-local BATTLE_CHECK_INTERVAL_MS = 500
+local BATTLE_CHECK_INTERVAL_MS = 250
 local MAX_Z_ORDER = 1000
 local STAND_FALLBACK_KEYS = { "T_FAM_STAND1_I_TYPEA", "T_FAM_STAND2_I_TYPEA" }
 
@@ -57,6 +57,7 @@ local S = {
     hooksInstalled = false,
     searchNotifyInstalled = false,
     battleNotifyInstalled = false,
+    searchPrewarmScheduled = false,
     videoSyncTimer = nil,
     flipbookSyncTimer = nil,
     searchSyncTimer = nil,
@@ -642,14 +643,26 @@ end
 local function destroySlot(slot)
     if not slot then return end
     hideSlot(slot, true)
+    if valid(slot.mp) then
+        safeCall(function() slot.mp:Close() end)
+    end
     if valid(slot.actor) then
         safeCall(function() slot.actor:K2_DestroyActor() end)
     end
     slot.actor = nil
     slot.comp = nil
+    slot.mp = nil
+    slot.mt = nil
+    slot.mid = nil
+    slot.midKind = nil
+    slot.midFresh = nil
+    slot.currentPath = nil
+    slot.currentTex = nil
     slot.attachedParent = nil
     slot.lastPlaneScale = nil
     slot.lastPlaneLoc = nil
+    slot.zOrder = nil
+    slot.depthSign = nil
 end
 
 local function findLiveInstance(classShort)
@@ -680,6 +693,16 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
     slot = slot or {}
     S.videoSlots[idx] = slot
     if not valid(slot.actor) or not valid(slot.comp) then
+        if valid(slot.mp) then
+            safeCall(function() slot.mp:Close() end)
+        end
+        slot.mp = nil
+        slot.mt = nil
+        slot.mid = nil
+        slot.midKind = nil
+        slot.currentPath = nil
+        slot.zOrder = nil
+        slot.depthSign = nil
         local pLoc = safeCall(function() return planeMovie:K2_GetComponentLocation() end)
         local actor, comp = spawnPlaneActor(refActor, pLoc)
         if not actor then
@@ -688,8 +711,6 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
         end
         slot.actor, slot.comp = actor, comp
         slot.attachedParent = nil
-        slot.mid = nil
-        slot.currentPath = nil
     end
 
     local outer = findOuter(refActor)
@@ -1174,19 +1195,26 @@ syncBattleOverlays = function(force)
                 slot.lastSeekAt = 0
                 logInfoOnce("open:" .. entry.target .. ":" .. tostring(entry.modId),
                     "video overlay opened stem=%s z=%s path=%s", tostring(stem), tostring(entry.zOrder), tostring(entry.path))
-                if not S.logged["video_first_ready"] then
-                    local openSlot, openStem = slot, stem
+                local wKey = select(1, worldKey(actor)) or "world"
+                local checkKey = "video_check:" .. tostring(wKey)
+                if not S.logged[checkKey] then
+                    local openSlot, openStem, openPm, openWorld = slot, stem, pm, tostring(wKey)
                     delay(450, function()
                         if valid(openSlot.mp) and valid(openSlot.mt) then
                             local r = safeCall(function() return openSlot.mp:IsReady() end)
                             local p = safeCall(function() return openSlot.mp:IsPlaying() end)
                             local mtW = safeCall(function() return openSlot.mt:GetWidth() end)
                             local mtH = safeCall(function() return openSlot.mt:GetHeight() end)
-                            logInfoOnce("video_first_ready",
-                                "video first check stem=%s ready=%s playing=%s mt=%sx%s depthSign=%s visible=%s",
-                                tostring(openStem), tostring(r), tostring(p),
+                            local pmLoc = valid(openPm) and safeCall(function() return openPm:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
+                            local sLoc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
+                            local actHid = valid(openSlot.actor) and isActorHidden(openSlot.actor) or nil
+                            logInfoOnce(checkKey,
+                                "video check world=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) depthSign=%s vis=%s actHid=%s",
+                                openWorld, tostring(openStem), tostring(r), tostring(p),
                                 tostring(mtW), tostring(mtH),
-                                tostring(openSlot.depthSign), tostring(openSlot.visible))
+                                pmLoc.X, pmLoc.Y, pmLoc.Z,
+                                sLoc.X, sLoc.Y, sLoc.Z,
+                                tostring(openSlot.depthSign), tostring(openSlot.visible), tostring(actHid))
                         end
                     end)
                 end
@@ -1347,12 +1375,43 @@ local function stopBattleCheckTimer()
     end
 end
 
+local function scheduleSearchPrewarm()
+    if S.searchPrewarmScheduled then return end
+    S.searchPrewarmScheduled = true
+    delay(3000, function()
+        if not hasActiveImageOverlays() then return end
+        local raw = M.selectActiveImageOverlays(searchTextureKeys())
+        local seenMod = {}
+        for _, entry in ipairs(raw) do
+            local key = tostring(entry.modId or entry.seq)
+            if not seenMod[key] then
+                seenMod[key] = true
+                resolveEntryTexture(entry)
+            end
+        end
+    end)
+end
+
 local function tickBattleCheck()
     if not S.battleCheckTimer or S.battleCheckTimer.cancelled then return end
     if hasActiveVideoOverlays() or hasActiveImageOverlays() then
         syncBattleOverlays(false)
-        if isLiveActor(S.searchActor) and not isActorHidden(S.searchActor) then
-            syncSearchOverlays(false)
+        if hasActiveImageOverlays() then
+            if isLiveActor(S.searchActor) then
+                if not isActorHidden(S.searchActor) then
+                    syncSearchOverlays(false)
+                end
+            else
+                local sf = globalFn("StaticFindObject")
+                local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
+                if valid(cls) then
+                    local found = findLiveInstance("BP_LookPlayerCamera_C")
+                    if found then
+                        S.searchActor = found
+                        syncSearchOverlays(true)
+                    end
+                end
+            end
         end
         delay(BATTLE_CHECK_INTERVAL_MS, tickBattleCheck)
     else
@@ -1555,8 +1614,11 @@ function M.register(info)
 
     installHooks()
     startBattleCheckTimer()
-    if entry.kind == "image" and S.inSearchMode then
-        startSearchSyncTimer()
+    if entry.kind == "image" then
+        scheduleSearchPrewarm()
+        if S.inSearchMode then
+            startSearchSyncTimer()
+        end
     end
     if entry.kind == "video" then
         syncBattleOverlays(false)
@@ -1624,6 +1686,7 @@ function M._reset()
     S.hooksInstalled = false
     S.searchNotifyInstalled = false
     S.battleNotifyInstalled = false
+    S.searchPrewarmScheduled = false
     S.assets = { planeMesh = nil, matChroma = nil, matChromaKind = nil, matSprite = nil }
     S.logged = {}
 end
