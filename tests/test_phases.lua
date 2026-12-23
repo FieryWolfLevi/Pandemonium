@@ -243,3 +243,54 @@ test("phases: rule list diff", function()
 
     FindFirstOf = oldFind
 end)
+
+test("phases: gameStart unregisters and re-hooks Blueprint state abilities while keeping native poll hooks", function()
+    local nextId = 1
+    local hooks = {}
+    local active = {}
+    local unregistered = {}
+    local regCalls = {}
+    local bus = events.new({})
+
+    local inst = phases.new({
+        bus = bus,
+        registerHook = function(path, pre, post)
+            local pId, poId = nextId, nextId + 1
+            nextId = nextId + 2
+            hooks[path] = { pre = pre, post = post, preId = pId, postId = poId }
+            active[pId] = path
+            active[poId] = path
+            regCalls[path] = (regCalls[path] or 0) + 1
+            return pId, poId
+        end,
+        unregisterHook = function(id)
+            unregistered[id] = true
+            active[id] = nil
+            return true
+        end,
+        find = function() return nil end,
+        findAll = function() return {} end,
+        warn = function() end,
+    })
+    inst:install()
+
+    local sgbPath = string.format(phases.PATHS.stateClass, "SelectedGlassBoth", "SelectedGlassBoth") .. ":K2_ActivateAbility"
+    local gsPath = phases.PATHS.gameStart
+    local drinkPath = phases.PATHS.drink
+    local oldSgbPre = hooks[sgbPath].preId
+    local oldGsPre = hooks[gsPath].preId
+    local oldDrinkPre = hooks[drinkPath].preId
+    eq(regCalls[sgbPath], 1)
+    eq(regCalls[gsPath], 1)
+    eq(regCalls[drinkPath], 1)
+
+    -- Round 2 start triggers rehookPhases(): Blueprint phase hooks are unregistered & re-hooked; native hooks stay intact.
+    hooks[gsPath].pre()
+    eq(unregistered[oldSgbPre], true, "old SelectedGlassBoth hook must be unregistered")
+    eq(regCalls[sgbPath], 2, "SelectedGlassBoth must be re-hooked on Round 2 start")
+    T.truthy(hooks[sgbPath].preId ~= oldSgbPre)
+    eq(unregistered[oldGsPre], nil, "native gameStart hook must remain intact")
+    eq(unregistered[oldDrinkPre], nil, "native drink hook must remain intact")
+    eq(regCalls[gsPath], 1)
+    eq(regCalls[drinkPath], 1)
+end)

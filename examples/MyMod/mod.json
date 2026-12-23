@@ -4,6 +4,7 @@
   "name": "My Mod",
   "version": "1.0.0",
   "api": "1.x",
+  "game": "1.0.2",
   "lua": "main.lua",
   "settings": [
     { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }

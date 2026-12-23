@@ -21,10 +21,14 @@ local M = {}
 -- confirmed. The module emits `lineup` and writes edits back only when a 3-element array is found in one
 -- of `lineupProps`; `drinks.probe()` lists what exists at runtime.
 local PATHS = {
+    gameStart = "/Script/Bacchus.BCS_MainGameSubsystem:Start",
     setupDrinkDeck = "/Script/Bacchus.BCS_MainGameSubsystem:SetupDrinkDeck",
     -- Blueprint function behind the bar's reroll button (tested: fires once per reroll). The class is not
     -- loaded until a run starts, so the hook is installed with retries.
     reroll = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_PlayDrinkToBoard.GA_MainGameState_PlayDrinkToBoard_C:Reroll",
+    selectedGlassBothActivate = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C:K2_ActivateAbility",
+    cheerActivate = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:K2_ActivateAbilityFromEvent",
+    cheerEnd = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:K2_OnEndAbility",
     applyDrinkPlayer = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:Apply Drink Player",
     applyDrinkBartender = "/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C:Apply Drink Bartender",
     glassClass = "BP_Glass_C",
@@ -83,6 +87,12 @@ local S = {
     nextModifierId = 1,
     cheerHooked = false,
     cheerScheduled = false,
+    cheerEventHookIds = {},
+    cheerClassAddrs = {},
+    gameStartHooked = false,
+    rerollHookIds = {},
+    inApplyDrink = { player = false, fam = false },
+    turnDrinkApplied = { player = false, fam = false },
     pendingDrinkRestore = { player = nil, fam = nil },
     lifecycleHooked = false,
     hideAbvTokens = {},
@@ -833,10 +843,92 @@ local function applyStoredRules()
 end
 
 local ensureCheerHooks
+local function restorePendingDrink(who)
+    local restore = S.pendingDrinkRestore[who]
+    S.pendingDrinkRestore[who] = nil
+    if not restore then return end
+    for _, item in ipairs(restore.glasses or {}) do
+        if valid(item.drinkData) then
+            pcall(function() item.drinkData.Alcohol = item.origAlcohol end)
+        end
+    end
+end
+
+local function classAddrOf(fnPath)
+    local sf = rawget(_G, "StaticFindObject")
+    if type(sf) ~= "function" or type(fnPath) ~= "string" then return nil end
+    local clsPath = fnPath:match("^([^:]+):")
+    if not clsPath then return nil end
+    local ok, cls = pcall(sf, clsPath)
+    if not (ok and valid(cls)) then return nil end
+    local okA, addr = pcall(function() return cls:GetAddress() end)
+    if okA and addr ~= nil then return addr end
+    return cls
+end
+
+local function isCDO(o)
+    local n = fullName(o)
+    return type(n) == "string" and n:find("Default__", 1, true) ~= nil
+end
+
+local function objAddr(o)
+    if not valid(o) then return nil end
+    local ok, addr = pcall(function() return o:GetAddress() end)
+    if ok and addr ~= nil then return addr end
+    return nil
+end
+
+local function liveMainGame()
+    local fallback
+    for _, o in ipairs(findAll(PATHS.stationClass)) do
+        if valid(o) and not isCDO(o) then
+            if valid(objectField(o, "GlassPlacementHandler"))
+                or valid(objectField(o, "Player"))
+                or valid(objectField(o, "Bartender")) then
+                return o
+            end
+            if not fallback then fallback = o end
+        end
+    end
+    if fallback then return fallback end
+    return findFirst(PATHS.stationClass)
+end
+
+local function recordCheerClassAddrs()
+    for _, k in ipairs({ "selectedGlassBothActivate", "cheerActivate" }) do
+        local addr = classAddrOf(PATHS[k])
+        if addr ~= nil then S.cheerClassAddrs[k] = addr end
+    end
+end
+
+local function cheerClassesChanged()
+    local keys = { "selectedGlassBothActivate", "cheerActivate" }
+    for _, k in ipairs(keys) do
+        local addr = classAddrOf(PATHS[k])
+        if addr ~= nil then
+            if S.cheerClassAddrs[k] == nil then
+                S.cheerClassAddrs[k] = addr
+            elseif S.cheerClassAddrs[k] ~= addr then
+                return true
+            end
+        end
+    end
+    return false
+end
 
 local function hookPre(self)
     M.expireModifiers("turn")
-    if #S.modifiers > 0 and ensureCheerHooks then ensureCheerHooks() end
+    S.turnDrinkApplied.player = false
+    S.turnDrinkApplied.fam = false
+    restorePendingDrink("player")
+    restorePendingDrink("fam")
+    if ensureCheerHooks then
+        if cheerClassesChanged() then
+            ensureCheerHooks(true)
+        elseif #S.modifiers > 0 then
+            ensureCheerHooks()
+        end
+    end
     local mg = param(self) or findFirst(PATHS.stationClass)
     S.lineupThisCall = false
     if not valid(mg) then return end
@@ -913,13 +1005,46 @@ local function rerollPost()
     end)
 end
 
-local function ensureRerollHook()
+local function ensureRerollHook(forceRefresh)
+    if forceRefresh then
+        local un = rawget(_G, "UnregisterHook")
+        if type(un) == "function" then
+            for _, id in ipairs(S.rerollHookIds) do
+                if id ~= nil and id ~= 0 then pcall(un, id) end
+            end
+        end
+        S.rerollHookIds = {}
+        S.rerollHooked = false
+    end
     if S.rerollHooked then return true end
     local reg = rawget(_G, "RegisterHook")
     if type(reg) ~= "function" then return false end
-    local ok = pcall(reg, PATHS.reroll, rerollPre, rerollPost)
-    if ok then S.rerollHooked = true end
+    local ok, preId, postId = pcall(reg, PATHS.reroll, rerollPre, rerollPost)
+    if ok then
+        S.rerollHooked = true
+        if preId ~= nil and preId ~= 0 then
+            S.rerollHookIds[#S.rerollHookIds + 1] = preId
+        end
+        if postId ~= nil and postId ~= 0 and postId ~= preId then
+            S.rerollHookIds[#S.rerollHookIds + 1] = postId
+        end
+    end
     return ok
+end
+
+local function onGameStartPre()
+    S.turnDrinkApplied.player = false
+    S.turnDrinkApplied.fam = false
+    restorePendingDrink("player")
+    restorePendingDrink("fam")
+    if type(rawget(_G, "UnregisterHook")) == "function" then
+        if ensureCheerHooks and (S.cheerHooked or #S.modifiers > 0) then
+            ensureCheerHooks(true)
+        end
+        if S.rerollHooked then
+            ensureRerollHook(true)
+        end
+    end
 end
 
 local function scheduleRerollRetry(attempt)
@@ -946,6 +1071,10 @@ local function ensureHook(Mod)
         S.hook.state = "ok"
         S.hook.attempts = 0
         S.hook.lastError = nil
+        if not S.gameStartHooked then
+            local okGS = pcall(reg, PATHS.gameStart, onGameStartPre, nil)
+            if okGS then S.gameStartHooked = true end
+        end
         if not ensureRerollHook() then scheduleRerollRetry(0) end
 
         -- The battle class may already exist: apply our extras once.
@@ -981,6 +1110,7 @@ local function scheduleHookRetry(Mod)
 end
 
 function M._installHook(Mod)
+    ensureCheerHooks()
     if ensureHook(Mod) then return true end
     scheduleHookRetry(Mod)
     return false, S.hook.lastError
@@ -1156,6 +1286,7 @@ end
 
 local function modifierMatches(m, who)
     if m.active ~= true then return false end
+    if m.deferUntilAfterApply and m.deferUntilAfterApply[who] then return false end
     if m.target ~= who and m.target ~= "both" then return false end
     if m.expires == "drink" and (m.remaining[who] or 0) <= 0 then return false end
     return true
@@ -1200,10 +1331,24 @@ local function pruneInactiveModifiers()
     S.modifiers = kept
 end
 
-function M.consumeDrinkModifiers(who)
+local function clearDeferredModifiers(who)
+    for _, m in ipairs(S.modifiers) do
+        if m.deferUntilAfterApply then
+            m.deferUntilAfterApply[who] = nil
+            if next(m.deferUntilAfterApply) == nil then
+                m.deferUntilAfterApply = nil
+            end
+        end
+    end
+end
+
+function M.consumeDrinkModifiers(who, onlyIds)
     if who ~= "player" and who ~= "fam" then return end
     for _, m in ipairs(S.modifiers) do
-        if m.active and m.expires == "drink" and (m.remaining[who] or 0) > 0 then
+        if m.active and m.expires == "drink"
+            and (onlyIds == nil or onlyIds[m.id] == true)
+            and not (m.deferUntilAfterApply and m.deferUntilAfterApply[who])
+            and (m.remaining[who] or 0) > 0 then
             m.remaining[who] = m.remaining[who] - 1
             if (m.remaining.player or 0) <= 0 and (m.remaining.fam or 0) <= 0 then
                 m.active = false
@@ -1251,30 +1396,57 @@ local function hasActiveModifierFor(who)
     return false
 end
 
-local function drinkerActorFor(who)
+local function drinkerActorFor(who, mg)
+    if valid(mg) then
+        local prop = who == "player" and "Player" or "Bartender"
+        local d = objectField(mg, prop)
+        if valid(d) and not isCDO(d) then return d end
+    end
     local cls = who == "player" and PATHS.playerDrinker or PATHS.famDrinker
     return findFirst(cls)
 end
 
-local function drinkerStatusFor(who)
-    local dr = drinkerActorFor(who)
+local function drinkerStatusFor(who, mg)
+    local dr = drinkerActorFor(who, mg)
     return dr and objectField(dr, "DrinkerStatus") or nil
 end
 
-local function selectedGlassesFor(who)
+local function selectedGlassesFor(who, mg)
     local out = {}
-    local actor = drinkerActorFor(who)
+    mg = valid(mg) and mg or liveMainGame()
+    local matchWho = who
+    if valid(mg) and anyField(mg, "bIsReverseGlassSelect") == true then
+        matchWho = (who == "player") and "fam" or "player"
+    end
+    local actor = drinkerActorFor(matchWho, mg)
+    local actorAddr = objAddr(actor)
     local actorName = fullName(actor)
-    local fallbackNeedle = who == "player" and "Player" or "BT"
-    for _, g in ipairs(findAll(PATHS.glassClass)) do
+    local needle1 = matchWho == "player" and "Player" or "BT"
+    local needle2 = matchWho == "player" and "PL" or "Bartender"
+    local glasses = {}
+    local handler = valid(mg) and objectField(mg, "GlassPlacementHandler") or nil
+    local boardArr = valid(handler) and objectField(handler, "GlassesOnBoard") or nil
+    local boardN = call0(boardArr, "GetArrayNum")
+    if type(boardN) == "number" and boardN > 0 then
+        for i = 1, boardN do
+            local ok, g = pcall(function() return boardArr[i] end)
+            if ok and valid(g) then glasses[#glasses + 1] = g end
+        end
+    end
+    if #glasses == 0 then
+        glasses = findAll(PATHS.glassClass)
+    end
+    for _, g in ipairs(glasses) do
         if valid(g) then
             local sel = objectField(g, "SelectedBy")
             local dd = objectField(g, "DrinkData")
             if valid(sel) and valid(dd) then
+                local selAddr = objAddr(sel)
                 local selName = fullName(sel) or ""
-                local matched = (actor ~= nil and sel == actor)
+                local matched = (actorAddr ~= nil and selAddr == actorAddr)
+                    or (actor ~= nil and sel == actor)
                     or (actorName ~= nil and selName == actorName)
-                    or (actor == nil and selName:find(fallbackNeedle, 1, true) ~= nil)
+                    or (actor == nil and (selName:find(needle1, 1, true) ~= nil or selName:find(needle2, 1, true) ~= nil))
                 if matched then
                     out[#out + 1] = { glass = g, drinkData = dd }
                 end
@@ -1284,7 +1456,7 @@ local function selectedGlassesFor(who)
     return out
 end
 
-local function cheerDrinkDataList(ga, who)
+local function cheerDrinkDataList(ga, who, mg)
     if valid(ga) then
         local prop = who == "player" and "Drink Datas Player" or "Drink Datas Bartender"
         local arr = objectField(ga, prop)
@@ -1298,25 +1470,30 @@ local function cheerDrinkDataList(ga, who)
             if #out > 0 then return out end
         end
     end
-    return selectedGlassesFor(who)
+    return selectedGlassesFor(who, mg)
 end
 
 local function cheerDrinkPre(self, who)
+    if S.turnDrinkApplied[who] then return end
     if S.pendingDrinkRestore[who] ~= nil then return end
     if not hasActiveModifierFor(who) then return end
     local ga = param(self)
-    local status = drinkerStatusFor(who)
+    local mg = liveMainGame()
+    local status = drinkerStatusFor(who, mg)
     local curAlc = status and anyField(status, "AlcoholCurrent")
     local maxAlc = status and anyField(status, "AlcoholMax")
     local running = type(curAlc) == "number" and curAlc or 0
-    local items = cheerDrinkDataList(ga, who)
+    local items = cheerDrinkDataList(ga, who, mg)
     if #items == 0 then return end
-    local restore = { glasses = {}, preventPuke = false, ga = ga }
+    local restore = { glasses = {}, preventPuke = false, ga = ga, appliedIds = {} }
     for _, item in ipairs(items) do
         local dd = item.drinkData
         local orig = anyField(dd, "Alcohol")
         if type(orig) == "number" then
-            local eff, prevent = M.evaluateDrinkModifiers(orig, who)
+            local eff, prevent, ids = M.evaluateDrinkModifiers(orig, who)
+            if type(ids) == "table" then
+                for _, mid in ipairs(ids) do restore.appliedIds[mid] = true end
+            end
             if prevent then
                 restore.preventPuke = true
                 if type(maxAlc) == "number" then
@@ -1328,6 +1505,7 @@ local function cheerDrinkPre(self, who)
             running = running + eff
             restore.glasses[#restore.glasses + 1] = { drinkData = dd, origAlcohol = orig }
             pcall(function() dd.Alcohol = eff end)
+            log.info("[drinks] nextDrinkModifier applied (%s): %d -> %d (preventPuke=%s)", who, orig, eff, tostring(prevent))
         end
     end
     S.pendingDrinkRestore[who] = restore
@@ -1360,23 +1538,110 @@ local function cheerDrinkPost(self, who, fromDrinkEvent)
                 pcall(function() ga[bustProp] = false end)
             end
         end
-        M.consumeDrinkModifiers(who)
+        M.consumeDrinkModifiers(who, restore.appliedIds)
     elseif not fromDrinkEvent then
         M.consumeDrinkModifiers(who)
     end
+    if fromDrinkEvent then
+        S.turnDrinkApplied[who] = true
+    end
+    clearDeferredModifiers(who)
 end
 
-function ensureCheerHooks()
+local function unregisterCheerEventHooks()
+    local un = rawget(_G, "UnregisterHook")
+    if type(un) == "function" then
+        for _, id in ipairs(S.cheerEventHookIds) do
+            if id ~= nil and id ~= 0 then pcall(un, id) end
+        end
+    end
+    S.cheerEventHookIds = {}
+end
+
+local function recordHookIds(preId, postId)
+    if preId ~= nil and preId ~= 0 then
+        S.cheerEventHookIds[#S.cheerEventHookIds + 1] = preId
+    end
+    if postId ~= nil and postId ~= 0 and postId ~= preId then
+        S.cheerEventHookIds[#S.cheerEventHookIds + 1] = postId
+    end
+end
+
+function ensureCheerHooks(forceRefresh)
+    if forceRefresh then
+        unregisterCheerEventHooks()
+        S.cheerHooked = false
+    end
     if S.cheerHooked then return true end
     local reg = rawget(_G, "RegisterHook")
     if type(reg) ~= "function" then return false end
-    local okP = pcall(reg, PATHS.applyDrinkPlayer,
-        function(self) pcall(cheerDrinkPre, self, "player") end,
-        function(self) pcall(cheerDrinkPost, self, "player") end)
-    local okF = pcall(reg, PATHS.applyDrinkBartender,
-        function(self) pcall(cheerDrinkPre, self, "fam") end,
-        function(self) pcall(cheerDrinkPost, self, "fam") end)
-    if okP and okF then
+
+    local okSGB, sgbPre, sgbPost = pcall(reg, PATHS.selectedGlassBothActivate,
+        function()
+            recordCheerClassAddrs()
+            S.turnDrinkApplied.player = false
+            S.turnDrinkApplied.fam = false
+            restorePendingDrink("player")
+            restorePendingDrink("fam")
+            pcall(cheerDrinkPre, nil, "player")
+            pcall(cheerDrinkPre, nil, "fam")
+        end,
+        function()
+            pcall(cheerDrinkPre, nil, "player")
+            pcall(cheerDrinkPre, nil, "fam")
+        end)
+    if okSGB then
+        recordHookIds(sgbPre, sgbPost)
+        S.cheerClassAddrs.selectedGlassBothActivate = classAddrOf(PATHS.selectedGlassBothActivate)
+    end
+
+    local okCA, caPre, caPost = pcall(reg, PATHS.cheerActivate,
+        function(self)
+            recordCheerClassAddrs()
+            pcall(cheerDrinkPre, self, "player")
+            pcall(cheerDrinkPre, self, "fam")
+        end,
+        nil)
+    if okCA then
+        recordHookIds(caPre, caPost)
+        S.cheerClassAddrs.cheerActivate = classAddrOf(PATHS.cheerActivate)
+    end
+
+    local okCE, cePre, cePost = pcall(reg, PATHS.cheerEnd,
+        nil,
+        function()
+            restorePendingDrink("player")
+            restorePendingDrink("fam")
+            S.turnDrinkApplied.player = false
+            S.turnDrinkApplied.fam = false
+        end)
+    if okCE then
+        recordHookIds(cePre, cePost)
+    end
+
+    local okP, pPre, pPost = pcall(reg, PATHS.applyDrinkPlayer,
+        function(self)
+            S.inApplyDrink.player = true
+            pcall(cheerDrinkPre, self, "player")
+        end,
+        function(self)
+            pcall(cheerDrinkPost, self, "player")
+            S.inApplyDrink.player = false
+        end)
+    if okP then recordHookIds(pPre, pPost) end
+
+    local okF, fPre, fPost = pcall(reg, PATHS.applyDrinkBartender,
+        function(self)
+            S.inApplyDrink.fam = true
+            pcall(cheerDrinkPre, self, "fam")
+        end,
+        function(self)
+            pcall(cheerDrinkPost, self, "fam")
+            S.inApplyDrink.fam = false
+        end)
+    if okF then recordHookIds(fPre, fPost) end
+
+    if okSGB and okCA and okP and okF then
         S.cheerHooked = true
         return true
     end
@@ -1412,8 +1677,11 @@ function M._installModifierHooks(Mod)
     ensureLifecycleHook()
     if not S.phaseDrinkHooked and Mod and type(Mod.game) == "table" and type(Mod.game.on) == "function" then
         S.phaseDrinkHooked = true
-        pcall(Mod.game.on, "phaseChange", function(phase)
-            if phase == "SelectedGlassBoth" or phase == "Cheer" then
+        pcall(Mod.game.on, "phase", function(phase)
+            if phase == "SelectGlassPlayer" or phase == "SelectGlassBartender" or phase == "PlayDrinkToBoard" then
+                S.turnDrinkApplied.player = false
+                S.turnDrinkApplied.fam = false
+            elseif phase == "SelectedGlassBoth" then
                 pcall(cheerDrinkPre, nil, "player")
                 pcall(cheerDrinkPre, nil, "fam")
             end
@@ -1428,14 +1696,14 @@ function M._installModifierHooks(Mod)
         and type(Mod.game) == "table" and type(Mod.game.phase) == "function" then
         S.modifierPollActive = true
         local timerHandle
-        timerHandle = Mod.timer.every(50, function()
+        timerHandle = Mod.timer.every(100, function()
             if #S.modifiers == 0 then
                 S.modifierPollActive = false
                 if timerHandle and type(timerHandle.cancel) == "function" then pcall(timerHandle.cancel, timerHandle) end
                 return
             end
             local ok, phase = pcall(Mod.game.phase)
-            if ok and (phase == "SelectedGlassBoth" or phase == "Cheer") then
+            if ok and phase == "SelectedGlassBoth" then
                 pcall(cheerDrinkPre, nil, "player")
                 pcall(cheerDrinkPre, nil, "fam")
             end
@@ -1495,6 +1763,14 @@ function M.addModifier(opts, modInfo, Mod)
         },
         active = true,
     }
+    local deferPlayer = (target == "player" or target == "both") and S.inApplyDrink.player == true
+    local deferFam = (target == "fam" or target == "both") and S.inApplyDrink.fam == true
+    if deferPlayer or deferFam then
+        entry.deferUntilAfterApply = {
+            player = deferPlayer or nil,
+            fam = deferFam or nil,
+        }
+    end
     S.nextModifierId = S.nextModifierId + 1
     S.modifiers[#S.modifiers + 1] = entry
 
@@ -2017,6 +2293,12 @@ function M._reset()
     S.modifiers = {}
     S.nextModifierId = 1
     S.cheerHooked, S.cheerScheduled = false, false
+    S.cheerEventHookIds = {}
+    S.cheerClassAddrs = {}
+    S.gameStartHooked = false
+    S.rerollHookIds = {}
+    S.inApplyDrink = { player = false, fam = false }
+    S.turnDrinkApplied = { player = false, fam = false }
     S.phaseDrinkHooked = false
     S.modifierPollActive = false
     S.pendingDrinkRestore = { player = nil, fam = nil }

@@ -965,6 +965,8 @@ local function fixRunSkill(w, active, vp)
         local mat = overlay and sliceCandidate(w, img)
         if mat then
             if not L then
+                if slicesBuiltThisTick >= 1 then return end
+                slicesBuiltThisTick = slicesBuiltThisTick + 1
                 L = buildSlices(w, img, overlay, function(im) im:SetBrushFromMaterial(mat) end, vp.aspect, false)
                 slices[k] = L
                 resetRenderScale(img)
@@ -1031,6 +1033,9 @@ local function fixCommonFrame(w, active, vp)
         end
     end
 
+    if not active and not L and not st.frameHidden then
+        return
+    end
     if st.frameWide == nil then
         local owner, wide = frameOwner(w)
         st.frameWide = wide
@@ -1087,6 +1092,12 @@ local function fixCommonFrame(w, active, vp)
         return
     end
 
+    local vis = visibilityOf(w)
+    if vis == VIS_COLLAPSED or vis == VIS_HIDDEN then return end
+    local pg = geomOf(w)
+    if not pg then return end
+    if slicesBuiltThisTick >= 1 then return end
+
     -- Stretch: replace the Frame image with five strips (native corners and centre, stretched fillers), the same cut as
     -- the framed skill cut-ins, whose frame is the same texture
     local ok, err = pcall(fillSlot, w)
@@ -1099,9 +1110,9 @@ local function fixCommonFrame(w, active, vp)
         Mod.log("frame stretch: no texture on the Frame brush")
         return
     end
-    local pg = geomOf(w)
+    slicesBuiltThisTick = slicesBuiltThisTick + 1
     local okB, res = pcall(buildSlices, w, frame, ovl, function(im) im:SetBrushFromTexture(tex, false) end,
-        pg and pg.w / pg.h or vp.aspect, true)
+        pg.w / pg.h, true)
     if okB then
         slices[k] = res
         Mod.log("frame stretch: strips built (parent aspect %.3f, texture %s)", res.aspect or 0, nameOf(tex))
@@ -1464,9 +1475,18 @@ local function lap(name, t0)
 end
 
 local FIX_EVERY = 6
+local IDLE_VIEWPORT_EVERY = 12
 local lastAspect
+local wasActive = false
+local forceViewportCheck = true
+local slicesBuiltThisTick = 0
 local function update()
     tickN = tickN + 1
+    slicesBuiltThisTick = 0
+    if not wasActive and not forceViewportCheck and (tickN % IDLE_VIEWPORT_EVERY ~= 0) then
+        return
+    end
+    forceViewportCheck = false
     local t = clock and clock()
     local vp = viewportInfo()
     lastVp = vp
@@ -1479,6 +1499,28 @@ local function update()
     local active = wantActive(vp)
     t = lap("viewport", t)
 
+    if not active and not wasActive then return end
+
+    local deactivating = wasActive and not active
+    if deactivating then
+        if vp then vp.changed = true end
+        sweepCameras(false)
+        t = lap("cameras", t)
+        if vp then
+            applyCentered(false, vp)
+            for _, f in ipairs(FIXERS) do
+                local fn = f[2]
+                eachInstance(f[1], function(w) fn(w, vp, false, false) end)
+                t = lap(f[1], t)
+            end
+            fixOverlays(vp, false)
+            t = lap("overlays", t)
+        end
+        wasActive = false
+        return
+    end
+
+    wasActive = true
     if tickN % SWEEP_EVERY == 1 then
         sweepCameras(active)
         t = lap("cameras", t)
@@ -1518,10 +1560,11 @@ Mod.timer.every(TICK_MS, function()
     if not ok then logOnce("update", err) end
     if t0 then
         local ms = (clock() - t0) * 1000
+        if not wasActive and ms <= 4 then return end
         perfN, perfSum = perfN + 1, perfSum + ms
         if ms > perfMax then perfMax = ms end
         if ms > 4 then perfSlow = perfSlow + 1 end
-        if tickN - perfAt >= 250 then
+        if perfN >= 250 or (wasActive and tickN - perfAt >= 250) then
             local parts = {}
             for name, mx in pairs(secMax) do parts[#parts + 1] = { name, mx, secSum[name] / perfN } end
             table.sort(parts, function(x, y) return x[2] > y[2] end)
@@ -1538,7 +1581,7 @@ Mod.timer.every(TICK_MS, function()
 end)
 
 Mod.onConfigChanged(function()
-    ExecuteInGameThread(function() lastAspect = nil; local ok, err = pcall(update); if not ok then logOnce("config", err) end end)
+    ExecuteInGameThread(function() lastAspect = nil; forceViewportCheck = true; local ok, err = pcall(update); if not ok then logOnce("config", err) end end)
 end)
 
 local vp0 = viewportInfo()

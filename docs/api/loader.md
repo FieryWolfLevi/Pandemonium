@@ -86,6 +86,10 @@ Tooling mods can query installed mods, inspect data conflicts, and manage named 
 | `Mod.loader.profiles.rename(old, new)` | Renames a saved profile. |
 | `Mod.loader.profiles.delete(name)` | Deletes a saved profile. |
 
+If `config/state.json` cannot be saved, `rename` and `delete` return `false, err` and restore the profile list and active
+selection; unrelated pending changes stay pending. `save` returns `nil, err`. If the final state save in `apply` fails,
+the result has `ok = false` and a `failed` entry with `id = "(state)"`.
+
 ## Save backup
 
 Before a mod with `"touchesSave": true` runs for the first time, the loader copies the game's save

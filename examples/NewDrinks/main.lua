@@ -20,8 +20,7 @@ local FX_SECONDS = 3
 local fxToken = 0
 
 local function stopIcyFx()
-    Mod.fx.vignette(false)
-    Mod.fx.chromaticAberration(false)
+    Mod.fx.postProcess({ vignette = false, chromaticAberration = false })
     Mod.fx.cameraShake(false)
 end
 
@@ -29,8 +28,7 @@ local function startIcyFx()
     if Mod.config.get("cameraEffects") == false then return end
     fxToken = fxToken + 1
     local token = fxToken
-    Mod.fx.vignette(2)
-    Mod.fx.chromaticAberration(1.5)
+    Mod.fx.postProcess({ vignette = 2, chromaticAberration = 1.5 })
     Mod.fx.cameraShake(0.3)
     -- scope "mod": run even if the battle ends first, so nothing stays stuck
     Mod.delay(FX_SECONDS, function()

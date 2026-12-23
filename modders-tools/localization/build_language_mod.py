@@ -19,6 +19,8 @@ from pathlib import Path
 import locale_pack as lp
 import export_voices as voices
 
+VERSION_KEY_PREFIX = 'SYS_VERSION_'
+
 class BuildError(ValueError):
     pass
 
@@ -30,7 +32,8 @@ def lua_string(text: str) -> str:
     return '"' + ''.join('\\%03d' % ord(c) if ord(c) < 32 or ord(c) == 127 else
                          '\\"' if c == '"' else '\\\\' if c == '\\' else c for c in text) + '"'
 
-def build(workspace: Path, output: Path, translation: str | None, dubs: Path | None, reference: str):
+def build(workspace: Path, output: Path, translation: str | None, dubs: Path | None, reference: str,
+          include_version_keys: bool = False):
     root = voices.directory(workspace)
     if not translation and not dubs: raise BuildError('provide --translation and/or --dubs')
     if not lp.CODE_RE.fullmatch(reference): raise BuildError('invalid reference code')
@@ -71,7 +74,7 @@ def build(workspace: Path, output: Path, translation: str | None, dubs: Path | N
             if refs_by_key.get(stem) != [group] or (group, stem) in pointers:
                 raise BuildError(f'ambiguous subtitle mapping: {stem}')
             pointers[(group, stem)] = stem
-    translated = {}; unsupported = []; dub_files = {}; warnings = []
+    translated = {}; unsupported = []; skipped_version_keys = []; dub_files = {}; warnings = []
     if translation:
         rel = Path(translation)
         if rel.is_absolute() or len(rel.parts) != 2 or rel.parts[0] != 'translations' or rel.suffix.lower() != '.json':
@@ -87,10 +90,16 @@ def build(workspace: Path, output: Path, translation: str | None, dubs: Path | N
         for group, rows in sorted(target.items()):
             for key, text in sorted(rows.items()):
                 if not text.strip() or text == original[group][key]: continue
+                if not include_version_keys and key.startswith(VERSION_KEY_PREFIX):
+                    skipped_version_keys.append({'group': group, 'key': key})
+                    continue
                 stem = pointers.get((group, key))
                 if stem is None: unsupported.append({'group': group, 'key': key})
                 elif stem in translated: raise BuildError(f'duplicate dialogue mapping: {stem}')
                 else: translated[stem] = text
+        if skipped_version_keys:
+            print(f'warning: skipped {len(skipped_version_keys)} {VERSION_KEY_PREFIX}* key(s) so game updates keep their own version badge (pass --include-version-keys to override)',
+                  file=sys.stderr)
     if dub_root:
         report = voices.check_dubs(root, dub_root)
         if any(report[k] for k in ('unknown', 'duplicates', 'unsupported', 'invalid')):
@@ -133,6 +142,7 @@ def build(workspace: Path, output: Path, translation: str | None, dubs: Path | N
         shutil.rmtree(out)
         raise
     return {'translated_dialogue': len(translated), 'custom_dubs': len(dub_files), 'unsupported_translations': unsupported,
+            'skipped_version_keys': skipped_version_keys,
             'duration_warnings': warnings, 'language_behavior': 'dialogue text falls back to this translation for all game languages'}
 
 def main(argv=None):
@@ -141,8 +151,11 @@ def main(argv=None):
     parser.add_argument('--translation', help='edited translations/<code>.json in the workspace')
     parser.add_argument('--dubs', type=Path, help='external flat custom-dub directory')
     parser.add_argument('--reference', default='en')
+    parser.add_argument('--include-version-keys', action='store_true',
+                        help='include SYS_VERSION_* keys (skipped by default so game version labels stay accurate)')
     args = parser.parse_args(argv)
-    try: result = build(args.workspace, args.output, args.translation, args.dubs, args.reference)
+    try: result = build(args.workspace, args.output, args.translation, args.dubs, args.reference,
+                        include_version_keys=args.include_version_keys)
     except (OSError, ValueError, lp.PackError, voices.VoiceError) as exc:
         print(f'build failed: {exc}', file=sys.stderr); return 1
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2)); return 0

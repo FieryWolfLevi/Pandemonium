@@ -54,6 +54,10 @@ copyable Lua definition for menus or tooling. `list()` and `get()` include these
 and emits the mod's ending event. This does not start the game's Blueprint ending flow or modify
 vanilla progress. An unknown custom ID or unmet condition returns `nil, err`.
 
+The facade also exposes its constants: `Mod.endings.event` is `"ending"`,
+`Mod.endings.headings` is the supported heading list (`BAD`, `TRUE END?`, `TRUE`, `HAPPY`) and
+`Mod.endings.vanilla` is a copy of the 11 vanilla ending entries.
+
 ## Notes
 
 - The observer watches newly created `GA_MainGameState_Ending*` abilities (through the gameplay-ability

@@ -92,4 +92,32 @@ assert(loadfile(arg[1]))(); assert(t == 1 and a == 1)
         write(self.ws / 'references.json', refs)
         with self.assertRaisesRegex(build.BuildError, 'ambiguous'): build.build(self.ws, self.output, 'translations/uk.json', None, 'en')
 
+    def test_skips_sys_version_keys_by_default(self):
+        self.reference['A']['SYS_VERSION_000'] = 'Ver.1.0.1'
+        self.reference['A']['SYS_VERSION_DEMO_010'] = 'DEMO Ver.1.0.1'
+        write(self.ws / 'locales/en.json', self.reference)
+        entries = [{'group': 'A', 'key': k, 'source': 'synthetic.uasset'} for k in self.reference['A']]
+        write(self.ws / 'references.json', {'format': 1, 'entries': entries})
+        wav(self.source / 'SYS_VERSION_000.wav')
+        import shutil
+        shutil.rmtree(self.ws / 'voices')
+        voices.create_catalog(self.source, self.ws, True)
+        self.translation({'A': {'ONE': 'Переклад {0}', 'SYS_VERSION_000': 'Ver.1.0.0', 'SYS_VERSION_DEMO_010': 'DEMO 1.0.0'}})
+
+        report = build.build(self.ws, self.output, 'translations/uk.json', None, 'en')
+        self.assertEqual(report['translated_dialogue'], 1)
+        self.assertEqual(
+            report['skipped_version_keys'],
+            [{'group': 'A', 'key': 'SYS_VERSION_000'}, {'group': 'A', 'key': 'SYS_VERSION_DEMO_010'}],
+        )
+        main = (self.output / 'main.lua').read_text(encoding='utf-8')
+        self.assertNotIn('SYS_VERSION_000', main)
+        self.assertNotIn('SYS_VERSION_DEMO_010', main)
+
+        opt_in = self.base / 'WithVersion'
+        report2 = build.build(self.ws, opt_in, 'translations/uk.json', None, 'en', include_version_keys=True)
+        self.assertEqual(report2['translated_dialogue'], 2)
+        self.assertEqual(report2['skipped_version_keys'], [])
+        self.assertIn('SYS_VERSION_000', (opt_in / 'main.lua').read_text(encoding='utf-8'))
+
 if __name__ == '__main__': unittest.main()

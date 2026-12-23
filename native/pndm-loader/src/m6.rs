@@ -25,7 +25,8 @@ use pndm_ue::validate::has_live_object_flags;
 use pndm_ue::{
     allocated_slots_with_header, append_invocation, append_slot, call_function_with_layout, clear_allocation_bit,
     copy_struct_properties, function_layout, hash_name, hash_pointer, hash_u64, import_texture,
-    key_hash_memory, properties::BoolMask, read_header, read_invocation, remove_invocations,
+    key_hash_memory, properties::BoolMask, read_header, read_invocation,
+    refresh_localize_text_data, remove_invocations,
     slot_address, verify_hash_chain, write_hash_entry, write_invocation,
     write_property_value_with_layout, DelegateId, EngineOps, FunctionLayout, HookCtx, Invocation,
     Layouts, MapPropertyLayout, ObjPtr, ParamLayout, Property, PropertyKind,
@@ -2827,6 +2828,15 @@ impl Backend for LiveBackend {
             .map_err(|_| "reflection is busy".to_string())?;
         let texture = import_texture(&mut reflection, self.state.engine, &filename)?;
         Ok(texture.raw())
+    }
+
+    fn refresh_localize_text_data(&self, object: Obj) -> Result<(), String> {
+        let mut reflection = self
+            .state
+            .reflection
+            .try_borrow_mut()
+            .map_err(|_| "reflection is busy".to_string())?;
+        refresh_localize_text_data(&mut reflection, self.state.engine, ObjPtr::from_raw(object))
     }
 
     fn dump_reflection(&self, out_dir: &str, filter: Option<&str>) -> Result<DumpSummary, String> {

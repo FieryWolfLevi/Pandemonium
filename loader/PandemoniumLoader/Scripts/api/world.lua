@@ -352,6 +352,9 @@ local S = {
     promptHookReady = nil,
     promptPolling = false,
     battleActive = false,
+    missingZoneProps = {}, -- class -> prop -> true (avoid re-probing absent UProperties every poll)
+    cachedWorld = nil,
+    cachedLevelName = nil,
 }
 
 local function G(name) return rawget(_G, name) end
@@ -989,7 +992,22 @@ local function ensureRenderModifier(st)
     return modifier
 end
 
-local function applyPostProcess(st, opts)
+local PP_TARGETS_TTL = 2.0
+
+local function postProcessTargets(st)
+    local now = os.clock()
+    local world = worldContext()
+    local cached = st and st.ppTargetsCache or nil
+    if cached and cached.world == world and (now - cached.at) < PP_TARGETS_TTL and #cached.targets > 0 then
+        local allValid = true
+        for _, target in ipairs(cached.targets) do
+            if not valid(target.obj) then
+                allValid = false
+                break
+            end
+        end
+        if allValid then return cached.targets end
+    end
     local targets = {}
     local cameras = allOf(PATHS.cameras)
     local active = {}
@@ -1012,6 +1030,18 @@ local function applyPostProcess(st, opts)
             }
         end
     end
+    if st then
+        if #targets > 0 then
+            st.ppTargetsCache = { at = now, world = world, targets = targets }
+        else
+            st.ppTargetsCache = nil
+        end
+    end
+    return targets
+end
+
+local function applyPostProcess(st, opts)
+    local targets = postProcessTargets(st)
     if #targets == 0 then return false, "no camera component found" end
 
     local actions, seenSettings = {}, false
@@ -1606,17 +1636,29 @@ local function freeCamera(st, on)
     return true
 end
 
-local function zoneNow()
+local currentLevelName
+
+local function zoneNow(isPoll)
     local names = {}
 
     -- Prefer a live "current interact point" property if the subsystem exposes one.
+    -- Negative-cache absent properties per class so we never re-probe missing fields each tick.
     for _, class in ipairs(PATHS.zoneObjects) do
         local o = firstOf({ class })
         if valid(o) then
+            local missing = S.missingZoneProps[class]
+            if not missing then missing = {}; S.missingZoneProps[class] = missing end
             for _, prop in ipairs(PATHS.zoneProps) do
-                local v = read(o, prop)
-                if type(v) == "string" then names[#names + 1] = v
-                elseif valid(v) then names[#names + 1] = fullName(v) or "" end
+                if not missing[prop] then
+                    local v = read(o, prop)
+                    if v == nil then
+                        missing[prop] = true
+                    elseif type(v) == "string" then
+                        names[#names + 1] = v
+                    elseif valid(v) then
+                        names[#names + 1] = fullName(v) or ""
+                    end
+                end
             end
         end
     end
@@ -1624,16 +1666,16 @@ local function zoneNow()
     local w = worldContext()
     if valid(w) then
         local n = fullName(w) or ""
-        names[#names + 1] = n
+        if n ~= "" then names[#names + 1] = n end
     end
-    local gs = gameplayStatics()
-    if gs and w then
-        local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
-        if ok and type(level) == "string" then names[#names + 1] = level end
-    end
+    local level = currentLevelName(isPoll)
+    if type(level) == "string" and level ~= "" then names[#names + 1] = level end
 
     local found = P.zoneFromStrings(names)
     if found ~= "unknown" then return found end
+
+    -- Poll ticks must never fall back to expensive FindAllOf("Actor") scans.
+    if isPoll then return "unknown" end
 
     -- Fallback: loaded interact-point actors/props in the current area.
     local actors = allOf(PATHS.zoneActorClasses)
@@ -1652,25 +1694,39 @@ local function zoneNow()
     return "unknown"
 end
 
-local function currentLevelName()
-    local w, gs = worldContext(), gameplayStatics()
+currentLevelName = function(useCache)
+    local w = worldContext()
+    if useCache and valid(w) and S.cachedWorld == w and S.cachedLevelName ~= nil then
+        return S.cachedLevelName
+    end
+    local gs = gameplayStatics()
     if gs and w then
         local ok, level = invoke(gs, "GetCurrentLevelName", w, true)
-        if ok and type(level) == "string" and level ~= "" then return level end
+        if ok and type(level) == "string" and level ~= "" then
+            S.cachedWorld = w
+            S.cachedLevelName = level
+            return level
+        end
     end
     if valid(w) then
         local n = fullName(w) or ""
         local short = n:match("([^./:]+)$")
-        if short and short ~= "" then return short end
+        if short and short ~= "" then
+            S.cachedWorld = w
+            S.cachedLevelName = short
+            return short
+        end
     end
     return nil
 end
 
 local function emitRoomChange(source, explicitRoom)
     if not S.bus then return end
-    local zone = zoneNow()
-    local level = currentLevelName()
+    local isPoll = source == "poll"
+    if isPoll and S.battleActive and S.lastRoom == "battle" then return end
+    local level = currentLevelName(isPoll)
     if level == "Boot" then return end
+    local zone = (explicitRoom and S.battleActive) and "unknown" or zoneNow(isPoll)
     local room
     if S.battleActive then
         room = "battle"
@@ -1732,6 +1788,7 @@ local function ensureRoomHooks()
     end
     if not S.roomPolling and type(G("ExecuteWithDelay")) == "function" then
         S.roomPolling = true
+        local pollMs = (any or S.roomWorldNotify) and 2000 or 500
         local inTick = false
         local function tick()
             if inTick then return end
@@ -1743,13 +1800,13 @@ local function ensureRoomHooks()
             pcall(emitRoomChange, "poll")
             local sched = G("ExecuteWithDelay")
             if type(sched) == "function" then
-                sched(500, tick)
+                sched(pollMs, tick)
             else
                 S.roomPolling = false
             end
             inTick = false
         end
-        G("ExecuteWithDelay")(500, tick)
+        G("ExecuteWithDelay")(pollMs, tick)
     end
     S.roomReady = any or S.roomWorldNotify or S.roomPolling
     return S.roomReady
@@ -2530,6 +2587,9 @@ function M._reset()
     S.ppHookReady = nil
     S.promptHookReady = nil
     S.promptPolling = false
+    S.missingZoneProps = {}
+    S.cachedWorld = nil
+    S.cachedLevelName = nil
 end
 
 return M

@@ -14,6 +14,8 @@ mod install;
 mod legacy;
 mod manifest;
 mod modtools;
+mod overlays;
+mod pak;
 mod precheck;
 mod registry;
 mod release;

@@ -20,6 +20,9 @@ Mod.onTitleScreen(function()
 end)
 ```
 
+`Mod.debug.modId` is the `id` of the mod that owns this facade; use it when logging or
+attributing diagnostics from shared debug output.
+
 ## `Mod.debug.dump(filter?)`
 
 Walks every live `UClass`, `UScriptStruct` and `UEnum` object. `filter` is an

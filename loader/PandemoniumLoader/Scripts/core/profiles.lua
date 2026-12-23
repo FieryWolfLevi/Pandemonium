@@ -148,12 +148,42 @@ function P.new(host)
         return result
     end
 
+    -- Rename/delete must not leave their in-memory mutation behind when state.save fails.
+    -- Snapshot only the profile map, active selection and dirty flag so unrelated pending
+    -- state changes are kept, and restore the pre-operation dirty flag exactly.
+    local function snapshotProfileState(s)
+        local profiles = {}
+        for name, profile in pairs(s.profiles) do profiles[name] = profile end
+        return { profiles = profiles, activeProfile = s.activeProfile, dirty = s.dirty }
+    end
+
+    local function restoreProfileState(s, snapshot)
+        for name in pairs(s.profiles) do s.profiles[name] = nil end
+        for name, profile in pairs(snapshot.profiles) do s.profiles[name] = profile end
+        s.activeProfile = snapshot.activeProfile
+        s.dirty = snapshot.dirty
+    end
+
+    local function saveProfileState(s, snapshot)
+        local callOk, ok, err = pcall(s.save)
+        if not callOk then
+            restoreProfileState(s, snapshot)
+            return false, tostring(ok)
+        end
+        if not ok then
+            restoreProfileState(s, snapshot)
+            return false, tostring(err)
+        end
+        return true
+    end
+
     function pr.delete(name)
         local s = st()
         if not s or not s.profiles[name] then return false, "unknown profile '" .. tostring(name) .. "'" end
+        local snapshot = snapshotProfileState(s)
         s.deleteProfile(name)
-        local ok, err = s.save()
-        if not ok then return false, tostring(err) end
+        local ok, err = saveProfileState(s, snapshot)
+        if not ok then return false, err end
         return true
     end
 
@@ -162,9 +192,10 @@ function P.new(host)
         if not s or not s.profiles[old] then return false, "unknown profile '" .. tostring(old) .. "'" end
         if not P.validName(new) then return false, "invalid profile name" end
         if s.profiles[new] and new ~= old then return false, "profile '" .. new .. "' already exists" end
+        local snapshot = snapshotProfileState(s)
         s.renameProfile(old, new)
-        local ok, err = s.save()
-        if not ok then return false, tostring(err) end
+        local ok, err = saveProfileState(s, snapshot)
+        if not ok then return false, err end
         return true
     end
 

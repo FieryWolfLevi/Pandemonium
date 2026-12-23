@@ -139,11 +139,14 @@ local function arrayTextRow(key, en, overrides)
     return fakeStruct({ Key = key, Texts = arrayRow(en, overrides) })
 end
 
+local activeHooks = {}
 local function withEngine(engine, fn)
-    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "FName", "FText", "ExecuteInGameThread",
-        "FindAllOf", "ExecuteWithDelay" }
+    local names = { "LoadAsset", "StaticFindObject", "NotifyOnNewObject", "RegisterHook", "UnregisterHook",
+        "UnregisterNotify", "FName", "FText", "ExecuteInGameThread", "FindAllOf", "ExecuteWithDelay" }
     local old = {}
     for _, name in ipairs(names) do old[name] = rawget(_G, name) end
+    activeHooks = {}
+    engine.hooks = engine.hooks or activeHooks
     _G.FName = fname
     _G.LoadAsset = function(path)
         local name = path:match("([^/]+)$")
@@ -155,18 +158,36 @@ local function withEngine(engine, fn)
         return engine.static and engine.static[path] or nil
     end
     _G.FindAllOf = function(className)
-        if className ~= "TextBlock" then return {} end
-        return engine.widgets or {}
+        if engine.byClass and engine.byClass[className] then return engine.byClass[className] end
+        if className == "TextBlock" then return engine.widgets or {} end
+        if className == "RichTextBlock" then return engine.richWidgets or {} end
+        return {}
     end
-    _G.ExecuteWithDelay = function(_, fn) if type(fn) == "function" then fn() end end
+    _G.ExecuteWithDelay = function(_, fn)
+        if type(fn) ~= "function" then return end
+        if engine.manualDelays then
+            engine.delayed = engine.delayed or {}
+            engine.delayed[#engine.delayed + 1] = fn
+        else
+            fn()
+        end
+    end
     _G.NotifyOnNewObject = function(class, cb)
         engine.notifications = engine.notifications or {}
         engine.notifications[#engine.notifications + 1] = { class = class, cb = cb }
         return true
     end
+    _G.RegisterHook = function(path, pre, post)
+        engine.hooks[path] = { pre = pre, post = post }
+        activeHooks[path] = engine.hooks[path]
+        return 1, 2
+    end
+    _G.UnregisterHook = function() return true end
+    _G.UnregisterNotify = function() return true end
     _G.ExecuteInGameThread = function(fn) return fn() end
     local ok, err = pcall(fn, engine)
     for _, name in ipairs(names) do _G[name] = old[name] end
+    activeHooks = {}
     if not ok then error(err, 0) end
 end
 
@@ -692,15 +713,33 @@ test("text: overrides re-apply when a LocalizeTextData asset loads after registr
     end)
 end)
 
-local function fakeTextBlock(initial)
-    local widget = { text = initial }
+local function fakeTextBlock(initial, id, class)
+    local widget = { text = initial, __id = id, __class = class or "TextBlock" }
     widget.IsValid = function() return true end
-    widget.GetFullName = function(self) return "TextBlock:/Game/UI/" .. tostring(self.__id or initial) end
+    widget.GetFullName = function(self) return tostring(self.__class) .. ":/Game/UI/" .. tostring(self.__id or initial) end
     widget.GetText = function(self) return fname(self.text) end
     widget.SetText = function(self, value)
-        self.text = type(value) == "table" and value:ToString() or tostring(value)
+        local text = type(value) == "table" and value:ToString() or tostring(value)
+        local hook = activeHooks["/Script/UMG." .. tostring(self.__class) .. ":SetText"]
+        if hook and hook.pre and not self.__inSetText then
+            self.__inSetText = true
+            local param = {
+                get = function() return text end,
+                set = function(_, nextValue)
+                    text = type(nextValue) == "table" and nextValue:ToString() or tostring(nextValue)
+                end,
+            }
+            local ctx = { skip = function() end, isPre = function() return true end }
+            local ok, err = pcall(hook.pre, self, param, ctx)
+            self.__inSetText = nil
+            if not ok then error(err, 0) end
+        end
+        self.text = text
     end
     return widget
+end
+local function fakeRichTextBlock(initial, id)
+    return fakeTextBlock(initial, id, "RichTextBlock")
 end
 
 test("text: custom language overrides rewrite live widget text and restore on bundle restore", function()
@@ -725,16 +764,21 @@ test("text: custom language overrides rewrite live widget text and restore on bu
         local t = facade(text, makeMod("MyMod", "en"))
         local h = assert(t.registerBundle({
             language = { code = "h12", name = "H12" },
-            overrides = { SYS_05BTN_TTL_000 = { en = "New Game", h12 = "Custom Start" } },
+            overrides = { SYS_05BTN_TTL_000 = { h12 = "Custom Start" } },
         }))
         truthy(h)
         local ok, active = t.setLanguage("h12")
         truthy(ok); eq(active, "h12")
         eq(widget.text, "Custom Start")
-        -- A custom language keeps the game's own engine culture; its override is written into
-        -- the current game-language (en) column so game paths see it, and restored later.
+        -- A custom language keeps the game's own engine culture and never writes into the
+        -- base game-language column; base-language readers must still see the original.
         eq(lib.culture, "en")
-        eq(rows.values[1].fields.Texts.values[2], "Custom Start")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+        eq(t.get("SYS_05BTN_TTL_000", "en"), "New Game")
+        local enRows = {}
+        for _, row in ipairs(t.entries("en")) do enRows[row.key] = row.text end
+        eq(enRows.SYS_05BTN_TTL_000, "New Game")
+        eq(t.get("SYS_05BTN_TTL_000", "h12"), "Custom Start")
         -- The bundle owns the custom language: restoring it clears the active language and text.
         truthy(h:restore())
         eq(widget.text, "New Game")
@@ -953,4 +997,580 @@ test("text: Arabic shaped widget text is restored to the vanilla string", functi
         truthy(second:restore())
         eq(widget.text, "Independent update")
     end)
+end)
+
+test("text: live SetText updates and dynamic widgets translate immediately and restore", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game", "start")
+    local rows = fakeArray({
+        arrayTextRow("KEY_START", "New Game"),
+        arrayTextRow("KEY_CONTINUE", "Continue"),
+        arrayTextRow("KEY_SHARED_A", "Shared"),
+        arrayTextRow("KEY_SHARED_B", "Shared"),
+        arrayTextRow("KEY_INDEP", "Independent line"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_START = { h12 = "Custom Start" },
+                KEY_CONTINUE = { h12 = "Keep Sailing" },
+                KEY_SHARED_A = { h12 = "Shared A" },
+                KEY_SHARED_B = { h12 = "Shared B" },
+                KEY_INDEP = { h12 = "Custom Independent" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Start")
+
+        local hook = engine.hooks["/Script/UMG.TextBlock:SetText"]
+        truthy(hook and hook.pre, "TextBlock:SetText hook registered")
+
+        -- A game SetText after registration is translated synchronously (no timer needed).
+        widget:SetText("Continue")
+        eq(widget.text, "Keep Sailing")
+
+        -- A widget created after registration is translated as soon as the game sets its text.
+        local tab = fakeTextBlock("", "tab")
+        engine.widgets[#engine.widgets + 1] = tab
+        tab:SetText("New Game")
+        eq(tab.text, "Custom Start")
+
+        -- Widgets observed as new objects pick up their initial source string too.
+        local notify
+        for _, item in ipairs(engine.notifications or {}) do
+            if item.class == "/Script/UMG.TextBlock" then notify = item.cb end
+        end
+        truthy(notify, "TextBlock observer registered")
+        local watched = fakeTextBlock("Continue", "watched")
+        engine.widgets[#engine.widgets + 1] = watched
+        notify(watched)
+        eq(watched.text, "Keep Sailing")
+
+        -- Ambiguous source strings (different targets) are never guessed by the hook.
+        local ambiguous = fakeTextBlock("", "ambiguous")
+        engine.widgets[#engine.widgets + 1] = ambiguous
+        ambiguous:SetText("Shared")
+        eq(ambiguous.text, "Shared")
+
+        -- Independent text (a new dialogue line) is preserved and drops the stale binding.
+        widget:SetText("New dialogue line")
+        eq(widget.text, "New dialogue line")
+
+        truthy(h:restore())
+        eq(widget.text, "New dialogue line")
+        eq(tab.text, "New Game")
+        eq(watched.text, "Continue")
+
+        -- After the bundle is disabled, later game SetText calls stay untranslated.
+        local after = fakeTextBlock("", "after")
+        engine.widgets[#engine.widgets + 1] = after
+        after:SetText("New Game")
+        eq(after.text, "New Game")
+        tab:SetText("Continue")
+        eq(tab.text, "Continue")
+
+        -- Registering again (reload) reactivates the hook for old and new widgets.
+        local reloaded = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_START = { h12 = "Custom Start" },
+                KEY_CONTINUE = { h12 = "Keep Sailing" },
+            },
+        }))
+        truthy(t.setLanguage("h12"))
+        tab:SetText("Continue")
+        eq(tab.text, "Keep Sailing")
+        after:SetText("New Game")
+        eq(after.text, "Custom Start")
+        truthy(reloaded:restore())
+        eq(tab.text, "Continue")
+        eq(after.text, "New Game")
+    end)
+end)
+
+test("text: RichTextBlock SetText updates translate and restore", function()
+    local text = newText()
+    local rich = fakeRichTextBlock("New Game", "rich")
+    local rows = fakeArray({
+        arrayTextRow("KEY_START", "New Game"),
+        arrayTextRow("KEY_CONTINUE", "Continue"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        richWidgets = { rich },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_START = { h12 = "Custom Start" },
+                KEY_CONTINUE = { h12 = "Keep Sailing" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(rich.text, "Custom Start")
+        local hook = engine.hooks["/Script/UMG.RichTextBlock:SetText"]
+        truthy(hook and hook.pre, "RichTextBlock:SetText hook registered")
+        rich:SetText("Continue")
+        eq(rich.text, "Keep Sailing")
+        truthy(h:restore())
+        eq(rich.text, "Continue")
+    end)
+end)
+
+test("text: custom language keeps base-language overrides and base reads intact", function()
+    local text = newText()
+    local widget = fakeTextBlock("New Game", "base")
+    local rows = fakeArray({ arrayTextRow("KEY_BASE", "New Game") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_BASE = { en = "Base Mod", h12 = "Custom Mod" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(widget.text, "Custom Mod")
+        eq(rows.values[1].fields.Texts.values[2], "Base Mod")
+        eq(t.get("KEY_BASE", "en"), "Base Mod")
+        local en = {}
+        for _, row in ipairs(t.entries("en")) do en[row.key] = row.text end
+        eq(en.KEY_BASE, "Base Mod")
+        eq(t.get("KEY_BASE", "h12"), "Custom Mod")
+        truthy(h:restore())
+        eq(widget.text, "New Game")
+        eq(rows.values[1].fields.Texts.values[2], "New Game")
+        eq(t.get("KEY_BASE", "en"), "New Game")
+    end)
+end)
+
+test("text: format returns tokenless literal templates and still resolves keys", function()
+    local t = facade(newText(), makeMod("MyMod", "en"))
+    local h = t.registerBundle({
+        modText = { MYMOD_HELLO = { en = "Hello" } },
+    })
+    truthy(h)
+    eq(t.format("MYMOD_HELLO"), "Hello")
+    eq(t.format("Hello"), "Hello")
+    eq(t.format("Plain literal"), "Plain literal")
+    eq(t.format("Hello {name}", { name = "Ann" }), "Hello Ann")
+    h:restore()
+end)
+
+test("text: typed TextBlock lines translate once the full source line arrives", function()
+    local text = newText()
+    local widget = fakeTextBlock("", "typed")
+    local rows = fakeArray({ arrayTextRow("KEY_TYPED", "Typed source line") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { widget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { KEY_TYPED = { h12 = "Typed custom line" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        widget:SetText("Typed ")
+        eq(widget.text, "Typed ")
+        widget:SetText("Typed source line")
+        eq(widget.text, "Typed custom line")
+        truthy(h:restore())
+        eq(widget.text, "Typed source line")
+    end)
+end)
+
+test("text: equal and differing duplicate source claims are ambiguous, never overwritten", function()
+    local text = newText()
+    local equal = fakeTextBlock("Unchanged line", "w_equal")
+    local bothEqual = fakeTextBlock("Both equal line", "w_both_equal")
+    local sameTarget = fakeTextBlock("Shared line", "w_same_target")
+    local rows = fakeArray({
+        arrayTextRow("KEY_EQUAL", "Unchanged line"),
+        arrayTextRow("KEY_DIFFER", "Unchanged line"),
+        arrayTextRow("KEY_BOTH_A", "Both equal line"),
+        arrayTextRow("KEY_BOTH_B", "Both equal line"),
+        arrayTextRow("KEY_SAME_A", "Shared line"),
+        arrayTextRow("KEY_SAME_B", "Shared line"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { equal, bothEqual, sameTarget },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_EQUAL = { h12 = "Unchanged line" },
+                KEY_DIFFER = { h12 = "Different target" },
+                KEY_BOTH_A = { h12 = "Both equal line" },
+                KEY_BOTH_B = { h12 = "Both equal line" },
+                KEY_SAME_A = { h12 = "Same target" },
+                KEY_SAME_B = { h12 = "Same target" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        -- An equal-intent row still claims its source, so the differing key cannot overwrite it.
+        eq(equal.text, "Unchanged line")
+        eq(bothEqual.text, "Both equal line")
+        -- Same source, same differing target remains translatable.
+        eq(sameTarget.text, "Same target")
+
+        -- The live hook must not inherit the differing translation either.
+        equal:SetText("Unchanged line")
+        eq(equal.text, "Unchanged line")
+        sameTarget:SetText("Shared line")
+        eq(sameTarget.text, "Same target")
+
+        truthy(h:restore())
+        eq(equal.text, "Unchanged line")
+        eq(bothEqual.text, "Both equal line")
+        eq(sameTarget.text, "Shared line")
+    end)
+end)
+
+test("text: key-first override with a language-code key is not misclassified", function()
+    local text = newText()
+    local rows = fakeArray({
+        arrayTextRow("it", "Row for it"),
+        arrayTextRow("MY_KEY", "Row for key"),
+    })
+    local engine = { assets = { DA_LocalizeTextData_UI = textObject("UI", rows) }, widgets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local first = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { it = { pirate = "Italian key override" } },
+        }))
+        eq(t.get("it", "pirate"), "Italian key override")
+        eq(t.get("pirate", "it"), nil)
+        truthy(first:restore())
+
+        local explicit = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { pirate = { it = "Explicit language-first" } },
+        }))
+        eq(t.get("it", "pirate"), "Explicit language-first")
+        truthy(explicit:restore())
+
+        local normal = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { MY_KEY = { pirate = "Normal key-first" } },
+        }))
+        eq(t.get("MY_KEY", "pirate"), "Normal key-first")
+        truthy(normal:restore())
+    end)
+end)
+
+test("text: RichTextBlock notifier translates its initial text without waiting for the timer", function()
+    local text = newText()
+    local rows = fakeArray({ arrayTextRow("KEY_START", "New Game") })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        richWidgets = {},
+        manualDelays = true,
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = { KEY_START = { h12 = "Custom Start" } },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        local richNotify
+        for _, item in ipairs(engine.notifications or {}) do
+            if item.class == "/Script/UMG.RichTextBlock" then richNotify = item.cb end
+        end
+        truthy(richNotify, "RichTextBlock observer registered")
+        local rich = fakeRichTextBlock("New Game", "rich_notify")
+        engine.richWidgets[#engine.richWidgets + 1] = rich
+        local pending = #(engine.delayed or {})
+        richNotify(rich)
+        eq(rich.text, "Custom Start", "initial rich text applied before the scheduled pass")
+        T.truthy(#(engine.delayed or {}) > 0, "a follow-up pass is pending or coalesced")
+        eq(#(engine.delayed or {}), pending, "notify coalesces behind an already pending pass")
+        -- Running the pending pass does not overwrite or duplicate the result.
+        local queue = engine.delayed or {}
+        engine.delayed = {}
+        for _, fn in ipairs(queue) do fn() end
+        eq(rich.text, "Custom Start")
+        truthy(h:restore())
+        eq(rich.text, "New Game")
+    end)
+end)
+
+test("text: subtitle widget switches between known vanilla lines and restores", function()
+    local text = newText()
+    local subtitle = fakeTextBlock("First source line", "subtitle")
+    local rows = fakeArray({
+        arrayTextRow("KEY_FIRST", "First source line"),
+        arrayTextRow("KEY_SECOND", "Second source line"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = { subtitle },
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "h12", name = "H12" },
+            overrides = {
+                KEY_FIRST = { h12 = "First custom line" },
+                KEY_SECOND = { h12 = "Second custom line" },
+            },
+        }))
+        truthy(h)
+        truthy(t.setLanguage("h12"))
+        eq(subtitle.text, "First custom line")
+        subtitle:SetText("Second source line")
+        eq(subtitle.text, "Second custom line")
+        subtitle:SetText("First source line")
+        eq(subtitle.text, "First custom line")
+        truthy(h:restore())
+        eq(subtitle.text, "First source line")
+    end)
+end)
+
+test("text: key-first built-in language-code override works without a game row", function()
+    local text = newText()
+    local rows = fakeArray({ arrayTextRow("MY_KEY", "Row for key") })
+    local engine = { assets = { DA_LocalizeTextData_UI = textObject("UI", rows) }, widgets = {} }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local noRow = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { it = { pirate = "No-row Italian key override" } },
+        }))
+        eq(t.get("it", "pirate"), "No-row Italian key override")
+        eq(t.get("pirate", "it"), nil)
+        truthy(noRow:restore())
+
+        -- Explicit language-first keeps the custom language on the outside.
+        local explicit = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { pirate = { it = "Explicit language-first" } },
+        }))
+        eq(t.get("it", "pirate"), "Explicit language-first")
+        eq(t.get("pirate", "it"), nil)
+        truthy(explicit:restore())
+
+        -- Two built-in codes without a known text key stay language-first (documented ambiguity).
+        local bothBuiltin = assert(t.registerBundle({
+            overrides = { it = { fr = "Built-in outer language-first" } },
+        }))
+        eq(t.get("fr", "it"), "Built-in outer language-first")
+        eq(t.get("it", "fr"), nil)
+        truthy(bothBuiltin:restore())
+
+        -- Normal key-first remains key-first.
+        local normal = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = { MY_KEY = { pirate = "Normal key-first" } },
+        }))
+        eq(t.get("MY_KEY", "pirate"), "Normal key-first")
+        truthy(normal:restore())
+    end)
+end)
+
+test("text: BCS_FitTextBlock and CommonTextBlock stay translated across scheduled refreshes", function()
+    local text = newText()
+    local fit = fakeTextBlock("Settings", "fit_settings")
+    local common = fakeTextBlock("Audio", "common_audio")
+    local hiddenSub = fakeTextBlock("", "unlisted_fit")
+    local rows = fakeArray({
+        arrayTextRow("KEY_SETTINGS", "Settings"),
+        arrayTextRow("KEY_AUDIO", "Audio"),
+        arrayTextRow("KEY_BACK", "Back"),
+    })
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = textObject("UI", rows) },
+        widgets = {}, -- FindAllOf("TextBlock") is exact-class-only and misses subclasses!
+        byClass = {
+            BCS_FitTextBlock = { fit },
+            CommonTextBlock = { common },
+        },
+        manualDelays = true,
+    }
+    withEngine(engine, function()
+        local t = facade(text, makeMod("MyMod", "en"))
+        local h = assert(t.registerBundle({
+            language = { code = "pirate", name = "Pirate" },
+            overrides = {
+                KEY_SETTINGS = { pirate = "Rigging" },
+                KEY_AUDIO = { pirate = "Shanties" },
+                KEY_BACK = { pirate = "Avast" },
+            },
+        }))
+        truthy(t.setLanguage("pirate"))
+        eq(fit.text, "Rigging")
+        eq(common.text, "Shanties")
+
+        -- Simulate SetText hook firing on a subclass widget that FindAllOf misses completely.
+        local hook = engine.hooks["/Script/UMG.TextBlock:SetText"]
+        truthy(hook and hook.pre, "TextBlock:SetText base hook registered")
+        hiddenSub:SetText("Back")
+        eq(hiddenSub.text, "Avast")
+
+        -- Scheduled routine applyWidgetOverrides MUST NOT revert hiddenSub back to English!
+        text.applyWidgetOverrides()
+        eq(fit.text, "Rigging")
+        eq(common.text, "Shanties")
+        eq(hiddenSub.text, "Avast")
+
+        -- If the game resets the widget back to English, a routine pass re-applies the override.
+        fit.text = "Settings"
+        text.applyWidgetOverrides()
+        eq(fit.text, "Rigging")
+
+        -- SetLanguageByIndex post-hook is registered and refreshes overrides cleanly.
+        local langHook = engine.hooks["/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex"]
+        truthy(langHook and langHook.post, "SetLanguageByIndex post-hook registered")
+        fit.text = "Settings"
+        langHook.post()
+        eq(fit.text, "Rigging")
+
+        -- Explicit restore DOES return all subclasses back to English.
+        truthy(h:restore())
+        eq(fit.text, "Settings")
+        eq(common.text, "Audio")
+        eq(hiddenSub.text, "Back")
+    end)
+end)
+
+test("text: RefreshLocalizeTextData pushes custom language natively and skips widget SetText hooks", function()
+    local text = newText()
+    local uiAsset = textObject("UI", fakeArray({
+        arrayTextRow("KEY_SETTINGS", "Settings"),
+        arrayTextRow("KEY_BACK", "Back"),
+    }))
+    local refreshed = {}
+    local savedRefresh = rawget(_G, "RefreshLocalizeTextData")
+    _G.RefreshLocalizeTextData = function(obj)
+        refreshed[#refreshed + 1] = obj
+        return true
+    end
+    local engine = {
+        assets = { DA_LocalizeTextData_UI = uiAsset },
+        widgets = {},
+        manualDelays = true,
+    }
+    local ok, err = pcall(function()
+        withEngine(engine, function()
+            local t = facade(text, makeMod("MyMod", "en"))
+            local h = assert(t.registerBundle({
+                language = { code = "pirate", name = "Pirate" },
+                overrides = {
+                    KEY_SETTINGS = { pirate = "Rigging" },
+                    KEY_BACK = { pirate = "Avast" },
+                },
+            }))
+            truthy(t.setLanguage("pirate"))
+
+            -- Native refresh was invoked with DA_LocalizeTextData_UI.
+            truthy(#refreshed >= 1, "RefreshLocalizeTextData called on activation")
+            eq(refreshed[#refreshed], uiAsset)
+
+            -- No TextBlock/RichTextBlock SetText hooks or widget notifiers installed!
+            eq(engine.hooks["/Script/UMG.TextBlock:SetText"], nil)
+            eq(engine.hooks["/Script/UMG.RichTextBlock:SetText"], nil)
+            truthy(engine.hooks["/Script/Bacchus.BCS_UserSettingsSubsystem:SetLanguageByIndex"] ~= nil)
+
+            -- Active custom language reads Pirate; base English reads remain pristine.
+            eq(t.get("KEY_SETTINGS", "pirate"), "Rigging")
+            eq(t.get("KEY_SETTINGS", "en"), "Settings")
+            local enByKey = {}
+            for _, row in ipairs(t.entries("en")) do enByKey[row.key] = row.text end
+            eq(enByKey.KEY_SETTINGS, "Settings")
+            eq(enByKey.KEY_BACK, "Back")
+
+            -- Restore writes originals back and triggers RefreshLocalizeTextData again.
+            local beforeRestore = #refreshed
+            truthy(h:restore())
+            truthy(#refreshed > beforeRestore, "RefreshLocalizeTextData called on restore")
+            eq(t.get("KEY_SETTINGS", "en"), "Settings")
+        end)
+    end)
+    _G.RefreshLocalizeTextData = savedRefresh
+    if not ok then error(err, 0) end
+end)
+
+test("text: reloaded LocalizeTextData asset re-applies custom overrides and calls RefreshLocalizeTextData", function()
+    local text = newText()
+    local refreshed = {}
+    local savedRefresh = _G.RefreshLocalizeTextData
+    _G.RefreshLocalizeTextData = function(obj)
+        refreshed[#refreshed + 1] = obj
+        return true
+    end
+    local function makeBattleAsset()
+        local r = fakeArray({
+            arrayTextRow("BTL_LOCK_IN", "Lock In"),
+            arrayTextRow("BTL_CHANGE", "Change"),
+        })
+        return textObject("Battle", r), r
+    end
+    local asset1, rows1 = makeBattleAsset()
+    local engine = {
+        assets = { DA_LocalizeTextData_Battle = asset1 },
+        widgets = {},
+        manualDelays = true,
+    }
+    local ok, err = pcall(function()
+        withEngine(engine, function()
+            local t = facade(text, makeMod("MyMod", "en"))
+            assert(t.registerBundle({
+                language = { code = "pirate", name = "Pirate" },
+                overrides = {
+                    BTL_LOCK_IN = { pirate = "Make Fast" },
+                    BTL_CHANGE = { pirate = "Swap 'Em" },
+                },
+            }))
+            truthy(t.setLanguage("pirate"))
+            eq(#refreshed, 1)
+            eq(refreshed[1], asset1)
+            eq(rows1[1].Texts[2], "Make Fast")
+
+            -- Simulate UE GC/reload returning a brand-new asset instance with vanilla English rows.
+            local asset2, rows2 = makeBattleAsset()
+            engine.assets.DA_LocalizeTextData_Battle = asset2
+            asset1.IsValid = function() return false end
+            -- ensureGroup() re-applies overrides on reload automatically, so the second pass inside syncLiveOverrides sees 0 delta.
+            eq(text.syncLiveOverrides(), 0)
+            eq(#refreshed, 2)
+            eq(refreshed[2], asset2)
+            eq(rows2[1].Texts[2], "Make Fast")
+            eq(rows2[2].Texts[2], "Swap 'Em")
+
+            -- Simulate silent PostLoad deserialization resetting live rows in place.
+            rows2[1].Texts[2] = "Lock In"
+            rows2[2].Texts[2] = "Change"
+            eq(text.syncLiveOverrides(), 2)
+            eq(#refreshed, 3)
+            eq(refreshed[3], asset2)
+            eq(rows2[1].Texts[2], "Make Fast")
+            eq(rows2[2].Texts[2], "Swap 'Em")
+        end)
+    end)
+    _G.RefreshLocalizeTextData = savedRefresh
+    if not ok then error(err, 0) end
 end)

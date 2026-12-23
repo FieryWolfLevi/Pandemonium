@@ -488,6 +488,13 @@ pub trait Backend: 'static {
         Err("texture import is not supported by this backend".to_string())
     }
 
+    /// Re-register a live `LocalizeTextData` asset into `FStringTableRegistry`
+    /// and `FTextLocalizationManager` (`PolyglotTextSource` + live display
+    /// table + `DirtyTextRevision()`). Game thread only.
+    fn refresh_localize_text_data(&self, _object: Obj) -> Result<(), String> {
+        Err("RefreshLocalizeTextData is not supported by this backend".to_string())
+    }
+
     /// Write a reflection dump (per-package JSON plus one `.usmap`) to
     /// `out_dir`.  `filter` is an optional package prefix such as
     /// `/Script/Bacchus` or `/Game/Bacchus`.

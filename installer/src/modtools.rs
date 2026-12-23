@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::discovery;
 use crate::error::{Context, Error, Result};
+use crate::overlays;
 use crate::release::sha256_hex;
 
 pub fn usage() -> &'static str {
@@ -20,10 +22,13 @@ pub fn usage() -> &'static str {
 USAGE:
     PandemoniumInstaller pndm validate <dir>
     PandemoniumInstaller pndm pack <dir> [--out DIR]
+    PandemoniumInstaller pndm overlays build [--game DIR] [--force]
+    PandemoniumInstaller pndm overlays status [--game DIR]
 
 COMMANDS:
     validate  Check mod.json against the mod schema and the loader's rules
     pack      Build <id>-<version>.zip plus SHA256SUMS
+    overlays  Pre-composite enabled video overlays against the game pak cache
 
 The same commands also work when the binary is named `pndm`."
 }
@@ -36,12 +41,123 @@ pub fn run(args: &[String]) -> Result<()> {
     match command.as_str() {
         "validate" => cmd_validate(&args[1..]),
         "pack" => cmd_pack(&args[1..]),
+        "overlays" => cmd_overlays(&args[1..]),
         "help" | "-h" | "--help" => {
             println!("{}", usage());
             Ok(())
         }
         other => Err(Error::new(format!(
             "unknown pndm command: {other}\n\n{}",
+            usage()
+        ))),
+    }
+}
+
+fn resolve_game_dir(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(dir) = explicit {
+        return Ok(dir);
+    }
+    let found = discovery::discover();
+    found
+        .games
+        .first()
+        .map(|inst| inst.root.clone())
+        .ok_or_else(|| {
+            Error::new(
+                "could not auto-detect PUKEY GODDESS SHOT TRICK install; pass --game <dir>",
+            )
+        })
+}
+
+fn cmd_overlays(args: &[String]) -> Result<()> {
+    let Some(sub) = args.first() else {
+        return Err(Error::new(format!(
+            "pndm overlays needs a subcommand (build or status)\n\n{}",
+            usage()
+        )));
+    };
+    match sub.as_str() {
+        "build" => {
+            let mut game_dir: Option<PathBuf> = None;
+            let mut force = false;
+            let mut iter = args[1..].iter();
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--game" | "--game-dir" => {
+                        game_dir = Some(PathBuf::from(
+                            iter.next()
+                                .ok_or_else(|| Error::new("--game needs a directory"))?,
+                        ));
+                    }
+                    "--force" => force = true,
+                    "--help" | "-h" => {
+                        println!("{}", usage());
+                        return Ok(());
+                    }
+                    other => {
+                        return Err(Error::new(format!(
+                            "unknown option for pndm overlays build: {other}"
+                        )));
+                    }
+                }
+            }
+            let game = resolve_game_dir(game_dir)?;
+            let summary = overlays::build_overlays(&game, force)?;
+            for warning in &summary.warnings {
+                eprintln!("warning: {warning}");
+            }
+            println!(
+                "Overlays cache ready at {}: {} matched, {} built, {} cached, {} pruned",
+                summary.cache_dir.display(),
+                summary.matched,
+                summary.built,
+                summary.cached,
+                summary.pruned
+            );
+            Ok(())
+        }
+        "status" => {
+            let mut game_dir: Option<PathBuf> = None;
+            let mut iter = args[1..].iter();
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--game" | "--game-dir" => {
+                        game_dir = Some(PathBuf::from(
+                            iter.next()
+                                .ok_or_else(|| Error::new("--game needs a directory"))?,
+                        ));
+                    }
+                    "--help" | "-h" => {
+                        println!("{}", usage());
+                        return Ok(());
+                    }
+                    other => {
+                        return Err(Error::new(format!(
+                            "unknown option for pndm overlays status: {other}"
+                        )));
+                    }
+                }
+            }
+            let game = resolve_game_dir(game_dir)?;
+            let summary = overlays::status_overlays(&game)?;
+            for warning in &summary.warnings {
+                eprintln!("warning: {warning}");
+            }
+            println!(
+                "Overlays cache {}: {} matched, {} cached, {} pending",
+                summary.cache_dir.display(),
+                summary.matched,
+                summary.cached,
+                summary.pending
+            );
+            Ok(())
+        }
+        "help" | "-h" | "--help" => {
+            println!("{}", usage());
+            Ok(())
+        }
+        other => Err(Error::new(format!(
+            "unknown pndm overlays subcommand: {other}\n\n{}",
             usage()
         ))),
     }

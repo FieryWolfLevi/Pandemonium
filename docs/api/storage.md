@@ -57,6 +57,10 @@ end
 | `store:isOpen()` | Returns `true` while open and the mod is enabled |
 | `store:close()` | Flushes pending changes and closes the handle |
 
+If a write, flush or close fails, `save`/`flush` return `false, err` (`set`/`delete`/`clear` do so when auto-save is
+on); the existing file on disk is preserved and the change stays pending so a later `save()` can retry it while the
+handle is open. `close()` reports a pending flush failure the same way.
+
 ## `saveNamespace` isolation
 
 In `mod.json`, you may set `"saveNamespace": "my_shared_namespace"` (1–64 safe characters:

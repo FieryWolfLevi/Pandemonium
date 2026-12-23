@@ -166,8 +166,9 @@ local function mockMixer(env)
 end
 
 -- A Mod table with just what api.media needs: a text snapshot and a dialogue event bus.
-local function modWithText(env, entries, id, dir, lang)
-    local handlers, offs = {}, {}
+local function modWithText(env, entries, id, dir, lang, owner)
+    local handlers = env.handlers or {}
+    local offs = {}
     local Mod = {
         id = id or "M",
         lang = { current = function() return lang or "en" end },
@@ -177,6 +178,7 @@ local function modWithText(env, entries, id, dir, lang)
         },
         game = {
             on = function(name, fn)
+                if owner and owner.enabled == false then return function() return false end end
                 handlers[name] = handlers[name] or {}
                 table.insert(handlers[name], fn)
                 local off = function()
@@ -186,6 +188,9 @@ local function modWithText(env, entries, id, dir, lang)
                     return false
                 end
                 offs[#offs + 1] = off
+                if owner then
+                    return require("core.ownership").subscription(owner, "game event " .. tostring(name), off)
+                end
                 return off
             end,
         },
@@ -902,4 +907,594 @@ test("audio: repeated replace/restore cycles do not accumulate mod cleanups", fu
             eq(wave.Volume, 1)
         end
     end)
+end)
+
+test("audio: custom language voice replacement matches base source and custom text", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key.ogg", "ogg")
+    local oldText = package.loaded["api.text"]
+    package.loaded["api.text"] = nil
+    local textMod = require("api.text")
+    local LANGS = textMod.LANGUAGES
+    local function mkArray(values)
+        local methods = {
+            GetArrayNum = function(self) return #self.values end,
+            ForEach = function(self, fn) for i, v in ipairs(self.values) do fn(i, v) end end,
+        }
+        return setmetatable({ values = values }, {
+            __index = function(self, k)
+                if type(k) == "number" then return self.values[k] end
+                return methods[k]
+            end,
+            __tostring = function(self) return "TArray(" .. #self.values .. ")" end,
+        })
+    end
+    local function mkStruct(fields)
+        return setmetatable({ fields = fields }, {
+            __index = function(self, k) return self.fields[k] end,
+            __tostring = function() return "TStruct" end,
+        })
+    end
+    local function mkRow(key, en, ja)
+        local values = {}
+        for i, code in ipairs(LANGS) do
+            if code == "en" then values[i] = en
+            elseif code == "ja" then values[i] = ja or en
+            else values[i] = en end
+        end
+        return mkStruct({ Key = key, Texts = mkArray(values) })
+    end
+    local run = function()
+        withEnv(env, function()
+            media._reset()
+            local mx = mockMixer(env)
+            env.culture = "ja-JP"
+            local lib = {
+                IsValid = function() return true end,
+                GetCurrentLanguage = function() return env.culture end,
+                SetCurrentLanguage = function(_, code) env.culture = code; return true end,
+            }
+            env.sounds["/Script/Engine.Default__KismetInternationalizationLibrary"] = lib
+            local asset = {
+                Languages = mkArray(LANGS),
+                LocalizeTexts = mkArray({ mkRow("KEY", "Base English line", "日本語のセリフ") }),
+                IsValid = function() return true end,
+                GetName = function() return "DA_LocalizeTextData_UI" end,
+                GetFullName = function() return "/Game/Bacchus/Text/DA_LocalizeTextData_UI.DA_LocalizeTextData_UI" end,
+            }
+            env.sounds["/Game/Bacchus/Text/DA_LocalizeTextData_UI"] = asset
+
+            local m = { id = "M", dir = dir, cleanups = {} }
+            local Mod = { id = "M", log = { warn = function() end }, lang = { current = function() return env.culture end } }
+            local textFacade = textMod.forMod(m, { fs = fs }, Mod)
+            Mod.text = textFacade
+            local bus = require("api.game_events").new()
+            Mod.game = { bus = bus, on = function(name, fn) return bus.on(name, fn) end }
+            local facade = media.forMod(m, { fs = fs, gameBus = bus }, Mod)
+            local h = assert(facade.audio.replace("KEY", "voice/key.ogg"))
+
+            local bundle = assert(textFacade.registerBundle({
+                language = { code = "pirate", name = "Pirate", fallback = "en" },
+                overrides = { KEY = { pirate = "Pirate line for KEY" } },
+            }))
+            T.truthy(bundle)
+            T.truthy(textFacade.setLanguage("pirate"))
+            eq(env.culture, "ja-JP", "custom language keeps the base game culture")
+            eq(textFacade.get("KEY", "ja"), "日本語のセリフ", "custom override does not poison the base column")
+            eq(textFacade.get("KEY", "pirate"), "Pirate line for KEY")
+
+            local function emit(text)
+                local before = #mx.plays
+                bus.emit("dialogue", text, "Femme")
+                return #mx.plays > before, #mx.plays > 0 and mx.plays[#mx.plays].id.path:match("([^/]+)$") or nil
+            end
+
+            local played, file = emit("日本語のセリフ")
+            T.truthy(played, "original base-culture source text triggers the voice replacement")
+            eq(file, "key.ogg")
+
+            played, file = emit("Pirate line for KEY")
+            T.truthy(played, "active custom-language display text also triggers")
+            eq(file, "key.ogg")
+
+            played, file = emit("KEY")
+            T.truthy(played, "a bare key still triggers")
+            eq(file, "key.ogg")
+
+            local before = #mx.plays
+            emit("Base English line")
+            eq(#mx.plays, before, "a different language's line does not trigger")
+
+            -- Built-in ja behaviour is retained: no ja override, the source ja line matches.
+            T.truthy(textFacade.setLanguage("ja"))
+            eq(env.culture, "ja")
+            played, file = emit("日本語のセリフ")
+            T.truthy(played, "built-in ja source text triggers the voice replacement")
+            eq(file, "key.ogg")
+
+            T.truthy(h:restore())
+            T.truthy(bundle:restore())
+        end)
+    end
+    local ok, err = xpcall(run, debug.traceback)
+    package.loaded["api.text"] = oldText
+    if not ok then error(err, 0) end
+end)
+
+test("audio: disabling the first voice mod keeps a later mod's dialogue handler", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/keyA.ogg", "ogg")
+    T.write(dir .. "voice/keyB.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local mA = { id = "A", dir = dir, cleanups = {}, enabled = true }
+        local mB = { id = "B", dir = dir, cleanups = {}, enabled = true }
+        local ModA = modWithText(env, { { key = "KEY_A", text = "Line A" } }, "A", dir, "en", mA)
+        local ModB = modWithText(env, { { key = "KEY_B", text = "Line B" } }, "B", dir, "en", mB)
+        local modA = media.forMod(mA, { fs = fs }, ModA)
+        local modB = media.forMod(mB, { fs = fs }, ModB)
+        local hA = assert(modA.audio.replace("KEY_A", "voice/keyA.ogg"))
+        local hB = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].id.path, dir .. "voice/keyB.ogg")
+
+        -- Disable A: its game.on subscription is unsubscribed, while B's replacement remains.
+        mA.enabled = false
+        local ok, err = require("core.ownership").drain(mA.cleanups)
+        T.truthy(ok, tostring(err))
+
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, 2, "B's voice replacement still has a dialogue handler")
+        eq(mx.plays[2].id.path, dir .. "voice/keyB.ogg")
+
+        -- Disabling A must not leave a handler for A's removed replacement.
+        local before = #mx.plays
+        emitDialogue(env, "Line A")
+        eq(#mx.plays, before)
+
+        -- Restoring the last replacement removes the handler cleanly and leaves no cleanup.
+        T.truthy(hB:restore())
+        eq(#mB.cleanups, 0)
+        before = #mx.plays
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, before)
+
+        -- Replacing again after teardown installs a fresh working handler.
+        local hB2 = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        emitDialogue(env, "Line B")
+        eq(#mx.plays, before + 1)
+        T.truthy(hB2:restore())
+        eq(#mB.cleanups, 0)
+        local _ = hA
+    end)
+end)
+
+test("audio: shared dialogue bus keeps the handler when the first mod disables", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/keyA.ogg", "ogg")
+    T.write(dir .. "voice/keyB.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local bus = require("api.game_events").new()
+        local mA = { id = "A", dir = dir, cleanups = {}, enabled = true }
+        local mB = { id = "B", dir = dir, cleanups = {}, enabled = true }
+        local ModA = modWithText(env, { { key = "KEY_A", text = "Line A" } }, "A", dir, "en", mA)
+        local ModB = modWithText(env, { { key = "KEY_B", text = "Line B" } }, "B", dir, "en", mB)
+        local modA = media.forMod(mA, { fs = fs, gameBus = bus }, ModA)
+        local modB = media.forMod(mB, { fs = fs, gameBus = bus }, ModB)
+        local hA = assert(modA.audio.replace("KEY_A", "voice/keyA.ogg"))
+        local hB = assert(modB.audio.replace("KEY_B", "voice/keyB.ogg"))
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, 1)
+
+        mA.enabled = false
+        local ok, err = require("core.ownership").drain(mA.cleanups)
+        T.truthy(ok, tostring(err))
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, 2)
+        T.truthy(hB:restore())
+        local before = #mx.plays
+        bus.emit("dialogue", "Line B", "Femme")
+        eq(#mx.plays, before)
+        local _ = hA
+    end)
+end)
+
+test("audio: duplicate voice lines choose deterministically and base lines distinguish keys", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key_a.ogg", "ogg")
+    T.write(dir .. "voice/key_b.ogg", "ogg")
+    local activeEntries = {
+        { key = "KEY_B", text = "Same Pirate line" },
+        { key = "KEY_A", text = "Same Pirate line" },
+    }
+    local baseEntries = {
+        { key = "KEY_A", text = "Base A line" },
+        { key = "KEY_B", text = "Base B line" },
+    }
+    local function run(order)
+        local winner, baseWinner
+        withEnv(env, function()
+            media._reset()
+            local mx = mockMixer(env)
+            local Mod = modWithText(env, activeEntries, "M", dir, "en")
+            Mod.text.currentLanguage = function() return "pirate" end
+            Mod.text.entries = function(lang)
+                if lang == "pirate" then return activeEntries end
+                return baseEntries
+            end
+            local m = { id = "M", dir = dir, cleanups = {} }
+            local facade = media.forMod(m, { fs = fs }, Mod)
+            for _, key in ipairs(order) do
+                assert(facade.audio.replace(key, "voice/" .. key:lower() .. ".ogg"))
+            end
+            emitDialogue(env, "Same Pirate line")
+            winner = mx.plays[1] and mx.plays[1].id.path:match("([^/]+)$") or nil
+            mx.plays = {}
+            emitDialogue(env, "Base B line")
+            baseWinner = mx.plays[1] and mx.plays[1].id.path:match("([^/]+)$") or nil
+        end)
+        return winner, baseWinner
+    end
+    local w1, b1 = run({ "KEY_B", "KEY_A" })
+    local w2, b2 = run({ "KEY_A", "KEY_B" })
+    eq(w1, "key_a.ogg")
+    eq(w2, "key_a.ogg")
+    eq(b1, "key_b.ogg")
+    eq(b2, "key_b.ogg")
+end)
+
+test("audio: a failed duplicate voice file falls through to the next matching key", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/key_a.ogg", "bad")
+    T.write(dir .. "voice/key_b.ogg", "good")
+    withEnv(env, function()
+        media._reset()
+        local mx = mockMixer(env)
+        local originalPlay = mx.play
+        mx.play = function(id, opts)
+            if tostring(id.path):find("key_a.ogg", 1, true) then
+                return nil, "cannot decode file"
+            end
+            return originalPlay(id, opts)
+        end
+        local entries = {
+            { key = "KEY_A", text = "Shared voice line" },
+            { key = "KEY_B", text = "Shared voice line" },
+        }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {} }
+        local facade = media.forMod(m, { fs = fs }, Mod)
+        assert(facade.audio.replace("KEY_B", "voice/key_b.ogg"))
+        assert(facade.audio.replace("KEY_A", "voice/key_a.ogg"))
+        emitDialogue(env, "Shared voice line")
+        eq(#mx.plays, 1)
+        eq(mx.plays[1].id.path, dir .. "voice/key_b.ogg")
+    end)
+end)
+
+test("audio: RegisterVoice, SpawnSound2D, PlaySound2D trigger replacements and dedup with dialogue", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    local unregCalls = {}
+    withEnv(env, function()
+        media._reset()
+        local hooks = {}
+        local origReg = _G.RegisterHook
+        _G.RegisterHook = function(path, pre, post)
+            hooks[path] = { pre = pre, post = post }
+            if origReg then pcall(origReg, path, pre, post) end
+            return 10, 20
+        end
+        _G.UnregisterHook = function(path, preId, postId)
+            unregCalls[#unregCalls + 1] = path
+            return true
+        end
+        local mx = mockMixer(env)
+        local entries = { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = fs }, Mod)
+        local h = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+
+        T.truthy(hooks["/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice"], "RegisterVoice hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:SpawnSound2D"], "SpawnSound2D hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:PlaySound2D"], "PlaySound2D hook installed")
+        T.truthy(hooks["/Script/Engine.GameplayStatics:CreateSound2D"], "CreateSound2D hook installed")
+        T.truthy(hooks["/Script/Engine.AudioComponent:Play"], "AudioComponent:Play hook installed")
+        T.truthy(hooks["/Script/Engine.AudioComponent:SetSound"], "AudioComponent:SetSound hook installed")
+        T.truthy(hooks["/Script/Bacchus.BCS_AudioLibrary:PlaySE"], "BCS_AudioLibrary:PlaySE hook installed")
+        T.truthy(hooks["/Script/Bacchus.BCS_AudioSubsystem:PlayManagedSE"], "BCS_AudioSubsystem:PlayManagedSE hook installed")
+        T.truthy(hooks["/Script/UMG.UserWidget:PlaySound"], "UserWidget:PlaySound hook installed")
+
+        local sound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/Voice/SYS_SETTINGS_030.SYS_SETTINGS_030" end,
+            GetName = function() return "SYS_SETTINGS_030" end,
+        }
+        local comp = {
+            IsValid = function() return true end,
+            Sound = sound,
+        }
+
+        local function param(v) return { get = function() return v end } end
+        -- RegisterVoice triggers replacement even without MainGame dialogue event.
+        hooks["/Script/Bacchus.BCS_VoiceEffectSubsystem:RegisterVoice"].pre(nil, param(comp))
+        eq(#mx.plays, 1)
+
+        -- Immediate dialogue event for the same line deduplicates instead of restarting.
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 1)
+
+        -- SpawnSound2D triggers replacement directly by SoundWave.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:SpawnSound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 2)
+
+        -- PlaySound2D triggers replacement directly by SoundWave.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:PlaySound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 3)
+
+        -- CreateSound2D triggers replacement and deduplicates with AudioComponent:Play + dialogue.
+        media.stopVoice()
+        hooks["/Script/Engine.GameplayStatics:CreateSound2D"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 4)
+        hooks["/Script/Engine.AudioComponent:Play"].pre(comp)
+        eq(#mx.plays, 4)
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 4)
+
+        -- AudioComponent:Play also triggers directly when it fires first.
+        media.stopVoice()
+        hooks["/Script/Engine.AudioComponent:Play"].pre(comp)
+        eq(#mx.plays, 5)
+
+        -- SetSound / PlaySE / PlayManagedSE / UserWidget:PlaySound trigger directly.
+        media.stopVoice()
+        hooks["/Script/Engine.AudioComponent:SetSound"].pre(comp, param(sound))
+        eq(#mx.plays, 6)
+        media.stopVoice()
+        hooks["/Script/Bacchus.BCS_AudioLibrary:PlaySE"].pre(nil, nil, param(sound))
+        eq(#mx.plays, 7)
+        media.stopVoice()
+        hooks["/Script/Bacchus.BCS_AudioSubsystem:PlayManagedSE"].pre(nil, param(sound))
+        eq(#mx.plays, 8)
+        media.stopVoice()
+        hooks["/Script/UMG.UserWidget:PlaySound"].pre(nil, param(sound))
+        eq(#mx.plays, 9)
+
+        -- Restoring the last replacement unregisters all 9 direct voice hooks.
+        T.truthy(h:restore())
+        eq(#unregCalls, 9)
+    end)
+end)
+
+test("media: NotifyOnNewObject AudioComponent catches C++ voice playback with 30ms retry and dedup", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local notified = {}
+        local pendingDelays = {}
+        _G.NotifyOnNewObject = function(cls, cb)
+            notified[cls] = cb
+            return true
+        end
+        _G.ExecuteWithDelay = function(ms, fn)
+            pendingDelays[#pendingDelays + 1] = { ms = ms, fn = fn }
+            return true
+        end
+        local mx = mockMixer(env)
+        local entries = { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = require("core.fs") }, Mod)
+        assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+
+        T.truthy(type(notified["/Script/Engine.AudioComponent"]) == "function", "AudioComponent observer installed")
+        local sound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/Voice/SYS_SETTINGS_030.SYS_SETTINGS_030" end,
+            GetName = function() return "SYS_SETTINGS_030" end,
+        }
+        -- Immediate Sound present on newly constructed AudioComponent.
+        notified["/Script/Engine.AudioComponent"]({ IsValid = function() return true end, Sound = sound })
+        eq(#mx.plays, 1)
+        -- Immediate dialogue event deduplicates cleanly.
+        media.onDialogueText("Welcome to settings!")
+        eq(#mx.plays, 1)
+
+        -- Sound assigned shortly after allocation: caught by the 30ms retry.
+        media.stopVoice()
+        local delayedComp = { IsValid = function() return true end, Sound = nil }
+        notified["/Script/Engine.AudioComponent"](delayedComp)
+        eq(#mx.plays, 1)
+        eq(#pendingDelays, 1)
+        eq(pendingDelays[1].ms, 30)
+        delayedComp.Sound = sound
+        pendingDelays[1].fn()
+        eq(#mx.plays, 2)
+    end)
+end)
+
+test("media: onDialogueText builds one shared reverse index across 60 voice replacements", function()
+    media._reset()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    local entries = {}
+    for i = 1, 60 do
+        local key = string.format("SYS_LINE_%03d", i)
+        entries[i] = { key = key, text = "Line number " .. i }
+        T.write(dir .. "voice/" .. key .. ".ogg", "ogg")
+    end
+    local fs = require("core.fs")
+    withEnv(env, function()
+        mockMixer(env)
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local entriesCalls = 0
+        local origEntries = Mod.text.entries
+        Mod.text.entries = function(lang)
+            entriesCalls = entriesCalls + 1
+            return origEntries(lang)
+        end
+        local textModule = require("api.text")
+        local detectCalls = 0
+        local origDetect = textModule.detectGameLanguage
+        textModule.detectGameLanguage = function(...)
+            detectCalls = detectCalls + 1
+            return origDetect(...)
+        end
+        local ok, err = pcall(function()
+            local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+            local facade = media.forMod(m, { fs = fs }, Mod)
+            for i = 1, 60 do
+                local key = string.format("SYS_LINE_%03d", i)
+                assert(facade.audio.replace(key, "voice/" .. key .. ".ogg"))
+            end
+            eq(media.onDialogueText("Line number 42"), "sys_line_042")
+            eq(entriesCalls, 1)
+            eq(detectCalls, 1)
+            -- Subsequent dialogue lookup reuses the shared index without rebuilding
+            -- (detectGameLanguage is checked once per dialogue line against text.lua's cache,
+            -- not once per registered voice replacement).
+            eq(media.onDialogueText("Line number 17"), "sys_line_017")
+            eq(entriesCalls, 1)
+            eq(detectCalls, 2)
+        end)
+        textModule.detectGameLanguage = origDetect
+        if not ok then error(err, 0) end
+    end)
+end)
+
+test("media: voiceVolume caches SC_Voice SoundClass across repeated calls", function()
+    media._reset()
+    local env = makeEnv()
+    local sc = env.makeObj("SC_Voice", "SoundClass", "/Game/Bacchus/Audio/SC_Voice")
+    sc.Properties = { Volume = 0.75 }
+    local scans = 0
+    withEnv(env, function()
+        local origFindAll = _G.FindAllOf
+        _G.FindAllOf = function(cls)
+            if cls == "SoundClass" then
+                scans = scans + 1
+                return { sc }
+            end
+            return origFindAll(cls)
+        end
+        eq(media.voiceVolume(), 0.75)
+        eq(media.voiceVolume(), 0.75)
+        sc.Properties.Volume = 0.5
+        eq(media.voiceVolume(), 0.5)
+        eq(scans, 1)
+    end)
+    media._reset()
+end)
+
+test("media: audio.replace uses StaticFindObject only (never LoadAsset)", function()
+    media._reset()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/KEY_FAST.ogg", "ogg")
+    local loadCalls = 0
+    withEnv(env, function()
+        mockMixer(env)
+        _G.LoadAsset = function(path)
+            loadCalls = loadCalls + 1
+            return env.sounds[path]
+        end
+        local m = { id = "FastVoice", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = fs }, { log = { warn = function() end, info = function() end } })
+        assert(facade.audio.replace("KEY_FAST", "voice/KEY_FAST.ogg"))
+        eq(loadCalls, 0, "audio.replace must not call LoadAsset synchronously")
+    end)
+    media._reset()
+end)
+
+test("media: replaceCachedOverlay coalesces applyAll into one deferred pass", function()
+    media._reset()
+    local env = makeEnv()
+    local applyCalls = 0
+    local origApplyAll = media.applyAll
+    media.applyAll = function()
+        applyCalls = applyCalls + 1
+        return origApplyAll()
+    end
+    local ok, err = pcall(function()
+        withEnv(env, function()
+            local m = { id = "CacheMod", dir = "", cleanups = {}, enabled = true }
+            assert(media.replaceCachedOverlay(m, "T_FAM_ONE", "/cache/one.mp4"))
+            assert(media.replaceCachedOverlay(m, "T_FAM_TWO", "/cache/two.mp4"))
+            assert(media.replaceCachedOverlay(m, "T_FAM_THREE", "/cache/three.mp4"))
+            eq(applyCalls, 0, "expected applyAll to be deferred")
+            pump(env)
+            eq(applyCalls, 1, "expected 3 replaceCachedOverlay calls to coalesce into 1 applyAll")
+        end)
+    end)
+    media.applyAll = origApplyAll
+    media._reset()
+    if not ok then error(err, 0) end
+end)
+
+test("media: findReplacementForSource invalidates stale savedOwner on address reuse", function()
+    media._reset()
+    local env = makeEnv()
+    local srcA = env.makeObj("T_FAM_A", "FileMediaSource", "/Game/Bacchus/Movie/Fam/T_FAM_A")
+    srcA.FilePath = "Content/Bacchus/Movie/Fam/T_FAM_A.mp4"
+    srcA.__addr = 0xABCD
+    local srcB = env.makeObj("T_FAM_B", "FileMediaSource", "/Game/Bacchus/Movie/Fam/T_FAM_B")
+    srcB.FilePath = "Content/Bacchus/Movie/Fam/T_FAM_B.mp4"
+    srcB.__addr = 0xABCD
+    env.sources[1] = srcA
+    withEnv(env, function()
+        local m = { id = "OwnerMod", dir = "", cleanups = {}, enabled = true }
+        assert(media.replaceCachedOverlay(m, "T_FAM_A", "/cache/T_FAM_A.mp4"))
+        pump(env)
+        local repA = media.findReplacementForSource(srcA)
+        T.truthy(repA and repA.name == "T_FAM_A")
+        -- Simulate GC freeing srcA and allocating unrelated srcB at the same address.
+        eq(media.findReplacementForSource(srcB), nil, "stale savedOwner must not match unrelated source reusing address")
+    end)
+    media._reset()
+end)
+
+test("media: loadSound prefers StaticFindObject before falling back to LoadAsset", function()
+    media._reset()
+    local env = makeEnv()
+    local loadedObj = env.makeObj("Soul_Gain", "SoundWave", "/Game/Bacchus/Audio/SE/Soul_Gain.Soul_Gain")
+    local loadCalls = 0
+    local findCalls = 0
+    local prevFind = _G.StaticFindObject
+    local prevLoad = _G.LoadAsset
+    _G.StaticFindObject = function(path)
+        findCalls = findCalls + 1
+        if path == "/Game/Bacchus/Audio/SE/Soul_Gain.Soul_Gain" then return loadedObj end
+        return nil
+    end
+    _G.LoadAsset = function(path)
+        loadCalls = loadCalls + 1
+        if path == "/Game/Bacchus/Audio/SE/Uncached" then return loadedObj end
+        return nil
+    end
+    local ok, err = pcall(function()
+        eq(media.loadSound("/Game/Bacchus/Audio/SE/Soul_Gain"), loadedObj)
+        eq(loadCalls, 0, "must not call LoadAsset when already found via StaticFindObject")
+        T.truthy(findCalls >= 1)
+        eq(media.loadSound("/Game/Bacchus/Audio/SE/Uncached"), loadedObj)
+        eq(loadCalls, 1, "must fall back to LoadAsset when not loaded")
+    end)
+    _G.StaticFindObject = prevFind
+    _G.LoadAsset = prevLoad
+    media._reset()
+    if not ok then error(err, 0) end
 end)

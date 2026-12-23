@@ -387,3 +387,19 @@ fn restore_references_rejects_a_bad_table() {
         "#,
     );
 }
+
+#[test]
+fn refresh_localize_text_data_validates_argument_and_calls_backend() {
+    let fixture = fixture(Mock::new());
+    fixture.run(
+        r#"
+        local ok, err = RefreshLocalizeTextData("not an object")
+        assert(ok == nil)
+        assert(type(err) == "string" and err:find("LocalizeTextData"))
+        local old = StaticFindObject("/Game/Tex/T_Old.T_Old")
+        local ok2, err2 = RefreshLocalizeTextData(old)
+        assert(ok2 == nil)
+        assert(type(err2) == "string" and err2:find("not supported"))
+        "#,
+    );
+}

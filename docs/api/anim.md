@@ -36,6 +36,8 @@ calls `Montage_Stop`; omitting the montage uses Unreal's null-montage default. A
 out defaults to 0.2 seconds. Every playback started through this API is stopped with its
 configured blend out when the owning mod is disabled, if its AnimInstance is still valid.
 
+
+`Mod.anim.apiVersion` returns the loader's mod API semver, the same string as `Mod.apiVersion`.
 This slice does not provide completion callbacks, montage chaining, actor discovery,
 game-specific turn control, or validation in a running game. Unreal function names and
 parameter behavior should be confirmed in-game before a mod depends on them.

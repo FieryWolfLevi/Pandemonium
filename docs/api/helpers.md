@@ -63,6 +63,12 @@ assert(Mod.util.json.decode(encoded)[3] == "lime")
 | `Mod.game.rules.clear(name)` | Remove a stored override. This does not undo effects already applied. |
 | `Mod.trophies.get(id)` | Look up one mod trophy, or return nil for an unknown ID. |
 
+## Mod metadata fields
+
+`Mod.name` is the display name from `mod.json`; `Mod.dir` is the mod folder relative to the
+game's working directory (ending in `/`); `Mod.loadStage` is `"ready"` by default or `"early"`
+when the manifest requests early startup.
+
 ## Run lifecycle internals
 
 The loader normally manages these methods. For routine storage use `Mod.run.get`, `Mod.run.set`
@@ -72,3 +78,4 @@ and `Mod.run.onReset`. Calling lifecycle methods manually can clear data or deta
 - `Mod.run.track(state)` updates the recorded level and round for an existing run.
 - `Mod.run.onGameStart(state)` handles a start observation and can reset the store when a new run begins.
 - `Mod.run.close()` detaches lifecycle subscriptions and clears reset handlers.
+- `Mod.run.handlers` is the internal reset-handler list managed by `Mod.run.onReset` and `Mod.run.close`.

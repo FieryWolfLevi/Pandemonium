@@ -2411,11 +2411,12 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
     let pid = unsafe { GetCurrentProcessId() };
     log.log("M1 startup");
     log.log(&format!(
-        "early: worker init in {} (early_mods={}, paks_copied={}, paks_removed={})",
+        "early: worker init in {} (early_mods={}, paks_copied={}, paks_removed={}, paks_failed={})",
         millis(early_elapsed),
         early_scan.early_mods.len(),
         early_scan.paks_copied,
-        early_scan.paks_removed
+        early_scan.paks_removed,
+        early_scan.paks_failed
     ));
     log.log(&format!("time: {} (local)", local_timestamp()));
     if paths.switch("debug").exists() {

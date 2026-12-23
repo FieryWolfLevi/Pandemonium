@@ -343,6 +343,56 @@ test("integration assets: replace png/ogg/mp4/json reach the mocked natives and 
     end)
 end)
 
+test("integration assets: main.lua-style marker gate loads voices or warns loudly", function()
+    withEnv(function(env)
+        local function runGate(modDir, id)
+            local m = { id = id, name = id, version = "1", dir = modDir, handlers = { config = {}, title = {} },
+                dependencies = {}, enabled = true, cleanups = {} }
+            local envMod, Mod = modenv.create(m, { fs = fs, getSetting = function() end,
+                setSetting = function() return true end,
+                shared = { conflicts = require("core.conflicts") } })
+            local src = [[
+local marker = Mod.dir and io.open(Mod.dir .. "replace/.voices_ready", "r")
+if marker then
+    marker:close()
+    local count, err = Mod.assets.replaceFromFolder("replace", { bus = "voice" })
+    if count and count > 0 then
+        Mod.log.info("Loaded %d voice replacement(s).", count)
+    elseif err then
+        Mod.log.warn("Could not load voice replacements: %s", tostring(err))
+    else
+        Mod.log.warn("No voice replacements found under replace/.")
+    end
+else
+    Mod.log.warn("Voice marker replace/.voices_ready is missing for %s", tostring(Mod.dir))
+end
+]]
+            local chunk = assert(load(src, "@" .. modDir .. "main.lua", "t", envMod))
+            chunk()
+            return Mod, m
+        end
+
+        local dir = T.tmpdir()
+        T.write(dir .. "replace/Content/Bacchus/Audio/Voice/KEY.ogg", "ogg")
+        T.write(dir .. "replace/.voices_ready", "ready")
+        local before = #T.logs
+        local Mod = runGate(dir, "GatePresent")
+        local joined = table.concat(T.logs, "\n", before + 1)
+        T.contains(joined, "Loaded 1 voice replacement(s).")
+        T.truthy(Mod.assets.restoreAll() == 1, "voice replacement was installed and restorable")
+
+        local dir2 = T.tmpdir()
+        T.write(dir2 .. "replace/Content/Bacchus/Audio/Voice/KEY.ogg", "ogg")
+        before = #T.logs
+        local Mod2 = runGate(dir2, "GateMissing")
+        joined = table.concat(T.logs, "\n", before + 1)
+        T.contains(joined, "Voice marker replace/.voices_ready is missing")
+        T.contains(joined, "GateMissing")
+        T.falsy(joined:find("Loaded ", 1, true), "no voice load without the marker")
+        Mod2.assets.restoreAll()
+    end)
+end)
+
 test("integration assets: an addLine voice file plays through PndmAudio on the voice bus", function()
     withEnv(function(env)
         local Mod, m = newMod("AsC")
