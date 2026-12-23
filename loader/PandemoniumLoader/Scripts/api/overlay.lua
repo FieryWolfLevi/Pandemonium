@@ -27,10 +27,10 @@ local CLASS_MEDIA_PLAYER = "/Script/MediaAssets.MediaPlayer"
 local CLASS_MEDIA_TEXTURE = "/Script/MediaAssets.MediaTexture"
 local CLASS_STATIC_MESH_ACTOR = "/Script/Engine.StaticMeshActor"
 
-local DEFAULT_SYNC_THRESHOLD_TICKS = 500000 -- 50 ms (~1.2 frames at 24 fps)
-local INITIAL_SYNC_THRESHOLD_TICKS = 250000 -- 25 ms snap tolerance on clip open
-local SEEK_COOLDOWN_SEC = 0.15
-local VIDEO_SYNC_INTERVAL_MS = 50
+local DEFAULT_SYNC_THRESHOLD_TICKS = 1200000 -- 120 ms (~3 frames at 24 fps)
+local INITIAL_SYNC_THRESHOLD_TICKS = 1000000 -- 100 ms initial alignment tolerance
+local SEEK_COOLDOWN_SEC = 0.75
+local VIDEO_SYNC_INTERVAL_MS = 100
 local FLIPBOOK_SYNC_INTERVAL_MS = 50
 local SEARCH_SYNC_INTERVAL_MS = 500
 local BATTLE_CHECK_INTERVAL_MS = 500
@@ -251,6 +251,13 @@ function M.shouldSeekSync(baseTicks, overlayTicks, thresholdTicks)
     if type(baseTicks) ~= "number" or type(overlayTicks) ~= "number" then return false end
     local thresh = thresholdTicks or DEFAULT_SYNC_THRESHOLD_TICKS
     return math.abs(overlayTicks - baseTicks) > thresh
+end
+
+---True when an overlay plane's +Z normal points away from the active camera.
+function M.needsCameraFacingRelayout(slotLoc, slotUp, camLoc)
+    if not slotLoc or not slotUp or not camLoc then return false end
+    local toCam = { X = camLoc.X - slotLoc.X, Y = camLoc.Y - slotLoc.Y, Z = camLoc.Z - slotLoc.Z }
+    return dot(slotUp, toCam) < 0
 end
 
 ---Resolve the active PaperSprite/BakedSourceTexture uppercase stem from a PaperFlipbook KeyFrames array
@@ -886,16 +893,20 @@ local function tickVideoSync()
                     end
                 end
                 local ready = safeCall(function() return slot.mp:IsReady() end) == true
+                local playing = safeCall(function() return slot.mp:IsPlaying() end) == true
                 local overTicks = readTicks(slot.mp)
-                if slot.needInitialSync and ready and type(baseTicks) == "number" then
-                    slot.needInitialSync = false
-                    if overTicks == nil or math.abs(overTicks - baseTicks) > INITIAL_SYNC_THRESHOLD_TICKS then
+                if ready and playing and type(baseTicks) == "number" then
+                    if slot.needInitialSync then
+                        slot.needInitialSync = false
+                        if baseTicks > INITIAL_SYNC_THRESHOLD_TICKS
+                            and (overTicks == nil or math.abs(overTicks - baseTicks) > INITIAL_SYNC_THRESHOLD_TICKS) then
+                            safeCall(function() slot.mp:Seek({ Ticks = baseTicks }) end)
+                            slot.lastSeekAt = now
+                        end
+                    elseif M.shouldSeekSync(baseTicks, overTicks) and (now - (slot.lastSeekAt or 0)) >= SEEK_COOLDOWN_SEC then
                         safeCall(function() slot.mp:Seek({ Ticks = baseTicks }) end)
                         slot.lastSeekAt = now
                     end
-                elseif M.shouldSeekSync(baseTicks, overTicks) and (now - (slot.lastSeekAt or 0)) >= SEEK_COOLDOWN_SEC then
-                    safeCall(function() slot.mp:Seek({ Ticks = baseTicks }) end)
-                    slot.lastSeekAt = now
                 end
             end
         end
@@ -967,17 +978,43 @@ local function ensureSpriteSlot(pool, idx, refActor, spawnLoc)
         safeCall(function() slot.comp:SetMaterial(0, mid) end)
         pcall(engine.pinObject, mid)
         slot.mid = mid
+        slot.midFresh = true
     end
 
     return slot
 end
 
+local function resolveEntryTexture(entry)
+    if not entry then return nil end
+    if valid(entry.object) then return entry.object end
+    if entry.loadFailed then return nil end
+    if type(entry.loader) ~= "function" then return nil end
+    local ok, tex, lerr = pcall(entry.loader)
+    if ok and valid(tex) then
+        entry.object = tex
+        return tex
+    end
+    entry.loadFailed = true
+    logWarnOnce("img_load:" .. tostring(entry.target) .. ":" .. tostring(entry.modId),
+        "could not load image overlay %s: %s", tostring(entry.path), tostring(ok and lerr or tex))
+    return nil
+end
+
 local function applySpriteTexture(slot, tex, zOrder)
     if not slot or not valid(slot.mid) or not valid(tex) then return false end
-    if slot.currentTex ~= tex then
+    if slot.currentTex ~= tex or slot.midFresh then
         safeCall(function() slot.mid:SetTextureParameterValue(makeFName("SpriteTexture"), tex) end)
         safeCall(function() slot.comp:SetMaterial(0, slot.mid) end)
         slot.currentTex = tex
+        if slot.midFresh then
+            slot.midFresh = false
+            delay(0, function()
+                if slot.currentTex == tex and valid(slot.mid) and valid(slot.comp) then
+                    safeCall(function() slot.mid:SetTextureParameterValue(makeFName("SpriteTexture"), tex) end)
+                    safeCall(function() slot.comp:SetMaterial(0, slot.mid) end)
+                end
+            end)
+        end
     end
     safeCall(function() slot.comp:SetTranslucentSortPriority(10 + math.floor(zOrder)) end)
     return true
@@ -1086,9 +1123,10 @@ syncBattleOverlays = function(force)
             overlays = M.selectActiveImageOverlays(fbKeys)
         end
         for i, entry in ipairs(overlays) do
-            if valid(entry.object) then
+            local tex = resolveEntryTexture(entry)
+            if valid(tex) then
                 local slot = ensureSpriteSlot(S.flipbookSlots, i, actor, safeCall(function() return pm:K2_GetComponentLocation() end))
-                if slot and applySpriteTexture(slot, entry.object, entry.zOrder) then
+                if slot and applySpriteTexture(slot, tex, entry.zOrder) then
                     attachVideoSlot(slot, pm, entry.zOrder)
                     showSlot(slot)
                 end
@@ -1136,6 +1174,22 @@ syncBattleOverlays = function(force)
                 slot.lastSeekAt = 0
                 logInfoOnce("open:" .. entry.target .. ":" .. tostring(entry.modId),
                     "video overlay opened stem=%s z=%s path=%s", tostring(stem), tostring(entry.zOrder), tostring(entry.path))
+                if not S.logged["video_first_ready"] then
+                    local openSlot, openStem = slot, stem
+                    delay(450, function()
+                        if valid(openSlot.mp) and valid(openSlot.mt) then
+                            local r = safeCall(function() return openSlot.mp:IsReady() end)
+                            local p = safeCall(function() return openSlot.mp:IsPlaying() end)
+                            local mtW = safeCall(function() return openSlot.mt:GetWidth() end)
+                            local mtH = safeCall(function() return openSlot.mt:GetHeight() end)
+                            logInfoOnce("video_first_ready",
+                                "video first check stem=%s ready=%s playing=%s mt=%sx%s depthSign=%s visible=%s",
+                                tostring(openStem), tostring(r), tostring(p),
+                                tostring(mtW), tostring(mtH),
+                                tostring(openSlot.depthSign), tostring(openSlot.visible))
+                        end
+                    end)
+                end
             end
             safeCall(function() slot.mp:SetLooping(baseLoop) end)
             if type(baseRate) == "number" then
@@ -1200,36 +1254,56 @@ local function syncSearchOverlays(force)
     end
 
     for i, entry in ipairs(overlays) do
-        if valid(entry.object) then
+        local tex = resolveEntryTexture(entry)
+        if valid(tex) then
             local pLoc = safeCall(function() return plane:K2_GetComponentLocation() end)
             local slot = ensureSpriteSlot(S.searchSlots, i, actor, pLoc)
-            if slot and applySpriteTexture(slot, entry.object, entry.zOrder) then
+            if slot and applySpriteTexture(slot, tex, entry.zOrder) then
+                local facingWrong = false
+                if slot.attachedParent == root then
+                    local sLoc = safeCall(function() return slot.comp:K2_GetComponentLocation() end)
+                    local sUp = safeCall(function() return slot.comp:GetUpVector() end)
+                    local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
+                    local cm = gs and safeCall(function() return gs:GetPlayerCameraManager(actor, 0) end) or nil
+                    local camLoc = valid(cm) and safeCall(function() return cm:GetCameraLocation() end) or nil
+                    facingWrong = M.needsCameraFacingRelayout(sLoc, sUp, camLoc)
+                end
                 local needLayout = force
                     or slot.attachedParent ~= root
                     or slot.zOrder ~= entry.zOrder
                     or planeScaleChanged(plane, slot.lastPlaneScale)
                     or planeLocChanged(plane, slot.lastPlaneLoc)
+                    or facingWrong
                 if needLayout then
                     local planeBasis = buildPlaneBasis(plane, actor)
                     local parentBasis = buildPlaneBasis(root, nil)
                     if planeBasis and parentBasis then
+                        local searchDepth = math.max(2.0, M.depthForZOrder(entry.zOrder) + 1.5)
                         local rLoc, rRot, rScale = M.computeFullFrameRelativeTransform(
-                            planeBasis, parentBasis, M.depthForZOrder(entry.zOrder))
+                            planeBasis, parentBasis, searchDepth)
                         if slot.attachedParent ~= root then
                             safeCall(function() slot.actor:K2_AttachToComponent(root, makeFName("None"), 1, 1, 1, false) end)
                             slot.attachedParent = root
                         end
+                        local worldScale = { X = planeBasis.horizLen / 100.0, Y = planeBasis.vertLen / 100.0, Z = 1.0 }
                         safeCall(function()
                             slot.comp:K2_SetRelativeLocationAndRotation(rLoc, rRot, false, {}, true)
-                            slot.comp:SetRelativeScale3D(rScale)
+                            local okWS = pcall(function() slot.comp:SetWorldScale3D(worldScale) end)
+                            if not okWS then
+                                slot.comp:SetRelativeScale3D(rScale)
+                            end
                         end)
                         slot.lastPlaneScale = { X = planeBasis.scX, Y = planeBasis.scY, Z = planeBasis.scZ }
                         slot.lastPlaneLoc = { X = planeBasis.center.X, Y = planeBasis.center.Y, Z = planeBasis.center.Z }
                         slot.zOrder = entry.zOrder
+                        local slotLoc = safeCall(function() return slot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
+                        local slotSc = safeCall(function() return slot.comp:K2_GetComponentScale() end) or { X = 0, Y = 0, Z = 0 }
                         logInfoOnce("search:" .. entry.target .. ":" .. tostring(entry.modId),
-                            "search overlay attached target=%s z=%s planeLoc=(%.1f,%.1f,%.1f)",
-                            tostring(entry.target), tostring(entry.zOrder),
-                            planeBasis.center.X, planeBasis.center.Y, planeBasis.center.Z)
+                            "search overlay attached target=%s z=%s depth=%.1f planeLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f)",
+                            tostring(entry.target), tostring(entry.zOrder), searchDepth,
+                            planeBasis.center.X, planeBasis.center.Y, planeBasis.center.Z,
+                            slotLoc.X, slotLoc.Y, slotLoc.Z,
+                            slotSc.X, slotSc.Y, slotSc.Z)
                     end
                 end
                 showSlot(slot)
@@ -1458,6 +1532,8 @@ function M.register(info)
         pkgPath = norm.path,
         path = info.path,
         object = info.object,
+        loader = info.loader,
+        loadFailed = false,
         zOrder = info.zOrder or 1,
         active = true,
     }

@@ -60,12 +60,20 @@ test("overlay: depthForZOrder separates stacked layers monotonically", function(
 end)
 
 test("overlay: shouldSeekSync triggers only beyond threshold", function()
-    eq(overlay.shouldSeekSync(10000000, 10250000), false)
     eq(overlay.shouldSeekSync(10000000, 10500000), false)
-    eq(overlay.shouldSeekSync(10000000, 10500001), true)
-    eq(overlay.shouldSeekSync(10000000, 9000000), true)
+    eq(overlay.shouldSeekSync(10000000, 11200000), false)
+    eq(overlay.shouldSeekSync(10000000, 11200001), true)
+    eq(overlay.shouldSeekSync(10000000, 8799999), true)
     eq(overlay.shouldSeekSync(nil, 10000000), false)
     eq(overlay.shouldSeekSync(10000000, nil), false)
+end)
+
+test("overlay: needsCameraFacingRelayout detects planes facing away from camera", function()
+    eq(overlay.needsCameraFacingRelayout(vec(0, -244, 170), vec(0, 1, 0), vec(0, 0, 170)), false)
+    eq(overlay.needsCameraFacingRelayout(vec(0, -244, 170), vec(0, -1, 0), vec(0, 0, 170)), true)
+    eq(overlay.needsCameraFacingRelayout(nil, vec(0, -1, 0), vec(0, 0, 170)), false)
+    eq(overlay.needsCameraFacingRelayout(vec(0, -244, 170), nil, vec(0, 0, 170)), false)
+    eq(overlay.needsCameraFacingRelayout(vec(0, -244, 170), vec(0, -1, 0), nil), false)
 end)
 
 test("overlay: spriteStemFromKeyFrames resolves per-frame sprite names and strips _Sprite", function()
@@ -386,6 +394,108 @@ test("assets: replaceFromFolder({ overlay = true }) accepts png/mp4, rejects aud
         eq(h2:isActive(), true)
         eq(ModB.assets.restoreAll(), 1)
         eq(h2:isActive(), false)
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("assets: replaceFromFolder({ overlay = true }) lazily imports PNGs on demand", function()
+    local env = makeMockEnv()
+    local delayed = {}
+    rawset(_G, "ExecuteWithDelay", function(_, fn)
+        delayed[#delayed + 1] = fn
+        return true
+    end)
+    local dir = T.tmpdir()
+    T.write(dir .. "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png", "png")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "LazyMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+
+        local count, errs = Mod.assets.replaceFromFolder("overlays", { overlay = true })
+        eq(count, 1)
+        eq(errs, nil)
+        eq(#env.imported, 0, "expected 0 eager ImportTexture calls at registration time")
+
+        -- Register a live BP_LookPlayerCamera_C and trigger OnStartSearchMode to display the PNG.
+        local search = {
+            bHidden = false,
+            IsValid = function() return true end,
+            GetFullName = function() return "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam.BP_LookPlayerCamera_C_1" end,
+            GetFName = function() return { ToString = function() return "BP_LookPlayerCamera_C_1" end } end,
+            GetWorld = function() return env.world end,
+            GetAddress = function() return "search_1" end,
+        }
+        local plane = {
+            bHiddenInGame = false, bVisible = true,
+            IsValid = function() return true end,
+            IsVisible = function() return true end,
+            K2_GetComponentLocation = function() return vec(0, -244, 106.8) end,
+            K2_GetComponentScale = function() return vec(1.11, 2.156, 0.0005) end,
+            GetForwardVector = function() return vec(0, 1, 0) end,
+            GetRightVector = function() return vec(0, 0, 1) end,
+            GetUpVector = function() return vec(1, 0, 0) end,
+        }
+        local root = {
+            bHiddenInGame = false, bVisible = true,
+            IsValid = function() return true end,
+            IsVisible = function() return true end,
+            K2_GetComponentLocation = function() return vec(0, -244, 0) end,
+            K2_GetComponentScale = function() return vec(1, 1, 1) end,
+            GetForwardVector = function() return vec(1, 0, 0) end,
+            GetRightVector = function() return vec(0, 1, 0) end,
+            GetUpVector = function() return vec(0, 0, 1) end,
+        }
+        search.Plane = plane
+        search.RootComponent = root
+        local origFindAll = rawget(_G, "FindAllOf")
+        rawset(_G, "FindAllOf", function(cls)
+            if cls == "BP_LookPlayerCamera_C" then return { search } end
+            return origFindAll(cls)
+        end)
+        local onStartSearch = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnStartSearchMode"]
+        T.truthy(onStartSearch, "expected OnStartSearchMode hook")
+        onStartSearch(env.battle)
+        eq(#env.imported, 1, "expected PNG to import lazily on first display")
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: tickVideoSync does not Seek while MediaPlayer IsReady() is false", function()
+    local env = makeMockEnv()
+    local delayed, seeks = {}, 0
+    rawset(_G, "ExecuteWithDelay", function(_, fn)
+        delayed[#delayed + 1] = fn
+        return true
+    end)
+    local origConstruct = rawget(_G, "StaticConstructObject")
+    rawset(_G, "StaticConstructObject", function(cls)
+        local o = origConstruct(cls)
+        if cls._full:find("MediaPlayer", 1, true) then
+            function o:IsReady() return false end
+            function o:IsPlaying() return true end
+            function o:Seek() seeks = seeks + 1 end
+            function o:GetTime() return { Ticks = 0 } end
+        end
+        return o
+    end)
+    local dir = T.tmpdir()
+    local rel = "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4"
+    T.write(dir .. rel, "mp4")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "SyncGuardMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        local h = assert(Mod.assets.overlay(nil, rel))
+        eq(h.kind, "video")
+        local pending = delayed
+        delayed = {}
+        for _, fn in ipairs(pending) do fn() end
+        eq(seeks, 0, "must not call Seek when IsReady() is false")
     end)
     env.restore()
     if not ok then error(err, 0) end

@@ -923,17 +923,22 @@ local function replaceOverlay(id, dir, fs, Mod, target, file, opts)
     local superseded, serr = supersedeOverlay(id, kind, target)
     if not superseded then return nil, serr end
 
-    local tex
+    local tex, loader
     if kind == "image" then
         tex = S.textures[abs]
         if not valid(tex) then
-            local ierr
-            tex, ierr = importTexture(abs, id)
-            if not tex then
-                return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+            tex = nil
+            loader = function()
+                local cached = S.textures[abs]
+                if valid(cached) then return cached end
+                local loaded, ierr = importTexture(abs, id)
+                if not valid(loaded) then
+                    return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+                end
+                S.textures[abs] = loaded
+                pcall(engine.pinObject, loaded)
+                return loaded
             end
-            S.textures[abs] = tex
-            pcall(engine.pinObject, tex)
         end
     end
 
@@ -943,6 +948,7 @@ local function replaceOverlay(id, dir, fs, Mod, target, file, opts)
         target = target,
         path = abs,
         object = tex,
+        loader = loader,
         zOrder = zOrder,
     })
     if not entry then return nil, rerr or "could not register overlay" end
