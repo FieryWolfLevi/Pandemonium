@@ -99,6 +99,8 @@ test("overlay: spriteStemFromKeyFrames resolves per-frame sprite names and strip
 end)
 
 test("overlay: sameWorldKey matches streaming sublevels and rejects Boot vs MainGame", function()
+    eq(overlay.sameWorldKey("0x1000", "world_ptr", "0x1000", "world_ptr"), true)
+    eq(overlay.sameWorldKey("0x1000", "world_ptr", "0x2000", "world_ptr"), false)
     eq(overlay.sameWorldKey("/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame", "full",
         "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam", "full"), true)
     eq(overlay.sameWorldKey("LV_Sandbox_MainGame", "level", "LV_Sandbox_MainGame", "level"), true)
@@ -503,18 +505,31 @@ end)
 
 test("overlay: world transition recreates MediaPlayer and MediaTexture (live and GC'd old actor)", function()
     local env = makeMockEnv()
-    local curLevel = "Boot"
+    local worldA = {
+        IsValid = function() return true end,
+        GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
+        GetAddress = function() return 0x1000 end,
+        OwningGameInstance = env.gi,
+    }
+    local worldB = {
+        IsValid = function() return true end,
+        GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
+        GetAddress = function() return 0x2000 end,
+        OwningGameInstance = env.gi,
+    }
+    env.world = worldA
     local closedCount = 0
     local origSF = rawget(_G, "StaticFindObject")
     local gs = origSF("/Script/Engine.Default__GameplayStatics")
     local origBegin = gs.BeginDeferredActorSpawnFromClass
     function gs:BeginDeferredActorSpawnFromClass(...)
         local a = origBegin(self, ...)
-        a._spawnLevel = curLevel
+        local spawnWorld = env.world
+        function a:GetWorld() return spawnWorld end
         return a
     end
-    function gs:GetCurrentLevelName(actor)
-        return (actor and actor._spawnLevel) or curLevel
+    function gs:GetCurrentLevelName()
+        return "LV_Sandbox_MainGame"
     end
 
     local mpList, mtList = {}, {}
@@ -546,8 +561,8 @@ test("overlay: world transition recreates MediaPlayer and MediaTexture (live and
         eq(mtList[1].NewStyleOutput, true)
         eq(mtList[1].boundMp, mpList[1])
 
-        -- 1. Live old actor world mismatch (Boot -> LV_Sandbox_MainGame)
-        curLevel = "LV_Sandbox_MainGame"
+        -- 1. Live old actor same-name level reload (LV_Sandbox_MainGame worldA -> worldB)
+        env.world = worldB
         local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
         T.truthy(onPlay)
         onPlay(env.battle, nil)
@@ -567,6 +582,55 @@ test("overlay: world transition recreates MediaPlayer and MediaTexture (live and
         eq(mtList[3].NewStyleOutput, true)
         eq(mtList[3].boundMp, mpList[3])
         T.truthy(closedCount > prevClosed, "expected previous MediaPlayer to be closed on respawn")
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: reopening video slot after Close() rebinds MediaTexture before OpenFile()", function()
+    local env = makeMockEnv()
+    local events = {}
+    local origConstruct = rawget(_G, "StaticConstructObject")
+    rawset(_G, "StaticConstructObject", function(cls)
+        local o = origConstruct(cls)
+        if cls._full:find("MediaPlayer", 1, true) then
+            function o:OpenFile(p) events[#events + 1] = "open:" .. p; return true end
+            function o:Close() events[#events + 1] = "close" end
+        elseif cls._full:find("MediaTexture", 1, true) then
+            function o:SetMediaPlayer(mp) o.mp = mp; events[#events + 1] = "bind" end
+            function o:UpdateResource() events[#events + 1] = "update" end
+        end
+        return o
+    end)
+
+    local dir = T.tmpdir()
+    local rel = "overlays/Content/Bacchus/Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4"
+    T.write(dir .. rel, "mp4")
+    assets._reset()
+    local ok, err = pcall(function()
+        local m = { id = "RebindMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        assert(Mod.assets.overlay(nil, rel))
+
+        -- Hide battle actor to trigger Close(), then show again and reopen via OnPlayNewMovie.
+        env.battle.bHidden = true
+        local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        onPlay(env.battle, nil)
+        env.battle.bHidden = false
+        events = {}
+        onPlay(env.battle, nil)
+
+        local bindIdx, updateIdx, openIdx
+        for i, ev in ipairs(events) do
+            if ev == "bind" and not bindIdx then bindIdx = i end
+            if ev == "update" and not updateIdx then updateIdx = i end
+            if ev:sub(1, 5) == "open:" and not openIdx then openIdx = i end
+        end
+        T.truthy(bindIdx, "expected SetMediaPlayer rebind after Close()")
+        T.truthy(updateIdx, "expected UpdateResource after Close()")
+        T.truthy(openIdx, "expected OpenFile on reopen")
+        T.truthy(bindIdx < openIdx and updateIdx < openIdx, "expected rebind & update before OpenFile()")
     end)
     env.restore()
     if not ok then error(err, 0) end

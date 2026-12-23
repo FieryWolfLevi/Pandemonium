@@ -58,6 +58,7 @@ local S = {
     searchNotifyInstalled = false,
     battleNotifyInstalled = false,
     searchPrewarmScheduled = false,
+    videoCheckCount = 0,
     videoSyncTimer = nil,
     flipbookSyncTimer = nil,
     searchSyncTimer = nil,
@@ -337,6 +338,7 @@ end
 ---(streaming sublevels such as LV_Sandbox_MainGame and LV_Sandbox_SearchMode_Fam match).
 function M.sameWorldKey(aKey, aSrc, bKey, bSrc)
     if not aKey or not bKey then return true end
+    if aSrc == "world_ptr" and bSrc == "world_ptr" then return aKey == bKey end
     if aSrc == "level" and bSrc == "level" then return aKey == bKey end
     if aSrc == "world" and bSrc == "world" then return aKey == bKey end
     return isBootName(aKey) == isBootName(bKey)
@@ -445,6 +447,13 @@ end
 
 local function worldKey(actor)
     if not valid(actor) then return nil, nil end
+    local w = safeCall(function() return actor:GetWorld() end)
+    if valid(w) then
+        local addr = safeCall(function() return w:GetAddress() end)
+        if addr ~= nil and addr ~= 0 then
+            return tostring(addr), "world_ptr"
+        end
+    end
     local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
     if gs then
         local lvl = safeCall(function() return gs:GetCurrentLevelName(actor, false) end)
@@ -453,7 +462,6 @@ local function worldKey(actor)
             if type(s) == "string" and s ~= "" then return s, "level" end
         end
     end
-    local w = safeCall(function() return actor:GetWorld() end)
     if valid(w) then
         local wf = fullName(w)
         if type(wf) == "string" and wf ~= "" then return wf, "world" end
@@ -637,6 +645,7 @@ local function hideSlot(slot, closeMedia)
     if closeMedia and valid(slot.mp) and slot.currentPath ~= nil then
         safeCall(function() slot.mp:Close() end)
         slot.currentPath = nil
+        slot.needsMediaRebind = true
     end
 end
 
@@ -657,6 +666,7 @@ local function destroySlot(slot)
     slot.midKind = nil
     slot.midFresh = nil
     slot.currentPath = nil
+    slot.needsMediaRebind = nil
     slot.currentTex = nil
     slot.attachedParent = nil
     slot.lastPlaneScale = nil
@@ -701,6 +711,7 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
         slot.mid = nil
         slot.midKind = nil
         slot.currentPath = nil
+        slot.needsMediaRebind = nil
         slot.zOrder = nil
         slot.depthSign = nil
         local pLoc = safeCall(function() return planeMovie:K2_GetComponentLocation() end)
@@ -713,7 +724,7 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
         slot.attachedParent = nil
     end
 
-    local outer = findOuter(refActor)
+    local outer = (not valid(slot.mp) or not valid(slot.mt)) and findOuter(refActor) or nil
     if not valid(slot.mp) then
         local mp = constructObject(CLASS_MEDIA_PLAYER, outer)
         if not valid(mp) then
@@ -1186,6 +1197,15 @@ syncBattleOverlays = function(force)
         if slot then
             attachVideoSlot(slot, pm, entry.zOrder)
             if slot.currentPath ~= entry.path then
+                if slot.needsMediaRebind then
+                    slot.needsMediaRebind = false
+                    safeCall(function() slot.mp.PlayOnOpen = true end)
+                    if valid(slot.mt) then
+                        safeCall(function() slot.mt.NewStyleOutput = true end)
+                        safeCall(function() slot.mt:SetMediaPlayer(slot.mp) end)
+                        safeCall(function() slot.mt:UpdateResource() end)
+                    end
+                end
                 local okOpen = safeCall(function() return slot.mp:OpenFile(entry.path) end)
                 if okOpen == false then
                     safeCall(function() slot.mp:OpenUrl("file://" .. entry.path:gsub("\\", "/")) end)
@@ -1196,8 +1216,9 @@ syncBattleOverlays = function(force)
                 logInfoOnce("open:" .. entry.target .. ":" .. tostring(entry.modId),
                     "video overlay opened stem=%s z=%s path=%s", tostring(stem), tostring(entry.zOrder), tostring(entry.path))
                 local wKey = select(1, worldKey(actor)) or "world"
-                local checkKey = "video_check:" .. tostring(wKey)
-                if not S.logged[checkKey] then
+                local checkKey = "video_check:" .. tostring(wKey) .. ":" .. tostring(stem)
+                if not S.logged[checkKey] and (S.videoCheckCount or 0) < 4 then
+                    S.videoCheckCount = (S.videoCheckCount or 0) + 1
                     local openSlot, openStem, openPm, openWorld = slot, stem, pm, tostring(wKey)
                     delay(450, function()
                         if valid(openSlot.mp) and valid(openSlot.mt) then
@@ -1205,12 +1226,13 @@ syncBattleOverlays = function(force)
                             local p = safeCall(function() return openSlot.mp:IsPlaying() end)
                             local mtW = safeCall(function() return openSlot.mt:GetWidth() end)
                             local mtH = safeCall(function() return openSlot.mt:GetHeight() end)
+                            local slotWorld = valid(openSlot.actor) and (select(1, worldKey(openSlot.actor)) or "nil") or "nil"
                             local pmLoc = valid(openPm) and safeCall(function() return openPm:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                             local sLoc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                             local actHid = valid(openSlot.actor) and isActorHidden(openSlot.actor) or nil
                             logInfoOnce(checkKey,
-                                "video check world=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) depthSign=%s vis=%s actHid=%s",
-                                openWorld, tostring(openStem), tostring(r), tostring(p),
+                                "video check world=%s slotWorld=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) depthSign=%s vis=%s actHid=%s",
+                                openWorld, tostring(slotWorld), tostring(openStem), tostring(r), tostring(p),
                                 tostring(mtW), tostring(mtH),
                                 pmLoc.X, pmLoc.Y, pmLoc.Z,
                                 sLoc.X, sLoc.Y, sLoc.Z,
@@ -1687,6 +1709,7 @@ function M._reset()
     S.searchNotifyInstalled = false
     S.battleNotifyInstalled = false
     S.searchPrewarmScheduled = false
+    S.videoCheckCount = 0
     S.assets = { planeMesh = nil, matChroma = nil, matChromaKind = nil, matSprite = nil }
     S.logged = {}
 end
