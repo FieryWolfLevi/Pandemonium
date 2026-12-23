@@ -1,0 +1,6284 @@
+[
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_000",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_000",
+    "target_duration": 4.3,
+    "mood": "playful",
+    "tts_text": "ふふっ。それじゃあ、さっきの続きをしようか？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_010",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_010",
+    "target_duration": 5.45,
+    "mood": "tipsy",
+    "tts_text": "地獄のラム酒で、死ぬほど気持ちよくなりたいんだろう？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_020",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_020",
+    "target_duration": 3.86,
+    "mood": "playful",
+    "tts_text": "相棒、ヨーホー乾杯の準備はいいかい？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_030",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_030",
+    "target_duration": 1.45,
+    "mood": "normal",
+    "tts_text": "飲むぜ。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_040",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_040",
+    "target_duration": 3.66,
+    "mood": "intense",
+    "tts_text": "飲むぞ！ 飲むぞ！ 飲むぞーっ！！"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_050",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_050",
+    "target_duration": 4.95,
+    "mood": "playful",
+    "tts_text": "生きるべきか死ぬべきか？ そりゃあ、飲むべきだろう？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_060",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_060",
+    "target_duration": 4.27,
+    "mood": "playful",
+    "tts_text": "ふふっ。あたしと、したくなっちまったのかい？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_070",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_070",
+    "target_duration": 6.66,
+    "mood": "tipsy",
+    "tts_text": "相棒、地獄のラム酒で、死んじまうくらいに酔わせてやるよ。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_080",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_080",
+    "target_duration": 8.13,
+    "mood": "tipsy",
+    "tts_text": "ほら、早くしようぜ。ドキドキとふわふわの中で、幸せに逝かせてやるからさ。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_090",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_090",
+    "target_duration": 10.41,
+    "mood": "playful",
+    "tts_text": "便所はすませたかい？ 海の神様にお祈りは？ 地獄のラム酒でゲロゲロ吐き出す心の準備はオーケーか？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_100",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_100",
+    "target_duration": 2.47,
+    "mood": "normal",
+    "tts_text": "鍵は、こっちだぜ。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_110",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_110",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_110",
+    "target_duration": 2.85,
+    "mood": "gentle",
+    "tts_text": "準備は、できたかい？"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_120",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_120",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_120",
+    "target_duration": 9.32,
+    "mood": "tipsy",
+    "tts_text": "わかったよ。それじゃあ、ふたりでたっぷり背徳的なこと、しようぜ。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE000_130",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE000_130",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_130",
+    "target_duration": 6.21,
+    "mood": "playful",
+    "tts_text": "ええーっ、焦らすなんて、意地悪だなぁ、相棒。"
+  },
+  {
+    "voice_key": "BAR_F_NEXTBATTLE_PHASE020_000",
+    "group": "Bar_Femme",
+    "key": "BAR_F_NEXTBATTLE_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE020_000",
+    "target_duration": 4.62,
+    "mood": "gentle",
+    "tts_text": "相棒、扉の鍵はここにあるぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_000",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_000",
+    "target_duration": 8.24,
+    "mood": "tipsy",
+    "tts_text": "相棒、刺激的なラウンドだったな。次もたっぷり愉しもうぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_010",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_010",
+    "target_duration": 9.21,
+    "mood": "tipsy",
+    "tts_text": "負けちまったぁ。でも相棒となら、まだまだ何回だって、ヤれちまうかもな？"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_020",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_020",
+    "target_duration": 8.15,
+    "mood": "tipsy",
+    "tts_text": "また相棒に負かされちまったよ。吐き出すの、クセになっちまうかもな？"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_030",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_030",
+    "target_duration": 7.19,
+    "mood": "gentle",
+    "tts_text": "負けても、死んでも、海の底へ堕ちても。相棒といっしょにいられるなら、それでいいさ。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_040",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_040",
+    "target_duration": 9.63,
+    "mood": "intense",
+    "tts_text": "あたしの負けだ。だけど、ぜったい、お前さんがくたばるまで、終わらせねえからな。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_050",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_050",
+    "target_duration": 8.95,
+    "mood": "tipsy",
+    "tts_text": "負けちまったな。でも、夜はこれからだ。忘れられないワンナイトにしようぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_060",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_060",
+    "target_duration": 8.79,
+    "mood": "playful",
+    "tts_text": "ラム酒で吐いたらどうなるか、だって？ ふふっ、また、ヨーホー乾杯がはじまるだけだぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_070",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_070",
+    "target_duration": 5.79,
+    "mood": "gentle",
+    "tts_text": "次はぜったい、船長を満足させてやるからな。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_080",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_080",
+    "target_duration": 9.98,
+    "mood": "tipsy",
+    "tts_text": "相棒も、そろそろ吐き出したくないかい？ 楽になるぜ、魂ごと、ぜーんぶな。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_090",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_090",
+    "target_duration": 9.77,
+    "mood": "tipsy",
+    "tts_text": "ふふっ、まだまだ序の口だ。吐いてからが本番だぜ。相棒がくたばるまで、飲み明かすんだからな。"
+  },
+  {
+    "voice_key": "BAR_F_START000_PHASE000_100",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START000_PHASE000_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START000_PHASE000_100",
+    "target_duration": 11.0,
+    "mood": "tipsy",
+    "tts_text": "もっと、もっと、もーっとだ。相棒と、死ぬまで一緒に乾杯したいなぁ。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_000",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_000",
+    "target_duration": 4.67,
+    "mood": "normal",
+    "tts_text": "続きをしたくなったら、いつでも声をかけてくれよな。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_010",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_010",
+    "target_duration": 3.76,
+    "mood": "normal",
+    "tts_text": "相棒の準備ができたら、教えてくれよ。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_020",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_020",
+    "target_duration": 8.79,
+    "mood": "playful",
+    "tts_text": "わかるよー。ぜんぜん、満足してないんだろう？ もっとたっぷり一緒に飲もうぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_030",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_030",
+    "target_duration": 10.76,
+    "mood": "intense",
+    "tts_text": "相棒、相棒、相棒。早くお前さんが、お前さんの魂が、欲しいんだよ。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_040",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_040",
+    "target_duration": 5.82,
+    "mood": "intense",
+    "tts_text": "シラフじゃ生きていけないなら、ラム酒を飲んでくたばっちまえばいいんだよ！！"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_050",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_050",
+    "target_duration": 12.31,
+    "mood": "tipsy",
+    "tts_text": "生きなくていい分、地獄のほうが陸の世界よりも優しいぜ。だから、相棒も早くくたばろうよ。一緒に堕ちちまおうぜ。"
+  },
+  {
+    "voice_key": "BAR_F_START010_PHASE000_060",
+    "group": "Bar_Femme",
+    "key": "BAR_F_START010_PHASE000_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_F_START010_PHASE000_060",
+    "target_duration": 9.56,
+    "mood": "gentle",
+    "tts_text": "生きてなくたって、ここに存在しているだけで上出来だぜ。だからさ、地獄でたっぷり乾杯しようや。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_000_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_000_000",
+    "target_duration": 5.62,
+    "mood": "playful",
+    "tts_text": "相棒には、あたしを欲張りにする才能があるみてぇだな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_000_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_000_010",
+    "target_duration": 5.88,
+    "mood": "gentle",
+    "tts_text": "好きになるだけじゃ足りねぇで、こっちも好きになってほしくなっちまうよ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_010_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_010_000",
+    "target_duration": 3.47,
+    "mood": "normal",
+    "tts_text": "陸の世界ってやつは、ほんとおかしいよなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_010_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_010_010",
+    "target_duration": 8.58,
+    "mood": "gentle",
+    "tts_text": "悪魔のあたしにはわかるってのにさ。あんたの魂が、こんなにも綺麗だってこと。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_020_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_020_000",
+    "target_duration": 9.41,
+    "mood": "gentle",
+    "tts_text": "相棒のこと、もっと知りてぇな。ひとつ知ったら、きっと、もっと知りたくなっちまうんだろうな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_020_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_020_010",
+    "target_duration": 8.16,
+    "mood": "playful",
+    "tts_text": "全部わかっちまったら？ えへへ、その全部を、丸ごと大好きになってやるぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_030_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_030_000",
+    "target_duration": 9.52,
+    "mood": "playful",
+    "tts_text": "相棒への愛情、ちょっと濃すぎるかい？ でもよ、水で薄めたりなんかしたくねぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_030_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_030_010",
+    "target_duration": 3.68,
+    "mood": "tipsy",
+    "tts_text": "あたしってやつを、原液のままで味わってほしいからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_040_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_040_000",
+    "target_duration": 4.89,
+    "mood": "gentle",
+    "tts_text": "あたしの前じゃ、無理してかっこつけなくたっていいんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_040_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_040_010",
+    "target_duration": 4.97,
+    "mood": "gentle",
+    "tts_text": "どうせかっこよく見えちまうのは、あたしの勝手な都合だからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_080_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_080_000",
+    "target_duration": 4.14,
+    "mood": "normal",
+    "tts_text": "酒は百薬の長って言うだろ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_080_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_080_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_080_010",
+    "target_duration": 7.62,
+    "mood": "playful",
+    "tts_text": "つまりよ、ラム酒を百種類も混ぜたら、最強の薬になるってことじゃねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_081_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_081_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_081_000",
+    "target_duration": 4.18,
+    "mood": "playful",
+    "tts_text": "あたし、ボトルキープするのが得意なんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_081_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_081_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_081_010",
+    "target_duration": 6.94,
+    "mood": "tipsy",
+    "tts_text": "一晩で何本だって、ボトルの中身をこのあたしの中にしまっておけるからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_082_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_082_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_082_000",
+    "target_duration": 4.21,
+    "mood": "normal",
+    "tts_text": "空きっ腹に酒はよくねぇって、知ってるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_082_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_082_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_082_010",
+    "target_duration": 5.22,
+    "mood": "playful",
+    "tts_text": "相棒、まずはラム酒で腹いっぱいにしてから飲もうぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_083_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_083_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_083_000",
+    "target_duration": 2.91,
+    "mood": "tipsy",
+    "tts_text": "酔いが回るって言うだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_083_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_083_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_083_010",
+    "target_duration": 5.42,
+    "mood": "tipsy",
+    "tts_text": "なら反対向きにぐるぐる回れば、元に戻ると思わねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_084_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_084_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_084_000",
+    "target_duration": 4.19,
+    "mood": "playful",
+    "tts_text": "相棒、飲みニケーションって知ってるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_084_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_084_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_084_010",
+    "target_duration": 9.11,
+    "mood": "playful",
+    "tts_text": "つまり、飲めば飲むほど仲良しってこった！ じゃあ、結婚まであと何杯飲めばいいんだい？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_085_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_085_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_085_000",
+    "target_duration": 4.58,
+    "mood": "tipsy",
+    "tts_text": "二日酔いってのは、昨日の自分からの贈り物だぜ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_085_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_085_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_085_010",
+    "target_duration": 4.48,
+    "mood": "playful",
+    "tts_text": "返品だ！ 返品を要求するぜぇ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_086_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_086_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_086_000",
+    "target_duration": 3.54,
+    "mood": "normal",
+    "tts_text": "あたし、飲み込みが早いんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_086_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_086_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_086_010",
+    "target_duration": 2.37,
+    "mood": "playful",
+    "tts_text": "ま、酒に限る話だけどな！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_087_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_087_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_087_000",
+    "target_duration": 5.35,
+    "mood": "playful",
+    "tts_text": "乾杯だぜ！ 完敗だぜ！ もう一回ヨーホー乾杯だ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_087_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_087_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_087_010",
+    "target_duration": 6.77,
+    "mood": "playful",
+    "tts_text": "負けても勝っても乾杯できるなんて、地獄ってやつは最高の天国じゃねぇか！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_088_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_088_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_088_000",
+    "target_duration": 4.11,
+    "mood": "playful",
+    "tts_text": "どんどこどんどこ！ どんどこどーん！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_088_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_088_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_088_010",
+    "target_duration": 5.81,
+    "mood": "playful",
+    "tts_text": "えへへ、なんかこう、地獄の大宴会っぽくねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_089_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_089_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_089_000",
+    "target_duration": 4.76,
+    "mood": "tipsy",
+    "tts_text": "あたしはな、酔っぱらっても絶対に記憶なんかなくさねぇんだぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_089_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_089_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_089_010",
+    "target_duration": 3.29,
+    "mood": "playful",
+    "tts_text": "だってお前さん、なくした記憶なんて覚えてねぇからな！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_090_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_090_000",
+    "target_duration": 5.74,
+    "mood": "tipsy",
+    "tts_text": "酒を飲むと、同じ話を何回もしちまう奴がいるだろ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_090_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_090_010",
+    "target_duration": 5.5,
+    "mood": "tipsy",
+    "tts_text": "ところで相棒、この話、これで何回目だっけなぁ？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_091_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_091_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_091_000",
+    "target_duration": 5.78,
+    "mood": "tipsy",
+    "tts_text": "あたしはよ、どれだけ酔っぱらってもまっすぐ歩けるタイプなんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_091_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_091_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_091_010",
+    "target_duration": 6.98,
+    "mood": "playful",
+    "tts_text": "ただし、どっちに進むかは選べねぇ。そこはご愛嬌ってことでな！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_092_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_092_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_092_000",
+    "target_duration": 5.96,
+    "mood": "playful",
+    "tts_text": "相棒、あたしたちって相性ばっちりだよな？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_092_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_092_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_092_010",
+    "target_duration": 9.04,
+    "mood": "playful",
+    "tts_text": "だって相棒が飲む係で、あたしも飲む係だ。完璧な役割分担じゃねぇか！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_093_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_093_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_093_000",
+    "target_duration": 5.72,
+    "mood": "tipsy",
+    "tts_text": "相棒！ あたし、今日はもうダメかもしれねぇ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_093_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_093_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_093_010",
+    "target_duration": 7.91,
+    "mood": "tipsy",
+    "tts_text": "ラム酒が、ラム酒がうますぎるんだよぉ……。こりゃ深刻な事態だぜ？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_094_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_094_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_094_000",
+    "target_duration": 4.04,
+    "mood": "playful",
+    "tts_text": "相棒への愛情は、カロリーゼロだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_094_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_094_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_094_010",
+    "target_duration": 7.48,
+    "mood": "playful",
+    "tts_text": "つまりよ、いくら飲み干したって平気。無限飲み放題ってこったな！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_095_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_095_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_095_000",
+    "target_duration": 3.89,
+    "mood": "playful",
+    "tts_text": "相棒のハートをぶち抜いてやりてぇなぁ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_095_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_095_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_095_010",
+    "target_duration": 8.87,
+    "mood": "tipsy",
+    "tts_text": "でもよ、あんたのハートってどこにあるんだい？ 肝臓のありかなら一発でわかるんだけどなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_096_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_096_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_096_000",
+    "target_duration": 5.05,
+    "mood": "playful",
+    "tts_text": "酒は憂いを払う玉箒、なんて言うんだってよ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_096_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_096_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_096_010",
+    "target_duration": 4.32,
+    "mood": "tipsy",
+    "tts_text": "ふふっ、なに言ってんのかさっぱりわかんねぇよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_097_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_097_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_097_000",
+    "target_duration": 6.45,
+    "mood": "tipsy",
+    "tts_text": "恋に落ちるのと、酔っ払ってぶっ倒れるのって、ちょっと似てるよなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_097_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_097_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_097_010",
+    "target_duration": 3.93,
+    "mood": "gentle",
+    "tts_text": "どっちも相棒のせい、ってことにしていいかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_099_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_099_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_099_000",
+    "target_duration": 7.58,
+    "mood": "gentle",
+    "tts_text": "相棒、あたしが酒の悪魔を引退したら、一体どうなるんだろうな？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_099_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_099_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_099_010",
+    "target_duration": 9.19,
+    "mood": "playful",
+    "tts_text": "ただの女の子になっちまうのかい？ えへへ、そん時は船長のお嫁さんにでも乗り換えようかな！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_100_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_100_000",
+    "target_duration": 5.35,
+    "mood": "normal",
+    "tts_text": "酔生夢死っていう四字熟語、知ってるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_100_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_100_010",
+    "target_duration": 9.73,
+    "mood": "playful",
+    "tts_text": "酔って、夢を見て、くたばる……。あれ？ あたしたちのデートプランと丸かぶりじゃねぇか！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_101_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_101_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_101_000",
+    "target_duration": 2.36,
+    "mood": "playful",
+    "tts_text": "ふぁむふぁむふぁむふぁむ！"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_101_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_101_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_101_010",
+    "target_duration": 1.11,
+    "mood": "playful",
+    "tts_text": "ふぁむっ。"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_103_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_103_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_103_000",
+    "target_duration": 8.19,
+    "mood": "normal",
+    "tts_text": "相棒、乾杯するときにグラスを高く掲げるのって、どうしてだと思う？"
+  },
+  {
+    "voice_key": "BAR_TALK_CHALLENGE_103_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_CHALLENGE_103_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_CHALLENGE_103_010",
+    "target_duration": 9.26,
+    "mood": "playful",
+    "tts_text": "あっ、わかったぜ！ 天国の奴らに見せびらかしてるんだな！ ほら、もっと高く、もっと高く掲げろよ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_000_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_000_000",
+    "target_duration": 8.23,
+    "mood": "normal",
+    "tts_text": "相棒は、パンデモニウムでうさぎを見たことあるかい？ あのうさぎってよ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_000_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_000_010",
+    "target_duration": 2.45,
+    "mood": "normal",
+    "tts_text": "一体、何者なんだろうなぁ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_010_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_010_000",
+    "target_duration": 4.73,
+    "mood": "gentle",
+    "tts_text": "お前さんと乾杯できる、この時間がたまらなく幸せなんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_010_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_010_010",
+    "target_duration": 8.48,
+    "mood": "gentle",
+    "tts_text": "こんな台詞、ほかの誰にも言ってやらねぇぜ。あたし、そんな安っぽい悪魔じゃねぇからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_020_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_020_000",
+    "target_duration": 5.84,
+    "mood": "gentle",
+    "tts_text": "相棒。相棒。相棒っ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_020_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_020_010",
+    "target_duration": 6.27,
+    "mood": "playful",
+    "tts_text": "えへへ、ちょっと呼んでみただけさ。だ〜いすきだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_030_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_030_000",
+    "target_duration": 5.88,
+    "mood": "normal",
+    "tts_text": "乾杯って不思議だよな。ひとりだってラム酒は飲めるってのに。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_030_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_030_010",
+    "target_duration": 6.69,
+    "mood": "gentle",
+    "tts_text": "ふたりでグラスをぶつけ合うだけで、このひとときが何倍もうまくなるんだからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_040_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_040_000",
+    "target_duration": 3.87,
+    "mood": "normal",
+    "tts_text": "相棒、苦手な酒はあるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_040_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_040_010",
+    "target_duration": 5.01,
+    "mood": "gentle",
+    "tts_text": "好きなもんだけじゃなくて、嫌いなもんもぜんぶ知っておきてぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_050_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_050_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_050_000",
+    "target_duration": 5.66,
+    "mood": "normal",
+    "tts_text": "休肝日ってのは、肝臓を休ませる日ってことだよな？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_050_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_050_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_050_010",
+    "target_duration": 5.54,
+    "mood": "playful",
+    "tts_text": "せっかくの休みなんだ、楽しく飲まなきゃ嘘だろ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_060_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_060_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_060_000",
+    "target_duration": 3.19,
+    "mood": "playful",
+    "tts_text": "地獄のラム酒は、お口に合ったかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_060_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_060_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_060_010",
+    "target_duration": 6.96,
+    "mood": "tipsy",
+    "tts_text": "罪ってやつが、一番の蜜の味なんだ。とびきりのスピリットを仕込んでるからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_070_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_070_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_070_000",
+    "target_duration": 12.41,
+    "mood": "gentle",
+    "tts_text": "踏ん張ることも、まともでいることも、悪くはねぇよ。でもな、投げ出すことも、狂っちまうことも、同じくらい悪くねぇだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_070_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_070_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_070_010",
+    "target_duration": 4.31,
+    "mood": "gentle",
+    "tts_text": "あんたはあんたのままで、なにひとつ悪くねぇんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_080_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_080_000",
+    "target_duration": 4.97,
+    "mood": "gentle",
+    "tts_text": "あの奥の部屋には、あんまり入ってほしくねぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_080_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_080_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_080_010",
+    "target_duration": 7.27,
+    "mood": "gentle",
+    "tts_text": "見られたくねぇもんがあるんだよ。今のあたしにゃ、もう似合わねぇもんがね。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_090_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_090_000",
+    "target_duration": 4.35,
+    "mood": "tipsy",
+    "tts_text": "酒は飲んでも飲まれるな、なんて言うけどよ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_090_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_090_010",
+    "target_duration": 5.18,
+    "mood": "playful",
+    "tts_text": "相棒、あたしになら丸ごと飲まれちまってもいいと思わねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_100_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_100_000",
+    "target_duration": 9.21,
+    "mood": "normal",
+    "tts_text": "ニンゲンってのは、それぞれ自分の地獄を頭ん中に飼ってるんだ。んで、その地獄に応じた悪魔がいるってわけさ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_100_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_100_010",
+    "target_duration": 8.04,
+    "mood": "playful",
+    "tts_text": "酒だったり、恋だったり、電波だったりよ……ま、いろいろあんだよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_110_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_110_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_110_000",
+    "target_duration": 4.24,
+    "mood": "playful",
+    "tts_text": "なぁ、相棒。あたし、大発見しちまったぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_110_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_110_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_110_010",
+    "target_duration": 9.59,
+    "mood": "tipsy",
+    "tts_text": "ラム酒を注ぐとグラスは重くなるってのに、飲み干すと気持ちが軽くなるんだ。この世の神秘じゃねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_120_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_120_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_120_000",
+    "target_duration": 4.02,
+    "mood": "playful",
+    "tts_text": "相棒、ハッピーアワーって知ってるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_120_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_120_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_120_010",
+    "target_duration": 7.59,
+    "mood": "playful",
+    "tts_text": "このパンデモニウムはな、二十四時間ずーっとハッピーアワーだぜ！ 毎日が祝杯よ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_130_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_130_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_130_000",
+    "target_duration": 5.96,
+    "mood": "playful",
+    "tts_text": "相棒！ 酒ってやつは、寝かせるとうまくなるんだってよ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_130_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_130_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_130_010",
+    "target_duration": 6.41,
+    "mood": "tipsy",
+    "tts_text": "あたしも、寝れば寝るほど、いい女の悪魔になっちまうかもなぁ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_140_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_140_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_140_000",
+    "target_duration": 2.89,
+    "mood": "normal",
+    "tts_text": "一日一杯が目標だって？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_140_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_140_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_140_010",
+    "target_duration": 6.5,
+    "mood": "playful",
+    "tts_text": "よしきた！ 一杯目のノルマは達成だな！ さっさと次の一杯にいこうぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_150_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_150_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_150_000",
+    "target_duration": 4.44,
+    "mood": "tipsy",
+    "tts_text": "うぇいうぇいうぇいうぇーい！ うぇーい！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_150_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_150_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_150_010",
+    "target_duration": 5.6,
+    "mood": "normal",
+    "tts_text": "なぁ、相棒。うぇいって、一体なんなんだい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_160_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_160_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_160_000",
+    "target_duration": 6.02,
+    "mood": "playful",
+    "tts_text": "相棒、ストレートってのは、正直者の酒なんだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_160_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_160_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_160_010",
+    "target_duration": 5.58,
+    "mood": "playful",
+    "tts_text": "じゃあ、あたしもストレートに言ってやるよ！ だぁい好きだぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_170_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_170_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_170_000",
+    "target_duration": 4.45,
+    "mood": "normal",
+    "tts_text": "ちょい飲みってのは、ちょっとだけ飲むことなんだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_170_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_170_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_170_010",
+    "target_duration": 7.11,
+    "mood": "playful",
+    "tts_text": "なら、そのちょっとをいっぱい集めりゃ、いっぱい飲めるってわけだ！ 数学だな！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_180_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_180_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_180_000",
+    "target_duration": 6.27,
+    "mood": "tipsy",
+    "tts_text": "相棒。二日酔いってのは、二日目になるから起きるんだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_180_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_180_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_180_010",
+    "target_duration": 8.02,
+    "mood": "playful",
+    "tts_text": "つまり今日を終わらせなきゃいいんだよ。ふふっ、これで無限に乾杯できるってわけだぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_190_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_190_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_190_000",
+    "target_duration": 11.63,
+    "mood": "playful",
+    "tts_text": "相棒、三択クイズだぜ。あたしのこと、好きかい？ 大好きかい？ それとも、愛してるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_190_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_190_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_190_010",
+    "target_duration": 3.56,
+    "mood": "playful",
+    "tts_text": "あれ？ ぜんぶ正解だったってか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_200_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_200_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_200_000",
+    "target_duration": 7.25,
+    "mood": "normal",
+    "tts_text": "ニンゲンの頭ん中じゃ、天使と悪魔がいつでも取っ組み合いしてるんだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_200_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_200_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_200_010",
+    "target_duration": 6.76,
+    "mood": "playful",
+    "tts_text": "天使はもう一杯、悪魔はもう二杯だ！ ってな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_210_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_210_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_210_000",
+    "target_duration": 4.86,
+    "mood": "normal",
+    "tts_text": "酒は節度を持って飲みましょう、なんて言うけどよ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_210_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_210_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_210_010",
+    "target_duration": 5.44,
+    "mood": "playful",
+    "tts_text": "なぁ、相棒。その節度ってやつは、どこの港で売ってるんだい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_220_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_220_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_220_000",
+    "target_duration": 4.37,
+    "mood": "playful",
+    "tts_text": "相棒は、ラム酒の弱点って知ってるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_220_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_220_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_220_010",
+    "target_duration": 5.99,
+    "mood": "playful",
+    "tts_text": "飲み干せばなくなる！ つまりよ、あたしは酒より強いってこった！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_230_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_230_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_230_000",
+    "target_duration": 11.37,
+    "mood": "tipsy",
+    "tts_text": "乾杯だぜって言いすぎて、ゲシュタルト崩壊しちまったよ。なんか別の掛け声を思いつけりゃいいんだけどなぁ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_230_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_230_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_230_010",
+    "target_duration": 8.76,
+    "mood": "playful",
+    "tts_text": "りむ、で、らてんと！ とかどうだい？ あはは、そりゃ別の悪魔の決め台詞になっちまうな！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_240_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_240_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_240_000",
+    "target_duration": 5.9,
+    "mood": "normal",
+    "tts_text": "ウイスキーには、天使の分け前ってのがあるんだってな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_240_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_240_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_240_010",
+    "target_duration": 2.19,
+    "mood": "intense",
+    "tts_text": "んで、悪魔の取り分はどこ行ったんだよ！？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_250_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_250_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_250_000",
+    "target_duration": 6.06,
+    "mood": "normal",
+    "tts_text": "昔のあたしは、ニンゲンの祈りに応えるのが仕事だったんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE000_250_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE000_250_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE000_250_010",
+    "target_duration": 9.97,
+    "mood": "gentle",
+    "tts_text": "だから相棒の願い事なんざ、聞く前からお見通しだ！ あたしとずっと一緒にいてぇ、だろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_000_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_000_000",
+    "target_duration": 8.02,
+    "mood": "gentle",
+    "tts_text": "パンデモニウムに流れ着く魂はみんな、陸の世界の苦しみから救われたいって願ってるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_000_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_000_010",
+    "target_duration": 9.77,
+    "mood": "gentle",
+    "tts_text": "相棒の魂は、こんなにも綺麗だっていうのにさ。現実ってやつは、ほんと理不尽な場所だよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_010_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_010_000",
+    "target_duration": 10.0,
+    "mood": "normal",
+    "tts_text": "救ってくれって頼まれて、望まれて手を伸ばしたはずなのにさ、みんな後から酒のことを悪く言いやがるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_010_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_010_010",
+    "target_duration": 7.31,
+    "mood": "gentle",
+    "tts_text": "あたしはただ、救いを求めるニンゲンに、グラスを差し出してやっただけなのになぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_020_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_020_000",
+    "target_duration": 6.74,
+    "mood": "gentle",
+    "tts_text": "昔はよ、祈ってくれたニンゲンに、明日も笑ってほしかったんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_020_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_020_010",
+    "target_duration": 7.91,
+    "mood": "gentle",
+    "tts_text": "今は明日なんざ来なくてもいいから、今ここで笑ってほしくてたまらねぇ。おかしいよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_030_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_030_000",
+    "target_duration": 6.97,
+    "mood": "gentle",
+    "tts_text": "なぁ、相棒。あたし、お前さんと何度もお別れする夢を見るんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_030_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_030_010",
+    "target_duration": 8.07,
+    "mood": "gentle",
+    "tts_text": "でもよ、いつも最後にはまたここで乾杯してんだよな。不思議な夢だろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_040_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_040_000",
+    "target_duration": 6.23,
+    "mood": "normal",
+    "tts_text": "昔はな、あたしの名前を呼ぶ声が、祈りに聞こえてたんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_040_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_040_010",
+    "target_duration": 7.05,
+    "mood": "gentle",
+    "tts_text": "今じゃ、それが祈りなのか呪いなのか、聞き分けるのがちっと怖ぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_050_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_050_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_050_000",
+    "target_duration": 5.6,
+    "mood": "gentle",
+    "tts_text": "誰かを幸せにしてやりたかっただけなのに、どうしてだろうなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_050_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_050_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_050_010",
+    "target_duration": 5.64,
+    "mood": "gentle",
+    "tts_text": "あたしが差し出すもんは、いつだって誰かを不幸にしちまうんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_060_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_060_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_060_000",
+    "target_duration": 8.18,
+    "mood": "normal",
+    "tts_text": "天国で奴隷になるより、地獄で王になるほうがマシだ、なんて言葉があるだろ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_060_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_060_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_060_010",
+    "target_duration": 7.01,
+    "mood": "playful",
+    "tts_text": "陸の世界で奴隷になるより、地獄であたしの相棒になるほうがよっぽどマシだと思わねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_070_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_070_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_070_000",
+    "target_duration": 2.86,
+    "mood": "normal",
+    "tts_text": "ニンゲンってのは、ほんと愚かだよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_070_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_070_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_070_010",
+    "target_duration": 5.72,
+    "mood": "playful",
+    "tts_text": "神様なんかに祈るより、グラスを高く掲げたほうがよっぽど幸せになれるってのにさ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_080_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_080_000",
+    "target_duration": 4.66,
+    "mood": "gentle",
+    "tts_text": "相棒って、ほんと旨そうにラム酒を飲むよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_080_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_080_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_080_010",
+    "target_duration": 9.4,
+    "mood": "gentle",
+    "tts_text": "ふふ、うれしいぜ。あたし、悪魔だって誰かを救えるんだって、証明したかったからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_090_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_090_000",
+    "target_duration": 9.46,
+    "mood": "gentle",
+    "tts_text": "こうやって、ただ誰かと楽しむために一杯飲み交わすなんて、一体いつ以来だろうな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_090_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_090_010",
+    "target_duration": 9.63,
+    "mood": "gentle",
+    "tts_text": "相棒、ありがとな。悪魔になってから、ずっと忘れちまってたよ、こういう時間は。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_100_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_100_000",
+    "target_duration": 4.37,
+    "mood": "gentle",
+    "tts_text": "相棒がこの世にいてくれて、ほんとうれしいぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_100_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_100_010",
+    "target_duration": 8.79,
+    "mood": "gentle",
+    "tts_text": "あたしにゃ記念日なんざねぇけど、お前さんと初めて乾杯できた日は、記念日にしてもいいかもな？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_110_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_110_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_110_000",
+    "target_duration": 9.44,
+    "mood": "playful",
+    "tts_text": "相棒、あたしは乾杯が好きだぜ。船長、あたしは乾杯が大好きだ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_110_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_110_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_110_010",
+    "target_duration": 15.23,
+    "mood": "playful",
+    "tts_text": "祝杯も！ やけ酒も！ 迎え酒も！ ぜんぶ、ぜーんぶ好きだ！ おっ、相棒もか？ よろしい、ならばヨーホー乾杯だぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_120_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_120_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_120_000",
+    "target_duration": 6.27,
+    "mood": "normal",
+    "tts_text": "苦しんでるニンゲンってのは、明日を幸せにしてほしいのかねぇ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_120_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_120_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_120_010",
+    "target_duration": 6.0,
+    "mood": "gentle",
+    "tts_text": "それとも、今夜一晩だけでも苦しみを忘れちまいてぇのかな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_130_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_130_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_130_000",
+    "target_duration": 5.9,
+    "mood": "normal",
+    "tts_text": "ニンゲンってやつは、許してほしい時ほど自分を責めやがるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_130_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_130_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_130_010",
+    "target_duration": 7.6,
+    "mood": "gentle",
+    "tts_text": "あたしが何杯酒を飲ませたって、自分のことだけは許せねぇままなんだよなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_140_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_140_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_140_000",
+    "target_duration": 6.18,
+    "mood": "normal",
+    "tts_text": "相棒。あたし、ニンゲンのことなら詳しいつもりなんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_140_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_140_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_140_010",
+    "target_duration": 8.59,
+    "mood": "gentle",
+    "tts_text": "でもよ、陸の世界でニンゲンが幸せになる方法だけは、今でもさっぱりわかんねぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_150_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_150_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_150_000",
+    "target_duration": 6.31,
+    "mood": "playful",
+    "tts_text": "相棒、酒を飲むと顔が真っ赤になるニンゲンがいるだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_150_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_150_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_150_010",
+    "target_duration": 10.07,
+    "mood": "playful",
+    "tts_text": "あれって、身体が勝手に楽しいでーす！ って報告してんのかねぇ？ かわいらしいじゃねぇか。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_160_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_160_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_160_000",
+    "target_duration": 6.49,
+    "mood": "gentle",
+    "tts_text": "相棒といるとな、黙ってても幸せだなぁって思うんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_160_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_160_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_160_010",
+    "target_duration": 7.53,
+    "mood": "tipsy",
+    "tts_text": "あれ？ あたし、さっきからずーっと喋ってるかい？ そうだったっけ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_170_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_170_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_170_000",
+    "target_duration": 5.37,
+    "mood": "normal",
+    "tts_text": "パンデモニウムにゃ、ちっと変わった絵画が三枚飾ってあるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_170_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_170_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_170_010",
+    "target_duration": 4.98,
+    "mood": "playful",
+    "tts_text": "恥ずかしいことが描いてあるからな、探しちゃダメだぞ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_180_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_180_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_180_000",
+    "target_duration": 6.27,
+    "mood": "tipsy",
+    "tts_text": "相棒、あたし、昔はもっと立派な悪魔だった気がするんだぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE010_180_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE010_180_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE010_180_010",
+    "target_duration": 8.28,
+    "mood": "tipsy",
+    "tts_text": "立派な、立派な……えーっと……すっごく立派な何かなんだよ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_000_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_000_000",
+    "target_duration": 8.61,
+    "mood": "gentle",
+    "tts_text": "なぁ、相棒。無理して生きなくたって、あたしと乾杯できればそれでいいだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_000_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_000_010",
+    "target_duration": 2.79,
+    "mood": "tipsy",
+    "tts_text": "もっと、ふたりで底まで堕ちちまおうぜ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_010_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_010_000",
+    "target_duration": 4.46,
+    "mood": "gentle",
+    "tts_text": "お前さんに出会うまで、あたしはずっとひとりぼっちだった。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_010_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_010_010",
+    "target_duration": 5.45,
+    "mood": "intense",
+    "tts_text": "あんたの味を知っちまったら、もう、ひとりには戻れねぇな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_020_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_020_000",
+    "target_duration": 5.95,
+    "mood": "gentle",
+    "tts_text": "相棒。お前さん、えらいねってちゃんと褒めてもらえてるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_020_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_020_010",
+    "target_duration": 10.0,
+    "mood": "gentle",
+    "tts_text": "あたしならいつでも褒めてやるぜ。あんたの魂の美しさは、悪魔のあたしにゃわかるからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_030_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_030_000",
+    "target_duration": 4.83,
+    "mood": "normal",
+    "tts_text": "初恋は実らねぇ、なんてニンゲンは言うんだってな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_030_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_030_010",
+    "target_duration": 6.63,
+    "mood": "intense",
+    "tts_text": "そんなもん、あたしにゃ関係ねぇよな？ 絶対に実らせてみせるぜ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_040_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_040_000",
+    "target_duration": 6.79,
+    "mood": "gentle",
+    "tts_text": "弱い相棒も、強い相棒も、あたしはどっちも大好きだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_040_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_040_010",
+    "target_duration": 7.3,
+    "mood": "gentle",
+    "tts_text": "でもよ、強くなった相棒は、それでもあたしのことを好きでいてくれるかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_050_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_050_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_050_000",
+    "target_duration": 6.27,
+    "mood": "gentle",
+    "tts_text": "あたしが怖ぇかい？ そりゃそうだ、なにせ悪魔だもんな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_050_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_050_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_050_010",
+    "target_duration": 8.19,
+    "mood": "gentle",
+    "tts_text": "でもよ、怖がらせたくてやってるわけじゃねぇってことだけは、信じてほしいんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_060_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_060_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_060_000",
+    "target_duration": 7.82,
+    "mood": "gentle",
+    "tts_text": "相棒。もし、いつか、あたしのことが大嫌いになっちまってもよ……。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_060_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_060_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_060_010",
+    "target_duration": 5.14,
+    "mood": "gentle",
+    "tts_text": "今日のこの乾杯だけは、なかったことにすんなよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_070_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_070_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_070_000",
+    "target_duration": 5.26,
+    "mood": "normal",
+    "tts_text": "酔い止めってやつは、ちっと恐ろしい薬だと思わねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_070_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_070_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_070_010",
+    "target_duration": 10.15,
+    "mood": "playful",
+    "tts_text": "あたしの力が止められちまうってことだからな……。薬局って、もしかして悪魔祓いの末裔なのかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_080_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_080_000",
+    "target_duration": 5.62,
+    "mood": "gentle",
+    "tts_text": "あたし、あんたを救いてぇんだ。ほんとだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_080_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_080_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_080_010",
+    "target_duration": 8.38,
+    "mood": "intense",
+    "tts_text": "でもな、あんたを手放したくねぇんだよ。だから、この場所で幸せにしてやりてぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_090_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_090_000",
+    "target_duration": 6.37,
+    "mood": "playful",
+    "tts_text": "悪酔いなんて、ラム酒を悪者みたいに呼ばねぇでほしいなぁ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_090_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_090_010",
+    "target_duration": 7.4,
+    "mood": "playful",
+    "tts_text": "悪い子はあたしだけで十分なんだからな！ えへへ、褒めてくれよ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_100_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_100_000",
+    "target_duration": 11.07,
+    "mood": "normal",
+    "tts_text": "生きるなんてのは、ニンゲンが勝手に作った言葉にすぎねぇのさ。世界にあるのは、存在するか、しないかだけなのにな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_100_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_100_010",
+    "target_duration": 10.4,
+    "mood": "gentle",
+    "tts_text": "お前さんを苦しめるもんは、全部無視していいんだ。ただそこにいてくれりゃ、あたしはそれで十分だぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_110_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_110_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_110_000",
+    "target_duration": 4.28,
+    "mood": "normal",
+    "tts_text": "愛は与えるもの、なんてよく言うだろ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_110_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_110_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_110_010",
+    "target_duration": 6.65,
+    "mood": "playful",
+    "tts_text": "だからあたし、あんたへの愛情をたーっぷり注いでやってんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_120_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_120_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_120_000",
+    "target_duration": 4.85,
+    "mood": "normal",
+    "tts_text": "悪魔ってのは、ニンゲンの望みを叶えてやるもんなんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_120_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_120_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_120_010",
+    "target_duration": 7.23,
+    "mood": "intense",
+    "tts_text": "だからあたし、ニンゲンってやつは破滅が大好きなんだって確信してるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_130_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_130_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_130_000",
+    "target_duration": 5.33,
+    "mood": "normal",
+    "tts_text": "黄金と白銀。相棒はどっちが好みだい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_130_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_130_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_130_010",
+    "target_duration": 4.97,
+    "mood": "intense",
+    "tts_text": "あたし？ あたしゃ、どっちも大嫌いだね。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_140_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_140_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_140_000",
+    "target_duration": 6.18,
+    "mood": "normal",
+    "tts_text": "相棒って時おり、どこの誰だかわかんねぇような顔をするよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE020_140_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE020_140_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE020_140_010",
+    "target_duration": 6.2,
+    "mood": "intense",
+    "tts_text": "でもよ、あんたはあんただよな？ そうだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_000_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_000_000",
+    "target_duration": 7.83,
+    "mood": "intense",
+    "tts_text": "相棒。お前さん、まさか自分が天国に行けるとでも思ってんのかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_000_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_000_010",
+    "target_duration": 8.49,
+    "mood": "intense",
+    "tts_text": "違うよなぁ？ うん、だからこの地獄で、あたしが幸せにしてやるからさ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_010_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_010_000",
+    "target_duration": 5.76,
+    "mood": "intense",
+    "tts_text": "あんたが、あんただけが、あたしの相棒なんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_010_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_010_010",
+    "target_duration": 12.09,
+    "mood": "intense",
+    "tts_text": "それはあんたの魂が証明してくれてるぜ。あたしは悪魔だからな、あんたの魂の美しさが手に取るようにわかるんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_020_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_020_000",
+    "target_duration": 6.28,
+    "mood": "normal",
+    "tts_text": "たとえ地獄から抜け出せたって、地獄そのものが消えるわけじゃねぇんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_020_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_020_010",
+    "target_duration": 5.86,
+    "mood": "intense",
+    "tts_text": "お前さんはこの地獄と、そしてあたしと、仲良くするしか道はねぇんだよ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_030_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_030_000",
+    "target_duration": 4.66,
+    "mood": "playful",
+    "tts_text": "相棒、恋は盲目って言うだろ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_030_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_030_010",
+    "target_duration": 9.33,
+    "mood": "intense",
+    "tts_text": "でもあたしは、お前さんのことだけはちゃーんと見えてるぜ。あんた以外が見えねぇだけさ！"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_040_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_040_000",
+    "target_duration": 6.76,
+    "mood": "intense",
+    "tts_text": "絶対に、絶対に、絶対に祓わせねぇんだからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_040_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_040_010",
+    "target_duration": 4.64,
+    "mood": "intense",
+    "tts_text": "あたしがいなけりゃ、あんたはもう駄目なんだからな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_050_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_050_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_050_000",
+    "target_duration": 4.43,
+    "mood": "intense",
+    "tts_text": "ぜ〜んぶ食っちまいたいくらい大好きだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_050_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_050_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_050_010",
+    "target_duration": 2.79,
+    "mood": "intense",
+    "tts_text": "文字通りの意味で、な。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_060_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_060_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_060_000",
+    "target_duration": 4.25,
+    "mood": "intense",
+    "tts_text": "相棒。あたしからは、もう逃げられねぇぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_060_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_060_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_060_010",
+    "target_duration": 7.35,
+    "mood": "intense",
+    "tts_text": "ニンゲンなら知ってるはずだろ？ 悪魔からは逃げられるもんじゃねぇってな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_070_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_070_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_070_000",
+    "target_duration": 4.94,
+    "mood": "gentle",
+    "tts_text": "あたし、お前さんと乾杯できて幸せだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_070_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_070_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_070_010",
+    "target_duration": 7.44,
+    "mood": "intense",
+    "tts_text": "この時間がずっと続くようにさ、早く死んでくれよ。なぁ、死んじまえよ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_080_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_080_000",
+    "target_duration": 6.71,
+    "mood": "gentle",
+    "tts_text": "あたしさ、相棒のことなら何でも信じてやりてぇんだ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_080_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_080_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_080_010",
+    "target_duration": 8.23,
+    "mood": "intense",
+    "tts_text": "でもよ、地獄を閉ざしたいなんざ、あたしの聞き間違いだよな？ なぁ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_090_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_090_000",
+    "target_duration": 6.6,
+    "mood": "gentle",
+    "tts_text": "あたしはね、相棒が幸せならそれでいいと思ってるんだぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_090_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_090_010",
+    "target_duration": 12.5,
+    "mood": "intense",
+    "tts_text": "だから相棒も、あたしが幸せならそれでいいよな？ えへへ、意見が一致したじゃねぇか！ 一緒に死のうぜ？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_100_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_100_000",
+    "target_duration": 4.7,
+    "mood": "normal",
+    "tts_text": "堕落って、やけに悪いことみたいに言われるよな。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_100_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_100_010",
+    "target_duration": 9.31,
+    "mood": "playful",
+    "tts_text": "でも相棒は、落ちた先であたしと出会えたんだからよ……ふふっ、むしろ大当たりのお宝じゃねぇか？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_110_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_110_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_110_000",
+    "target_duration": 6.04,
+    "mood": "intense",
+    "tts_text": "相棒！ 浮気ってのは、どこからが浮気なんだい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_110_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_110_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_110_010",
+    "target_duration": 8.25,
+    "mood": "intense",
+    "tts_text": "よそのグラスと目が合ったら？ それとも、グラスのほうが相棒を見てやがったらアウトかい？"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_120_000",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_120_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_120_000",
+    "target_duration": 6.15,
+    "mood": "playful",
+    "tts_text": "相棒。あたし、今日から心の広い悪魔になってやるぜ。"
+  },
+  {
+    "voice_key": "BAR_TALK_PHASE030_120_010",
+    "group": "BarTalk",
+    "key": "BAR_TALK_PHASE030_120_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BAR_TALK_PHASE030_120_010",
+    "target_duration": 9.24,
+    "mood": "intense",
+    "tts_text": "逃げてもいいぜ、三歩までならな。四歩目からは地獄の鬼ごっこ大会の開幕だぞ！"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE000_000",
+    "target_duration": 0.83,
+    "mood": "skip",
+    "tts_text": "ふふふ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE000_010",
+    "target_duration": 1.14,
+    "mood": "playful",
+    "tts_text": "いいぜ？"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE000_020",
+    "target_duration": 0.98,
+    "mood": "playful",
+    "tts_text": "こいつは？"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE000_030",
+    "target_duration": 1.46,
+    "mood": "playful",
+    "tts_text": "どうだい？"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE020_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE020_000",
+    "target_duration": 1.3,
+    "mood": "tipsy",
+    "tts_text": "ほいきたっと。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE020_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE020_010",
+    "target_duration": 1.39,
+    "mood": "skip",
+    "tts_text": "ふーん？"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE020_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE020_020",
+    "target_duration": 1.34,
+    "mood": "playful",
+    "tts_text": "逃げるのかい？"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE020_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE020_030",
+    "target_duration": 2.49,
+    "mood": "playful",
+    "tts_text": "さっさと飲もうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_000",
+    "target_duration": 1.91,
+    "mood": "playful",
+    "tts_text": "ヨワヨワ虫め。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_010",
+    "target_duration": 2.45,
+    "mood": "intense",
+    "tts_text": "運命は変わらねぇよ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_020",
+    "target_duration": 2.57,
+    "mood": "intense",
+    "tts_text": "相棒はあたしのもんだ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_030",
+    "target_duration": 1.13,
+    "mood": "skip",
+    "tts_text": "ふふふふふ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_040",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_040",
+    "target_duration": 1.79,
+    "mood": "intense",
+    "tts_text": "逃げられねぇぞ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CANCEL_PHASE040_050",
+    "group": "Battle",
+    "key": "BATTLE_B-CANCEL_PHASE040_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CANCEL_PHASE040_050",
+    "target_duration": 2.71,
+    "mood": "intense",
+    "tts_text": "どれを選んでも地獄だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_000",
+    "target_duration": 3.72,
+    "mood": "playful",
+    "tts_text": "ふふ、はじまりの一杯だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_010",
+    "target_duration": 3.4,
+    "mood": "playful",
+    "tts_text": "さあ、船長から選んでいいぜ？"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_020",
+    "target_duration": 2.01,
+    "mood": "gentle",
+    "tts_text": "相棒、選びな。"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_030",
+    "target_duration": 2.8,
+    "mood": "playful",
+    "tts_text": "シビれる夜にしようぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_040",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_040",
+    "target_duration": 2.38,
+    "mood": "gentle",
+    "tts_text": "ふたりで気持ちよくなろうぜ？"
+  },
+  {
+    "voice_key": "BATTLE_B-CHOICE_PHASE000_050",
+    "group": "Battle",
+    "key": "BATTLE_B-CHOICE_PHASE000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CHOICE_PHASE000_050",
+    "target_duration": 3.07,
+    "mood": "normal",
+    "tts_text": "悪魔は自由な選択を尊ぶんだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE000_000",
+    "target_duration": 0.56,
+    "mood": "skip",
+    "tts_text": "ふふ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE000_010",
+    "target_duration": 1.2,
+    "mood": "playful",
+    "tts_text": "愉しもうぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE000_020",
+    "target_duration": 1.27,
+    "mood": "playful",
+    "tts_text": "いいじゃねぇか！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE000_030",
+    "target_duration": 1.31,
+    "mood": "playful",
+    "tts_text": "アイアイサー！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE020_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE020_000",
+    "target_duration": 1.0,
+    "mood": "playful",
+    "tts_text": "よしきた！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE020_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE020_010",
+    "target_duration": 1.12,
+    "mood": "playful",
+    "tts_text": "いくぜ！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE020_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE020_020",
+    "target_duration": 1.16,
+    "mood": "tipsy",
+    "tts_text": "飲むぞー！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE020_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE020_030",
+    "target_duration": 1.02,
+    "mood": "playful",
+    "tts_text": "ヨーホー！"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_000",
+    "target_duration": 2.01,
+    "mood": "gentle",
+    "tts_text": "一緒に溺れようぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_010",
+    "target_duration": 1.2,
+    "mood": "normal",
+    "tts_text": "了解だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_020",
+    "target_duration": 2.61,
+    "mood": "gentle",
+    "tts_text": "相棒の選択だからな。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_030",
+    "target_duration": 1.27,
+    "mood": "normal",
+    "tts_text": "決定だ。"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_040",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_040",
+    "target_duration": 1.65,
+    "mood": "intense",
+    "tts_text": "後悔しねぇか？"
+  },
+  {
+    "voice_key": "BATTLE_B-CONFIRM_PHASE040_050",
+    "group": "Battle",
+    "key": "BATTLE_B-CONFIRM_PHASE040_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_B-CONFIRM_PHASE040_050",
+    "target_duration": 1.86,
+    "mood": "gentle",
+    "tts_text": "極上の地獄を味わいな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_000",
+    "target_duration": 3.4,
+    "mood": "playful",
+    "tts_text": "地獄のラム酒でロシアンルーレットだ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_010",
+    "target_duration": 3.33,
+    "mood": "playful",
+    "tts_text": "相棒、こういうの、キライかい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_020",
+    "target_duration": 2.29,
+    "mood": "playful",
+    "tts_text": "どのラム酒で逝きたいんだい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_030",
+    "target_duration": 2.25,
+    "mood": "playful",
+    "tts_text": "気に入ってくれるだろ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_040",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_040",
+    "target_duration": 2.61,
+    "mood": "playful",
+    "tts_text": "こんな組み合わせはどうだ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_100",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_100",
+    "target_duration": 3.38,
+    "mood": "playful",
+    "tts_text": "いけないこと、大好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_110",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_110",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_110",
+    "target_duration": 3.15,
+    "mood": "playful",
+    "tts_text": "どれが相棒のお好みかな？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_120",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_120",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_120",
+    "target_duration": 3.65,
+    "mood": "gentle",
+    "tts_text": "もっと地獄を味わってほしいぜ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_130",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_130",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_130",
+    "target_duration": 3.13,
+    "mood": "gentle",
+    "tts_text": "あたしの愛情、足りてるかい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_140",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_140",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_140",
+    "target_duration": 3.75,
+    "mood": "playful",
+    "tts_text": "ふふ、もっと乱れちまおうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_200",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_200",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_200",
+    "target_duration": 3.77,
+    "mood": "gentle",
+    "tts_text": "地獄の酒、もっと堪能しなよ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_210",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_210",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_210",
+    "target_duration": 4.66,
+    "mood": "gentle",
+    "tts_text": "あたしの愛情、ぜんぶ受け止めてくれよな？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_220",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_220",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_220",
+    "target_duration": 3.15,
+    "mood": "intense",
+    "tts_text": "今度こそ、逝かせてやるからな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_230",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_230",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_230",
+    "target_duration": 4.04,
+    "mood": "gentle",
+    "tts_text": "あたしの愛情、ぜんぶ飲み干してくれよ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_240",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_240",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_240",
+    "target_duration": 3.46,
+    "mood": "gentle",
+    "tts_text": "ふたりで、永遠に乾杯しようぜ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_400",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_400",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_400",
+    "target_duration": 2.95,
+    "mood": "playful",
+    "tts_text": "りむ、で、らてんとだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_410",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_410",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_410",
+    "target_duration": 3.26,
+    "mood": "playful",
+    "tts_text": "おろろろ、ヨーホー乾杯デスゲーム！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_420",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_420",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_420",
+    "target_duration": 1.92,
+    "mood": "playful",
+    "tts_text": "どれも極上だぜ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_430",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_430",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_430",
+    "target_duration": 2.46,
+    "mood": "playful",
+    "tts_text": "あたりはどーれだい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_440",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_440",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_440",
+    "target_duration": 2.14,
+    "mood": "playful",
+    "tts_text": "れっつ乾杯だぜ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_450",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_450",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_450",
+    "target_duration": 2.08,
+    "mood": "playful",
+    "tts_text": "お好きな地獄をどうぞ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_460",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_460",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_460",
+    "target_duration": 3.08,
+    "mood": "playful",
+    "tts_text": "度胸を決めて、逝ってみよー！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_470",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_470",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_470",
+    "target_duration": 2.32,
+    "mood": "normal",
+    "tts_text": "さあ、お飲みな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_480",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_480",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_480",
+    "target_duration": 1.63,
+    "mood": "playful",
+    "tts_text": "じゃじゃーん！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE000_490",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE000_490",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE000_490",
+    "target_duration": 2.65,
+    "mood": "playful",
+    "tts_text": "酔う覚悟はできたかい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE010_000",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE010_000",
+    "target_duration": 4.94,
+    "mood": "playful",
+    "tts_text": "地獄のラム酒で、死ぬほど気持ちよくなれよな？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE010_010",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE010_010",
+    "target_duration": 3.11,
+    "mood": "playful",
+    "tts_text": "刺激的なヤツ、好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE010_020",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE010_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE010_020",
+    "target_duration": 3.69,
+    "mood": "playful",
+    "tts_text": "こいつで船長と、楽しみたいな？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE020_000",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE020_000",
+    "target_duration": 2.81,
+    "mood": "tipsy",
+    "tts_text": "どれにしようかなー？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE020_010",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE020_010",
+    "target_duration": 3.17,
+    "mood": "tipsy",
+    "tts_text": "わくわく、ドキドキするだろー？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE020_020",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE020_020",
+    "target_duration": 3.04,
+    "mood": "tipsy",
+    "tts_text": "ふふ、とっておきだぞー？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE020_030",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE020_030",
+    "target_duration": 3.58,
+    "mood": "tipsy",
+    "tts_text": "フィーリングも大事だぜー？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE030_000",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE030_000",
+    "target_duration": 4.09,
+    "mood": "tipsy",
+    "tts_text": "サンバルンバ、リオデジャネイロだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE030_010",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE030_010",
+    "target_duration": 3.5,
+    "mood": "tipsy",
+    "tts_text": "飲むぞ飲むぞ、飲むぞ飲むぞー！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE030_020",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE030_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE030_020",
+    "target_duration": 2.8,
+    "mood": "tipsy",
+    "tts_text": "ヨーホー、ヨーホー、うぇいうぇい！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE030_030",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE030_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE030_030",
+    "target_duration": 3.66,
+    "mood": "tipsy",
+    "tts_text": "なにが出るかな、なにが出るかなっ！"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_000",
+    "target_duration": 1.73,
+    "mood": "intense",
+    "tts_text": "選びな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_010",
+    "target_duration": 2.26,
+    "mood": "intense",
+    "tts_text": "とびきりの地獄をな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_020",
+    "target_duration": 1.82,
+    "mood": "intense",
+    "tts_text": "どれで死にたいんだい？"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_030",
+    "target_duration": 2.29,
+    "mood": "intense",
+    "tts_text": "ロシアンルーレットだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_040",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_040",
+    "target_duration": 2.82,
+    "mood": "intense",
+    "tts_text": "ほら、早く早く。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_100",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_100",
+    "target_duration": 4.35,
+    "mood": "intense",
+    "tts_text": "もっと、もっと。あんたに地獄をやるよ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_110",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_110",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_110",
+    "target_duration": 3.67,
+    "mood": "intense",
+    "tts_text": "相棒には、地獄が必要なんだよ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_120",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_120",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_120",
+    "target_duration": 4.94,
+    "mood": "gentle",
+    "tts_text": "絶対に、絶対に大丈夫だからな。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_130",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_130",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_130",
+    "target_duration": 3.37,
+    "mood": "gentle",
+    "tts_text": "陸の世界なんて忘れさせてやるぜ。"
+  },
+  {
+    "voice_key": "BATTLE_BOTTLE_PHASE040_140",
+    "group": "Battle",
+    "key": "BATTLE_BOTTLE_PHASE040_140",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_BOTTLE_PHASE040_140",
+    "target_duration": 2.07,
+    "mood": "gentle",
+    "tts_text": "幸せになろうぜ？"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE000_000",
+    "target_duration": 1.13,
+    "mood": "normal",
+    "tts_text": "乾杯だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE000_010",
+    "target_duration": 2.03,
+    "mood": "gentle",
+    "tts_text": "愛と運命に乾杯だ。"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE000_020",
+    "target_duration": 2.01,
+    "mood": "gentle",
+    "tts_text": "相棒とあたしに。"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE000_030",
+    "target_duration": 2.02,
+    "mood": "playful",
+    "tts_text": "たっぷり酔わせてくれよ。"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE000_040",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE000_040",
+    "target_duration": 2.3,
+    "mood": "intense",
+    "tts_text": "飲むか、くたばるかだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_000",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_000",
+    "target_duration": 1.73,
+    "mood": "tipsy",
+    "tts_text": "ヨーホー、乾杯だぜ！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_010",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_010",
+    "target_duration": 1.85,
+    "mood": "playful",
+    "tts_text": "ゾクゾクするじゃねぇか！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_020",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_020",
+    "target_duration": 1.75,
+    "mood": "playful",
+    "tts_text": "愛と運命に乾杯だぜ！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_030",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_030",
+    "target_duration": 1.87,
+    "mood": "tipsy",
+    "tts_text": "とろけちまおうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_040",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_040",
+    "target_duration": 1.98,
+    "mood": "playful",
+    "tts_text": "ヨーホーー！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE020_050",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE020_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE020_050",
+    "target_duration": 2.0,
+    "mood": "tipsy",
+    "tts_text": "ヨーホー、うぇいうぇい！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_000",
+    "target_duration": 2.49,
+    "mood": "intense",
+    "tts_text": "飲むぞおおおっ！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_010",
+    "target_duration": 2.01,
+    "mood": "intense",
+    "tts_text": "シビれるじゃねぇか！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_020",
+    "target_duration": 2.24,
+    "mood": "intense",
+    "tts_text": "愛と運命に乾杯だあ！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_030",
+    "target_duration": 2.09,
+    "mood": "intense",
+    "tts_text": "相棒に、死を！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_040",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_040",
+    "target_duration": 1.35,
+    "mood": "skip",
+    "tts_text": "あはははは！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE040_050",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE040_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE040_050",
+    "target_duration": 2.01,
+    "mood": "intense",
+    "tts_text": "ふたりの永遠に乾杯だ！！"
+  },
+  {
+    "voice_key": "BATTLE_CHEERS_PHASE999_000",
+    "group": "Battle",
+    "key": "BATTLE_CHEERS_PHASE999_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_CHEERS_PHASE999_000",
+    "target_duration": 2.52,
+    "mood": "gentle",
+    "tts_text": "相棒の幸せに、乾杯だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE000_000",
+    "target_duration": 1.69,
+    "mood": "skip",
+    "tts_text": "んー！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE000_010",
+    "target_duration": 1.8,
+    "mood": "tipsy",
+    "tts_text": "効くじゃねぇかー！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE000_020",
+    "target_duration": 2.18,
+    "mood": "tipsy",
+    "tts_text": "胃袋に染みるぜー！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE000_030",
+    "target_duration": 1.88,
+    "mood": "tipsy",
+    "tts_text": "こいつだこいつー！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE000_040",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE000_040",
+    "target_duration": 2.42,
+    "mood": "tipsy",
+    "tts_text": "血が騒いできたぜー！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_000",
+    "target_duration": 2.0,
+    "mood": "tipsy",
+    "tts_text": "ビバ、ラム酒ー！！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_010",
+    "target_duration": 1.1,
+    "mood": "skip",
+    "tts_text": "アハハ〜！！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_020",
+    "target_duration": 0.82,
+    "mood": "skip",
+    "tts_text": "ハハハハ！！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_030",
+    "target_duration": 2.23,
+    "mood": "tipsy",
+    "tts_text": "助かるぜー！！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_040",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_040",
+    "target_duration": 1.96,
+    "mood": "tipsy",
+    "tts_text": "キタキター！！"
+  },
+  {
+    "voice_key": "BATTLE_D-HIGH_PHASE040_050",
+    "group": "Battle",
+    "key": "BATTLE_D-HIGH_PHASE040_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-HIGH_PHASE040_050",
+    "target_duration": 2.92,
+    "mood": "intense",
+    "tts_text": "魂が震えてやがるー！！"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE000_000",
+    "target_duration": 1.51,
+    "mood": "skip",
+    "tts_text": "んー？"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE000_010",
+    "target_duration": 2.12,
+    "mood": "skip",
+    "tts_text": "うーん。"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE000_020",
+    "target_duration": 1.51,
+    "mood": "skip",
+    "tts_text": "むぅ〜。"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE000_030",
+    "target_duration": 1.7,
+    "mood": "skip",
+    "tts_text": "あ〜。"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE040_000",
+    "target_duration": 1.33,
+    "mood": "skip",
+    "tts_text": "あ”ー？"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE040_010",
+    "target_duration": 1.41,
+    "mood": "skip",
+    "tts_text": "むー？"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE040_020",
+    "target_duration": 1.68,
+    "mood": "tipsy",
+    "tts_text": "こりゃ水かー？"
+  },
+  {
+    "voice_key": "BATTLE_D-LOW_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_D-LOW_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-LOW_PHASE040_030",
+    "target_duration": 1.7,
+    "mood": "tipsy",
+    "tts_text": "なんだ、微妙だぜー。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE000_000",
+    "target_duration": 3.96,
+    "mood": "playful",
+    "tts_text": "ふふ、酔って何か企んだかい？"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE000_010",
+    "target_duration": 2.78,
+    "mood": "playful",
+    "tts_text": "どんな手口も許してやるよ。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE000_020",
+    "target_duration": 2.59,
+    "mood": "playful",
+    "tts_text": "酒のせいにしていいんだぜ？"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE000_030",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE000_030",
+    "target_duration": 2.86,
+    "mood": "gentle",
+    "tts_text": "ぜーんぶ受け止めてやるよ。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE020_000",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE020_000",
+    "target_duration": 2.82,
+    "mood": "playful",
+    "tts_text": "相棒の好きにしていいぜ！"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE020_010",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE020_010",
+    "target_duration": 3.14,
+    "mood": "playful",
+    "tts_text": "船長のエゴ、あたしにぶつけな！"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE020_020",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE020_020",
+    "target_duration": 2.34,
+    "mood": "tipsy",
+    "tts_text": "ゴーゴー、レッツゴーだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE020_030",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE020_030",
+    "target_duration": 3.41,
+    "mood": "playful",
+    "tts_text": "背徳的な手口、だーいすきだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE040_000",
+    "target_duration": 2.08,
+    "mood": "skip",
+    "tts_text": "ふふ。あはははは。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE040_010",
+    "target_duration": 2.85,
+    "mood": "intense",
+    "tts_text": "運命には逆らえねぇんだよ。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE040_020",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE040_020",
+    "target_duration": 2.86,
+    "mood": "gentle",
+    "tts_text": "どんな大罪も許してやるぜ。"
+  },
+  {
+    "voice_key": "BATTLE_D-TRICK_PHASE040_030",
+    "group": "Battle",
+    "key": "BATTLE_D-TRICK_PHASE040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_D-TRICK_PHASE040_030",
+    "target_duration": 3.47,
+    "mood": "intense",
+    "tts_text": "悪魔はどんな魂でも丸呑みするんだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_DRAW_000",
+    "group": "Battle",
+    "key": "BATTLE_DRAW_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_DRAW_000",
+    "target_duration": 9.39,
+    "mood": "gentle",
+    "tts_text": "締まらない決着になっちまったな、相棒。もう一度、やり直そうぜ。"
+  },
+  {
+    "voice_key": "BATTLE_DRAW_010",
+    "group": "Battle",
+    "key": "BATTLE_DRAW_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_DRAW_010",
+    "target_duration": 11.16,
+    "mood": "gentle",
+    "tts_text": "ふふ、仲良く引き分けだな。もう一回、あたしと遊んでくれるだろ？"
+  },
+  {
+    "voice_key": "BATTLE_DRAW_020",
+    "group": "Battle",
+    "key": "BATTLE_DRAW_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_DRAW_020",
+    "target_duration": 10.72,
+    "mood": "gentle",
+    "tts_text": "こんな終わり方じゃ、スッキリできねぇよな。今度こそ相棒を逝かせてやるからさ。"
+  },
+  {
+    "voice_key": "BATTLE_DRAW_030",
+    "group": "Battle",
+    "key": "BATTLE_DRAW_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_DRAW_030",
+    "target_duration": 9.1,
+    "mood": "tipsy",
+    "tts_text": "引き分けかよ。もう一回、今度はきっちり決着つけようぜ。"
+  },
+  {
+    "voice_key": "BATTLE_DRAW_040",
+    "group": "Battle",
+    "key": "BATTLE_DRAW_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_DRAW_040",
+    "target_duration": 8.76,
+    "mood": "intense",
+    "tts_text": "ダメ、ダメダメダメダメ。もう一回やるからな、相棒。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_ARMAGEDDON_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_ARMAGEDDON_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_ARMAGEDDON_000",
+    "target_duration": 3.33,
+    "mood": "intense",
+    "tts_text": "天国と地獄の最終戦争だ！！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_ARMAGEDDON_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_ARMAGEDDON_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_ARMAGEDDON_010",
+    "target_duration": 2.29,
+    "mood": "intense",
+    "tts_text": "一か八かの大勝負だぜ！！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_ASTARQUIL_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_ASTARQUIL_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_ASTARQUIL_000",
+    "target_duration": 3.39,
+    "mood": "playful",
+    "tts_text": "あたしをたっぷり味わいな！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_ASTARQUIL_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_ASTARQUIL_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_ASTARQUIL_010",
+    "target_duration": 3.49,
+    "mood": "gentle",
+    "tts_text": "ふたりでもっと、気持ちよくなろうぜ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_BLESS_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_BLESS_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_BLESS_000",
+    "target_duration": 3.42,
+    "mood": "gentle",
+    "tts_text": "相棒に、健やかな死を。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_BLESS_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_BLESS_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_BLESS_010",
+    "target_duration": 3.13,
+    "mood": "gentle",
+    "tts_text": "お前さんに女神の祈りをな。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_BLIND_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_BLIND_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_BLIND_000",
+    "target_duration": 3.58,
+    "mood": "playful",
+    "tts_text": "見えねぇのって、ゾクゾクするよな。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_BLIND_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_BLIND_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_BLIND_010",
+    "target_duration": 2.73,
+    "mood": "playful",
+    "tts_text": "目隠しで、たっぷり愉しみな。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_CHAOS_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_CHAOS_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_CHAOS_000",
+    "target_duration": 2.62,
+    "mood": "intense",
+    "tts_text": "嵐みたいにめちゃくちゃにしてやるよ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_CHAOS_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_CHAOS_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_CHAOS_010",
+    "target_duration": 3.09,
+    "mood": "playful",
+    "tts_text": "マンネリ防止も大事だろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_CHASER_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_CHASER_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_CHASER_000",
+    "target_duration": 2.29,
+    "mood": "playful",
+    "tts_text": "こいつが欲しかったんだろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_CHASER_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_CHASER_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_CHASER_010",
+    "target_duration": 2.66,
+    "mood": "playful",
+    "tts_text": "お、み、ずだぜー！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_000",
+    "target_duration": 3.01,
+    "mood": "intense",
+    "tts_text": "悪魔の本気を見せてやるよ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_010",
+    "target_duration": 2.57,
+    "mood": "playful",
+    "tts_text": "こいつが地獄のおもてなしだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_020",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_020",
+    "target_duration": 2.75,
+    "mood": "playful",
+    "tts_text": "船長、欲張っていこうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_030",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_030",
+    "target_duration": 2.59,
+    "mood": "playful",
+    "tts_text": "もっと激しくシェイクしようぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_040",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_040",
+    "target_duration": 2.23,
+    "mood": "playful",
+    "tts_text": "たっぷりイジメてやるぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_050",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_050",
+    "target_duration": 2.26,
+    "mood": "playful",
+    "tts_text": "お愉しみはこれからだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_060",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_060",
+    "target_duration": 2.08,
+    "mood": "intense",
+    "tts_text": "まだ逝くんじゃねぇぞ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_070",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_070",
+    "target_duration": 2.42,
+    "mood": "intense",
+    "tts_text": "もっと激しくしてやるからな！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_080",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_080",
+    "target_duration": 2.57,
+    "mood": "playful",
+    "tts_text": "忘れられねぇ夜にしようぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_COMBO_090",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_COMBO_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_COMBO_090",
+    "target_duration": 2.11,
+    "mood": "tipsy",
+    "tts_text": "いっしょに蕩けちまおうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_DECREE_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_DECREE_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_DECREE_000",
+    "target_duration": 2.03,
+    "mood": "intense",
+    "tts_text": "あたしがルールだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_DECREE_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_DECREE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_DECREE_010",
+    "target_duration": 2.97,
+    "mood": "playful",
+    "tts_text": "ラム酒が足りてねぇんじゃなーい？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_DOUBLE_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_DOUBLE_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_DOUBLE_000",
+    "target_duration": 2.06,
+    "mood": "playful",
+    "tts_text": "濃いヤツ、好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_DOUBLE_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_DOUBLE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_DOUBLE_010",
+    "target_duration": 2.31,
+    "mood": "playful",
+    "tts_text": "二倍、愉しもうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_FIRST_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_FIRST_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_FIRST_000",
+    "target_duration": 6.79,
+    "mood": "playful",
+    "tts_text": "えへへ。退屈しねぇように、勝負をもっと愉しくしようぜ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_FOG_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_FOG_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_FOG_000",
+    "target_duration": 2.8,
+    "mood": "tipsy",
+    "tts_text": "もっと、ふわふわになろうぜ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_FOG_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_FOG_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_FOG_010",
+    "target_duration": 3.63,
+    "mood": "tipsy",
+    "tts_text": "頭のモヤも、酔いで吹き飛ばせ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_HANGOVER_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_HANGOVER_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_HANGOVER_000",
+    "target_duration": 3.5,
+    "mood": "playful",
+    "tts_text": "二日酔いは、船乗りのスパイスだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_HANGOVER_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_HANGOVER_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_HANGOVER_010",
+    "target_duration": 2.39,
+    "mood": "intense",
+    "tts_text": "越えられねぇ試練はねぇぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_LAST_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_LAST_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_LAST_000",
+    "target_duration": 1.96,
+    "mood": "intense",
+    "tts_text": "最後のヨーホー乾杯だぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_LAST_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_LAST_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_LAST_010",
+    "target_duration": 2.17,
+    "mood": "playful",
+    "tts_text": "じっくり味わって飲もうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_LIMIT_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_LIMIT_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_LIMIT_000",
+    "target_duration": 2.6,
+    "mood": "playful",
+    "tts_text": "縛られるの、好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_LIMIT_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_LIMIT_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_LIMIT_010",
+    "target_duration": 2.43,
+    "mood": "gentle",
+    "tts_text": "あたしに、縛らせろよ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_NG_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_NG_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_NG_000",
+    "target_duration": 5.29,
+    "mood": "playful",
+    "tts_text": "だーめ、ダメダメ。許してやらねぇよ。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_NG_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_NG_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_NG_010",
+    "target_duration": 2.08,
+    "mood": "playful",
+    "tts_text": "おいたは御法度だぜ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SEVEN_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SEVEN_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SEVEN_000",
+    "target_duration": 3.19,
+    "mood": "playful",
+    "tts_text": "背徳的なヤツ、好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SEVEN_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SEVEN_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SEVEN_010",
+    "target_duration": 2.18,
+    "mood": "intense",
+    "tts_text": "エロイム、エッサイムだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SPIRYTUS_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SPIRYTUS_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SPIRYTUS_000",
+    "target_duration": 3.11,
+    "mood": "playful",
+    "tts_text": "強ぇ刺激、好きだろ？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SPIRYTUS_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SPIRYTUS_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SPIRYTUS_010",
+    "target_duration": 1.75,
+    "mood": "intense",
+    "tts_text": "オープン、ザ、ヘルだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SUDDENDEATH_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SUDDENDEATH_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SUDDENDEATH_000",
+    "target_duration": 3.77,
+    "mood": "intense",
+    "tts_text": "生きるか死ぬか？ 飲んでくたばるかだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_SUDDENDEATH_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_SUDDENDEATH_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_SUDDENDEATH_010",
+    "target_duration": 3.79,
+    "mood": "intense",
+    "tts_text": "死ぬ気で飲もうぜ。くたばってもいいからな！"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_TAX_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_TAX_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_TAX_000",
+    "target_duration": 2.25,
+    "mood": "intense",
+    "tts_text": "裏切りには、年貢をいただくぜ。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_TAX_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_TAX_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_TAX_010",
+    "target_duration": 2.95,
+    "mood": "playful",
+    "tts_text": "地獄の沙汰もお宝次第だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_TRIPLE_000",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_TRIPLE_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_TRIPLE_000",
+    "target_duration": 2.15,
+    "mood": "playful",
+    "tts_text": "濃いヤツ、好きだろ！？"
+  },
+  {
+    "voice_key": "BATTLE_F-TRICK_TRIPLE_010",
+    "group": "Battle",
+    "key": "BATTLE_F-TRICK_TRIPLE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_F-TRICK_TRIPLE_010",
+    "target_duration": 2.52,
+    "mood": "playful",
+    "tts_text": "三倍、愉しもうぜ！"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_BREAKTHROUGH_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_BREAKTHROUGH_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_BREAKTHROUGH_000",
+    "target_duration": 2.64,
+    "mood": "gentle",
+    "tts_text": "荒っぽいの、好きだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_BREAKTHROUGH_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_BREAKTHROUGH_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_BREAKTHROUGH_010",
+    "target_duration": 2.56,
+    "mood": "gentle",
+    "tts_text": "もっと、強くしてくれよ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_BREAKTHROUGH_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_BREAKTHROUGH_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_BREAKTHROUGH_020",
+    "target_duration": 2.33,
+    "mood": "gentle",
+    "tts_text": "手加減なんて、するなよな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_BREAKTHROUGH_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_BREAKTHROUGH_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_BREAKTHROUGH_030",
+    "target_duration": 2.29,
+    "mood": "gentle",
+    "tts_text": "めちゃくちゃにしてくれよ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_CHECK_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_CHECK_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_CHECK_000",
+    "target_duration": 1.17,
+    "mood": "playful",
+    "tts_text": "ばーん、だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_CHECK_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_CHECK_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_CHECK_010",
+    "target_duration": 2.22,
+    "mood": "playful",
+    "tts_text": "よく燃えるだろ？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_CHECK_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_CHECK_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_CHECK_020",
+    "target_duration": 1.22,
+    "mood": "playful",
+    "tts_text": "ふぁいあー。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_CHECK_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_CHECK_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_CHECK_030",
+    "target_duration": 0.84,
+    "mood": "intense",
+    "tts_text": "ボムだぜ！"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_COOLDOWN_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_COOLDOWN_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_COOLDOWN_000",
+    "target_duration": 1.59,
+    "mood": "playful",
+    "tts_text": "スッキリしたかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_COOLDOWN_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_COOLDOWN_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_COOLDOWN_010",
+    "target_duration": 1.75,
+    "mood": "playful",
+    "tts_text": "いっぱい出たじゃねぇか。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_COOLDOWN_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_COOLDOWN_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_COOLDOWN_020",
+    "target_duration": 1.83,
+    "mood": "playful",
+    "tts_text": "元気になったな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_COOLDOWN_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_COOLDOWN_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_COOLDOWN_030",
+    "target_duration": 1.98,
+    "mood": "playful",
+    "tts_text": "まだイケるだろ？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DEMONBLESSING_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DEMONBLESSING_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DEMONBLESSING_000",
+    "target_duration": 2.45,
+    "mood": "gentle",
+    "tts_text": "もっとダメにしてくれよ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DEMONBLESSING_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DEMONBLESSING_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DEMONBLESSING_010",
+    "target_duration": 2.53,
+    "mood": "gentle",
+    "tts_text": "もっと底まで堕ちちまえ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DEMONBLESSING_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DEMONBLESSING_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DEMONBLESSING_020",
+    "target_duration": 2.75,
+    "mood": "playful",
+    "tts_text": "ふふ、悪い子だな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DEMONBLESSING_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DEMONBLESSING_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DEMONBLESSING_030",
+    "target_duration": 2.46,
+    "mood": "gentle",
+    "tts_text": "もう陸には戻れねぇぞ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DOPING_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DOPING_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DOPING_000",
+    "target_duration": 2.03,
+    "mood": "playful",
+    "tts_text": "いっぱい入ったかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DOPING_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DOPING_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DOPING_010",
+    "target_duration": 1.9,
+    "mood": "playful",
+    "tts_text": "また、いじるのかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DOPING_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DOPING_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DOPING_020",
+    "target_duration": 2.07,
+    "mood": "gentle",
+    "tts_text": "身体が覚えちまったかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_DOPING_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_DOPING_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_DOPING_030",
+    "target_duration": 2.05,
+    "mood": "playful",
+    "tts_text": "まさに魔改造だな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_HEAVENHELL_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_HEAVENHELL_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_HEAVENHELL_000",
+    "target_duration": 2.68,
+    "mood": "playful",
+    "tts_text": "神様の言うとおりかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_HEAVENHELL_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_HEAVENHELL_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_HEAVENHELL_010",
+    "target_duration": 2.17,
+    "mood": "playful",
+    "tts_text": "お祈りは届いたかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_HEAVENHELL_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_HEAVENHELL_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_HEAVENHELL_020",
+    "target_duration": 2.54,
+    "mood": "playful",
+    "tts_text": "冒涜って、たまんねぇよな？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_HEAVENHELL_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_HEAVENHELL_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_HEAVENHELL_030",
+    "target_duration": 2.98,
+    "mood": "playful",
+    "tts_text": "神様なんて、チョロいもんだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_MADNESSBELL_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_MADNESSBELL_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_MADNESSBELL_000",
+    "target_duration": 1.8,
+    "mood": "tipsy",
+    "tts_text": "おかしくなりそうだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_MADNESSBELL_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_MADNESSBELL_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_MADNESSBELL_010",
+    "target_duration": 2.12,
+    "mood": "tipsy",
+    "tts_text": "ペースを乱されちまうかもな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_MADNESSBELL_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_MADNESSBELL_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_MADNESSBELL_020",
+    "target_duration": 2.07,
+    "mood": "tipsy",
+    "tts_text": "頭が、とろけちまうよぉ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_MADNESSBELL_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_MADNESSBELL_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_MADNESSBELL_030",
+    "target_duration": 2.69,
+    "mood": "tipsy",
+    "tts_text": "頭が、バカになっちまうよぉ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_000",
+    "target_duration": 12.25,
+    "mood": "tipsy",
+    "tts_text": "なあ、相棒？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_001",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_001",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_001",
+    "target_duration": 3.51,
+    "mood": "intense",
+    "tts_text": "えっ！？ ちょっ、待っ、キスだと！？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_010",
+    "target_duration": 12.25,
+    "mood": "tipsy",
+    "tts_text": "お前さん、吐きそうなのか？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_011",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_011",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_011",
+    "target_duration": 4.11,
+    "mood": "intense",
+    "tts_text": "ほぇ！？ ちょっ、待っ、こっち来んな！？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_020",
+    "target_duration": 12.25,
+    "mood": "tipsy",
+    "tts_text": "おい、船長？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_021",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_021",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_021",
+    "target_duration": 4.44,
+    "mood": "intense",
+    "tts_text": "えっ！？ 待っ、目がマジで怖ぇんだけど！？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_030",
+    "target_duration": 12.25,
+    "mood": "tipsy",
+    "tts_text": "もう、逝きそうなのかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_PUKEYKISS_031",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_PUKEYKISS_031",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_PUKEYKISS_031",
+    "target_duration": 4.55,
+    "mood": "intense",
+    "tts_text": "なに？ えっ、そこはダメだっつーの！？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_RESETSHOT_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_RESETSHOT_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_RESETSHOT_000",
+    "target_duration": 2.12,
+    "mood": "playful",
+    "tts_text": "いい手でも思いついたかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_RESETSHOT_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_RESETSHOT_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_RESETSHOT_010",
+    "target_duration": 1.76,
+    "mood": "playful",
+    "tts_text": "キマっちまったかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_RESETSHOT_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_RESETSHOT_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_RESETSHOT_020",
+    "target_duration": 2.08,
+    "mood": "playful",
+    "tts_text": "いい弾、引き当てたかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_RESETSHOT_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_RESETSHOT_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_RESETSHOT_030",
+    "target_duration": 1.88,
+    "mood": "playful",
+    "tts_text": "ぶっ飛んじまったかい？"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_TWOHAND_000",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_TWOHAND_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_TWOHAND_000",
+    "target_duration": 1.77,
+    "mood": "playful",
+    "tts_text": "欲張りな奴だぜ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_TWOHAND_010",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_TWOHAND_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_TWOHAND_010",
+    "target_duration": 2.07,
+    "mood": "gentle",
+    "tts_text": "両手でたっぷり愛しなよ。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_TWOHAND_020",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_TWOHAND_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_TWOHAND_020",
+    "target_duration": 1.87,
+    "mood": "gentle",
+    "tts_text": "我慢なんてすんなよな。"
+  },
+  {
+    "voice_key": "BATTLE_TRICK_TWOHAND_030",
+    "group": "Battle",
+    "key": "BATTLE_TRICK_TWOHAND_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_TRICK_TWOHAND_030",
+    "target_duration": 1.98,
+    "mood": "gentle",
+    "tts_text": "もっと欲しがってみな。"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE000_000",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE000_000",
+    "target_duration": 1.49,
+    "mood": "skip",
+    "tts_text": "おろろろろ……。"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE000_010",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE000_010",
+    "target_duration": 1.63,
+    "mood": "skip",
+    "tts_text": "うぉぇ〜〜〜……。"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE000_020",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE000_020",
+    "target_duration": 1.89,
+    "mood": "skip",
+    "tts_text": "うげぇ〜〜〜……。"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE010_000",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE010_000",
+    "target_duration": 0.61,
+    "mood": "skip",
+    "tts_text": "ウッ……！！"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE010_010",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE010_010",
+    "target_duration": 4.96,
+    "mood": "intense",
+    "tts_text": "もう無理だっ！！"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE010_020",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE010_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE010_020",
+    "target_duration": 0.97,
+    "mood": "skip",
+    "tts_text": "うぷ……！！"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE010_030",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE010_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE010_030",
+    "target_duration": 4.96,
+    "mood": "intense",
+    "tts_text": "ギブアップだぜ。"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE010_040",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE010_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE010_040",
+    "target_duration": 1.72,
+    "mood": "skip",
+    "tts_text": "ぐぅぅ……！！"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE040_000",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE040_000",
+    "target_duration": 1.7,
+    "mood": "skip",
+    "tts_text": "うぎゃぁ……！！"
+  },
+  {
+    "voice_key": "BATTLE_WIN_PHASE040_010",
+    "group": "Battle",
+    "key": "BATTLE_WIN_PHASE040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/BATTLE_WIN_PHASE040_010",
+    "target_duration": 1.26,
+    "mood": "intense",
+    "tts_text": "こいつはダメだっ！！"
+  },
+  {
+    "voice_key": "END_000_VOICE",
+    "group": "EndingCall",
+    "key": "END_000_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_000_VOICE",
+    "target_duration": 2.88,
+    "mood": "gentle",
+    "tts_text": "これで永遠に一緒だな、相棒？"
+  },
+  {
+    "voice_key": "END_010_VOICE",
+    "group": "EndingCall",
+    "key": "END_010_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_010_VOICE",
+    "target_duration": 3.0,
+    "mood": "playful",
+    "tts_text": "あたしに酔い過ぎちまったのかい？"
+  },
+  {
+    "voice_key": "END_020_VOICE",
+    "group": "EndingCall",
+    "key": "END_020_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_020_VOICE",
+    "target_duration": 3.85,
+    "mood": "intense",
+    "tts_text": "地獄が、お前さんを待ってるぜ。"
+  },
+  {
+    "voice_key": "END_030_VOICE",
+    "group": "EndingCall",
+    "key": "END_030_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_030_VOICE",
+    "target_duration": 5.44,
+    "mood": "gentle",
+    "tts_text": "大丈夫だ。あたしの愛で全部上書きしてやるからな。"
+  },
+  {
+    "voice_key": "END_040_VOICE",
+    "group": "EndingCall",
+    "key": "END_040_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_040_VOICE",
+    "target_duration": 5.13,
+    "mood": "normal",
+    "tts_text": "わりぃな。床の掃除、ちゃんとしておくからさ。"
+  },
+  {
+    "voice_key": "END_050_VOICE",
+    "group": "EndingCall",
+    "key": "END_050_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_050_VOICE",
+    "target_duration": 3.12,
+    "mood": "playful",
+    "tts_text": "ひとりで先に逝っちまうのは禁止だぜ！"
+  },
+  {
+    "voice_key": "END_060_VOICE",
+    "group": "EndingCall",
+    "key": "END_060_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_060_VOICE",
+    "target_duration": 2.74,
+    "mood": "tipsy",
+    "tts_text": "くたばって、全部忘れちまおうぜ。"
+  },
+  {
+    "voice_key": "END_070_VOICE",
+    "group": "EndingCall",
+    "key": "END_070_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_070_VOICE",
+    "target_duration": 3.84,
+    "mood": "intense",
+    "tts_text": "あんたには、この地獄が必要なんだよ。"
+  },
+  {
+    "voice_key": "END_080_VOICE",
+    "group": "EndingCall",
+    "key": "END_080_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_080_VOICE",
+    "target_duration": 1.33,
+    "mood": "playful",
+    "tts_text": "あばよ。"
+  },
+  {
+    "voice_key": "END_090_VOICE",
+    "group": "EndingCall",
+    "key": "END_090_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_090_VOICE",
+    "target_duration": 6.33,
+    "mood": "gentle",
+    "tts_text": "ずーっと、ずぅーっと、一緒にいようぜ。"
+  },
+  {
+    "voice_key": "END_100_VOICE",
+    "group": "EndingCall",
+    "key": "END_100_VOICE",
+    "sound_target": "/Game/Bacchus/Audio/Voice/END_100_VOICE",
+    "target_duration": 2.79,
+    "mood": "playful",
+    "tts_text": "地獄の旅は堪能できたかい？"
+  },
+  {
+    "voice_key": "EPILOGUE_000_000",
+    "group": "System",
+    "key": "EPILOGUE_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EPILOGUE_000_000",
+    "target_duration": 9.02,
+    "mood": "gentle",
+    "tts_text": "ニンゲンってやつは二度生まれる。一度目は存在するために、二度目は生きるためにな。"
+  },
+  {
+    "voice_key": "EPILOGUE_000_010",
+    "group": "System",
+    "key": "EPILOGUE_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EPILOGUE_000_010",
+    "target_duration": 11.18,
+    "mood": "playful",
+    "tts_text": "陸の世界がつらいかい？ 生きるのがしんどいかい？ ふふっ、なら、二度目なんて後回しでいいのさ。"
+  },
+  {
+    "voice_key": "EPILOGUE_000_020",
+    "group": "System",
+    "key": "EPILOGUE_000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EPILOGUE_000_020",
+    "target_duration": 5.17,
+    "mood": "playful",
+    "tts_text": "相棒、とりあえず、ヨーホー乾杯だぜ！"
+  },
+  {
+    "voice_key": "EPILOGUE_010_000",
+    "group": "System",
+    "key": "EPILOGUE_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EPILOGUE_010_000",
+    "target_duration": 6.58,
+    "mood": "gentle",
+    "tts_text": "相棒、あたしはさ、お前さんと乾杯できることが何より幸せなんだ。"
+  },
+  {
+    "voice_key": "EPILOGUE_010_010",
+    "group": "System",
+    "key": "EPILOGUE_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EPILOGUE_010_010",
+    "target_duration": 3.81,
+    "mood": "gentle",
+    "tts_text": "ここに存在してくれて、ありがとうな。"
+  },
+  {
+    "voice_key": "EVE_000_000",
+    "group": "Event",
+    "key": "EVE_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_000",
+    "target_duration": 8.99,
+    "mood": "playful",
+    "tts_text": "うれしいぜ、相棒！あたし、ずーっとあんたを待ってたんだ！"
+  },
+  {
+    "voice_key": "EVE_000_010",
+    "group": "Event",
+    "key": "EVE_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_010",
+    "target_duration": 10.49,
+    "mood": "intense",
+    "tts_text": "好きだぜ。だぁい好き、愛してるよ。もう帰さねぇ。これからは永遠に一緒だぜ？"
+  },
+  {
+    "voice_key": "EVE_000_020",
+    "group": "Event",
+    "key": "EVE_000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_020",
+    "target_duration": 1.67,
+    "mood": "playful",
+    "tts_text": "こっちだぜ？"
+  },
+  {
+    "voice_key": "EVE_000_030",
+    "group": "Event",
+    "key": "EVE_000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_030",
+    "target_duration": 7.74,
+    "mood": "normal",
+    "tts_text": "あたしはファム・スール。相棒と結ばれる運命にある、酒の悪魔だぜ。"
+  },
+  {
+    "voice_key": "EVE_000_040",
+    "group": "Event",
+    "key": "EVE_000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_040",
+    "target_duration": 10.71,
+    "mood": "playful",
+    "tts_text": "ふふっ。ここは酒場で、あたしは酒の悪魔。つまりさ、ヨーホー乾杯でもしようじゃねぇか！"
+  },
+  {
+    "voice_key": "EVE_000_050",
+    "group": "Event",
+    "key": "EVE_000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_050",
+    "target_duration": 2.03,
+    "mood": "gentle",
+    "tts_text": "愛と運命にな。"
+  },
+  {
+    "voice_key": "EVE_000_060",
+    "group": "Event",
+    "key": "EVE_000_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_060",
+    "target_duration": 8.17,
+    "mood": "playful",
+    "tts_text": "あれ？あれあれあれあれ？おかしいおかしい、おかしいじゃねぇか？"
+  },
+  {
+    "voice_key": "EVE_000_070",
+    "group": "Event",
+    "key": "EVE_000_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_070",
+    "target_duration": 4.08,
+    "mood": "intense",
+    "tts_text": "ふつうのニンゲンなら、今のでくたばってるはずだぜ！？"
+  },
+  {
+    "voice_key": "EVE_000_080",
+    "group": "Event",
+    "key": "EVE_000_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_080",
+    "target_duration": 9.41,
+    "mood": "playful",
+    "tts_text": "地獄のラム酒が効かねぇなんて、相棒、快楽と仲良しな、とんでもねぇ堕落野郎か？"
+  },
+  {
+    "voice_key": "EVE_000_090",
+    "group": "Event",
+    "key": "EVE_000_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_090",
+    "target_duration": 8.23,
+    "mood": "playful",
+    "tts_text": "でも大丈夫だぜ。気持ちよーくイケるまで、あたしが手伝ってやるからな！"
+  },
+  {
+    "voice_key": "EVE_000_100",
+    "group": "Event",
+    "key": "EVE_000_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_100",
+    "target_duration": 6.75,
+    "mood": "tipsy",
+    "tts_text": "地獄のラム酒に酔って、溺れて、ぜんぶ吐き出して…。"
+  },
+  {
+    "voice_key": "EVE_000_110",
+    "group": "Event",
+    "key": "EVE_000_110",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_110",
+    "target_duration": 9.87,
+    "mood": "intense",
+    "tts_text": "なぁ、死のうぜ？死んでくれよ。死んじゃおうじゃねぇか。そうすりゃ、永遠にあたしと一緒だぜ？"
+  },
+  {
+    "voice_key": "EVE_000_120",
+    "group": "Event",
+    "key": "EVE_000_120",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_120",
+    "target_duration": 7.11,
+    "mood": "gentle",
+    "tts_text": "あぁ…うれしいぜ…。あたしのチカラで、しっかりイカせてやるからな。"
+  },
+  {
+    "voice_key": "EVE_000_130",
+    "group": "Event",
+    "key": "EVE_000_130",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_130",
+    "target_duration": 9.94,
+    "mood": "intense",
+    "tts_text": "ダーメだ。逃がさねぇよ、許さねぇ。相棒はあたしと結ばれる運命なんだからな。"
+  },
+  {
+    "voice_key": "EVE_000_140",
+    "group": "Event",
+    "key": "EVE_000_140",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_140",
+    "target_duration": 8.0,
+    "mood": "normal",
+    "tts_text": "ニンゲンは二度生まれるんだ。一度目は存在するために、二度目は生きるために、な。"
+  },
+  {
+    "voice_key": "EVE_000_150",
+    "group": "Event",
+    "key": "EVE_000_150",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_000_150",
+    "target_duration": 4.36,
+    "mood": "playful",
+    "tts_text": "なら、一度くらい死んじゃってもいいだろ？"
+  },
+  {
+    "voice_key": "EVE_010_000",
+    "group": "Event",
+    "key": "EVE_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_000",
+    "target_duration": 4.63,
+    "mood": "tipsy",
+    "tts_text": "んっ…ダメだ、もう…あたし…。"
+  },
+  {
+    "voice_key": "EVE_010_010",
+    "group": "Event",
+    "key": "EVE_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_010",
+    "target_duration": 1.12,
+    "mood": "skip",
+    "tts_text": "うぇっ"
+  },
+  {
+    "voice_key": "EVE_010_020",
+    "group": "Event",
+    "key": "EVE_010_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_020",
+    "target_duration": 5.12,
+    "mood": "skip",
+    "tts_text": "うえっうえっ、おろろろろっ"
+  },
+  {
+    "voice_key": "EVE_010_030",
+    "group": "Event",
+    "key": "EVE_010_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_030",
+    "target_duration": 9.05,
+    "mood": "tipsy",
+    "tts_text": "悪魔のあたしが負けちまうなんてな。さすがだぜ、船長。すげぇよ…うぷっ。"
+  },
+  {
+    "voice_key": "EVE_010_040",
+    "group": "Event",
+    "key": "EVE_010_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_040",
+    "target_duration": 5.72,
+    "mood": "playful",
+    "tts_text": "でも、まさか、これで終わりだなんて思ってねぇよな…？"
+  },
+  {
+    "voice_key": "EVE_010_050",
+    "group": "Event",
+    "key": "EVE_010_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_050",
+    "target_duration": 6.66,
+    "mood": "intense",
+    "tts_text": "まだまだ、続くんだぜ…。相棒がくたばるまで、永遠にな…。"
+  },
+  {
+    "voice_key": "EVE_010_060",
+    "group": "Event",
+    "key": "EVE_010_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_060",
+    "target_duration": 4.95,
+    "mood": "playful",
+    "tts_text": "だから次も、シビれる勝負にしようじゃねぇか。"
+  },
+  {
+    "voice_key": "EVE_010_070",
+    "group": "Event",
+    "key": "EVE_010_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_010_070",
+    "target_duration": 4.6,
+    "mood": "normal",
+    "tts_text": "続きがしたくなったら、いつでも声をかけな。"
+  },
+  {
+    "voice_key": "EVE_021_000",
+    "group": "Event",
+    "key": "EVE_021_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_021_000",
+    "target_duration": 3.33,
+    "mood": "playful",
+    "tts_text": "あれあれ？あたしの勝ちかぁ？"
+  },
+  {
+    "voice_key": "EVE_021_010",
+    "group": "Event",
+    "key": "EVE_021_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_021_010",
+    "target_duration": 10.26,
+    "mood": "playful",
+    "tts_text": "限界か？逝きたいのか？耐えられねぇのか？いいぜ、ぜーんぶ吐き出しちまえよ？"
+  },
+  {
+    "voice_key": "EVE_021_020",
+    "group": "Event",
+    "key": "EVE_021_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_021_020",
+    "target_duration": 5.7,
+    "mood": "playful",
+    "tts_text": "まだ吐き出し足りねぇなんて、さすがはあたしの相棒だぜ。"
+  },
+  {
+    "voice_key": "EVE_021_030",
+    "group": "Event",
+    "key": "EVE_021_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_021_030",
+    "target_duration": 7.51,
+    "mood": "gentle",
+    "tts_text": "でも、心配すんな。満足いくまで、何回でもつきあってやるからな。"
+  },
+  {
+    "voice_key": "EVE_021_040",
+    "group": "Event",
+    "key": "EVE_021_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_021_040",
+    "target_duration": 5.54,
+    "mood": "playful",
+    "tts_text": "最後の一杯まで、シビれる勝負を愉しもうじゃねぇか。"
+  },
+  {
+    "voice_key": "EVE_022_000",
+    "group": "Event",
+    "key": "EVE_022_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_022_000",
+    "target_duration": 3.65,
+    "mood": "playful",
+    "tts_text": "えー？もう逝っちまいそうなのかよ？"
+  },
+  {
+    "voice_key": "EVE_022_010",
+    "group": "Event",
+    "key": "EVE_022_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_022_010",
+    "target_duration": 5.02,
+    "mood": "playful",
+    "tts_text": "でもよぉ、まだまだ満足しちゃいねぇだろ？"
+  },
+  {
+    "voice_key": "EVE_022_020",
+    "group": "Event",
+    "key": "EVE_022_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_022_020",
+    "target_duration": 6.81,
+    "mood": "playful",
+    "tts_text": "相棒、おかえりだぜ。もうあたしと、やりたくなっちまったのか？"
+  },
+  {
+    "voice_key": "EVE_022_030",
+    "group": "Event",
+    "key": "EVE_022_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_022_030",
+    "target_duration": 7.79,
+    "mood": "gentle",
+    "tts_text": "大丈夫だ。今夜は、相棒がスッカラカンになるまで、つきあってやるからな。"
+  },
+  {
+    "voice_key": "EVE_023_000",
+    "group": "Event",
+    "key": "EVE_023_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_000",
+    "target_duration": 3.17,
+    "mood": "playful",
+    "tts_text": "あはははは！あたしの勝ちだぜ！！"
+  },
+  {
+    "voice_key": "EVE_023_010",
+    "group": "Event",
+    "key": "EVE_023_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_010",
+    "target_duration": 7.07,
+    "mood": "playful",
+    "tts_text": "あれあれぇ？もう限界か？ツライのか？吐き出して楽になりてぇか？"
+  },
+  {
+    "voice_key": "EVE_023_020",
+    "group": "Event",
+    "key": "EVE_023_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_020",
+    "target_duration": 4.27,
+    "mood": "gentle",
+    "tts_text": "フフ、いいぜ。いかせて、やるよ。"
+  },
+  {
+    "voice_key": "EVE_023_030",
+    "group": "Event",
+    "key": "EVE_023_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_030",
+    "target_duration": 2.26,
+    "mood": "gentle",
+    "tts_text": "ふふっ、おかえりな、船長。"
+  },
+  {
+    "voice_key": "EVE_023_040",
+    "group": "Event",
+    "key": "EVE_023_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_040",
+    "target_duration": 6.08,
+    "mood": "playful",
+    "tts_text": "さすが相棒だぜ。もう元気ピンピンって顔してるじゃねぇか。"
+  },
+  {
+    "voice_key": "EVE_023_050",
+    "group": "Event",
+    "key": "EVE_023_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_023_050",
+    "target_duration": 7.39,
+    "mood": "intense",
+    "tts_text": "まだまだ、やれるよな？相棒が逝くまで、今夜は逃がさねぇからな。"
+  },
+  {
+    "voice_key": "EVE_030_000",
+    "group": "Event",
+    "key": "EVE_030_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_000",
+    "target_duration": 7.51,
+    "mood": "playful",
+    "tts_text": "あれ？あれあれあれあれぇ…？鍵、見つけちまったのか…。"
+  },
+  {
+    "voice_key": "EVE_030_010",
+    "group": "Event",
+    "key": "EVE_030_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_010",
+    "target_duration": 7.36,
+    "mood": "normal",
+    "tts_text": "ま、そんなチャチな鍵ひとつじゃ、あたしをどうにもできねぇけどな…。"
+  },
+  {
+    "voice_key": "EVE_030_020",
+    "group": "Event",
+    "key": "EVE_030_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_020",
+    "target_duration": 6.56,
+    "mood": "gentle",
+    "tts_text": "でもさ、でもでも、相棒はあたしの相棒だろ？"
+  },
+  {
+    "voice_key": "EVE_030_030",
+    "group": "Event",
+    "key": "EVE_030_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_030",
+    "target_duration": 9.45,
+    "mood": "normal",
+    "tts_text": "お前さんは陸の世界がイヤだから、憂鬱だから、逃げたいから、こんな地獄で酒を煽ってるんだろ。"
+  },
+  {
+    "voice_key": "EVE_030_040",
+    "group": "Event",
+    "key": "EVE_030_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_040",
+    "target_duration": 10.28,
+    "mood": "playful",
+    "tts_text": "だから、まだまだ乾杯し足りねぇよな？もっともっと、あたしと地獄を味わいてぇだろ？"
+  },
+  {
+    "voice_key": "EVE_030_050",
+    "group": "Event",
+    "key": "EVE_030_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_050",
+    "target_duration": 8.62,
+    "mood": "playful",
+    "tts_text": "あぁ、相棒、うれしいぜ！とっておきの地獄を堪能させてやるからな！"
+  },
+  {
+    "voice_key": "EVE_030_060",
+    "group": "Event",
+    "key": "EVE_030_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_030_060",
+    "target_duration": 7.96,
+    "mood": "playful",
+    "tts_text": "うそつきめ。陸の世界よりも、あたしと一緒の地獄のほうが、幸せなくせによぉ。"
+  },
+  {
+    "voice_key": "EVE_040_000",
+    "group": "Event",
+    "key": "EVE_040_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_040_000",
+    "target_duration": 9.82,
+    "mood": "normal",
+    "tts_text": "相棒。あたし、気づいてるぜ。あんたの魂が強く、たくましくなってることにな。"
+  },
+  {
+    "voice_key": "EVE_040_010",
+    "group": "Event",
+    "key": "EVE_040_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_040_010",
+    "target_duration": 1.93,
+    "mood": "gentle",
+    "tts_text": "だから、さ…。"
+  },
+  {
+    "voice_key": "EVE_040_020",
+    "group": "Event",
+    "key": "EVE_040_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_040_020",
+    "target_duration": 7.91,
+    "mood": "tipsy",
+    "tts_text": "相棒が心ゆくまで満足するように、あたし、もっと乱れちまっていいだろ？"
+  },
+  {
+    "voice_key": "EVE_040_030",
+    "group": "Event",
+    "key": "EVE_040_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_040_030",
+    "target_duration": 8.31,
+    "mood": "intense",
+    "tts_text": "今際の際、生涯に一度の夜だぜ。シビれるワンナイトに、しねぇとな。"
+  },
+  {
+    "voice_key": "EVE_050_000",
+    "group": "Event",
+    "key": "EVE_050_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_050_000",
+    "target_duration": 3.73,
+    "mood": "normal",
+    "tts_text": "黄金の鍵も、見つけちまったのか…？"
+  },
+  {
+    "voice_key": "EVE_050_010",
+    "group": "Event",
+    "key": "EVE_050_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_050_010",
+    "target_duration": 6.99,
+    "mood": "normal",
+    "tts_text": "相棒にとっちゃ、鍵は運命を開くものか？それとも、閉ざすものか？"
+  },
+  {
+    "voice_key": "EVE_050_020",
+    "group": "Event",
+    "key": "EVE_050_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_050_020",
+    "target_duration": 5.94,
+    "mood": "intense",
+    "tts_text": "違うぜ。相棒の運命は、開かれも閉ざされもしねぇんだ。"
+  },
+  {
+    "voice_key": "EVE_050_030",
+    "group": "Event",
+    "key": "EVE_050_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_050_030",
+    "target_duration": 6.1,
+    "mood": "intense",
+    "tts_text": "お前さんはこの地獄で、永遠にあたしと在り続ける運命なんだからな。"
+  },
+  {
+    "voice_key": "EVE_060_000",
+    "group": "Event",
+    "key": "EVE_060_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_000",
+    "target_duration": 9.14,
+    "mood": "playful",
+    "tts_text": "船長、続きがやりたくなっちまったか？それとも、なにか気になることでもあんのか？"
+  },
+  {
+    "voice_key": "EVE_060_010",
+    "group": "Event",
+    "key": "EVE_060_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_010",
+    "target_duration": 8.98,
+    "mood": "intense",
+    "tts_text": "あぁぁ…さすがはあたしの相棒だぜ。だけど！なら！うん！！！"
+  },
+  {
+    "voice_key": "EVE_060_020",
+    "group": "Event",
+    "key": "EVE_060_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_020",
+    "target_duration": 3.2,
+    "mood": "playful",
+    "tts_text": "こんな鍵、いらねぇよな？"
+  },
+  {
+    "voice_key": "EVE_060_030",
+    "group": "Event",
+    "key": "EVE_060_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_030",
+    "target_duration": 9.58,
+    "mood": "intense",
+    "tts_text": "え？おかしいおかしい、おかしいじゃねぇか？相棒は地獄で永遠にあたしと一緒のはずだろ？"
+  },
+  {
+    "voice_key": "EVE_060_040",
+    "group": "Event",
+    "key": "EVE_060_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_040",
+    "target_duration": 5.05,
+    "mood": "intense",
+    "tts_text": "あたし、あんたを生かして帰す気なんてねぇからな。"
+  },
+  {
+    "voice_key": "EVE_060_050",
+    "group": "Event",
+    "key": "EVE_060_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_060_050",
+    "target_duration": 7.42,
+    "mood": "playful",
+    "tts_text": "ふふ、はは、あははははは！相棒の鍵、飲み込んじまったぜ。"
+  },
+  {
+    "voice_key": "EVE_070_000",
+    "group": "Event",
+    "key": "EVE_070_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_070_000",
+    "target_duration": 15.15,
+    "mood": "intense",
+    "tts_text": "相棒。相棒、相棒、相棒、相棒！あんたはあたしが幸せにしてやる。救ってやるんだ。だからな。"
+  },
+  {
+    "voice_key": "EVE_070_010",
+    "group": "Event",
+    "key": "EVE_070_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_070_010",
+    "target_duration": 4.99,
+    "mood": "gentle",
+    "tts_text": "ふたりっきりの地獄で、幸せになろうぜ。"
+  },
+  {
+    "voice_key": "EVE_080_000",
+    "group": "Event",
+    "key": "EVE_080_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_080_000",
+    "target_duration": 12.45,
+    "mood": "tipsy",
+    "tts_text": "うぅ…さすがに、ちっと飲みすぎちまったみてぇだ。奥の部屋にいるから、準備ができたら声をかけな…。"
+  },
+  {
+    "voice_key": "EVE_090_000",
+    "group": "Event",
+    "key": "EVE_090_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_000",
+    "target_duration": 5.74,
+    "mood": "tipsy",
+    "tts_text": "あれぇ…？相棒があたしの部屋に…？"
+  },
+  {
+    "voice_key": "EVE_090_010",
+    "group": "Event",
+    "key": "EVE_090_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_010",
+    "target_duration": 5.53,
+    "mood": "tipsy",
+    "tts_text": "もしかして…あたし、夢でも見てんのか？"
+  },
+  {
+    "voice_key": "EVE_090_020",
+    "group": "Event",
+    "key": "EVE_090_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_020",
+    "target_duration": 6.55,
+    "mood": "tipsy",
+    "tts_text": "でも、夢だったらよぉ、なにしたって、いいよな？"
+  },
+  {
+    "voice_key": "EVE_090_030",
+    "group": "Event",
+    "key": "EVE_090_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_030",
+    "target_duration": 0.58,
+    "mood": "skip",
+    "tts_text": "…"
+  },
+  {
+    "voice_key": "EVE_090_040",
+    "group": "Event",
+    "key": "EVE_090_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_040",
+    "target_duration": 3.76,
+    "mood": "gentle",
+    "tts_text": "相棒、いい夢は見れたか？"
+  },
+  {
+    "voice_key": "EVE_090_050",
+    "group": "Event",
+    "key": "EVE_090_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_050",
+    "target_duration": 9.01,
+    "mood": "gentle",
+    "tts_text": "でも、あんまり夢に酔って浸りすぎんなよ？目覚められなくなっちまうかもしれねぇからな…。"
+  },
+  {
+    "voice_key": "EVE_090_060",
+    "group": "Event",
+    "key": "EVE_090_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_090_060",
+    "target_duration": 3.83,
+    "mood": "gentle",
+    "tts_text": "夢に溺れねぇように、気をつけなよ？"
+  },
+  {
+    "voice_key": "EVE_100_000",
+    "group": "Event",
+    "key": "EVE_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_100_000",
+    "target_duration": 1.53,
+    "mood": "gentle",
+    "tts_text": "おはような。"
+  },
+  {
+    "voice_key": "EVE_100_010",
+    "group": "Event",
+    "key": "EVE_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_100_010",
+    "target_duration": 4.95,
+    "mood": "playful",
+    "tts_text": "ふふっ、相棒。忠告しただろ？"
+  },
+  {
+    "voice_key": "EVE_100_020",
+    "group": "Event",
+    "key": "EVE_100_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_100_020",
+    "target_duration": 5.14,
+    "mood": "gentle",
+    "tts_text": "お前さんは夢に酔って、溺れすぎちまったんだよ。"
+  },
+  {
+    "voice_key": "EVE_100_030",
+    "group": "Event",
+    "key": "EVE_100_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_100_030",
+    "target_duration": 8.59,
+    "mood": "gentle",
+    "tts_text": "もう、この夢からは目覚められねぇ。あたしたちは、永遠に一緒だからな。"
+  },
+  {
+    "voice_key": "EVE_110_000",
+    "group": "Event",
+    "key": "EVE_110_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_110_000",
+    "target_duration": 4.21,
+    "mood": "tipsy",
+    "tts_text": "っ…ダメだ、抑えられねぇっ…。"
+  },
+  {
+    "voice_key": "EVE_110_010",
+    "group": "Event",
+    "key": "EVE_110_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_110_010",
+    "target_duration": 3.66,
+    "mood": "skip",
+    "tts_text": "うぷ、おろろろろ"
+  },
+  {
+    "voice_key": "EVE_110_020",
+    "group": "Event",
+    "key": "EVE_110_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_110_020",
+    "target_duration": 2.56,
+    "mood": "tipsy",
+    "tts_text": "負けちまった…。"
+  },
+  {
+    "voice_key": "EVE_110_030",
+    "group": "Event",
+    "key": "EVE_110_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_110_030",
+    "target_duration": 10.05,
+    "mood": "gentle",
+    "tts_text": "なぁ、相棒。ほんとうは気づいてんだろ？陸の世界じゃ、幸せになれねぇってよぉ…。"
+  },
+  {
+    "voice_key": "EVE_110_040",
+    "group": "Event",
+    "key": "EVE_110_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_110_040",
+    "target_duration": 7.66,
+    "mood": "gentle",
+    "tts_text": "あんたには必要なはずだぜ。あたしのいる、この地獄の安らぎがな…。"
+  },
+  {
+    "voice_key": "EVE_120_000",
+    "group": "Event",
+    "key": "EVE_120_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_000",
+    "target_duration": 7.61,
+    "mood": "normal",
+    "tts_text": "相棒、続きをやるか？それとも、ここから出ていきてぇのか？"
+  },
+  {
+    "voice_key": "EVE_120_010",
+    "group": "Event",
+    "key": "EVE_120_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_010",
+    "target_duration": 5.28,
+    "mood": "gentle",
+    "tts_text": "心配すんな。もう邪魔なんてしねぇからよ。"
+  },
+  {
+    "voice_key": "EVE_120_020",
+    "group": "Event",
+    "key": "EVE_120_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_020",
+    "target_duration": 11.54,
+    "mood": "normal",
+    "tts_text": "ただな、陸の世界は地獄よりも地獄だぜ。生きて苦しむより、あたしといるほうが幸せだと思うけどな。"
+  },
+  {
+    "voice_key": "EVE_120_030",
+    "group": "Event",
+    "key": "EVE_120_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_030",
+    "target_duration": 12.67,
+    "mood": "playful",
+    "tts_text": "ふふっ、やっぱあんたはステキな相棒だぜ。後悔はさせねぇ。今度こそ地獄のラム酒で逝かせてやるからな。"
+  },
+  {
+    "voice_key": "EVE_120_040",
+    "group": "Event",
+    "key": "EVE_120_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_040",
+    "target_duration": 7.94,
+    "mood": "gentle",
+    "tts_text": "ふーん…？そっか…。なら、この鍵を使えばいいさ…。"
+  },
+  {
+    "voice_key": "EVE_120_050",
+    "group": "Event",
+    "key": "EVE_120_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_050",
+    "target_duration": 3.48,
+    "mood": "playful",
+    "tts_text": "あはは、相棒ってばよぉ…。"
+  },
+  {
+    "voice_key": "EVE_120_060",
+    "group": "Event",
+    "key": "EVE_120_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_120_060",
+    "target_duration": 3.18,
+    "mood": "intense",
+    "tts_text": "それだけは、赦さねぇからな。"
+  },
+  {
+    "voice_key": "EVE_200_000",
+    "group": "Event",
+    "key": "EVE_200_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_000",
+    "target_duration": 9.56,
+    "mood": "intense",
+    "tts_text": "相棒、ダメだぜ。地獄が消えちまったら、あんたが救われる場所がなくなっちまう。"
+  },
+  {
+    "voice_key": "EVE_200_010",
+    "group": "Event",
+    "key": "EVE_200_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_010",
+    "target_duration": 7.64,
+    "mood": "normal",
+    "tts_text": "お前さんは、現実から逃げたいんだろ？生きるのがしんどいんだろ？"
+  },
+  {
+    "voice_key": "EVE_200_020",
+    "group": "Event",
+    "key": "EVE_200_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_020",
+    "target_duration": 8.87,
+    "mood": "normal",
+    "tts_text": "ニンゲンは二度生まれるんだ。一度目は存在するために、二度目は生きるために、な。"
+  },
+  {
+    "voice_key": "EVE_200_030",
+    "group": "Event",
+    "key": "EVE_200_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_030",
+    "target_duration": 11.54,
+    "mood": "intense",
+    "tts_text": "なら、魂が存在してるだけで十分だと思わねぇか？死んで、地獄へ堕ちたって構わねぇよな？"
+  },
+  {
+    "voice_key": "EVE_200_040",
+    "group": "Event",
+    "key": "EVE_200_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_040",
+    "target_duration": 8.96,
+    "mood": "intense",
+    "tts_text": "この地獄だけが、あんたの生を否定して、あんたの存在だけを肯定できるんだぜ。"
+  },
+  {
+    "voice_key": "EVE_200_050",
+    "group": "Event",
+    "key": "EVE_200_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_050",
+    "target_duration": 11.07,
+    "mood": "intense",
+    "tts_text": "だからよ、あんたが酔って地獄の終わりを望んだって、その選択は、あんたの魂を救済しねぇんだ。"
+  },
+  {
+    "voice_key": "EVE_200_060",
+    "group": "Event",
+    "key": "EVE_200_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_060",
+    "target_duration": 6.18,
+    "mood": "intense",
+    "tts_text": "なぁ相棒。あたし、本気であんたを堕とすぜ。"
+  },
+  {
+    "voice_key": "EVE_200_070",
+    "group": "Event",
+    "key": "EVE_200_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_070",
+    "target_duration": 1.88,
+    "mood": "skip",
+    "tts_text": "おろろろろろろ"
+  },
+  {
+    "voice_key": "EVE_200_080",
+    "group": "Event",
+    "key": "EVE_200_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_080",
+    "target_duration": 12.04,
+    "mood": "intense",
+    "tts_text": "こいつは、あたしが飲み込んでた、あんたの現実だ。ラム酒のチカラで忘れてた、あんたの魂のすべてだぜ。"
+  },
+  {
+    "voice_key": "EVE_200_090",
+    "group": "Event",
+    "key": "EVE_200_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_090",
+    "target_duration": 4.54,
+    "mood": "playful",
+    "tts_text": "地獄よりつらーい、現実の記憶さ。"
+  },
+  {
+    "voice_key": "EVE_200_100",
+    "group": "Event",
+    "key": "EVE_200_100",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_100",
+    "target_duration": 7.04,
+    "mood": "playful",
+    "tts_text": "ふふっ、あんたに地獄が必要なワケ、わかっただろ？"
+  },
+  {
+    "voice_key": "EVE_200_110",
+    "group": "Event",
+    "key": "EVE_200_110",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_200_110",
+    "target_duration": 4.63,
+    "mood": "normal",
+    "tts_text": "あんたの魂は、現実の苦しみを思い出しちまったな。"
+  },
+  {
+    "voice_key": "EVE_220_000",
+    "group": "Event",
+    "key": "EVE_220_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_000",
+    "target_duration": 9.45,
+    "mood": "intense",
+    "tts_text": "あれ、嘘だろ。どうしてだ。相棒の魂じゃ、耐えきれねぇはずなのに。"
+  },
+  {
+    "voice_key": "EVE_220_010",
+    "group": "Event",
+    "key": "EVE_220_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_010",
+    "target_duration": 8.37,
+    "mood": "gentle",
+    "tts_text": "相棒。痩せ我慢でこらえちまうなんて、ちっと、強くなりすぎちまったな…。"
+  },
+  {
+    "voice_key": "EVE_220_020",
+    "group": "Event",
+    "key": "EVE_220_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_020",
+    "target_duration": 15.08,
+    "mood": "gentle",
+    "tts_text": "だけど、うん、わかるぜ。あんたの苦しみと痛みはよ。今だって、陸の世界のことを考えるだけで吐きそうなほどしんどいはずだろ。"
+  },
+  {
+    "voice_key": "EVE_220_030",
+    "group": "Event",
+    "key": "EVE_220_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_030",
+    "target_duration": 6.18,
+    "mood": "gentle",
+    "tts_text": "うそつきめ。酒に逃げねぇと耐えられねぇくらい、辛いくせによぉ。"
+  },
+  {
+    "voice_key": "EVE_220_040",
+    "group": "Event",
+    "key": "EVE_220_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_040",
+    "target_duration": 2.13,
+    "mood": "gentle",
+    "tts_text": "そう、だよな。"
+  },
+  {
+    "voice_key": "EVE_220_050",
+    "group": "Event",
+    "key": "EVE_220_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_050",
+    "target_duration": 6.83,
+    "mood": "gentle",
+    "tts_text": "強いあんたも好きだけどよ、無理してるあんたを見るのはキライなんだ。"
+  },
+  {
+    "voice_key": "EVE_220_060",
+    "group": "Event",
+    "key": "EVE_220_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_060",
+    "target_duration": 1.32,
+    "mood": "gentle",
+    "tts_text": "だから、さ…。"
+  },
+  {
+    "voice_key": "EVE_220_070",
+    "group": "Event",
+    "key": "EVE_220_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_070",
+    "target_duration": 7.81,
+    "mood": "playful",
+    "tts_text": "さっき飲ませたのも含めて、ぜーんぶ地獄のラム酒で洗い流そうじゃねぇか。"
+  },
+  {
+    "voice_key": "EVE_220_080",
+    "group": "Event",
+    "key": "EVE_220_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_220_080",
+    "target_duration": 6.74,
+    "mood": "gentle",
+    "tts_text": "さぁ、相棒。地獄のラム酒で、救われようぜ？"
+  },
+  {
+    "voice_key": "EVE_230_000",
+    "group": "Event",
+    "key": "EVE_230_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_000",
+    "target_duration": 1.94,
+    "mood": "skip",
+    "tts_text": "ぐ、ぎぃ"
+  },
+  {
+    "voice_key": "EVE_230_010",
+    "group": "Event",
+    "key": "EVE_230_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_010",
+    "target_duration": 2.32,
+    "mood": "skip",
+    "tts_text": "おろろ、ろろ"
+  },
+  {
+    "voice_key": "EVE_230_020",
+    "group": "Event",
+    "key": "EVE_230_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_020",
+    "target_duration": 0.71,
+    "mood": "skip",
+    "tts_text": "ろ"
+  },
+  {
+    "voice_key": "EVE_230_030",
+    "group": "Event",
+    "key": "EVE_230_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_030",
+    "target_duration": 6.95,
+    "mood": "tipsy",
+    "tts_text": "ダメだ。もう、吐き出せるもんも、ねぇみてぇだな。"
+  },
+  {
+    "voice_key": "EVE_230_040",
+    "group": "Event",
+    "key": "EVE_230_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_040",
+    "target_duration": 4.32,
+    "mood": "gentle",
+    "tts_text": "あたしじゃ、あんたに、勝てねぇや…。"
+  },
+  {
+    "voice_key": "EVE_230_050",
+    "group": "Event",
+    "key": "EVE_230_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_230_050",
+    "target_duration": 11.74,
+    "mood": "gentle",
+    "tts_text": "もう悪魔のチカラじゃ、地獄のラム酒じゃ、あんたの魂を死なせることも救うこともできねぇみてぇだな。"
+  },
+  {
+    "voice_key": "EVE_240_000",
+    "group": "Event",
+    "key": "EVE_240_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_000",
+    "target_duration": 4.99,
+    "mood": "gentle",
+    "tts_text": "船長。あんたの魂は強くなったぜ。"
+  },
+  {
+    "voice_key": "EVE_240_010",
+    "group": "Event",
+    "key": "EVE_240_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_010",
+    "target_duration": 8.85,
+    "mood": "gentle",
+    "tts_text": "現実のつらさに抗えるくらいにな。地獄のラム酒じゃ、酔って、死ねねぇくらいに。"
+  },
+  {
+    "voice_key": "EVE_240_020",
+    "group": "Event",
+    "key": "EVE_240_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_020",
+    "target_duration": 5.61,
+    "mood": "gentle",
+    "tts_text": "お前さんはもう、あたしなんかいなくたって、生きていけるんだ。"
+  },
+  {
+    "voice_key": "EVE_240_030",
+    "group": "Event",
+    "key": "EVE_240_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_030",
+    "target_duration": 7.83,
+    "mood": "gentle",
+    "tts_text": "ううん、あたしなんかがいねぇほうが、あんたは健やかに生きていけるのさ。"
+  },
+  {
+    "voice_key": "EVE_240_040",
+    "group": "Event",
+    "key": "EVE_240_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_040",
+    "target_duration": 1.61,
+    "mood": "skip",
+    "tts_text": "…"
+  },
+  {
+    "voice_key": "EVE_240_050",
+    "group": "Event",
+    "key": "EVE_240_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_050",
+    "target_duration": 9.61,
+    "mood": "normal",
+    "tts_text": "あんたの運命はあんたのもんだ。悪魔は、ニンゲンの自由意志を尊ぶからな。"
+  },
+  {
+    "voice_key": "EVE_240_060",
+    "group": "Event",
+    "key": "EVE_240_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_060",
+    "target_duration": 4.26,
+    "mood": "normal",
+    "tts_text": "パンデモニウム。あたしたちの地獄だぜ。"
+  },
+  {
+    "voice_key": "EVE_240_070",
+    "group": "Event",
+    "key": "EVE_240_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_070",
+    "target_duration": 8.82,
+    "mood": "playful",
+    "tts_text": "物語の結末、あたしたちの運命は、せっかくだからグラスで選ぼうじゃねぇか？"
+  },
+  {
+    "voice_key": "EVE_240_080",
+    "group": "Event",
+    "key": "EVE_240_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_240_080",
+    "target_duration": 4.48,
+    "mood": "normal",
+    "tts_text": "ほんとうに、その選択でいいのかい？"
+  },
+  {
+    "voice_key": "EVE_CHALLENGE_000_000",
+    "group": "Event",
+    "key": "EVE_CHALLENGE_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_CHALLENGE_000_000",
+    "target_duration": 8.22,
+    "mood": "playful",
+    "tts_text": "なぁ、相棒。ふたりっきりの地獄、気持ちよく楽しもうじゃねぇか？"
+  },
+  {
+    "voice_key": "EVE_CHALLENGE_000_010",
+    "group": "Event",
+    "key": "EVE_CHALLENGE_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_CHALLENGE_000_010",
+    "target_duration": 8.92,
+    "mood": "gentle",
+    "tts_text": "あたしたちは永遠だぜ。あたし、相棒が満足するまでとことんつきあってみせるからな。"
+  },
+  {
+    "voice_key": "EVE_CHALLENGE_100_000",
+    "group": "Event",
+    "key": "EVE_CHALLENGE_100_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_CHALLENGE_100_000",
+    "target_duration": 9.27,
+    "mood": "playful",
+    "tts_text": "あはは、おめでとうだぜ、船長！でも、ちっとばかし楽しみ過ぎちまったみてぇだな。"
+  },
+  {
+    "voice_key": "EVE_CHALLENGE_100_010",
+    "group": "Event",
+    "key": "EVE_CHALLENGE_100_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_CHALLENGE_100_010",
+    "target_duration": 3.88,
+    "mood": "normal",
+    "tts_text": "地獄のラム酒も、ついに品切れだぜ。"
+  },
+  {
+    "voice_key": "EVE_CHALLENGE_100_020",
+    "group": "Event",
+    "key": "EVE_CHALLENGE_100_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_CHALLENGE_100_020",
+    "target_duration": 4.61,
+    "mood": "gentle",
+    "tts_text": "あたしたちの地獄は、楽しかったかい…？"
+  },
+  {
+    "voice_key": "EVE_END01_000",
+    "group": "Event",
+    "key": "EVE_END01_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_000",
+    "target_duration": 5.69,
+    "mood": "intense",
+    "tts_text": "ふふ、はははっ！逝っちまえ！逝っちまえよぉ！"
+  },
+  {
+    "voice_key": "EVE_END01_010",
+    "group": "Event",
+    "key": "EVE_END01_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_010",
+    "target_duration": 9.51,
+    "mood": "gentle",
+    "tts_text": "あぁ、相棒。相棒、相棒。これであんたは、あたしのもんだぜ。"
+  },
+  {
+    "voice_key": "EVE_END01_020",
+    "group": "Event",
+    "key": "EVE_END01_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_020",
+    "target_duration": 5.35,
+    "mood": "gentle",
+    "tts_text": "もう死にてぇなんて思わなくていいんだぜ。とっくに死んでるからな。"
+  },
+  {
+    "voice_key": "EVE_END01_030",
+    "group": "Event",
+    "key": "EVE_END01_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_030",
+    "target_duration": 5.15,
+    "mood": "intense",
+    "tts_text": "もう消えてぇなんて思わなくていいんだぜ。絶対消させねぇからな。"
+  },
+  {
+    "voice_key": "EVE_END01_040",
+    "group": "Event",
+    "key": "EVE_END01_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_040",
+    "target_duration": 3.87,
+    "mood": "normal",
+    "tts_text": "地獄には永遠の痛みが満ちてるんだぜ。"
+  },
+  {
+    "voice_key": "EVE_END01_050",
+    "group": "Event",
+    "key": "EVE_END01_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_050",
+    "target_duration": 5.73,
+    "mood": "intense",
+    "tts_text": "だけどな、愛撫も、打擲も、同じ痛みの延長線さ。"
+  },
+  {
+    "voice_key": "EVE_END01_060",
+    "group": "Event",
+    "key": "EVE_END01_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END01_060",
+    "target_duration": 5.82,
+    "mood": "gentle",
+    "tts_text": "あたしたちなら、痛みだってあまーく分かち合えるだろ？"
+  },
+  {
+    "voice_key": "EVE_END02_000",
+    "group": "Event",
+    "key": "EVE_END02_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_000",
+    "target_duration": 1.36,
+    "mood": "gentle",
+    "tts_text": "なぁ…。"
+  },
+  {
+    "voice_key": "EVE_END02_010",
+    "group": "Event",
+    "key": "EVE_END02_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_010",
+    "target_duration": 3.02,
+    "mood": "normal",
+    "tts_text": "相棒。無駄だぜ。"
+  },
+  {
+    "voice_key": "EVE_END02_020",
+    "group": "Event",
+    "key": "EVE_END02_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_020",
+    "target_duration": 6.7,
+    "mood": "gentle",
+    "tts_text": "あんたを幸せにできるのは、あたしだけなんだ。だからさ…。"
+  },
+  {
+    "voice_key": "EVE_END02_030",
+    "group": "Event",
+    "key": "EVE_END02_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_030",
+    "target_duration": 6.59,
+    "mood": "intense",
+    "tts_text": "お前さんは、きっと、ここに戻ってくる。絶対にな。"
+  },
+  {
+    "voice_key": "EVE_END02_040",
+    "group": "Event",
+    "key": "EVE_END02_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_040",
+    "target_duration": 5.39,
+    "mood": "normal",
+    "tts_text": "陸の世界は、地獄よりも理不尽で苦しいんだからよ。"
+  },
+  {
+    "voice_key": "EVE_END02_050",
+    "group": "Event",
+    "key": "EVE_END02_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_050",
+    "target_duration": 3.0,
+    "mood": "normal",
+    "tts_text": "ニンゲンは二度死ねるんだぜ。"
+  },
+  {
+    "voice_key": "EVE_END02_060",
+    "group": "Event",
+    "key": "EVE_END02_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_060",
+    "target_duration": 8.77,
+    "mood": "normal",
+    "tts_text": "一度目は生きるのを辞めたときに、二度目は存在がなくなったときにな。"
+  },
+  {
+    "voice_key": "EVE_END02_070",
+    "group": "Event",
+    "key": "EVE_END02_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END02_070",
+    "target_duration": 7.05,
+    "mood": "gentle",
+    "tts_text": "相棒、生きるのを辞めたくなったら、いつでも会いに来いよな。"
+  },
+  {
+    "voice_key": "EVE_END03_000",
+    "group": "Event",
+    "key": "EVE_END03_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_000",
+    "target_duration": 7.17,
+    "mood": "normal",
+    "tts_text": "あれ、ちょいと待ちな。お前さん、ほんとうに相棒か？"
+  },
+  {
+    "voice_key": "EVE_END03_010",
+    "group": "Event",
+    "key": "EVE_END03_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_010",
+    "target_duration": 4.69,
+    "mood": "normal",
+    "tts_text": "違う誰かの魂を感じるんだが…。"
+  },
+  {
+    "voice_key": "EVE_END03_030",
+    "group": "Event",
+    "key": "EVE_END03_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_030",
+    "target_duration": 7.47,
+    "mood": "normal",
+    "tts_text": "あーあ。救いようのねぇ魂に、とり憑かれちまってるじゃねぇか…。"
+  },
+  {
+    "voice_key": "EVE_END03_040",
+    "group": "Event",
+    "key": "EVE_END03_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_040",
+    "target_duration": 7.07,
+    "mood": "playful",
+    "tts_text": "まったく、相棒ったらよぉ、欲張りすぎるのも困りもんだぜ…。"
+  },
+  {
+    "voice_key": "EVE_END03_050",
+    "group": "Event",
+    "key": "EVE_END03_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_050",
+    "target_duration": 2.17,
+    "mood": "playful",
+    "tts_text": "しょうがねぇなぁ。"
+  },
+  {
+    "voice_key": "EVE_END03_060",
+    "group": "Event",
+    "key": "EVE_END03_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END03_060",
+    "target_duration": 8.17,
+    "mood": "gentle",
+    "tts_text": "あたしの愛で、ちゃーんと消毒してやるからよ。さっさと目を覚ましな。"
+  },
+  {
+    "voice_key": "EVE_END04_000",
+    "group": "Event",
+    "key": "EVE_END04_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END04_000",
+    "target_duration": 3.06,
+    "mood": "skip",
+    "tts_text": "おろろろろろろろろろ"
+  },
+  {
+    "voice_key": "EVE_END04_010",
+    "group": "Event",
+    "key": "EVE_END04_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END04_010",
+    "target_duration": 2.01,
+    "mood": "skip",
+    "tts_text": "ふぅ"
+  },
+  {
+    "voice_key": "EVE_END04_020",
+    "group": "Event",
+    "key": "EVE_END04_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END04_020",
+    "target_duration": 5.38,
+    "mood": "playful",
+    "tts_text": "相棒、おはようの挨拶は、ヨーホー乾杯からだろ？"
+  },
+  {
+    "voice_key": "EVE_END05_000",
+    "group": "Event",
+    "key": "EVE_END05_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END05_000",
+    "target_duration": 3.96,
+    "mood": "intense",
+    "tts_text": "え！？相棒、嘘だろ！？"
+  },
+  {
+    "voice_key": "EVE_END05_010",
+    "group": "Event",
+    "key": "EVE_END05_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END05_010",
+    "target_duration": 5.1,
+    "mood": "tipsy",
+    "tts_text": "の、飲ませすぎちまった、かな…？"
+  },
+  {
+    "voice_key": "EVE_END06_000",
+    "group": "Event",
+    "key": "EVE_END06_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END06_000",
+    "target_duration": 2.68,
+    "mood": "intense",
+    "tts_text": "えっ！相棒！？"
+  },
+  {
+    "voice_key": "EVE_END06_010",
+    "group": "Event",
+    "key": "EVE_END06_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END06_010",
+    "target_duration": 8.95,
+    "mood": "gentle",
+    "tts_text": "くたばってくれるのは嬉しいけどよぉ、ひとりで逝っちまうのは、ちっとカッコ悪いぜ…？"
+  },
+  {
+    "voice_key": "EVE_END07_000",
+    "group": "Event",
+    "key": "EVE_END07_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END07_000",
+    "target_duration": 6.87,
+    "mood": "playful",
+    "tts_text": "ダメだぜ、相棒。乙女の秘密を勝手に漁るなんざな。"
+  },
+  {
+    "voice_key": "EVE_END07_010",
+    "group": "Event",
+    "key": "EVE_END07_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END07_010",
+    "target_duration": 5.78,
+    "mood": "intense",
+    "tts_text": "たとえ相棒だろうと、許せねぇ。許せねぇからよぉ…。"
+  },
+  {
+    "voice_key": "EVE_END07_020",
+    "group": "Event",
+    "key": "EVE_END07_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END07_020",
+    "target_duration": 3.15,
+    "mood": "playful",
+    "tts_text": "いっぺん、死んじまおうか？"
+  },
+  {
+    "voice_key": "EVE_END08_000",
+    "group": "Event",
+    "key": "EVE_END08_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_000",
+    "target_duration": 11.03,
+    "mood": "gentle",
+    "tts_text": "あぁ、可哀想な相棒。大丈夫だ。大丈夫だからな。ぜったいに、大丈夫だぜ。"
+  },
+  {
+    "voice_key": "EVE_END08_010",
+    "group": "Event",
+    "key": "EVE_END08_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_010",
+    "target_duration": 11.51,
+    "mood": "gentle",
+    "tts_text": "生きるとか死ぬとかは、どうでもいいんだ。だけどよ、あたしはただ、あんたに存在してほしいんだよ。"
+  },
+  {
+    "voice_key": "EVE_END08_020",
+    "group": "Event",
+    "key": "EVE_END08_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_020",
+    "target_duration": 7.58,
+    "mood": "gentle",
+    "tts_text": "消えねぇでくれ。ここにいろよ。あたしを、ひとりにしないでくれ。"
+  },
+  {
+    "voice_key": "EVE_END08_030",
+    "group": "Event",
+    "key": "EVE_END08_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_030",
+    "target_duration": 10.01,
+    "mood": "gentle",
+    "tts_text": "あたしは、あんたに、ただ、いてほしいんだ。あんたの魂に消えてほしくねぇんだよ。"
+  },
+  {
+    "voice_key": "EVE_END08_040",
+    "group": "Event",
+    "key": "EVE_END08_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_040",
+    "target_duration": 4.94,
+    "mood": "gentle",
+    "tts_text": "相棒。あんたのことが、好きだからな。"
+  },
+  {
+    "voice_key": "EVE_END08_050",
+    "group": "Event",
+    "key": "EVE_END08_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END08_050",
+    "target_duration": 10.51,
+    "mood": "gentle",
+    "tts_text": "地獄のラム酒で現実なんて忘れちまえよ。死んで、この地獄で、永遠にいっしょにいようぜ。"
+  },
+  {
+    "voice_key": "EVE_END09_000",
+    "group": "Event",
+    "key": "EVE_END09_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END09_000",
+    "target_duration": 3.26,
+    "mood": "gentle",
+    "tts_text": "相棒。あたしさ。"
+  },
+  {
+    "voice_key": "EVE_END09_010",
+    "group": "Event",
+    "key": "EVE_END09_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END09_010",
+    "target_duration": 6.65,
+    "mood": "gentle",
+    "tts_text": "あんたを救えるのはあたししかいねぇって、信じたかったんだ。"
+  },
+  {
+    "voice_key": "EVE_END10_000",
+    "group": "Event",
+    "key": "EVE_END10_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END10_000",
+    "target_duration": 1.62,
+    "mood": "normal",
+    "tts_text": "どうしてだよ？"
+  },
+  {
+    "voice_key": "EVE_END10_010",
+    "group": "Event",
+    "key": "EVE_END10_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/EVE_END10_010",
+    "target_duration": 4.12,
+    "mood": "playful",
+    "tts_text": "それじゃあ、ヨーホー乾杯でもしようじゃねぇか？"
+  },
+  {
+    "voice_key": "PAST_000_000",
+    "group": "Past",
+    "key": "PAST_000_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_000",
+    "target_duration": 1.98,
+    "mood": "gentle",
+    "tts_text": "ニンゲンってやつは不幸だ。"
+  },
+  {
+    "voice_key": "PAST_000_010",
+    "group": "Past",
+    "key": "PAST_000_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_010",
+    "target_duration": 8.57,
+    "mood": "gentle",
+    "tts_text": "理不尽にはじまり、理不尽に苦しみ、理不尽に終わる。それが奴らの、陸の現実さ。"
+  },
+  {
+    "voice_key": "PAST_000_020",
+    "group": "Past",
+    "key": "PAST_000_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_020",
+    "target_duration": 17.54,
+    "mood": "intense",
+    "tts_text": "現実に抗おうとしても、絶望と忘却の海の底で朽ちてゆく。果てには天を呪い、悪魔に救いを求める。ひとときの慰みのために、この魂を捧げることになろうとも。"
+  },
+  {
+    "voice_key": "PAST_000_030",
+    "group": "Past",
+    "key": "PAST_000_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_030",
+    "target_duration": 7.36,
+    "mood": "intense",
+    "tts_text": "命を選べ、だと？ 罪の報いは死、だと？ 悪魔に抗え、か？"
+  },
+  {
+    "voice_key": "PAST_000_040",
+    "group": "Past",
+    "key": "PAST_000_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_040",
+    "target_duration": 7.97,
+    "mood": "gentle",
+    "tts_text": "正しさは、いくらでも説かれている。だがな、正しさごときじゃ救えない魂があるんだ。"
+  },
+  {
+    "voice_key": "PAST_000_050",
+    "group": "Past",
+    "key": "PAST_000_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_050",
+    "target_duration": 8.02,
+    "mood": "gentle",
+    "tts_text": "ニンゲンは二度生まれる。一度目は存在するために、二度目は生きるためにだ。"
+  },
+  {
+    "voice_key": "PAST_000_060",
+    "group": "Past",
+    "key": "PAST_000_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_060",
+    "target_duration": 9.97,
+    "mood": "gentle",
+    "tts_text": "なら、存在しているだけで十分じゃないのかい。正しい生を蹴り飛ばし、地獄の海へ堕ちようとも。"
+  },
+  {
+    "voice_key": "PAST_000_070",
+    "group": "Past",
+    "key": "PAST_000_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_070",
+    "target_duration": 6.82,
+    "mood": "intense",
+    "tts_text": "あたしは悪魔だ。だがな、このあたしにしか救えない魂があるのさ。"
+  },
+  {
+    "voice_key": "PAST_000_080",
+    "group": "Past",
+    "key": "PAST_000_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_000_080",
+    "target_duration": 2.84,
+    "mood": "gentle",
+    "tts_text": "そうだろ、相棒？"
+  },
+  {
+    "voice_key": "PAST_010_000",
+    "group": "Past",
+    "key": "PAST_010_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_000",
+    "target_duration": 2.08,
+    "mood": "gentle",
+    "tts_text": "ニンゲンってやつは不可解だ。"
+  },
+  {
+    "voice_key": "PAST_010_010",
+    "group": "Past",
+    "key": "PAST_010_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_010",
+    "target_duration": 8.61,
+    "mood": "gentle",
+    "tts_text": "理不尽に生み、理不尽に祈り、理不尽に呪う。それが奴らの信仰ってやつさ。"
+  },
+  {
+    "voice_key": "PAST_010_020",
+    "group": "Past",
+    "key": "PAST_010_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_020",
+    "target_duration": 7.48,
+    "mood": "intense",
+    "tts_text": "ニンゲンの希望がこのあたしを産んだ。だが、希望ってやつは絶望へと腐り落ちてゆく。"
+  },
+  {
+    "voice_key": "PAST_010_030",
+    "group": "Past",
+    "key": "PAST_010_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_030",
+    "target_duration": 5.59,
+    "mood": "intense",
+    "tts_text": "祝福は呪いに変わり、あたしへの信仰は禁忌となったのさ。"
+  },
+  {
+    "voice_key": "PAST_010_040",
+    "group": "Past",
+    "key": "PAST_010_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_040",
+    "target_duration": 8.47,
+    "mood": "gentle",
+    "tts_text": "豊穣、愛、そして命。崇拝と賛美の力は腐り果て、霧散した。"
+  },
+  {
+    "voice_key": "PAST_010_050",
+    "group": "Past",
+    "key": "PAST_010_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_050",
+    "target_duration": 8.11,
+    "mood": "intense",
+    "tts_text": "酩酊、夢、そして死。俗欲と誘惑の力だけが、強い酒のように蒸留されたんだ。"
+  },
+  {
+    "voice_key": "PAST_010_060",
+    "group": "Past",
+    "key": "PAST_010_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_060",
+    "target_duration": 7.57,
+    "mood": "intense",
+    "tts_text": "差し伸べられた手に実りをもたらしていた光は、その手を腐らせてゆく深淵の闇へと堕ちた。"
+  },
+  {
+    "voice_key": "PAST_010_070",
+    "group": "Past",
+    "key": "PAST_010_070",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_070",
+    "target_duration": 7.68,
+    "mood": "intense",
+    "tts_text": "かつてあたしを取り囲んでいた歓喜と賞賛は、終わりのない狂気と侮蔑へとひっくり返ったのさ。"
+  },
+  {
+    "voice_key": "PAST_010_080",
+    "group": "Past",
+    "key": "PAST_010_080",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_080",
+    "target_duration": 9.79,
+    "mood": "intense",
+    "tts_text": "豊穣の恵みでニンゲンを栄えさせた、かつての名は消え、酩酊の快楽でニンゲンを堕落させる魔性だけが残った。"
+  },
+  {
+    "voice_key": "PAST_010_090",
+    "group": "Past",
+    "key": "PAST_010_090",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_010_090",
+    "target_duration": 5.61,
+    "mood": "gentle",
+    "tts_text": "あたしはもう、かつての聖なる存在じゃない。しがない悪魔の船長にすぎないのさ。"
+  },
+  {
+    "voice_key": "PAST_020_000",
+    "group": "Past",
+    "key": "PAST_020_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_000",
+    "target_duration": 2.07,
+    "mood": "gentle",
+    "tts_text": "ニンゲンってやつは美しい。"
+  },
+  {
+    "voice_key": "PAST_020_010",
+    "group": "Past",
+    "key": "PAST_020_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_010",
+    "target_duration": 8.09,
+    "mood": "gentle",
+    "tts_text": "儚く生まれ、懸命に生き、ひたむきに愛する。それが奴らの魂だ。"
+  },
+  {
+    "voice_key": "PAST_020_020",
+    "group": "Past",
+    "key": "PAST_020_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_020",
+    "target_duration": 9.81,
+    "mood": "gentle",
+    "tts_text": "その美しい魂たちの崇拝が、このあたしを産んだ。ならば、あたしはその願いに豊かな実りを返してやろう。"
+  },
+  {
+    "voice_key": "PAST_020_030",
+    "group": "Past",
+    "key": "PAST_020_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_030",
+    "target_duration": 4.64,
+    "mood": "gentle",
+    "tts_text": "祈りには祝福を。信仰には奇跡を授けよう。"
+  },
+  {
+    "voice_key": "PAST_020_040",
+    "group": "Past",
+    "key": "PAST_020_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_040",
+    "target_duration": 8.88,
+    "mood": "gentle",
+    "tts_text": "豊穣、愛、そして命。崇拝と賛美の力が、あたしの器を満たしていく。"
+  },
+  {
+    "voice_key": "PAST_020_050",
+    "group": "Past",
+    "key": "PAST_020_050",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_050",
+    "target_duration": 6.93,
+    "mood": "gentle",
+    "tts_text": "差し伸べられた手には光を。その手が育むものすべてに、実りを与えよう。"
+  },
+  {
+    "voice_key": "PAST_020_060",
+    "group": "Past",
+    "key": "PAST_020_060",
+    "sound_target": "/Game/Bacchus/Audio/Voice/PAST_020_060",
+    "target_duration": 8.36,
+    "mood": "gentle",
+    "tts_text": "あたしは女神。ニンゲンを愛し、育み、栄えさせるために生まれた存在なのさ。"
+  },
+  {
+    "voice_key": "SYS_CONTINUE_000",
+    "group": "System",
+    "key": "SYS_CONTINUE_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_CONTINUE_000",
+    "target_duration": 3.18,
+    "mood": "gentle",
+    "tts_text": "ずーっと、待ってたぜ、相棒。"
+  },
+  {
+    "voice_key": "SYS_CONTINUE_010",
+    "group": "System",
+    "key": "SYS_CONTINUE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_CONTINUE_010",
+    "target_duration": 3.18,
+    "mood": "playful",
+    "tts_text": "今まで誰のところにいたんだい？"
+  },
+  {
+    "voice_key": "SYS_CONTINUE_020",
+    "group": "System",
+    "key": "SYS_CONTINUE_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_CONTINUE_020",
+    "target_duration": 4.69,
+    "mood": "playful",
+    "tts_text": "陸の世界よりも、あたしとの地獄がいいんだろう？"
+  },
+  {
+    "voice_key": "SYS_EXIT_000",
+    "group": "System",
+    "key": "SYS_EXIT_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_EXIT_000",
+    "target_duration": 2.66,
+    "mood": "gentle",
+    "tts_text": "あたしじゃダメなのかい？"
+  },
+  {
+    "voice_key": "SYS_EXIT_010",
+    "group": "System",
+    "key": "SYS_EXIT_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_EXIT_010",
+    "target_duration": 3.41,
+    "mood": "gentle",
+    "tts_text": "また、夜遊びしに来てくれるよな？"
+  },
+  {
+    "voice_key": "SYS_EXIT_020",
+    "group": "System",
+    "key": "SYS_EXIT_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_EXIT_020",
+    "target_duration": 2.13,
+    "mood": "gentle",
+    "tts_text": "地獄の港で待ってるぜ。"
+  },
+  {
+    "voice_key": "SYS_NEWGAME_000",
+    "group": "System",
+    "key": "SYS_NEWGAME_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_NEWGAME_000",
+    "target_duration": 5.2,
+    "mood": "intense",
+    "tts_text": "この門をくぐる者よ、一切の絶望を海に捨てていけ！"
+  },
+  {
+    "voice_key": "SYS_POSE_000",
+    "group": "System",
+    "key": "SYS_POSE_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_POSE_000",
+    "target_duration": 1.74,
+    "mood": "playful",
+    "tts_text": "なんだなんだ？"
+  },
+  {
+    "voice_key": "SYS_POSE_010",
+    "group": "System",
+    "key": "SYS_POSE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_POSE_010",
+    "target_duration": 1.58,
+    "mood": "normal",
+    "tts_text": "どうしたんだい？"
+  },
+  {
+    "voice_key": "SYS_POSE_020",
+    "group": "System",
+    "key": "SYS_POSE_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_POSE_020",
+    "target_duration": 2.38,
+    "mood": "gentle",
+    "tts_text": "いいぜ。待っててやるよ。"
+  },
+  {
+    "voice_key": "SYS_POSE_030",
+    "group": "System",
+    "key": "SYS_POSE_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_POSE_030",
+    "target_duration": 1.89,
+    "mood": "normal",
+    "tts_text": "ちと一休みだな。"
+  },
+  {
+    "voice_key": "SYS_POSE_040",
+    "group": "System",
+    "key": "SYS_POSE_040",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_POSE_040",
+    "target_duration": 2.03,
+    "mood": "playful",
+    "tts_text": "考えごとかな、船長？"
+  },
+  {
+    "voice_key": "SYS_SETTINGS_000",
+    "group": "System",
+    "key": "SYS_SETTINGS_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_SETTINGS_000",
+    "target_duration": 1.37,
+    "mood": "normal",
+    "tts_text": "セッティングだぜ。"
+  },
+  {
+    "voice_key": "SYS_SETTINGS_010",
+    "group": "System",
+    "key": "SYS_SETTINGS_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_SETTINGS_010",
+    "target_duration": 1.98,
+    "mood": "playful",
+    "tts_text": "好きに弄っていいぜ？"
+  },
+  {
+    "voice_key": "SYS_SETTINGS_020",
+    "group": "System",
+    "key": "SYS_SETTINGS_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_SETTINGS_020",
+    "target_duration": 1.93,
+    "mood": "gentle",
+    "tts_text": "あんたの好みに合わせてな。"
+  },
+  {
+    "voice_key": "SYS_SETTINGS_030",
+    "group": "System",
+    "key": "SYS_SETTINGS_030",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_SETTINGS_030",
+    "target_duration": 2.22,
+    "mood": "playful",
+    "tts_text": "なにを弄りたいんだい？"
+  },
+  {
+    "voice_key": "SYS_STARTUP_000",
+    "group": "System",
+    "key": "SYS_STARTUP_000",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_STARTUP_000",
+    "target_duration": 2.42,
+    "mood": "intense",
+    "tts_text": "契約成立だぜ。"
+  },
+  {
+    "voice_key": "SYS_STARTUP_010",
+    "group": "System",
+    "key": "SYS_STARTUP_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_STARTUP_010",
+    "target_duration": 2.21,
+    "mood": "playful",
+    "tts_text": "地獄の酒場へようこそ！"
+  },
+  {
+    "voice_key": "SYS_WINDOW_TITLE_010",
+    "group": "System",
+    "key": "SYS_WINDOW_TITLE_010",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_WINDOW_TITLE_010",
+    "target_duration": 4.04,
+    "mood": "normal",
+    "tts_text": "ピューキー・ゴッデス・ショット・トリック"
+  },
+  {
+    "voice_key": "SYS_WINDOW_TITLE_020",
+    "group": "System",
+    "key": "SYS_WINDOW_TITLE_020",
+    "sound_target": "/Game/Bacchus/Audio/Voice/SYS_WINDOW_TITLE_020",
+    "target_duration": 4.17,
+    "mood": "playful",
+    "tts_text": "ピューキー・ゴッデス・ショット・トリック！"
+  }
+]

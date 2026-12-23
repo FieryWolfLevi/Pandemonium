@@ -351,3 +351,40 @@ test("assets: replaceFromFolder({ overlay = true }) accepts png/mp4, rejects aud
     env.restore()
     if not ok then error(err, 0) end
 end)
+
+test("examples/PirateSpeak: registers pirate bundle, switches language, and loads overlays with overlay=true", function()
+    local bundleArgs, setLang, folderCalls = nil, nil, {}
+    local env = setmetatable({
+        Mod = {
+            dir = T_ROOT .. "/examples/PirateSpeak/",
+            log = { info = function() end, warn = function() end, error = function() end },
+            ui = { toast = function() end },
+            text = {
+                registerBundle = function(args)
+                    bundleArgs = args
+                    return { stats = function() return { overrides = 1447 } end }
+                end,
+                setLanguage = function(code)
+                    setLang = code
+                    return true
+                end,
+            },
+            assets = {
+                replaceFromFolder = function(folder, opts)
+                    folderCalls[#folderCalls + 1] = { folder = folder, opts = opts }
+                    return 50, nil
+                end,
+            },
+        },
+    }, { __index = _G })
+    local chunk, lerr = loadfile(T_ROOT .. "/examples/PirateSpeak/main.lua", "t", env)
+    T.truthy(chunk, lerr)
+    chunk()
+    T.truthy(bundleArgs, "expected registerBundle call")
+    eq(bundleArgs.language.code, "pirate")
+    eq(bundleArgs.files.pirate, "translations/pirate.json")
+    eq(setLang, "pirate")
+    eq(#folderCalls, 1)
+    eq(folderCalls[1].folder, "overlays")
+    eq(folderCalls[1].opts.overlay, true)
+end)
