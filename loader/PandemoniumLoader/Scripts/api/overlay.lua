@@ -57,8 +57,11 @@ local S = {
     searchLoadWorlds = {},
     hooksInstalled = false,
     searchNotifyInstalled = false,
+    searchNotifyClassAddr = nil,
     battleNotifyInstalled = false,
     searchPrewarmScheduled = false,
+    prewarmTimer = nil,
+    prewarmDone = false,
     videoCheckCount = 0,
     videoSyncTimer = nil,
     flipbookSyncTimer = nil,
@@ -566,6 +569,13 @@ local function planeLocChanged(plane, last)
     return math.abs(loc.X - last.X) >= 1.0 or math.abs(loc.Y - last.Y) >= 1.0 or math.abs(loc.Z - last.Z) >= 1.0
 end
 
+local function planeRotChanged(plane, lastUp)
+    if not lastUp then return true end
+    local up = safeCall(function() return plane:GetUpVector() end)
+    if not up then return false end
+    return dot(normalize(up), lastUp) < 0.999
+end
+
 local function ensureSharedAssets()
     if not valid(S.assets.planeMesh) then
         S.assets.planeMesh = loadAsset(PLANE_MESH_PATH)
@@ -700,6 +710,8 @@ local function destroySlot(slot)
     slot.attachedParent = nil
     slot.lastPlaneScale = nil
     slot.lastPlaneLoc = nil
+    slot.lastPlaneUp = nil
+    slot.awaitingCamera = nil
     slot.zOrder = nil
     slot.depthSign = nil
     slot.ownerActorAddr = nil
@@ -717,32 +729,101 @@ local function isBootWorld(world)
     return fn:find("Boot", 1, true) ~= nil
 end
 
+local function isBackupWorld(world)
+    local fn = fullName(world) or ""
+    return fn:find("_Backup", 1, true) ~= nil
+end
+
 local function isGameplayWorld(world)
+    if isBackupWorld(world) then return false end
     local fn = fullName(world) or ""
     return fn:find("MainGame", 1, true) ~= nil or fn:find("SearchMode", 1, true) ~= nil
+end
+
+local scheduleSearchBurst
+local function ensureSearchClassHooks(cls)
+    if not valid(cls) then return end
+    local addr = objAddr(cls)
+    if addr == nil or S.searchNotifyClassAddr == addr then return end
+    S.searchNotifyClassAddr = addr
+    local notify = globalFn("NotifyOnNewObject")
+    if notify then
+        local ok = pcall(notify, CLASS_SEARCH_FAM, function(obj)
+            if isLiveActor(obj) then
+                S.searchActor = obj
+                scheduleSearchBurst(true)
+            end
+        end)
+        S.searchNotifyInstalled = ok
+    end
+    local reg = globalFn("RegisterHook")
+    if reg then
+        pcall(reg, CLASS_SEARCH_FAM .. ":ReceiveBeginPlay", function(self)
+            local actor = unwrapParam(self)
+            if isLiveActor(actor) then S.searchActor = actor end
+            scheduleSearchBurst(true)
+        end)
+    end
+end
+
+local function tryGetActor(gs, worldCtx, cls)
+    if not valid(gs) or not valid(worldCtx) or not valid(cls) then return nil end
+    -- ReturnValue is an ObjectProperty (no TArray out-param leak like GetAllActorsOfClass).
+    local ok, actor = pcall(function() return gs:GetActorOfClass(worldCtx, cls) end)
+    if ok and isLiveActor(actor) then
+        logInfoOnce("search_src:getactor",
+            "search actor found via GetActorOfClass (%s)",
+            tostring(fullName(worldCtx) or "?"))
+        return actor
+    end
+    return nil
 end
 
 local function findSearchActorFast()
     if isLiveActor(S.searchActor) then return S.searchActor end
     local sf = globalFn("StaticFindObject")
-    local liveWorlds, otherWorlds = {}, {}
-    local hasGameplayWorld = false
+    local gs = sf and safeCall(sf, "/Script/Engine.Default__GameplayStatics") or nil
+    local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
+    if valid(cls) then
+        ensureSearchClassHooks(cls)
+    end
+
+    local fastContexts, seenCtx = {}, {}
+    local function addCtx(list, ctx)
+        if not valid(ctx) then return end
+        local key = objAddr(ctx) or ctx
+        if not seenCtx[key] then
+            seenCtx[key] = true
+            list[#list + 1] = ctx
+        end
+    end
+    if isLiveActor(S.battleActor) then addCtx(fastContexts, S.battleActor) end
+    addCtx(fastContexts, engine.findFirst("BCS_SearchModeSubsystem"))
+    local pc = engine.findFirst("PlayerController")
+    if valid(pc) and not isBootWorld(pc) then addCtx(fastContexts, pc) end
+
+    if valid(cls) and valid(gs) then
+        for _, worldCtx in ipairs(fastContexts) do
+            local found = tryGetActor(gs, worldCtx, cls)
+            if found then return found end
+        end
+    end
+
+    local gameplayWorlds, liveWorlds = {}, {}
     for _, w in ipairs(engine.findAll("World")) do
-        if valid(w) then
-            if isBootWorld(w) then
-                otherWorlds[#otherWorlds + 1] = w
+        if valid(w) and not isBootWorld(w) and not isBackupWorld(w) then
+            if isGameplayWorld(w) then
+                gameplayWorlds[#gameplayWorlds + 1] = w
             else
                 liveWorlds[#liveWorlds + 1] = w
-                if isGameplayWorld(w) then hasGameplayWorld = true end
             end
         end
     end
 
-    local cls = sf and safeCall(sf, CLASS_SEARCH_FAM) or nil
     if not valid(cls) then
         local shouldLoad = S.inSearchMode
-        if not shouldLoad and hasGameplayWorld then
-            for _, w in ipairs(liveWorlds) do
+        if not shouldLoad and #gameplayWorlds > 0 then
+            for _, w in ipairs(gameplayWorlds) do
                 local key = objAddr(w) or w
                 if not S.searchLoadWorlds[key] then
                     S.searchLoadWorlds[key] = true
@@ -753,63 +834,38 @@ local function findSearchActorFast()
         end
         if shouldLoad then
             local load = globalFn("LoadAsset")
-            if load then cls = safeCall(load, CLASS_SEARCH_FAM) end
-        end
-    end
-
-    if valid(cls) then
-        local gs = sf and safeCall(sf, "/Script/Engine.Default__GameplayStatics") or nil
-        if valid(gs) then
-            local contexts, seenCtx = {}, {}
-            local function addCtx(ctx)
-                if not valid(ctx) then return end
-                local key = objAddr(ctx) or ctx
-                if not seenCtx[key] then
-                    seenCtx[key] = true
-                    contexts[#contexts + 1] = ctx
-                end
-            end
-            if isLiveActor(S.battleActor) then addCtx(S.battleActor) end
-            for _, w in ipairs(liveWorlds) do addCtx(w) end
-            for _, w in ipairs(otherWorlds) do addCtx(w) end
-            addCtx(engine.findFirst("PlayerController"))
-            addCtx(engine.findFirst("BCS_MainGameSubsystem"))
-            addCtx(engine.findFirst("GameInstance"))
-
-            for _, worldCtx in ipairs(contexts) do
-                -- Void UFunction with CPF_OutParm OutActors: pndm-lua returns (nil, OutActors).
-                local ok, _, actors = pcall(function() return gs:GetAllActorsOfClass(worldCtx, cls) end)
-                if ok and actors ~= nil then
-                    if type(actors) == "table" then
-                        for _, actor in ipairs(actors) do
-                            if isLiveActor(actor) then
-                                logInfoOnce("search_src:getall",
-                                    "search actor found via GetAllActorsOfClass (%s)",
-                                    tostring(fullName(worldCtx) or "?"))
-                                return actor
-                            end
-                        end
-                    else
-                        local n = safeCall(function() return actors:GetArrayNum() end) or 0
-                        for i = 1, n do
-                            local actor = safeCall(function() return actors[i] end)
-                            if isLiveActor(actor) then
-                                logInfoOnce("search_src:getall",
-                                    "search actor found via GetAllActorsOfClass (%s)",
-                                    tostring(fullName(worldCtx) or "?"))
-                                return actor
-                            end
-                        end
-                    end
+            if load then
+                cls = safeCall(load, CLASS_SEARCH_FAM)
+                if valid(cls) then
+                    ensureSearchClassHooks(cls)
                 end
             end
         end
     end
-    local fallback = findLiveInstance("BP_LookPlayerCamera_C")
-    if fallback then
-        logInfoOnce("search_src:findall", "search actor found via FindAllOf fallback")
+
+    if valid(cls) and valid(gs) then
+        for _, w in ipairs(gameplayWorlds) do
+            local found = tryGetActor(gs, w, cls)
+            if found then return found end
+        end
+        for _, w in ipairs(liveWorlds) do
+            local found = tryGetActor(gs, w, cls)
+            if found then return found end
+        end
+        for _, worldCtx in ipairs(fastContexts) do
+            local found = tryGetActor(gs, worldCtx, cls)
+            if found then return found end
+        end
     end
-    return fallback
+
+    if S.inSearchMode or valid(cls) or #gameplayWorlds > 0 then
+        local fallback = findLiveInstance("BP_LookPlayerCamera_C")
+        if fallback then
+            logInfoOnce("search_src:findall", "search actor found via FindAllOf fallback")
+        end
+        return fallback
+    end
+    return nil
 end
 
 -- Test seam: expose fast search actor discovery for unit tests.
@@ -1144,6 +1200,8 @@ local function ensureSpriteSlot(pool, idx, refActor, spawnLoc)
         slot.currentTex = nil
         slot.lastPlaneScale = nil
         slot.lastPlaneLoc = nil
+        slot.lastPlaneUp = nil
+        slot.awaitingCamera = nil
     end
 
     if not valid(slot.mid) then
@@ -1471,20 +1529,22 @@ local function syncSearchOverlays(force)
             local pLoc = safeCall(function() return plane:K2_GetComponentLocation() end)
             local slot = ensureSpriteSlot(S.searchSlots, i, actor, pLoc)
             if slot and applySpriteTexture(slot, tex, entry.zOrder) then
+                local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
+                local cm = gs and safeCall(function() return gs:GetPlayerCameraManager(actor, 0) end) or nil
+                local camLoc = valid(cm) and safeCall(function() return cm:GetCameraLocation() end) or nil
                 local facingWrong = false
-                if slot.attachedParent == root then
+                if slot.attachedParent == root and camLoc then
                     local sLoc = safeCall(function() return slot.comp:K2_GetComponentLocation() end)
                     local sUp = safeCall(function() return slot.comp:GetUpVector() end)
-                    local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
-                    local cm = gs and safeCall(function() return gs:GetPlayerCameraManager(actor, 0) end) or nil
-                    local camLoc = valid(cm) and safeCall(function() return cm:GetCameraLocation() end) or nil
                     facingWrong = M.needsCameraFacingRelayout(sLoc, sUp, camLoc)
                 end
                 local needLayout = force
                     or slot.attachedParent ~= root
                     or slot.zOrder ~= entry.zOrder
+                    or (slot.awaitingCamera and camLoc ~= nil)
                     or planeScaleChanged(plane, slot.lastPlaneScale)
                     or planeLocChanged(plane, slot.lastPlaneLoc)
+                    or planeRotChanged(plane, slot.lastPlaneUp)
                     or facingWrong
                 if needLayout then
                     local planeBasis = buildPlaneBasis(plane, actor)
@@ -1507,15 +1567,19 @@ local function syncSearchOverlays(force)
                         end)
                         slot.lastPlaneScale = { X = planeBasis.scX, Y = planeBasis.scY, Z = planeBasis.scZ }
                         slot.lastPlaneLoc = { X = planeBasis.center.X, Y = planeBasis.center.Y, Z = planeBasis.center.Z }
+                        slot.lastPlaneUp = planeBasis.az
+                        slot.awaitingCamera = (camLoc == nil)
                         slot.zOrder = entry.zOrder
                         local slotLoc = safeCall(function() return slot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                         local slotSc = safeCall(function() return slot.comp:K2_GetComponentScale() end) or { X = 0, Y = 0, Z = 0 }
-                        logInfoOnce("search:" .. entry.target .. ":" .. tostring(entry.modId),
-                            "search overlay attached t=%.2fs target=%s z=%s depth=%.1f planeLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f)",
+                        local camDesc = camLoc and string.format("(%.1f,%.1f,%.1f)", camLoc.X, camLoc.Y, camLoc.Z) or "nil"
+                        logInfoOnce("search:" .. entry.target .. ":" .. tostring(objAddr(actor) or "?"),
+                            "search overlay attached t=%.2fs target=%s z=%s depth=%.1f planeLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f) cam=%s",
                             os.clock(), tostring(entry.target), tostring(entry.zOrder), searchDepth,
                             planeBasis.center.X, planeBasis.center.Y, planeBasis.center.Z,
                             slotLoc.X, slotLoc.Y, slotLoc.Z,
-                            slotSc.X, slotSc.Y, slotSc.Z)
+                            slotSc.X, slotSc.Y, slotSc.Z,
+                            camDesc)
                     end
                 end
                 showSlot(slot)
@@ -1562,16 +1626,55 @@ end
 local function scheduleSearchPrewarm()
     if S.searchPrewarmScheduled then return end
     S.searchPrewarmScheduled = true
+    local token = { cancelled = false }
+    S.prewarmTimer = token
+
+    local function stepPrewarm()
+        if not S.prewarmTimer or S.prewarmTimer ~= token or token.cancelled then return end
+        if not hasActiveImageOverlays() then
+            S.prewarmTimer = nil
+            S.searchPrewarmScheduled = false
+            return
+        end
+        if S.flipbookSyncTimer ~= nil then
+            delay(400, stepPrewarm)
+            return
+        end
+        for _, entry in ipairs(S.entries) do
+            if entry.active and entry.kind == "image" and not valid(entry.object) and not entry.loadFailed then
+                resolveEntryTexture(entry)
+                delay(400, stepPrewarm)
+                return
+            end
+        end
+        S.prewarmTimer = nil
+        S.prewarmDone = true
+    end
+
     delay(3000, function()
-        if not hasActiveImageOverlays() then return end
+        if not S.prewarmTimer or S.prewarmTimer ~= token or token.cancelled then return end
+        if not hasActiveImageOverlays() then
+            S.prewarmTimer = nil
+            S.searchPrewarmScheduled = false
+            return
+        end
         local raw = M.selectActiveImageOverlays(searchTextureKeys())
         local seenMod = {}
+        local loadedAny = false
         for _, entry in ipairs(raw) do
             local key = tostring(entry.modId or entry.seq)
             if not seenMod[key] then
                 seenMod[key] = true
-                resolveEntryTexture(entry)
+                if not valid(entry.object) and not entry.loadFailed then
+                    resolveEntryTexture(entry)
+                    loadedAny = true
+                end
             end
+        end
+        if loadedAny then
+            delay(400, stepPrewarm)
+        else
+            stepPrewarm()
         end
     end)
 end
@@ -1582,9 +1685,7 @@ local function tickBattleCheck()
         syncBattleOverlays(false)
         if hasActiveImageOverlays() then
             if isLiveActor(S.searchActor) then
-                if not isActorHidden(S.searchActor) then
-                    syncSearchOverlays(false)
-                end
+                syncSearchOverlays(false)
             else
                 local found = findSearchActorFast()
                 if found then
@@ -1614,7 +1715,7 @@ local function scheduleBattleBurst(force)
     delay(450, function() syncBattleOverlays(force) end)
 end
 
-local function scheduleSearchBurst(force)
+scheduleSearchBurst = function(force)
     syncSearchOverlays(force)
     delay(0, function() syncSearchOverlays(force) end)
     delay(250, function() syncSearchOverlays(force) end)
@@ -1865,9 +1966,15 @@ function M._reset()
     S.inSearchMode = false
     S.searchLoadWorlds = {}
     S.hooksInstalled = false
+    if S.prewarmTimer then
+        S.prewarmTimer.cancelled = true
+        S.prewarmTimer = nil
+    end
     S.searchNotifyInstalled = false
+    S.searchNotifyClassAddr = nil
     S.battleNotifyInstalled = false
     S.searchPrewarmScheduled = false
+    S.prewarmDone = false
     S.videoCheckCount = 0
     S.assets = { planeMesh = nil, matChroma = nil, matChromaKind = nil, matSprite = nil }
     S.logged = {}

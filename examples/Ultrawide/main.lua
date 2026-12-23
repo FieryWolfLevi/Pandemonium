@@ -965,6 +965,8 @@ local function fixRunSkill(w, active, vp)
         local mat = overlay and sliceCandidate(w, img)
         if mat then
             if not L then
+                if slicesBuiltThisTick >= 1 then return end
+                slicesBuiltThisTick = slicesBuiltThisTick + 1
                 L = buildSlices(w, img, overlay, function(im) im:SetBrushFromMaterial(mat) end, vp.aspect, false)
                 slices[k] = L
                 resetRenderScale(img)
@@ -1031,6 +1033,9 @@ local function fixCommonFrame(w, active, vp)
         end
     end
 
+    if not active and not L and not st.frameHidden then
+        return
+    end
     if st.frameWide == nil then
         local owner, wide = frameOwner(w)
         st.frameWide = wide
@@ -1087,6 +1092,12 @@ local function fixCommonFrame(w, active, vp)
         return
     end
 
+    local vis = visibilityOf(w)
+    if vis == VIS_COLLAPSED or vis == VIS_HIDDEN then return end
+    local pg = geomOf(w)
+    if not pg then return end
+    if slicesBuiltThisTick >= 1 then return end
+
     -- Stretch: replace the Frame image with five strips (native corners and centre, stretched fillers), the same cut as
     -- the framed skill cut-ins, whose frame is the same texture
     local ok, err = pcall(fillSlot, w)
@@ -1099,9 +1110,9 @@ local function fixCommonFrame(w, active, vp)
         Mod.log("frame stretch: no texture on the Frame brush")
         return
     end
-    local pg = geomOf(w)
+    slicesBuiltThisTick = slicesBuiltThisTick + 1
     local okB, res = pcall(buildSlices, w, frame, ovl, function(im) im:SetBrushFromTexture(tex, false) end,
-        pg and pg.w / pg.h or vp.aspect, true)
+        pg.w / pg.h, true)
     if okB then
         slices[k] = res
         Mod.log("frame stretch: strips built (parent aspect %.3f, texture %s)", res.aspect or 0, nameOf(tex))
@@ -1465,8 +1476,10 @@ end
 
 local FIX_EVERY = 6
 local lastAspect
+local slicesBuiltThisTick = 0
 local function update()
     tickN = tickN + 1
+    slicesBuiltThisTick = 0
     local t = clock and clock()
     local vp = viewportInfo()
     lastVp = vp

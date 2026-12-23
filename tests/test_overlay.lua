@@ -1026,22 +1026,22 @@ test("overlay cache: miss falls back to runtime api.overlay registration", funct
     if not ok then error(err, 0) end
 end)
 
-test("overlay: findSearchActorFast uses GameplayStatics:GetAllActorsOfClass out-param", function()
+test("overlay: findSearchActorFast uses GameplayStatics:GetActorOfClass", function()
     overlay._reset()
     local searchActor = {
         IsValid = function() return true end,
         GetAddress = function() return 0x5EA8C1 end,
         bIsEditorOnlyActor = false,
     }
-    local fakeClass = { IsValid = function() return true end }
-    local fakePc = { IsValid = function() return true end }
+    local fakeClass = { IsValid = function() return true end, GetAddress = function() return 0xC1A551 end }
+    local fakePc = { IsValid = function() return true end, GetFullName = function() return "BP_PlayerController_MainGame_C /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.BP_PlayerController_MainGame_C_1" end }
     local fakeGs = {
         IsValid = function() return true end,
-        GetAllActorsOfClass = function(_, ctx, cls)
+        GetActorOfClass = function(_, ctx, cls)
             if ctx == fakePc and cls == fakeClass then
-                return nil, { searchActor }
+                return searchActor
             end
-            return nil, {}
+            return nil
         end,
     }
 
@@ -1078,7 +1078,7 @@ test("overlay: findSearchActorFast uses GameplayStatics:GetAllActorsOfClass out-
     if not ok then error(err, 0) end
 end)
 
-test("overlay: findSearchActorFast skips stale Boot world/PC and queries live MainGame world", function()
+test("overlay: findSearchActorFast skips stale Boot and _Backup worlds and queries live MainGame world", function()
     overlay._reset()
     local searchActor = {
         IsValid = function() return true end,
@@ -1090,6 +1090,11 @@ test("overlay: findSearchActorFast skips stale Boot world/PC and queries live Ma
         GetAddress = function() return 0xB00701 end,
         GetFullName = function() return "World /Game/Bacchus/Maps/Boot.Boot" end,
     }
+    local backupWorld = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xBACC01 end,
+        GetFullName = function() return "World /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame_Light_Search_Backup.LV_Sandbox_MainGame_Light_Search_Backup" end,
+    }
     local mainWorld = {
         IsValid = function() return true end,
         GetAddress = function() return 0x6A3E01 end,
@@ -1100,16 +1105,17 @@ test("overlay: findSearchActorFast skips stale Boot world/PC and queries live Ma
         GetAddress = function() return 0xB00702 end,
         GetFullName = function() return "BP_PlayerController_Boot_C /Game/Bacchus/Maps/Boot.Boot.PersistentLevel.BP_PlayerController_Boot_C_0" end,
     }
-    local fakeClass = { IsValid = function() return true end }
+    local fakeClass = { IsValid = function() return true end, GetAddress = function() return 0xC1A552 end }
     local queried = {}
+    local loadCalls = 0
     local fakeGs = {
         IsValid = function() return true end,
-        GetAllActorsOfClass = function(_, ctx, cls)
+        GetActorOfClass = function(_, ctx, cls)
             queried[#queried + 1] = ctx
             if ctx == mainWorld and cls == fakeClass then
-                return nil, { searchActor }
+                return searchActor
             end
-            return nil, {}
+            return nil
         end,
     }
 
@@ -1117,12 +1123,14 @@ test("overlay: findSearchActorFast skips stale Boot world/PC and queries live Ma
     local savedLoad = rawget(_G, "LoadAsset")
     local savedFindFirst = rawget(_G, "FindFirstOf")
     local savedFindAll = rawget(_G, "FindAllOf")
+    local worlds = { bootWorld, backupWorld }
     _G.StaticFindObject = function(path)
         if path == "/Script/Engine.Default__GameplayStatics" then return fakeGs end
         return nil
     end
     _G.LoadAsset = function(path)
         if path == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then
+            loadCalls = loadCalls + 1
             return fakeClass
         end
         return nil
@@ -1132,14 +1140,21 @@ test("overlay: findSearchActorFast skips stale Boot world/PC and queries live Ma
         return nil
     end
     _G.FindAllOf = function(cls)
-        if cls == "World" then return { bootWorld, mainWorld } end
+        if cls == "World" then return worlds end
         return {}
     end
 
     local ok, err = pcall(function()
+        -- Boot + _Backup only: must NOT call LoadAsset prematurely.
+        eq(overlay._findSearchActorFast(), nil)
+        eq(loadCalls, 0, "expected _Backup world not to trigger LoadAsset")
+
+        -- Once live MainGame world is present: load class and query MainGame first.
+        worlds = { bootWorld, backupWorld, mainWorld }
         local found = overlay._findSearchActorFast()
         eq(found, searchActor)
-        eq(queried[1], mainWorld, "expected live MainGame world to be queried before Boot world/PC")
+        eq(loadCalls, 1)
+        eq(queried[1], mainWorld, "expected live MainGame world to be queried before Boot/_Backup/PC")
     end)
 
     _G.StaticFindObject = savedSf
@@ -1147,5 +1162,121 @@ test("overlay: findSearchActorFast skips stale Boot world/PC and queries live Ma
     _G.FindFirstOf = savedFindFirst
     _G.FindAllOf = savedFindAll
     overlay._reset()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: syncSearchOverlays re-layouts when camera appears or plane rotates and trickle-prewarms", function()
+    local env = makeMockEnv()
+    local delayed = {}
+    rawset(_G, "ExecuteWithDelay", function(_, fn)
+        delayed[#delayed + 1] = fn
+        return true
+    end)
+    local dir = T.tmpdir()
+    local standRel = "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png"
+    local flipRel = "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_RESULT_A_TYPEB_01/BACK/T_FAM_RESULT_A_TYPEB_01_BACK_0001.png"
+    T.write(dir .. standRel, "png1")
+    T.write(dir .. flipRel, "png2")
+    assets._reset()
+    overlay._reset()
+
+    local upVec = vec(1, 0, 0)
+    local camLoc = nil
+    local layoutCalls = 0
+    local search = {
+        bHidden = false,
+        IsValid = function() return true end,
+        GetFullName = function() return "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_SearchMode_Fam.BP_LookPlayerCamera_C_1" end,
+        GetWorld = function() return env.world end,
+        GetAddress = function() return 0x5EA8C3 end,
+    }
+    local plane = {
+        bHiddenInGame = false, bVisible = true,
+        IsValid = function() return true end,
+        IsVisible = function() return true end,
+        K2_GetComponentLocation = function() return vec(0, -244, 106.8) end,
+        K2_GetComponentScale = function() return vec(1.11, 2.156, 0.0005) end,
+        GetForwardVector = function() return vec(0, 1, 0) end,
+        GetRightVector = function() return vec(0, 0, 1) end,
+        GetUpVector = function() return upVec end,
+    }
+    local root = {
+        bHiddenInGame = false, bVisible = true,
+        IsValid = function() return true end,
+        IsVisible = function() return true end,
+        K2_GetComponentLocation = function() return vec(0, -244, 0) end,
+        K2_GetComponentScale = function() return vec(1, 1, 1) end,
+        GetForwardVector = function() return vec(1, 0, 0) end,
+        GetRightVector = function() return vec(0, 1, 0) end,
+        GetUpVector = function() return vec(0, 0, 1) end,
+    }
+    search.Plane = plane
+    search.RootComponent = root
+
+    local origSF = rawget(_G, "StaticFindObject")
+    local gs = origSF("/Script/Engine.Default__GameplayStatics")
+    gs.GetPlayerCameraManager = function()
+        if not camLoc then return nil end
+        return { IsValid = function() return true end, GetCameraLocation = function() return camLoc end }
+    end
+    local origBegin = gs.BeginDeferredActorSpawnFromClass
+    function gs:BeginDeferredActorSpawnFromClass(...)
+        local a = origBegin(self, ...)
+        local origSet = a.StaticMeshComponent.K2_SetRelativeLocationAndRotation
+        function a.StaticMeshComponent:K2_SetRelativeLocationAndRotation(...)
+            layoutCalls = layoutCalls + 1
+            return origSet(self, ...)
+        end
+        return a
+    end
+    local origFindAll = rawget(_G, "FindAllOf")
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BP_LookPlayerCamera_C" then return { search } end
+        return origFindAll(cls)
+    end)
+
+    local ok, err = pcall(function()
+        local m = { id = "PrewarmMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        eq((Mod.assets.replaceFromFolder("overlays", { overlay = true })), 2)
+
+        -- Attach while camera is nil (awaitingCamera = true)
+        local onStartSearch = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnStartSearchMode"]
+        onStartSearch(env.battle)
+        eq(layoutCalls, 1)
+
+        -- Repeat with camera still nil -> no extra relayout
+        local beforeCam = layoutCalls
+        onStartSearch = env.hooks["/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C:ReceiveBeginPlay"]
+        -- Trigger battle tick check via delayed callbacks to test awaitingCamera + trickle prewarm
+        local function drainOneBatch()
+            local batch = delayed
+            delayed = {}
+            for _, fn in ipairs(batch) do fn() end
+        end
+        -- First batch runs initial burst & prewarm step 1 (loads standing sprite already loaded, schedules flipbook)
+        drainOneBatch()
+        local afterFirst = layoutCalls
+        -- Camera appears -> next tick must relayout
+        camLoc = vec(0, -100, 120)
+        drainOneBatch()
+        T.truthy(layoutCalls > afterFirst, "expected relayout when camera became available")
+
+        -- Rotate Plane up vector -> next tick must relayout
+        local afterCam = layoutCalls
+        upVec = vec(0, 1, 0)
+        drainOneBatch()
+        T.truthy(layoutCalls > afterCam, "expected relayout when Plane rotated")
+
+        -- Trickle prewarm loads the flipbook PNG too
+        for _ = 1, 4 do
+            if #env.imported >= 2 then break end
+            drainOneBatch()
+        end
+        eq(#env.imported, 2, "expected trickle prewarm to import remaining flipbook PNG")
+        T.truthy(beforeCam >= 1)
+    end)
+    env.restore()
     if not ok then error(err, 0) end
 end)

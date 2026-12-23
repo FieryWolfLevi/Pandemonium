@@ -43,6 +43,7 @@ local PATHS = {
 
 local S = {
     repl = {},       -- lower-case source/texture name -> replacement record (video)
+    applyAllPending = false, -- coalesces deferred M.applyAll() passes from replaceCachedOverlay
     savedOwner = {}, -- FileMediaSource address -> owning replacement record (O(1) lookup)
     playing = {},    -- AudioComponents started through this module
     sounds = {},     -- lower-case asset key -> true (sounds started through this module)
@@ -443,6 +444,20 @@ end
 ---------------------------------------------------------------------------------------------------
 -- audio
 ---------------------------------------------------------------------------------------------------
+function M.findLoadedSound(path)
+    if type(path) ~= "string" or path == "" then return nil, "no asset path" end
+    local sf = globalFn("StaticFindObject")
+    if not sf then return nil, "asset not found: " .. path end
+    local name = path:match("([^/%.]+)$")
+    local candidates = { path }
+    if name and not path:find("%.") then candidates[#candidates + 1] = path .. "." .. name end
+    for _, p in ipairs(candidates) do
+        local ok, o = pcall(sf, p)
+        if ok and valid(o) then return o end
+    end
+    return nil, "asset not found: " .. path
+end
+
 function M.loadSound(path)
     if type(path) ~= "string" or path == "" then return nil, "no asset path" end
     local load = globalFn("LoadAsset")
@@ -1303,7 +1318,13 @@ local function findRepForSourceFast(src)
     if not valid(src) or next(S.repl) == nil then return nil end
     local a = address(src) or src
     local owned = S.savedOwner[a]
-    if owned and S.repl[owned.key] == owned then return owned end
+    if owned and S.repl[owned.key] == owned then
+        local cur = M.sourcePath(src)
+        if M.sourceMatches(src, owned.key) or (type(cur) == "string" and M.samePath(cur, nativeReplacementPath(owned))) then
+            return owned
+        end
+        S.savedOwner[a] = nil
+    end
     local name = objectName(src)
     if name then
         local byName = S.repl[M.nameKey(name)]
@@ -1332,6 +1353,20 @@ function M.applyAllSources(skipReload)
         end
     end
     return n
+end
+
+local function scheduleApplyAll()
+    if globalFn("ExecuteWithDelay") then
+        if S.applyAllPending then return 0 end
+        S.applyAllPending = true
+        delay(0, function()
+            S.applyAllPending = false
+            pcall(M.applyAll)
+        end)
+        return 0
+    end
+    local ok, count = pcall(M.applyAll)
+    return ok and count or 0
 end
 
 -- Applies all replacements to all sources and to the source of each matching media texture.
@@ -1402,7 +1437,6 @@ local function installHooks(modId)
     if S.observers.bcsHandlerOpenSource == nil then
         if reg then
             local ok = pcall(reg, "/Script/Bacchus.BCS_MediaPlayerHandler:OpenSource", function(selfParam)
-                pcall(M.applyAllSources, true)
                 local handler = paramValue(selfParam)
                 if valid(handler) then
                     local cur = readProp(handler, "CurrentMediaSource")
@@ -1518,9 +1552,7 @@ function M.replaceCachedOverlay(m, name, absPath)
         saved = prev and prev.saved or {}, savedOrder = prev and prev.savedOrder or {},
     }
     installHooks(m.id)
-    local n = 0
-    local ok, count = pcall(M.applyAll)
-    if ok then n = count end
+    local n = scheduleApplyAll()
     return true, n
 end
 
@@ -1735,7 +1767,7 @@ function M.forMod(m, api, Mod)
             rep.poll = true
         end
         if M.polls(rep) then M.ensureAudioPoller() end
-        local sound = M.loadSound(path)
+        local sound = M.findLoadedSound(path)
         if sound then
             rep.loadedSound = sound
             M.muteSound(rep, sound)
@@ -1901,6 +1933,7 @@ function M._reset()
     S.audioObserver = nil
     S.audioPoller = false
     S.repl = {}
+    S.applyAllPending = false
     S.savedOwner = {}
     S.playing = {}
     S.sounds = {}

@@ -1400,3 +1400,70 @@ test("media: voiceVolume caches SC_Voice SoundClass across repeated calls", func
     end)
     media._reset()
 end)
+
+test("media: audio.replace uses StaticFindObject only (never LoadAsset)", function()
+    media._reset()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/KEY_FAST.ogg", "ogg")
+    local loadCalls = 0
+    withEnv(env, function()
+        mockMixer(env)
+        _G.LoadAsset = function(path)
+            loadCalls = loadCalls + 1
+            return env.sounds[path]
+        end
+        local m = { id = "FastVoice", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = fs }, { log = { warn = function() end, info = function() end } })
+        assert(facade.audio.replace("KEY_FAST", "voice/KEY_FAST.ogg"))
+        eq(loadCalls, 0, "audio.replace must not call LoadAsset synchronously")
+    end)
+    media._reset()
+end)
+
+test("media: replaceCachedOverlay coalesces applyAll into one deferred pass", function()
+    media._reset()
+    local env = makeEnv()
+    local applyCalls = 0
+    local origApplyAll = media.applyAll
+    media.applyAll = function()
+        applyCalls = applyCalls + 1
+        return origApplyAll()
+    end
+    local ok, err = pcall(function()
+        withEnv(env, function()
+            local m = { id = "CacheMod", dir = "", cleanups = {}, enabled = true }
+            assert(media.replaceCachedOverlay(m, "T_FAM_ONE", "/cache/one.mp4"))
+            assert(media.replaceCachedOverlay(m, "T_FAM_TWO", "/cache/two.mp4"))
+            assert(media.replaceCachedOverlay(m, "T_FAM_THREE", "/cache/three.mp4"))
+            eq(applyCalls, 0, "expected applyAll to be deferred")
+            pump(env)
+            eq(applyCalls, 1, "expected 3 replaceCachedOverlay calls to coalesce into 1 applyAll")
+        end)
+    end)
+    media.applyAll = origApplyAll
+    media._reset()
+    if not ok then error(err, 0) end
+end)
+
+test("media: findReplacementForSource invalidates stale savedOwner on address reuse", function()
+    media._reset()
+    local env = makeEnv()
+    local srcA = env.makeObj("T_FAM_A", "FileMediaSource", "/Game/Bacchus/Movie/Fam/T_FAM_A")
+    srcA.FilePath = "Content/Bacchus/Movie/Fam/T_FAM_A.mp4"
+    srcA.__addr = 0xABCD
+    local srcB = env.makeObj("T_FAM_B", "FileMediaSource", "/Game/Bacchus/Movie/Fam/T_FAM_B")
+    srcB.FilePath = "Content/Bacchus/Movie/Fam/T_FAM_B.mp4"
+    srcB.__addr = 0xABCD
+    env.sources[1] = srcA
+    withEnv(env, function()
+        local m = { id = "OwnerMod", dir = "", cleanups = {}, enabled = true }
+        assert(media.replaceCachedOverlay(m, "T_FAM_A", "/cache/T_FAM_A.mp4"))
+        pump(env)
+        local repA = media.findReplacementForSource(srcA)
+        T.truthy(repA and repA.name == "T_FAM_A")
+        -- Simulate GC freeing srcA and allocating unrelated srcB at the same address.
+        eq(media.findReplacementForSource(srcB), nil, "stale savedOwner must not match unrelated source reusing address")
+    end)
+    media._reset()
+end)

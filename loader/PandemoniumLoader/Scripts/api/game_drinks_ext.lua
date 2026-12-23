@@ -83,6 +83,7 @@ local S = {
     nextModifierId = 1,
     cheerHooked = false,
     cheerScheduled = false,
+    inApplyDrink = { player = false, fam = false },
     pendingDrinkRestore = { player = nil, fam = nil },
     lifecycleHooked = false,
     hideAbvTokens = {},
@@ -980,7 +981,9 @@ local function scheduleHookRetry(Mod)
     end)
 end
 
+local ensureCheerHooks
 function M._installHook(Mod)
+    ensureCheerHooks()
     if ensureHook(Mod) then return true end
     scheduleHookRetry(Mod)
     return false, S.hook.lastError
@@ -1156,6 +1159,7 @@ end
 
 local function modifierMatches(m, who)
     if m.active ~= true then return false end
+    if m.deferUntilAfterApply and m.deferUntilAfterApply[who] then return false end
     if m.target ~= who and m.target ~= "both" then return false end
     if m.expires == "drink" and (m.remaining[who] or 0) <= 0 then return false end
     return true
@@ -1200,10 +1204,23 @@ local function pruneInactiveModifiers()
     S.modifiers = kept
 end
 
+local function clearDeferredModifiers(who)
+    for _, m in ipairs(S.modifiers) do
+        if m.deferUntilAfterApply then
+            m.deferUntilAfterApply[who] = nil
+            if next(m.deferUntilAfterApply) == nil then
+                m.deferUntilAfterApply = nil
+            end
+        end
+    end
+end
+
 function M.consumeDrinkModifiers(who)
     if who ~= "player" and who ~= "fam" then return end
     for _, m in ipairs(S.modifiers) do
-        if m.active and m.expires == "drink" and (m.remaining[who] or 0) > 0 then
+        if m.active and m.expires == "drink"
+            and not (m.deferUntilAfterApply and m.deferUntilAfterApply[who])
+            and (m.remaining[who] or 0) > 0 then
             m.remaining[who] = m.remaining[who] - 1
             if (m.remaining.player or 0) <= 0 and (m.remaining.fam or 0) <= 0 then
                 m.active = false
@@ -1364,6 +1381,7 @@ local function cheerDrinkPost(self, who, fromDrinkEvent)
     elseif not fromDrinkEvent then
         M.consumeDrinkModifiers(who)
     end
+    clearDeferredModifiers(who)
 end
 
 function ensureCheerHooks()
@@ -1371,11 +1389,23 @@ function ensureCheerHooks()
     local reg = rawget(_G, "RegisterHook")
     if type(reg) ~= "function" then return false end
     local okP = pcall(reg, PATHS.applyDrinkPlayer,
-        function(self) pcall(cheerDrinkPre, self, "player") end,
-        function(self) pcall(cheerDrinkPost, self, "player") end)
+        function(self)
+            S.inApplyDrink.player = true
+            pcall(cheerDrinkPre, self, "player")
+        end,
+        function(self)
+            pcall(cheerDrinkPost, self, "player")
+            S.inApplyDrink.player = false
+        end)
     local okF = pcall(reg, PATHS.applyDrinkBartender,
-        function(self) pcall(cheerDrinkPre, self, "fam") end,
-        function(self) pcall(cheerDrinkPost, self, "fam") end)
+        function(self)
+            S.inApplyDrink.fam = true
+            pcall(cheerDrinkPre, self, "fam")
+        end,
+        function(self)
+            pcall(cheerDrinkPost, self, "fam")
+            S.inApplyDrink.fam = false
+        end)
     if okP and okF then
         S.cheerHooked = true
         return true
@@ -1412,30 +1442,32 @@ function M._installModifierHooks(Mod)
     ensureLifecycleHook()
     if not S.phaseDrinkHooked and Mod and type(Mod.game) == "table" and type(Mod.game.on) == "function" then
         S.phaseDrinkHooked = true
-        pcall(Mod.game.on, "phaseChange", function(phase)
-            if phase == "SelectedGlassBoth" or phase == "Cheer" then
+        pcall(Mod.game.on, "phase", function(phase)
+            if S.cheerHooked then return end
+            if phase == "SelectedGlassBoth" then
                 pcall(cheerDrinkPre, nil, "player")
                 pcall(cheerDrinkPre, nil, "fam")
             end
         end)
         pcall(Mod.game.on, "drink", function(ev)
+            if S.cheerHooked then return end
             if type(ev) == "table" and (ev.who == "player" or ev.who == "fam") then
                 pcall(cheerDrinkPost, nil, ev.who, true)
             end
         end)
     end
-    if not S.modifierPollActive and Mod and type(Mod.timer) == "table" and type(Mod.timer.every) == "function"
+    if not S.modifierPollActive and not S.cheerHooked and Mod and type(Mod.timer) == "table" and type(Mod.timer.every) == "function"
         and type(Mod.game) == "table" and type(Mod.game.phase) == "function" then
         S.modifierPollActive = true
         local timerHandle
         timerHandle = Mod.timer.every(50, function()
-            if #S.modifiers == 0 then
+            if #S.modifiers == 0 or S.cheerHooked then
                 S.modifierPollActive = false
                 if timerHandle and type(timerHandle.cancel) == "function" then pcall(timerHandle.cancel, timerHandle) end
                 return
             end
             local ok, phase = pcall(Mod.game.phase)
-            if ok and (phase == "SelectedGlassBoth" or phase == "Cheer") then
+            if ok and phase == "SelectedGlassBoth" then
                 pcall(cheerDrinkPre, nil, "player")
                 pcall(cheerDrinkPre, nil, "fam")
             end
@@ -1495,6 +1527,14 @@ function M.addModifier(opts, modInfo, Mod)
         },
         active = true,
     }
+    local deferPlayer = (target == "player" or target == "both") and S.inApplyDrink.player == true
+    local deferFam = (target == "fam" or target == "both") and S.inApplyDrink.fam == true
+    if deferPlayer or deferFam then
+        entry.deferUntilAfterApply = {
+            player = deferPlayer or nil,
+            fam = deferFam or nil,
+        }
+    end
     S.nextModifierId = S.nextModifierId + 1
     S.modifiers[#S.modifiers + 1] = entry
 
@@ -2017,6 +2057,7 @@ function M._reset()
     S.modifiers = {}
     S.nextModifierId = 1
     S.cheerHooked, S.cheerScheduled = false, false
+    S.inApplyDrink = { player = false, fam = false }
     S.phaseDrinkHooked = false
     S.modifierPollActive = false
     S.pendingDrinkRestore = { player = nil, fam = nil }

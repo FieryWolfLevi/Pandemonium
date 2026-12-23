@@ -737,4 +737,69 @@ test("drinks-ext: hideAbv hides and restores Points and Image_67 on board drink 
     eq(pt2.vis, 3)
 end)
 
+test("drinks-ext: modifier queued inside Apply Drink Player applies on Turn 2 and drink event is ignored when cheerHooked", function()
+    resetEngine()
+    local hooks = {}
+    local gameListeners = {}
+    rawset(_G, "RegisterHook", function(path, pre, post)
+        hooks[path] = { pre = pre, post = post }
+        return 1, 2
+    end)
+
+    local drinkData = { DrinkID = 2001, Alcohol = 4 }
+    local playerStatus = {
+        AlcoholCurrent = 0,
+        AlcoholMax = 15,
+        bBusted = false,
+        SetCurrentAlcohol = function(self, v) self.AlcoholCurrent = v end,
+    }
+    local playerActor = {
+        DrinkerStatus = playerStatus,
+        GetFullName = function() return "BP_Drinker_Player_C /Game/Test.Drinker_Player" end,
+    }
+    local glass = {
+        SelectedBy = playerActor,
+        DrinkData = drinkData,
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BP_Glass_C" then return { glass } end
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function(cls)
+        if cls == "BCS_Drinker_Player" then return playerActor end
+        return nil
+    end)
+
+    local base = makeBase()
+    base.on = function(ev, fn)
+        gameListeners[ev] = gameListeners[ev] or {}
+        gameListeners[ev][#gameListeners[ev] + 1] = fn
+        return function() end
+    end
+    local modInfo = { id = "SinoffTest", cleanups = {} }
+    local x = ext.forMod(modInfo, {}, makeMod(base))
+    ext._installModifierHooks(makeMod(base))
+    local cheer = hooks[ext.PATHS.applyDrinkPlayer]
+    T.truthy(cheer)
+
+    -- Turn 1: inside Apply Drink Player, Sinoff Ice onConsume queues -1 ABV for next drink.
+    cheer.pre()
+    local h = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
+    -- Even if the "drink" event fires while cheerHooked is true, it must not revert or consume.
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(h.isActive(), true)
+    cheer.post()
+    eq(h.isActive(), true, "modifier queued during Turn 1 Apply Drink must survive Turn 1 post")
+
+    -- Turn 2: next drink receives -1 ABV immediately and is not prematurely reverted by "drink" event.
+    drinkData.Alcohol = 5
+    cheer.pre()
+    eq(drinkData.Alcohol, 4)
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(drinkData.Alcohol, 4, "drink event must not revert Alcohol while cheerHooked")
+    cheer.post()
+    eq(drinkData.Alcohol, 5)
+    eq(h.isActive(), false)
+end)
+
 resetEngine()
