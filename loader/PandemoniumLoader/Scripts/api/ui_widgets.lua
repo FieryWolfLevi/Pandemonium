@@ -927,12 +927,34 @@ local function addH(box, widget, padR, fill, valign)
     return slot
 end
 
-local function makeHost(tag)
+local function isBootObject(obj)
+    if not valid(obj) then return false end
+    local ok, fn = pcall(function() return obj:GetFullName() end)
+    return ok and type(fn) == "string" and fn:find("Boot", 1, true) ~= nil
+end
+
+local function makeHost(tag, inst)
     local wbl = findObject(PATHS.widgetBlueprintLibrary)
     local cls = findObject(PATHS.userWidget)
     if not (valid(wbl) and valid(cls)) then return nil, nil, nil, "UserWidget/WidgetBlueprintLibrary not found" end
-    local world = firstOf("World")
-    local pc = firstOf("PlayerController")
+    local world, pc
+    if inst then
+        if valid(inst._cachedWorld) and not isBootObject(inst._cachedWorld) then
+            world = inst._cachedWorld
+        else
+            world = firstOf("World")
+            if valid(world) and not isBootObject(world) then inst._cachedWorld = world end
+        end
+        if valid(inst._cachedPC) and not isBootObject(inst._cachedPC) then
+            pc = inst._cachedPC
+        else
+            pc = firstOf("PlayerController")
+            if valid(pc) and not isBootObject(pc) then inst._cachedPC = pc end
+        end
+    else
+        world = firstOf("World")
+        pc = firstOf("PlayerController")
+    end
     local ok, w = pcall(function() return wbl:Create(world, cls, pc) end)
     if not ok or not valid(w) then return nil, nil, nil, "WidgetBlueprintLibrary:Create failed" end
     HOST_NO = HOST_NO + 1
@@ -1601,7 +1623,7 @@ end
 
 local function buildPanelHost(inst, p)
     local o = p._state.opts
-    local host, tree, root, err = makeHost("PNDM_UIPanel")
+    local host, tree, root, err = makeHost("PNDM_UIPanel", inst)
     if not host then return false, err end
     p._host, p._tree, p._root = host, tree, root
 
@@ -2147,7 +2169,7 @@ end
 ---------------------------------------------------------------------------------------------------
 
 local function buildSubtitle(inst)
-    local host, tree, root, err = makeHost("PNDM_UISubtitle")
+    local host, tree, root, err = makeHost("PNDM_UISubtitle", inst)
     if not host then return nil, err end
     local border = mk("Border", tree)
     border:SetBrushColor({ R = 0.02, G = 0.0, B = 0.04, A = 0.78 })
@@ -2183,6 +2205,59 @@ end
 -- banner (top centre; non-blocking notification with title + text)
 ---------------------------------------------------------------------------------------------------
 
+local BANNER_POOL_MAX = 4
+
+local function destroyBannerEntry(entry)
+    if entry and valid(entry.host) then
+        pcall(function() entry.host:RemoveFromViewport() end)
+        pcall(function() entry.host:RemoveFromParent() end)
+    end
+end
+
+local function acquireBannerEntry(inst, zOrder)
+    local pool = inst._bannerPool
+    if type(pool) == "table" then
+        while #pool > 0 do
+            local entry = table.remove(pool)
+            if entry and valid(entry.host) and valid(entry.border) and valid(entry.titleTb) and valid(entry.textTb) then
+                return entry, nil
+            end
+            destroyBannerEntry(entry)
+        end
+    end
+    local host, tree, root, herr = makeHost("PNDM_UIBanner", inst)
+    if not host then return nil, herr end
+    local border = mk("Border", tree)
+    border:SetPadding(margin(28, 14, 28, 14))
+    local vb = mk("VerticalBox", tree)
+    border:SetContent(vb)
+    local titleTb = makeText(tree, "", 28, PINK, { center = true })
+    local titleSlot = addV(vb, titleTb, 4, false, HA_CENTER)
+    local textTb = makeText(tree, "", 22, WHITE, { center = true, wrap = true, minWidth = 320 })
+    addV(vb, textTb, 0, false, HA_CENTER)
+
+    local slot = root:AddChildToCanvas(border)
+    slot:SetAnchors({ Minimum = { X = 0.5, Y = 0 }, Maximum = { X = 0.5, Y = 0 } })
+    slot:SetAlignment({ X = 0.5, Y = 0 })
+    slot:SetAutoSize(true)
+    pcall(function() host:SetVisibility(VIS_COLLAPSED) end)
+    if not addToViewport(host, zOrder) then
+        destroyBannerEntry({ host = host })
+        return nil, "AddToViewport failed"
+    end
+    return {
+        host = host,
+        tree = tree,
+        root = root,
+        border = border,
+        vb = vb,
+        titleTb = titleTb,
+        titleSlot = titleSlot,
+        textTb = textTb,
+        slot = slot,
+    }, nil
+end
+
 local function createBanner(inst, opts)
     opts = type(opts) == "table" and opts or { text = tostring(opts or "") }
     local title = opts.title ~= nil and tostring(opts.title) or nil
@@ -2199,12 +2274,22 @@ local function createBanner(inst, opts)
             pcall(banner._timer.cancel, banner._timer)
         end
         banner._timer = nil
-        if valid(banner._host) then
-            pcall(function() banner._host:RemoveFromViewport() end)
-            pcall(function() banner._host:RemoveFromParent() end)
-        end
+        local entry = banner._entry
+        banner._entry = nil
         banner._host, banner._tree, banner._root = nil, nil, nil
         inst.owned[banner] = nil
+        if entry then
+            inst._bannerPool = inst._bannerPool or {}
+            local canPool = valid(entry.host)
+                and type(entry.host.SetVisibility) == "function"
+                and #inst._bannerPool < BANNER_POOL_MAX
+                and pcall(function() entry.host:SetVisibility(VIS_COLLAPSED) end)
+            if canPool then
+                inst._bannerPool[#inst._bannerPool + 1] = entry
+            else
+                destroyBannerEntry(entry)
+            end
+        end
     end
 
     function banner:close() close() end
@@ -2213,29 +2298,35 @@ local function createBanner(inst, opts)
     function banner:isVisible() return not banner._closed end
 
     local ok, err = pcall(function()
-        local host, tree, root, herr = makeHost("PNDM_UIBanner")
-        if not host then error(herr) end
-        banner._host, banner._tree, banner._root = host, tree, root
+        local entry, herr = acquireBannerEntry(inst, zOrder)
+        if not entry then error(herr) end
+        banner._entry = entry
+        banner._host, banner._tree, banner._root = entry.host, entry.tree, entry.root
 
-        local border = mk("Border", tree)
-        border:SetBrushColor(opts.backgroundColor or { R = 0.03, G = 0.008, B = 0.05, A = 0.90 })
-        border:SetPadding(margin(28, 14, 28, 14))
-        local vb = mk("VerticalBox", tree)
-        border:SetContent(vb)
+        entry.border:SetBrushColor(opts.backgroundColor or { R = 0.03, G = 0.008, B = 0.05, A = 0.90 })
         if title then
-            addV(vb, makeText(tree, title, 28, opts.titleColor or PINK, { center = true }), text ~= "" and 4 or 0, false, HA_CENTER)
+            setText(entry.titleTb, title)
+            pcall(function() entry.titleTb:SetColorAndOpacity({ SpecifiedColor = opts.titleColor or PINK, ColorUseRule = 0 }) end)
+            pcall(function() entry.titleTb:SetVisibility(VIS_HITINVIS) end)
+            if entry.titleSlot and type(entry.titleSlot.SetPadding) == "function" then
+                pcall(function() entry.titleSlot:SetPadding(margin(0, 0, 0, text ~= "" and 4 or 0)) end)
+            end
+        else
+            pcall(function() entry.titleTb:SetVisibility(VIS_COLLAPSED) end)
         end
         if text ~= "" then
-            addV(vb, makeText(tree, text, 22, opts.textColor or WHITE, { center = true, wrap = true, minWidth = 320 }), 0, false, HA_CENTER)
+            setText(entry.textTb, text)
+            pcall(function() entry.textTb:SetColorAndOpacity({ SpecifiedColor = opts.textColor or WHITE, ColorUseRule = 0 }) end)
+            pcall(function() entry.textTb:SetVisibility(VIS_HITINVIS) end)
+        else
+            pcall(function() entry.textTb:SetVisibility(VIS_COLLAPSED) end)
         end
-
-        local slot = root:AddChildToCanvas(border)
-        slot:SetAnchors({ Minimum = { X = 0.5, Y = 0 }, Maximum = { X = 0.5, Y = 0 } })
-        slot:SetAlignment({ X = 0.5, Y = 0 })
-        slot:SetPosition({ X = 0, Y = finite(opts.y, 44) })
-        slot:SetAutoSize(true)
-        pcall(function() host:SetVisibility(VIS_HITINVIS) end)
-        if not addToViewport(host, zOrder) then error("AddToViewport failed") end
+        entry.slot:SetPosition({ X = 0, Y = finite(opts.y, 44) })
+        local okInVp, inVp = pcall(function() return entry.host:IsInViewport() end)
+        if not (okInVp and inVp == true) then
+            if not addToViewport(entry.host, zOrder) then error("AddToViewport failed") end
+        end
+        pcall(function() entry.host:SetVisibility(VIS_HITINVIS) end)
     end)
     if not ok then
         inst:warn("build_banner", "Mod.ui.banner could not be built: %s", tostring(err))
@@ -2284,7 +2375,7 @@ local function createMessage(inst, title, text, buttons, fn, opts)
     function msg:isOpen() return not msg._closed end
 
     local ok, err = pcall(function()
-        local host, tree, root, herr = makeHost("PNDM_UIMessage")
+        local host, tree, root, herr = makeHost("PNDM_UIMessage", inst)
         if not host then error(herr) end
         msg._host, msg._tree, msg._root = host, tree, root
 
@@ -2957,6 +3048,15 @@ function M.forMod(m, api, Mod)
             if obj and not obj.destroy and type(obj.close) == "function" then pcall(obj.close, obj) end
         end
         inst.owned = {}
+        local pool = inst._bannerPool
+        inst._bannerPool = {}
+        if type(pool) == "table" then
+            for i = #pool, 1, -1 do
+                destroyBannerEntry(pool[i])
+            end
+        end
+        inst._cachedWorld = nil
+        inst._cachedPC = nil
         destroySubtitle(inst)
     end
 

@@ -1475,11 +1475,18 @@ local function lap(name, t0)
 end
 
 local FIX_EVERY = 6
+local IDLE_VIEWPORT_EVERY = 12
 local lastAspect
+local wasActive = false
+local forceViewportCheck = true
 local slicesBuiltThisTick = 0
 local function update()
     tickN = tickN + 1
     slicesBuiltThisTick = 0
+    if not wasActive and not forceViewportCheck and (tickN % IDLE_VIEWPORT_EVERY ~= 0) then
+        return
+    end
+    forceViewportCheck = false
     local t = clock and clock()
     local vp = viewportInfo()
     lastVp = vp
@@ -1492,6 +1499,28 @@ local function update()
     local active = wantActive(vp)
     t = lap("viewport", t)
 
+    if not active and not wasActive then return end
+
+    local deactivating = wasActive and not active
+    if deactivating then
+        if vp then vp.changed = true end
+        sweepCameras(false)
+        t = lap("cameras", t)
+        if vp then
+            applyCentered(false, vp)
+            for _, f in ipairs(FIXERS) do
+                local fn = f[2]
+                eachInstance(f[1], function(w) fn(w, vp, false, false) end)
+                t = lap(f[1], t)
+            end
+            fixOverlays(vp, false)
+            t = lap("overlays", t)
+        end
+        wasActive = false
+        return
+    end
+
+    wasActive = true
     if tickN % SWEEP_EVERY == 1 then
         sweepCameras(active)
         t = lap("cameras", t)
@@ -1531,10 +1560,11 @@ Mod.timer.every(TICK_MS, function()
     if not ok then logOnce("update", err) end
     if t0 then
         local ms = (clock() - t0) * 1000
+        if not wasActive and ms <= 4 then return end
         perfN, perfSum = perfN + 1, perfSum + ms
         if ms > perfMax then perfMax = ms end
         if ms > 4 then perfSlow = perfSlow + 1 end
-        if tickN - perfAt >= 250 then
+        if perfN >= 250 or (wasActive and tickN - perfAt >= 250) then
             local parts = {}
             for name, mx in pairs(secMax) do parts[#parts + 1] = { name, mx, secSum[name] / perfN } end
             table.sort(parts, function(x, y) return x[2] > y[2] end)
@@ -1551,7 +1581,7 @@ Mod.timer.every(TICK_MS, function()
 end)
 
 Mod.onConfigChanged(function()
-    ExecuteInGameThread(function() lastAspect = nil; local ok, err = pcall(update); if not ok then logOnce("config", err) end end)
+    ExecuteInGameThread(function() lastAspect = nil; forceViewportCheck = true; local ok, err = pcall(update); if not ok then logOnce("config", err) end end)
 end)
 
 local vp0 = viewportInfo()

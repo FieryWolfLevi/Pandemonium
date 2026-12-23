@@ -460,6 +460,8 @@ end
 
 function M.loadSound(path)
     if type(path) ~= "string" or path == "" then return nil, "no asset path" end
+    local found = M.findLoadedSound(path)
+    if found then return found end
     local load = globalFn("LoadAsset")
     local sf = globalFn("StaticFindObject")
     local name = path:match("([^/%.]+)$")

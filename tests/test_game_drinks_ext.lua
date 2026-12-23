@@ -737,13 +737,32 @@ test("drinks-ext: hideAbv hides and restores Points and Image_67 on board drink 
     eq(pt2.vis, 3)
 end)
 
-test("drinks-ext: modifier queued inside Apply Drink Player applies on Turn 2 and drink event is ignored when cheerHooked", function()
+test("drinks-ext: Sinoff Ice -1 ABV applies via SelectedGlassBoth + drink event, handles consecutive shots, guards post-drink, and re-hooks on Blueprint reload", function()
     resetEngine()
     local hooks = {}
+    local unregistered = {}
+    local nextHookId = 1
     local gameListeners = {}
+    local clsAddrMap = {
+        ["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 1001,
+        ["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C"] = 2001,
+    }
+    rawset(_G, "StaticFindObject", function(path)
+        local addr = clsAddrMap[path]
+        if addr then
+            return { GetAddress = function() return addr end, IsValid = function() return true end }
+        end
+        return nil
+    end)
     rawset(_G, "RegisterHook", function(path, pre, post)
-        hooks[path] = { pre = pre, post = post }
-        return 1, 2
+        local pId, poId = nextHookId, nextHookId + 1
+        nextHookId = nextHookId + 2
+        hooks[path] = { pre = pre, post = post, preId = pId, postId = poId }
+        return pId, poId
+    end)
+    rawset(_G, "UnregisterHook", function(id)
+        unregistered[id] = true
+        return true
     end)
 
     local drinkData = { DrinkID = 2001, Alcohol = 4 }
@@ -777,29 +796,55 @@ test("drinks-ext: modifier queued inside Apply Drink Player applies on Turn 2 an
         return function() end
     end
     local modInfo = { id = "SinoffTest", cleanups = {} }
-    local x = ext.forMod(modInfo, {}, makeMod(base))
-    ext._installModifierHooks(makeMod(base))
-    local cheer = hooks[ext.PATHS.applyDrinkPlayer]
-    T.truthy(cheer)
+    local modObj = makeMod(base)
+    local x = ext.forMod(modInfo, {}, modObj)
+    ext._installModifierHooks(modObj)
 
-    -- Turn 1: inside Apply Drink Player, Sinoff Ice onConsume queues -1 ABV for next drink.
-    cheer.pre()
-    local h = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
-    -- Even if the "drink" event fires while cheerHooked is true, it must not revert or consume.
+    local sgb = hooks[ext.PATHS.selectedGlassBothActivate]
+    local cheerAct = hooks[ext.PATHS.cheerActivate]
+    local cheerEnd = hooks[ext.PATHS.cheerEnd]
+    local setupDeck = hooks[ext.PATHS.setupDrinkDeck]
+    T.truthy(sgb and cheerAct and cheerEnd and setupDeck)
+    T.truthy(hooks[ext.PATHS.applyDrinkPlayer])
+
+    -- Turn 1: Sinoff Ice onConsume runs inside "drink" (Apply Drink Player never fires).
+    local h1 = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
     for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
-    eq(h.isActive(), true)
-    cheer.post()
-    eq(h.isActive(), true, "modifier queued during Turn 1 Apply Drink must survive Turn 1 post")
+    eq(h1.isActive(), true, "modifier queued during Turn 1 drink must survive Turn 1")
 
-    -- Turn 2: next drink receives -1 ABV immediately and is not prematurely reverted by "drink" event.
+    -- Post-drink guard: calling cheerDrinkPre before Turn 2 must NOT arm on Turn 1's glass.
+    drinkData.Alcohol = 4
+    sgb.pre()
+    eq(drinkData.Alcohol, 4, "must not re-arm on Turn 1's already-consumed glasses")
+
+    -- Turn 2: SetupDrinkDeck resets guard, SelectedGlassBoth applies mod #1 (4 -> 3).
+    setupDeck.pre()
+    drinkData.Alcohol = 4
+    sgb.pre()
+    eq(drinkData.Alcohol, 3, "Turn 2 must receive -1 ABV via SelectedGlassBoth")
+
+    -- Turn 2 drink event: consecutive Sinoff Ice queues mod #2 BEFORE game_drinks_ext's drink handler.
+    local h2 = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(drinkData.Alcohol, 4, "Turn 2 drink event must restore Alcohol back to 4")
+    eq(h1.isActive(), false, "mod #1 must be consumed on Turn 2")
+    eq(h2.isActive(), true, "newly queued mod #2 must NOT be consumed on Turn 2")
+
+    -- Turn 3: Cheer:K2_ActivateAbilityFromEvent applies mod #2 (5 -> 4), drink event restores & consumes.
+    cheerEnd.post()
     drinkData.Alcohol = 5
-    cheer.pre()
-    eq(drinkData.Alcohol, 4)
+    cheerAct.pre()
+    eq(drinkData.Alcohol, 4, "Turn 3 must receive -1 ABV via Cheer:K2_ActivateAbilityFromEvent")
     for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
-    eq(drinkData.Alcohol, 4, "drink event must not revert Alcohol while cheerHooked")
-    cheer.post()
     eq(drinkData.Alcohol, 5)
-    eq(h.isActive(), false)
+    eq(h2.isActive(), false)
+
+    -- Round 2 Blueprint reload: SetupDrinkDeck detects new class addr, unregisters old hooks, re-hooks.
+    local oldSgbPreId = sgb.preId
+    clsAddrMap["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 9001
+    setupDeck.pre()
+    eq(unregistered[oldSgbPreId], true, "stale SelectedGlassBoth hook must be unregistered on Blueprint reload")
+    T.truthy(hooks[ext.PATHS.selectedGlassBothActivate].preId ~= oldSgbPreId, "SelectedGlassBoth must be re-hooked")
 end)
 
 resetEngine()

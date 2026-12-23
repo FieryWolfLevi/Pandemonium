@@ -1467,3 +1467,34 @@ test("media: findReplacementForSource invalidates stale savedOwner on address re
     end)
     media._reset()
 end)
+
+test("media: loadSound prefers StaticFindObject before falling back to LoadAsset", function()
+    media._reset()
+    local env = makeEnv()
+    local loadedObj = env.makeObj("Soul_Gain", "SoundWave", "/Game/Bacchus/Audio/SE/Soul_Gain.Soul_Gain")
+    local loadCalls = 0
+    local findCalls = 0
+    local prevFind = _G.StaticFindObject
+    local prevLoad = _G.LoadAsset
+    _G.StaticFindObject = function(path)
+        findCalls = findCalls + 1
+        if path == "/Game/Bacchus/Audio/SE/Soul_Gain.Soul_Gain" then return loadedObj end
+        return nil
+    end
+    _G.LoadAsset = function(path)
+        loadCalls = loadCalls + 1
+        if path == "/Game/Bacchus/Audio/SE/Uncached" then return loadedObj end
+        return nil
+    end
+    local ok, err = pcall(function()
+        eq(media.loadSound("/Game/Bacchus/Audio/SE/Soul_Gain"), loadedObj)
+        eq(loadCalls, 0, "must not call LoadAsset when already found via StaticFindObject")
+        T.truthy(findCalls >= 1)
+        eq(media.loadSound("/Game/Bacchus/Audio/SE/Uncached"), loadedObj)
+        eq(loadCalls, 1, "must fall back to LoadAsset when not loaded")
+    end)
+    _G.StaticFindObject = prevFind
+    _G.LoadAsset = prevLoad
+    media._reset()
+    if not ok then error(err, 0) end
+end)

@@ -992,7 +992,22 @@ local function ensureRenderModifier(st)
     return modifier
 end
 
-local function applyPostProcess(st, opts)
+local PP_TARGETS_TTL = 2.0
+
+local function postProcessTargets(st)
+    local now = os.clock()
+    local world = worldContext()
+    local cached = st and st.ppTargetsCache or nil
+    if cached and cached.world == world and (now - cached.at) < PP_TARGETS_TTL and #cached.targets > 0 then
+        local allValid = true
+        for _, target in ipairs(cached.targets) do
+            if not valid(target.obj) then
+                allValid = false
+                break
+            end
+        end
+        if allValid then return cached.targets end
+    end
     local targets = {}
     local cameras = allOf(PATHS.cameras)
     local active = {}
@@ -1015,6 +1030,18 @@ local function applyPostProcess(st, opts)
             }
         end
     end
+    if st then
+        if #targets > 0 then
+            st.ppTargetsCache = { at = now, world = world, targets = targets }
+        else
+            st.ppTargetsCache = nil
+        end
+    end
+    return targets
+end
+
+local function applyPostProcess(st, opts)
+    local targets = postProcessTargets(st)
     if #targets == 0 then return false, "no camera component found" end
 
     local actions, seenSettings = {}, false

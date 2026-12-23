@@ -52,12 +52,17 @@ local S = {
     battleLastFlipbook = nil,
     battleLastFlipbookFrame = nil,
     cachedMediaPlayers = nil,
+    cachedPC = nil,
     searchActor = nil,
     inSearchMode = false,
+    lastSearchProbeAt = nil,
     searchLoadWorlds = {},
     hooksInstalled = false,
     searchNotifyInstalled = false,
+    searchNotifyId = nil,
     searchNotifyClassAddr = nil,
+    searchBeginPlayPreId = nil,
+    searchBeginPlayPostId = nil,
     battleNotifyInstalled = false,
     searchPrewarmScheduled = false,
     prewarmTimer = nil,
@@ -743,29 +748,64 @@ local function isGameplayWorld(world)
         or fn:find("SearchMode", 1, true) ~= nil
 end
 
+local function unregisterNotifyId(id)
+    if id == nil or id == 0 then return end
+    local un = globalFn("UnregisterNotify")
+    if un then pcall(un, id) end
+end
+
+local function unregisterHookIds(preId, postId)
+    local un = globalFn("UnregisterHook")
+    if not un then return end
+    if preId ~= nil and preId ~= 0 then pcall(un, preId) end
+    if postId ~= nil and postId ~= 0 and postId ~= preId then pcall(un, postId) end
+end
+
+local function getCachedPC()
+    if valid(S.cachedPC) and not isBootWorld(S.cachedPC) then
+        return S.cachedPC
+    end
+    local pc = engine.findFirst("PlayerController")
+    if valid(pc) and not isBootWorld(pc) then
+        S.cachedPC = pc
+        return pc
+    end
+    S.cachedPC = nil
+    return nil
+end
+
 local scheduleSearchBurst
 local function ensureSearchClassHooks(cls)
     if not valid(cls) then return end
     local addr = objAddr(cls)
     if addr == nil or S.searchNotifyClassAddr == addr then return end
+    unregisterNotifyId(S.searchNotifyId)
+    S.searchNotifyId = nil
+    unregisterHookIds(S.searchBeginPlayPreId, S.searchBeginPlayPostId)
+    S.searchBeginPlayPreId, S.searchBeginPlayPostId = nil, nil
     S.searchNotifyClassAddr = addr
     local notify = globalFn("NotifyOnNewObject")
     if notify then
-        local ok = pcall(notify, CLASS_SEARCH_FAM, function(obj)
+        local ok, nid = pcall(notify, CLASS_SEARCH_FAM, function(obj)
             if isLiveActor(obj) then
                 S.searchActor = obj
                 scheduleSearchBurst(true)
             end
         end)
         S.searchNotifyInstalled = ok
+        if ok and nid ~= nil then S.searchNotifyId = nid end
     end
     local reg = globalFn("RegisterHook")
     if reg then
-        pcall(reg, CLASS_SEARCH_FAM .. ":ReceiveBeginPlay", function(self)
+        local ok, preId, postId = pcall(reg, CLASS_SEARCH_FAM .. ":ReceiveBeginPlay", function(self)
             local actor = unwrapParam(self)
             if isLiveActor(actor) then S.searchActor = actor end
             scheduleSearchBurst(true)
         end)
+        if ok then
+            S.searchBeginPlayPreId = preId
+            S.searchBeginPlayPostId = postId
+        end
     end
 end
 
@@ -802,8 +842,8 @@ local function findSearchActorFast()
     end
     if isLiveActor(S.battleActor) then addCtx(fastContexts, S.battleActor) end
     addCtx(fastContexts, engine.findFirst("BCS_SearchModeSubsystem"))
-    local pc = engine.findFirst("PlayerController")
-    if valid(pc) and not isBootWorld(pc) then addCtx(fastContexts, pc) end
+    local pc = getCachedPC()
+    if valid(pc) then addCtx(fastContexts, pc) end
 
     if valid(cls) and valid(gs) then
         for _, worldCtx in ipairs(fastContexts) do
@@ -1689,11 +1729,21 @@ local function tickBattleCheck()
         if hasActiveImageOverlays() then
             if isLiveActor(S.searchActor) then
                 syncSearchOverlays(false)
-            else
+            elseif S.inSearchMode then
                 local found = findSearchActorFast()
                 if found then
                     S.searchActor = found
                     syncSearchOverlays(true)
+                end
+            elseif not (isLiveActor(S.battleActor) and not isActorHidden(S.battleActor)) then
+                local now = os.clock()
+                if S.lastSearchProbeAt == nil or (now - S.lastSearchProbeAt) >= 1.0 then
+                    S.lastSearchProbeAt = now
+                    local found = findSearchActorFast()
+                    if found then
+                        S.searchActor = found
+                        syncSearchOverlays(true)
+                    end
                 end
             end
         end
@@ -1787,11 +1837,17 @@ local function installHooks()
         scheduleBattleBurst(true)
     end)
 
-    tryHook(CLASS_SEARCH_FAM .. ":ReceiveBeginPlay", function(self)
-        local actor = unwrapParam(self)
-        if isLiveActor(actor) then S.searchActor = actor end
-        scheduleSearchBurst(true)
-    end)
+    if S.searchBeginPlayPreId == nil and S.searchBeginPlayPostId == nil then
+        local ok, preId, postId = pcall(reg, CLASS_SEARCH_FAM .. ":ReceiveBeginPlay", function(self)
+            local actor = unwrapParam(self)
+            if isLiveActor(actor) then S.searchActor = actor end
+            scheduleSearchBurst(true)
+        end)
+        if ok then
+            S.searchBeginPlayPreId = preId
+            S.searchBeginPlayPostId = postId
+        end
+    end
 
     for _, fnName in ipairs({ "Start", "ResumeFromSave" }) do
         tryHook(CLASS_SEARCH_SUBSYSTEM .. ":" .. fnName, function()
@@ -1838,12 +1894,14 @@ local function installHooks()
             end)
         end
         if not S.searchNotifyInstalled then
-            S.searchNotifyInstalled = pcall(notify, CLASS_SEARCH_FAM, function(obj)
+            local ok, nid = pcall(notify, CLASS_SEARCH_FAM, function(obj)
                 if isLiveActor(obj) then
                     S.searchActor = obj
                     scheduleSearchBurst(true)
                 end
             end)
+            S.searchNotifyInstalled = ok
+            if ok and nid ~= nil then S.searchNotifyId = nid end
         end
     end
 end
@@ -1965,8 +2023,10 @@ function M._reset()
     S.battleLastFlipbook = nil
     S.battleLastFlipbookFrame = nil
     S.cachedMediaPlayers = nil
+    S.cachedPC = nil
     S.searchActor = nil
     S.inSearchMode = false
+    S.lastSearchProbeAt = nil
     S.searchLoadWorlds = {}
     S.hooksInstalled = false
     if S.prewarmTimer then
@@ -1974,7 +2034,10 @@ function M._reset()
         S.prewarmTimer = nil
     end
     S.searchNotifyInstalled = false
+    S.searchNotifyId = nil
     S.searchNotifyClassAddr = nil
+    S.searchBeginPlayPreId = nil
+    S.searchBeginPlayPostId = nil
     S.battleNotifyInstalled = false
     S.searchPrewarmScheduled = false
     S.prewarmDone = false

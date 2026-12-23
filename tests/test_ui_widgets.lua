@@ -2173,3 +2173,72 @@ test("ui widgets: tint-only hover falls back to tint and hoverTint alone overrid
     eq(hoverFromOptions.Pressed.TintColor.SpecifiedColor.R, 1)
     eq(hoverFromOptions.Pressed.TintColor.SpecifiedColor.A, 1)
 end)
+
+test("ui widgets: banner pool reuses WidgetTree across calls and destroys on closeAll", function()
+    local globals = { "StaticFindObject", "StaticConstructObject", "FindFirstOf", "FindAllOf", "ExecuteWithDelay" }
+    local saved = {}
+    for _, name in ipairs(globals) do saved[name] = _G[name] end
+
+    local treeConstructs = 0
+    local removedFromViewport = 0
+    local pcFindCalls = 0
+    local function widget()
+        local w = {
+            vis = 0,
+            IsValid = function() return true end,
+            IsInViewport = function() return true end,
+            SetVisibility = function(self, v) self.vis = v end,
+            RemoveFromViewport = function() removedFromViewport = removedFromViewport + 1 end,
+            RemoveFromParent = function() end,
+        }
+        return setmetatable(w, { __index = function()
+            return function() return setmetatable({}, { __index = function() return function() end end }) end
+        end })
+    end
+    local pc = {
+        IsValid = function() return true end,
+        GetFullName = function() return "BP_PlayerController_MainGame_C /Game/LV_Sandbox_MainGame.PC" end,
+    }
+    local world = {
+        IsValid = function() return true end,
+        GetFullName = function() return "World /Game/LV_Sandbox_MainGame.LV_Sandbox_MainGame" end,
+    }
+    local library = { IsValid = function() return true end, Create = widget }
+    _G.StaticFindObject = function(path)
+        if path:find("WidgetBlueprintLibrary", 1, true) then return library end
+        return widget()
+    end
+    _G.StaticConstructObject = function(cls, outer, name)
+        if tostring(name or ""):find("PNDM_UIBanner_Tree_", 1, true) then
+            treeConstructs = treeConstructs + 1
+        end
+        return widget()
+    end
+    _G.FindFirstOf = function(class)
+        if class == "PlayerController" then pcFindCalls = pcFindCalls + 1; return pc end
+        if class == "World" then return world end
+    end
+    _G.FindAllOf = function() return {} end
+    _G.ExecuteWithDelay = function() end
+
+    local ok, err = pcall(function()
+        local rec = { id = "BannerPoolTest", name = "BannerPoolTest", enabled = true, dir = T.tmpdir(), cleanups = {} }
+        local U = W.forMod(rec, {}, { id = rec.id, name = rec.name })
+
+        local b1 = U.banner({ title = "One", text = "First", seconds = 2 })
+        eq(treeConstructs, 1)
+        b1:close()
+        eq(b1:isOpen(), false)
+        eq(removedFromViewport, 0, "closing banner should hide and return to pool instead of destroying")
+
+        local b2 = U.banner({ title = "Two", text = "Second", seconds = 2 })
+        eq(treeConstructs, 1, "second banner must reuse pooled WidgetTree")
+        eq(pcFindCalls, 1, "PlayerController must be cached on instance")
+        b2:close()
+
+        U.closeAll()
+        eq(removedFromViewport, 1, "closeAll must destroy pooled banner host")
+    end)
+    for _, name in ipairs(globals) do _G[name] = saved[name] end
+    if not ok then error(err, 0) end
+end)

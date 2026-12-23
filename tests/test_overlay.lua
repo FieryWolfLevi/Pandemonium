@@ -706,6 +706,7 @@ test("overlay: tickBattleCheck auto-discovers streamed BP_LookPlayerCamera_C wit
         eq(#env.imported, 0, "expected 0 eager ImportTexture calls at registration time")
 
         -- Now simulate LV_Sandbox_SearchMode_Fam streaming in with BP_LookPlayerCamera_C.
+        env.battle.bHidden = true
         local searchCls = {
             IsValid = function() return true end,
             GetFullName = function() return "BlueprintGeneratedClass /Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" end,
@@ -1278,5 +1279,113 @@ test("overlay: syncSearchOverlays re-layouts when camera appears or plane rotate
         T.truthy(beforeCam >= 1)
     end)
     env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: caches PlayerController, skips search probe during active battle, and unregisters replaced search hooks", function()
+    local env = makeMockEnv()
+    assets._reset()
+    overlay._reset()
+    local ok, err = pcall(function()
+        local pcFindCount = 0
+        local unregNotify, unregHook = {}, {}
+        local nextNotifyId, nextHookId = 10, 100
+        local clsAddr = 0x1111
+        local searchCls = {
+            IsValid = function() return true end,
+            GetAddress = function() return clsAddr end,
+            GetFullName = function() return "BlueprintGeneratedClass /Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" end,
+        }
+        local gamePC = {
+            IsValid = function() return true end,
+            GetAddress = function() return 0x2222 end,
+            GetFullName = function() return "BP_PlayerController_MainGame_C /Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame.LV_Sandbox_MainGame.PC" end,
+        }
+        local origFindFirst = _G.FindFirstOf
+        local origFindAll = _G.FindAllOf
+        local origStaticFind = _G.StaticFindObject
+        local origNotify = _G.NotifyOnNewObject
+        local origReg = _G.RegisterHook
+        local delayed = {}
+        _G.ExecuteWithDelay = function(_, fn) delayed[#delayed + 1] = fn end
+        _G.FindFirstOf = function(cls)
+            if cls == "PlayerController" then
+                pcFindCount = pcFindCount + 1
+                return gamePC
+            end
+            return origFindFirst(cls)
+        end
+        _G.FindAllOf = function(cls)
+            if cls == "BP_LookPlayerCamera_C" then return {} end
+            return origFindAll(cls)
+        end
+        _G.StaticFindObject = function(path)
+            if path == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then
+                return searchCls
+            end
+            return origStaticFind(path)
+        end
+        _G.NotifyOnNewObject = function(path, cb)
+            local nid = nextNotifyId
+            nextNotifyId = nextNotifyId + 1
+            origNotify(path, cb)
+            return nid
+        end
+        _G.RegisterHook = function(path, pre, post)
+            local pId, poId = nextHookId, nextHookId + 1
+            nextHookId = nextHookId + 2
+            origReg(path, pre, post)
+            return pId, poId
+        end
+        _G.UnregisterNotify = function(id) unregNotify[id] = true; return true end
+        _G.UnregisterHook = function(id) unregHook[id] = true; return true end
+
+        local dir = T.tmpdir()
+        T.write(dir .. "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_STAND/T_FAM_STAND1_I_TYPEA.png", "png1")
+        local m = { id = "PerfMod", dir = dir, cleanups = {}, enabled = true }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        eq((Mod.assets.replaceFromFolder("overlays", { overlay = true })), 1)
+
+        -- PlayerController is cached across repeated findSearchActorFast calls.
+        overlay._findSearchActorFast()
+        overlay._findSearchActorFast()
+        eq(pcFindCount, 1, "PlayerController must be cached across findSearchActorFast calls")
+
+        -- Changing BP_LookPlayerCamera_C address unregisters old notify and hook IDs.
+        local prevNotifyId = 10
+        local prevPreId = 100
+        -- Note: installHooks may register search notify/hook before findSearchActorFast; capture whichever ran first.
+        for k in pairs(unregNotify) do prevNotifyId = k end
+        clsAddr = 0x3333
+        overlay._findSearchActorFast()
+        local anyUnregNotify = next(unregNotify) ~= nil
+        local anyUnregHook = next(unregHook) ~= nil
+        T.truthy(anyUnregNotify, "old NotifyOnNewObject id must be unregistered on class addr change")
+        T.truthy(anyUnregHook, "old ReceiveBeginPlay hook id must be unregistered on class addr change")
+        T.truthy(prevNotifyId and prevPreId)
+
+        -- Active visible battle skips findSearchActorFast during tickBattleCheck.
+        env.battle.bHidden = false
+        local pcBefore = pcFindCount
+        local searchCalls = 0
+        local origSF = _G.StaticFindObject
+        _G.StaticFindObject = function(path)
+            if path == "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_LookPlayerCamera_C" then
+                searchCalls = searchCalls + 1
+            end
+            return origSF(path)
+        end
+        local onMovie = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        onMovie(env.battle)
+        local batch = delayed
+        delayed = {}
+        for _, fn in ipairs(batch) do fn() end
+        eq(searchCalls, 0, "tickBattleCheck must skip findSearchActorFast while battle actor is live and visible")
+        eq(pcFindCount, pcBefore)
+    end)
+    env.restore()
+    _G.UnregisterNotify = nil
+    _G.UnregisterHook = nil
     if not ok then error(err, 0) end
 end)
