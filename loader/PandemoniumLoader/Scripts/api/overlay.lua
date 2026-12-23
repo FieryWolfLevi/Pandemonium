@@ -737,7 +737,10 @@ end
 local function isGameplayWorld(world)
     if isBackupWorld(world) then return false end
     local fn = fullName(world) or ""
-    return fn:find("MainGame", 1, true) ~= nil or fn:find("SearchMode", 1, true) ~= nil
+    -- Match only the persistent MainGame world or SearchMode world, not Boot-preloaded
+    -- sublevels such as LV_Sandbox_MainGame_GamePlay.
+    return fn:find("LV_Sandbox_MainGame.LV_Sandbox_MainGame", 1, true) ~= nil
+        or fn:find("SearchMode", 1, true) ~= nil
 end
 
 local scheduleSearchBurst
@@ -1637,13 +1640,13 @@ local function scheduleSearchPrewarm()
             return
         end
         if S.flipbookSyncTimer ~= nil then
-            delay(400, stepPrewarm)
+            delay(750, stepPrewarm)
             return
         end
         for _, entry in ipairs(S.entries) do
             if entry.active and entry.kind == "image" and not valid(entry.object) and not entry.loadFailed then
                 resolveEntryTexture(entry)
-                delay(400, stepPrewarm)
+                delay(750, stepPrewarm)
                 return
             end
         end
@@ -1672,7 +1675,7 @@ local function scheduleSearchPrewarm()
             end
         end
         if loadedAny then
-            delay(400, stepPrewarm)
+            delay(750, stepPrewarm)
         else
             stepPrewarm()
         end

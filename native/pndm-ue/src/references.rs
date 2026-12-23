@@ -1013,7 +1013,7 @@ fn world_context<M: Memory, S: NameSource>(
 ) -> Option<ObjPtr> {
     const CONTEXT_CLASSES: [&str; 3] = ["PlayerController", "GameInstance", "World"];
     for name in CONTEXT_CLASSES {
-        if let Some(object) = reflection.find_first_of(name) {
+        for object in reflection.find_all_of(name) {
             if !reflection.is_template_object(object) {
                 return Some(object);
             }
@@ -1863,6 +1863,19 @@ mod tests {
         assert!(parse_reference_path("Map[#3]").is_some());
         assert!(parse_reference_path("").is_none());
         assert!(parse_reference_path("Bad[1").is_none());
+    }
+
+    #[test]
+    fn world_context_skips_cdo_and_returns_live_world() {
+        let mut world = World::new();
+        let world_class = world.class("World");
+        // Lower-index template/CDO (RF_CLASS_DEFAULT_OBJECT = 0x10).
+        let cdo = world.object("Default__World", world_class, 0, 0);
+        world.put_u32(cdo + 0x08, 0x10);
+        // Higher-index live World instance.
+        let live_world = world.object("LV_Main", world_class, 0, 0);
+        let mut reflection = world.reflect();
+        assert_eq!(world_context(&mut reflection), Some(ObjPtr::from_raw(live_world)));
     }
 
     #[test]
