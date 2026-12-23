@@ -672,6 +672,8 @@ local function hideSlot(slot, closeMedia)
         safeCall(function() slot.mp:Close() end)
         slot.currentPath = nil
         slot.needsMediaRebind = true
+    elseif not closeMedia and valid(slot.mp) and slot.currentPath ~= nil then
+        safeCall(function() slot.mp:Pause() end)
     end
 end
 
@@ -1156,7 +1158,7 @@ syncBattleOverlays = function(force)
         S.battleActor = actor
     end
     if not isLiveActor(actor) or isActorHidden(actor) then
-        hideAllBattleSlots(true)
+        hideAllBattleSlots(false)
         return
     end
 
@@ -1169,12 +1171,12 @@ syncBattleOverlays = function(force)
     local pbVis = isCompVisible(pb)
 
     if not valid(root) or not valid(pm) or (not pmVis and not pfVis and not pbVis) then
-        hideAllBattleSlots(true)
+        hideAllBattleSlots(false)
         return
     end
 
     if pfVis or pbVis then
-        for _, slot in pairs(S.videoSlots) do hideSlot(slot, true) end
+        for _, slot in pairs(S.videoSlots) do hideSlot(slot, false) end
         stopVideoSyncTimer()
         local frameKeys = {}
         local fbKeys = {}
@@ -1223,7 +1225,7 @@ syncBattleOverlays = function(force)
     local stem = M.extractMovieStem(url)
     local overlays = M.selectActiveVideoOverlays(stem)
     if #overlays == 0 then
-        for _, slot in pairs(S.videoSlots) do hideSlot(slot, true) end
+        for _, slot in pairs(S.videoSlots) do hideSlot(slot, false) end
         stopVideoSyncTimer()
         return
     end
@@ -1246,6 +1248,14 @@ syncBattleOverlays = function(force)
                         safeCall(function() slot.mt:SetMediaPlayer(slot.mp) end)
                         safeCall(function() slot.mt:UpdateResource() end)
                     end
+                    if valid(slot.mid) and valid(slot.mt) then
+                        if slot.midKind == "simple" then
+                            safeCall(function() slot.mid:SetTextureParameterValue(makeFName("Texture"), slot.mt) end)
+                        else
+                            safeCall(function() slot.mid:SetTextureParameterValue(makeFName("Texture00"), slot.mt) end)
+                        end
+                        safeCall(function() slot.comp:SetMaterial(0, slot.mid) end)
+                    end
                 end
                 local okOpen = safeCall(function() return slot.mp:OpenFile(entry.path) end)
                 if okOpen == false then
@@ -1255,7 +1265,7 @@ syncBattleOverlays = function(force)
                 slot.needInitialSync = true
                 slot.lastSeekAt = 0
                 logInfoOnce("open:" .. entry.target .. ":" .. tostring(entry.modId),
-                    "video overlay opened stem=%s z=%s path=%s", tostring(stem), tostring(entry.zOrder), tostring(entry.path))
+                    "video overlay opened t=%.2fs stem=%s z=%s path=%s", os.clock(), tostring(stem), tostring(entry.zOrder), tostring(entry.path))
                 local wKey = select(1, worldKey(actor)) or "world"
                 local checkKey = "video_check:" .. tostring(wKey) .. ":" .. tostring(stem)
                 if not S.logged[checkKey] and (S.videoCheckCount or 0) < 4 then
@@ -1267,22 +1277,27 @@ syncBattleOverlays = function(force)
                             local p = safeCall(function() return openSlot.mp:IsPlaying() end)
                             local mtW = safeCall(function() return openSlot.mt:GetWidth() end)
                             local mtH = safeCall(function() return openSlot.mt:GetHeight() end)
+                            local ticks = readTicks(openSlot.mp)
                             local slotWorld = valid(openSlot.actor) and (select(1, worldKey(openSlot.actor)) or "nil") or "nil"
                             local pmLoc = valid(openPm) and safeCall(function() return openPm:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                             local sLoc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                             local sSc = valid(openSlot.comp) and safeCall(function() return openSlot.comp:K2_GetComponentScale() end) or { X = 0, Y = 0, Z = 0 }
-                            local actHid = valid(openSlot.actor) and isActorHidden(openSlot.actor) or nil
+                            local actHid = valid(openSlot.actor) and tostring(isActorHidden(openSlot.actor)) or "nil"
+                            local compVis = valid(openSlot.comp) and tostring(isCompVisible(openSlot.comp)) or "nil"
                             logInfoOnce(checkKey,
-                                "video check world=%s slotWorld=%s ownerAddr=%s stem=%s ready=%s playing=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f) depthSign=%s vis=%s actHid=%s",
-                                openWorld, tostring(slotWorld), tostring(openSlot.ownerActorAddr), tostring(openStem), tostring(r), tostring(p),
+                                "video check t=%.2fs world=%s slotWorld=%s ownerAddr=%s stem=%s ready=%s playing=%s ticks=%s mt=%sx%s pmLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f) depthSign=%s vis=%s compVis=%s actHid=%s",
+                                os.clock(), openWorld, tostring(slotWorld), tostring(openSlot.ownerActorAddr), tostring(openStem),
+                                tostring(r), tostring(p), tostring(ticks),
                                 tostring(mtW), tostring(mtH),
                                 pmLoc.X, pmLoc.Y, pmLoc.Z,
                                 sLoc.X, sLoc.Y, sLoc.Z,
                                 sSc.X, sSc.Y, sSc.Z,
-                                tostring(openSlot.depthSign), tostring(openSlot.visible), tostring(actHid))
+                                tostring(openSlot.depthSign), tostring(openSlot.visible), compVis, actHid)
                         end
                     end)
                 end
+            elseif safeCall(function() return slot.mp:IsPaused() end) then
+                safeCall(function() slot.mp:Play() end)
             end
             safeCall(function() slot.mp:SetLooping(baseLoop) end)
             if type(baseRate) == "number" then
@@ -1294,7 +1309,7 @@ syncBattleOverlays = function(force)
     end
 
     for i = #overlays + 1, #S.videoSlots do
-        hideSlot(S.videoSlots[i], true)
+        hideSlot(S.videoSlots[i], false)
     end
     if anyShown then
         startVideoSyncTimer()
@@ -1392,8 +1407,8 @@ local function syncSearchOverlays(force)
                         local slotLoc = safeCall(function() return slot.comp:K2_GetComponentLocation() end) or { X = 0, Y = 0, Z = 0 }
                         local slotSc = safeCall(function() return slot.comp:K2_GetComponentScale() end) or { X = 0, Y = 0, Z = 0 }
                         logInfoOnce("search:" .. entry.target .. ":" .. tostring(entry.modId),
-                            "search overlay attached target=%s z=%s depth=%.1f planeLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f)",
-                            tostring(entry.target), tostring(entry.zOrder), searchDepth,
+                            "search overlay attached t=%.2fs target=%s z=%s depth=%.1f planeLoc=(%.1f,%.1f,%.1f) slotLoc=(%.1f,%.1f,%.1f) slotSc=(%.3f,%.3f,%.3f)",
+                            os.clock(), tostring(entry.target), tostring(entry.zOrder), searchDepth,
                             planeBasis.center.X, planeBasis.center.Y, planeBasis.center.Z,
                             slotLoc.X, slotLoc.Y, slotLoc.Z,
                             slotSc.X, slotSc.Y, slotSc.Z)

@@ -606,15 +606,18 @@ test("overlay: world transition recreates MediaPlayer and MediaTexture (live and
     if not ok then error(err, 0) end
 end)
 
-test("overlay: reopening video slot after Close() rebinds MediaTexture before OpenFile()", function()
+test("overlay: temporary hide pauses without Close(), and reopen after Close() rebinds MT and MID", function()
     local env = makeMockEnv()
-    local events = {}
+    local events, paused = {}, false
     local origConstruct = rawget(_G, "StaticConstructObject")
     rawset(_G, "StaticConstructObject", function(cls)
         local o = origConstruct(cls)
         if cls._full:find("MediaPlayer", 1, true) then
-            function o:OpenFile(p) events[#events + 1] = "open:" .. p; return true end
-            function o:Close() events[#events + 1] = "close" end
+            function o:OpenFile(p) paused = false; events[#events + 1] = "open:" .. p; return true end
+            function o:Close() paused = false; events[#events + 1] = "close" end
+            function o:Pause() paused = true; events[#events + 1] = "pause" end
+            function o:Play() paused = false; events[#events + 1] = "play" end
+            function o:IsPaused() return paused end
         elseif cls._full:find("MediaTexture", 1, true) then
             function o:SetMediaPlayer(mp) o.mp = mp; events[#events + 1] = "bind" end
             function o:UpdateResource() events[#events + 1] = "update" end
@@ -630,16 +633,37 @@ test("overlay: reopening video slot after Close() rebinds MediaTexture before Op
         local m = { id = "RebindMod", dir = dir, enabled = true, cleanups = {} }
         local Mod = { log = { warn = function() end, info = function() end } }
         Mod.assets = assets.forMod(m, { fs = fs }, Mod)
-        assert(Mod.assets.overlay(nil, rel))
+        local h = assert(Mod.assets.overlay(nil, rel))
 
-        -- Hide battle actor to trigger Close(), then show again and reopen via OnPlayNewMovie.
+        -- 1. Temporary hide must Pause (NOT Close), and showing again must Play without reopening.
+        events = {}
         env.battle.bHidden = true
         local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
         onPlay(env.battle, nil)
-        env.battle.bHidden = false
-        events = {}
-        onPlay(env.battle, nil)
+        local sawPause, sawClose = false, false
+        for _, ev in ipairs(events) do
+            if ev == "pause" then sawPause = true end
+            if ev == "close" then sawClose = true end
+        end
+        eq(sawPause, true, "expected temporary hide to Pause MediaPlayer")
+        eq(sawClose, false, "expected temporary hide NOT to Close MediaPlayer")
 
+        events = {}
+        env.battle.bHidden = false
+        onPlay(env.battle, nil)
+        local sawPlay, sawOpen = false, false
+        for _, ev in ipairs(events) do
+            if ev == "play" then sawPlay = true end
+            if ev:sub(1, 5) == "open:" then sawOpen = true end
+        end
+        eq(sawPlay, true, "expected show to Play paused MediaPlayer")
+        eq(sawOpen, false, "expected show NOT to reopen already-loaded clip")
+
+        -- 2. Explicit restore (unregister) closes MediaPlayer; re-registering must rebind MT + MID before OpenFile().
+        eq(h:restore(), true)
+        events = {}
+        env.midParams = {}
+        assert(Mod.assets.overlay(nil, rel))
         local bindIdx, updateIdx, openIdx
         for i, ev in ipairs(events) do
             if ev == "bind" and not bindIdx then bindIdx = i end
@@ -650,6 +674,11 @@ test("overlay: reopening video slot after Close() rebinds MediaTexture before Op
         T.truthy(updateIdx, "expected UpdateResource after Close()")
         T.truthy(openIdx, "expected OpenFile on reopen")
         T.truthy(bindIdx < openIdx and updateIdx < openIdx, "expected rebind & update before OpenFile()")
+        local reboundMid = false
+        for _, p in ipairs(env.midParams) do
+            if p.key == "Texture00" or p.key == "Texture" then reboundMid = true end
+        end
+        eq(reboundMid, true, "expected MID texture parameter rebind after Close()")
     end)
     env.restore()
     if not ok then error(err, 0) end
