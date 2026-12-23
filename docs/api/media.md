@@ -38,6 +38,9 @@ end
 | `Mod.audio.stopAll()` | stops the sounds started through `Mod.audio`; returns how many were stopped. It does not touch the game's music or ambience |
 | `Mod.audio.list(prefix?)` | sorted asset paths of the currently loaded `SoundWave` assets, optionally filtered by a case-insensitive substring |
 
+
+Both `Mod.audio.apiVersion` and `Mod.media.apiVersion` return the loader's mod API semver,
+the same string as `Mod.apiVersion`.
 Sounds must already be loaded or loadable. `list()` sees loaded assets only, so a fresh key may not appear there
 until the game loaded it; `play()`/`voice()` try to load the asset on demand.
 
@@ -79,9 +82,16 @@ Mod.audio.restoreAll()
 ```
 
 - A bare key or a path under `/Game/Bacchus/Audio/Voice/` is a **voice** replacement. It is triggered by the
-  dialogue event: the displayed text is mapped back to its text key through `Mod.text` in the current language,
-  then the file plays on the `"voice"` bus while the game's own voice is silent. Starting a new line stops the
-  previous mod voice.
+  dialogue event when the event carries the key itself, the base/engine-language source line, or the active
+  language's text or override. With a custom language such as `"pirate"`, the displayed text may be Pirate while
+  the game's dialogue event still carries the base-culture source line; both match, and base-language reads
+  are not changed by the custom language. The file plays on the `"voice"` bus while the game's own voice is
+  silent. Starting a new line stops the previous mod voice. The shared dialogue handler stays active while
+  another mod's voice replacement remains even if the mod that first installed it is disabled. When several
+  keys share the same displayed line, the matching base-source line or a bare key distinguishes them; if the
+  lines are truly indistinguishable the lexicographically first replacement key is chosen deterministically
+  (never Lua table order). If the selected replacement file cannot be played, the next matching key in that
+  order is tried.
 - Any other `SoundWave` is mirrored by watching the playing `AudioComponent`s every 100 ms; `loop` and stop
   follow the original component. The poll only runs while such replacements exist.
 - The same target can only be replaced by one mod at a time. `restoreAll()` is also called automatically when

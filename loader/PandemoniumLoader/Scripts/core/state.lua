@@ -125,10 +125,17 @@ function state.load(fs, path, log)
             data.profiles = profiles
             data.activeProfile = s.activeProfile
         end
-        local text = json.encode(data)
-        local ok, err = fs.write(path, text .. "\n")
-        if ok then s.dirty = false end
-        return ok, err
+        local encOk, text, jerr = pcall(json.encode, data)
+        if not encOk then return false, "state encode failed: " .. tostring(text) end
+        if not text then return false, "state encode failed: " .. tostring(jerr) end
+        local callOk, ok, err = pcall(fs.write, path, text .. "\n")
+        if not callOk then return false, tostring(ok) end
+        if ok then
+            s.dirty = false
+            return true
+        end
+        if err == nil then err = "state write failed" end
+        return false, tostring(err)
     end
     return s
 end

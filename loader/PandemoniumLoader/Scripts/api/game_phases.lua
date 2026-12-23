@@ -329,6 +329,7 @@ function M.new(opts)
         installed = false,
         hooked = {},       -- hook key -> true|false
         hookErr = {},      -- hook key -> first error
+        phaseHookIds = {}, -- registered Blueprint GA_MainGameState_* hook IDs (re-hooked on gameStart)
         warned = {},       -- warning key -> true
         current = nil,
         lastEmitName = nil,
@@ -664,13 +665,26 @@ function M.new(opts)
         end
     end
 
-    local function hook(key, path, pre, post, retry)
+    local function recordPhaseHookId(id)
+        if id == nil or id == 0 then return end
+        for _, existing in ipairs(self.phaseHookIds) do
+            if existing == id then return end
+        end
+        self.phaseHookIds[#self.phaseHookIds + 1] = id
+    end
+
+    local function hook(key, path, pre, post, retry, trackPhaseId)
         if self.hooked[key] == true then return true end
         if self.hooked[key] == false and not retry then return false end
         local register = opts.registerHook or defaultRegister
-        local ok, err = pcall(register, path, pre or function() end, post)
+        local ok, r1, r2 = pcall(register, path, pre or function() end, post)
         self.hooked[key] = ok and true or false
-        if not ok then self.hookErr[key] = tostring(err) end
+        if ok and trackPhaseId then
+            recordPhaseHookId(r1)
+            recordPhaseHookId(r2)
+        elseif not ok then
+            self.hookErr[key] = tostring(r1)
+        end
         return ok
     end
 
@@ -682,11 +696,32 @@ function M.new(opts)
         return hook(key, path,
             function() self:markPhase(name) end,
             function(obj) self:onPhase(name, obj) end,
+            true,
             true)
     end
 
+    function self:rehookPhases()
+        local unreg = opts.unregisterHook or engine("UnregisterHook")
+        if type(unreg) ~= "function" then
+            self:refresh()
+            return
+        end
+        for _, id in ipairs(self.phaseHookIds) do
+            if id ~= nil and id ~= 0 then pcall(unreg, id) end
+        end
+        self.phaseHookIds = {}
+        for _, name in ipairs(M.PHASES) do
+            for _, fnName in ipairs(PATHS.activate) do
+                self.hooked[name .. ":" .. fnName] = nil
+            end
+        end
+        self:refresh()
+    end
+
     function self:installPollHooks()
-        hook("ev:" .. PATHS.gameStart, PATHS.gameStart, nil, function()
+        hook("ev:" .. PATHS.gameStart, PATHS.gameStart, function()
+            self:rehookPhases()
+        end, function()
             self:refresh()
             self:poll()
             self:pollRules()

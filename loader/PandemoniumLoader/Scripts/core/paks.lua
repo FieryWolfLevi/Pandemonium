@@ -14,24 +14,38 @@ local function sanitize(s)
 end
 paks.sanitize = sanitize
 
--- Cheap content signature: size plus a hash of the first and last 64 KiB (Lua has no mtime).
-local CHUNK = 64 * 1024
+-- Full-content digest: every complete 8-byte little-endian word is mixed, then the
+-- remaining tail bytes, using FNV-style arithmetic. Matches early.rs pak_signature.
+local HASH_OFFSET = 1469598103934665603
+local HASH_PRIME = 1099511628211
+local READ_CHUNK = 1024 * 1024
+local unpack, byte = string.unpack, string.byte
 function paks.signature(path)
-    local f = io.open(path, "rb")
-    if not f then return nil end
-    local size = f:seek("end") or 0
-    local h = 1469598103934665603 -- FNV-1a, 64-bit wraparound
-    local function feed(s)
-        for i = 1, #s do h = (h ~ s:byte(i)) * 1099511628211 end
-    end
-    f:seek("set", 0)
-    feed(f:read(CHUNK) or "")
-    if size > CHUNK then
-        f:seek("set", math.max(CHUNK, size - CHUNK))
-        feed(f:read(CHUNK) or "")
+    local f, err = io.open(path, "rb")
+    if not f then return nil, err end
+    local h = HASH_OFFSET
+    local size = 0
+    local carry = ""
+    while true do
+        local s, rerr = f:read(READ_CHUNK)
+        if not s then
+            if rerr then f:close(); return nil, rerr end
+            break
+        end
+        size = size + #s
+        if #carry > 0 then s = carry .. s; carry = "" end
+        local n = #s
+        local i = 1
+        while i + 7 <= n do
+            local w = unpack("<i8", s, i)
+            h = (h ~ w) * HASH_PRIME
+            i = i + 8
+        end
+        if i <= n then carry = s:sub(i) end
     end
     f:close()
-    return string.format("%d:%016x", size, h)
+    for i = 1, #carry do h = (h ~ byte(carry, i)) * HASH_PRIME end
+    return string.format("v2:%d:%016x", size, h)
 end
 
 -- Lists the complete triples in <modDir>/paks/.
@@ -88,10 +102,16 @@ function paks.expected(fs, modDir, id)
     return entries, warnings
 end
 
--- True if the copy's sidecar signature matches the source's current signature.
+-- True if the source signature is readable, its sidecar matches it, and the
+-- staged copy still hashes to the same full-content signature. Checking only
+-- destination size and the sidecar would trust a same-size damaged copy (or an
+-- interrupted A->B copy with the source reverted to A); an unreadable or missing
+-- destination returns nil from paks.signature and is never current.
 function paks.upToDate(fs, pakDir, e)
+    if e.sig == nil then return false end
     local stored = fs.read(pakDir .. e.dst .. paks.SIG_EXT)
-    return stored ~= nil and stored == (e.sig or "")
+    if stored ~= e.sig then return false end
+    return paks.signature(pakDir .. e.dst) == e.sig
 end
 
 -- Which of `entries` currently exist in pakDir with the right size? Returns set {dst=true}.
@@ -146,29 +166,76 @@ function paks.sync(fs, pakDir, desired)
         end
     end
 
-    -- copy missing/changed files, group by group
-    local badGroups = {}
+    local groups, groupOrder = {}, {}
     for _, e in ipairs(desired) do
-        if not badGroups[e.group] then
-            local sz = have[e.dst] and fs.size(pakDir .. e.dst)
-            if sz ~= e.size or not paks.upToDate(fs, pakDir, e) then
-                local ok, err = fs.copy(e.src, pakDir .. e.dst)
-                if ok then
-                    fs.write(pakDir .. e.dst .. paks.SIG_EXT, e.sig or "")
-                    report.copied[#report.copied + 1] = e.dst
-                    report.changed = true
-                else
-                    badGroups[e.group] = true
-                    report.failed[#report.failed + 1] = e.dst .. ": " .. tostring(err)
-                end
-            end
+        local g = e.group
+        if not groups[g] then
+            groups[g] = {}
+            groupOrder[#groupOrder + 1] = g
+        end
+        groups[g][#groups[g] + 1] = e
+    end
+
+    local function failGroup(g, reason)
+        report.failed[#report.failed + 1] = g .. ": " .. tostring(reason)
+        -- never leave a partial or mixed triple marked current
+        for _, ext in ipairs(paks.EXTS) do
+            local p = pakDir .. g .. "." .. ext
+            local sig = p .. paks.SIG_EXT
+            fs.remove(p)
+            fs.remove(sig)
+            fs.remove(p .. ".tmp")
+            fs.remove(sig .. ".tmp")
         end
     end
-    -- never leave a partial triple behind
-    for g in pairs(badGroups) do
-        for _, ext in ipairs(paks.EXTS) do
-            if fs.exists(pakDir .. g .. "." .. ext) then fs.remove(pakDir .. g .. "." .. ext) end
-            fs.remove(pakDir .. g .. "." .. ext .. paks.SIG_EXT)
+
+    for _, g in ipairs(groupOrder) do
+        local entries = groups[g]
+        local needed, blocked = {}, false
+        for _, e in ipairs(entries) do
+            local sz = have[e.dst] and fs.size(pakDir .. e.dst)
+            local current = sz ~= nil and sz == e.size and paks.upToDate(fs, pakDir, e)
+            if not current then
+                if e.sig == nil then
+                    blocked = true
+                    break
+                end
+                needed[#needed + 1] = e
+            end
+        end
+        if blocked then
+            failGroup(g, "cannot read source signature")
+        elseif #needed > 0 then
+            local okGroup, failure = true, nil
+            for _, e in ipairs(needed) do
+                local ok, err = fs.copy(e.src, pakDir .. e.dst)
+                if not ok then
+                    okGroup, failure = false, err or "copy failed"
+                    break
+                end
+                -- the copy may have raced a source edit: verify what actually landed
+                if paks.signature(pakDir .. e.dst) ~= e.sig then
+                    okGroup, failure = false, "copied content signature mismatch"
+                    break
+                end
+            end
+            if okGroup then
+                for _, e in ipairs(needed) do
+                    local wok, werr = fs.write(pakDir .. e.dst .. paks.SIG_EXT, e.sig)
+                    if not wok then
+                        okGroup, failure = false, werr or "sidecar write failed"
+                        break
+                    end
+                end
+            end
+            if okGroup then
+                for _, e in ipairs(needed) do
+                    report.copied[#report.copied + 1] = e.dst
+                    report.changed = true
+                end
+            else
+                failGroup(g, failure)
+            end
         end
     end
     return report

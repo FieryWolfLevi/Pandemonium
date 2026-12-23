@@ -445,3 +445,82 @@ T.test("E1: onEnterRoom emits battle from the battle-start hook and stays battle
     _G.FindFirstOf = prevFetch
     _G.StaticFindObject = prevStatic
 end)
+
+T.test("E1: onEnterRoom poll skips FindAllOf(Actor) and caches level name and missing zone props", function()
+    require("api.world")._reset()
+    local prevReg = _G.RegisterHook
+    local prevDelay = _G.ExecuteWithDelay
+    local prevFetch = _G.FindFirstOf
+    local prevAll = _G.FindAllOf
+    local prevStatic = _G.StaticFindObject
+    local hooks = {}
+    local delays = {}
+    local actorScans = 0
+    local levelCalls = 0
+    local propReads = 0
+    _G.RegisterHook = function(path, fn) hooks[path] = fn; return 1 end
+    _G.ExecuteWithDelay = function(ms, fn) delays[#delays + 1] = { ms = ms, fn = fn }; return true end
+    local worldObj = { IsValid = function() return true end, GetFullName = function() return "World /Temp/Title.Title" end }
+    local mgObj = setmetatable({
+        IsValid = function() return true end,
+        GetFullName = function() return "BCS_MainGameSubsystem" end,
+    }, {
+        __index = function()
+            propReads = propReads + 1
+            return nil
+        end,
+    })
+    _G.FindFirstOf = function(cls)
+        if cls == "World" then return worldObj end
+        if cls == "BCS_MainGameSubsystem" then return mgObj end
+        return nil
+    end
+    _G.FindAllOf = function(cls)
+        if cls == "Actor" then actorScans = actorScans + 1 end
+        return {}
+    end
+    local gs = {
+        IsValid = function() return true end,
+        GetFullName = function() return "GameplayStatics" end,
+        GetCurrentLevelName = function()
+            levelCalls = levelCalls + 1
+            return "LV_Title"
+        end,
+    }
+    _G.StaticFindObject = function(path)
+        if path == "/Script/Engine.Default__GameplayStatics" then return gs end
+        return nil
+    end
+
+    local m, Mod = makeMod("e1_perf")
+    local off = Mod.world.onEnterRoom(function() end)
+    T.truthy(#delays >= 1)
+    T.eq(delays[1].ms, 2000)
+
+    delays[1].fn()
+    local readsAfterFirst = propReads
+    T.eq(actorScans, 0)
+    T.eq(levelCalls, 1)
+
+    -- Second poll reuses cached level name and negative-cached missing zone props.
+    delays[#delays].fn()
+    T.eq(actorScans, 0)
+    T.eq(levelCalls, 1)
+    T.eq(propReads, readsAfterFirst)
+
+    -- Once battle starts, the hook checks the level fresh once (2), and the poll short-circuits.
+    hooks["/Script/Bacchus.BCS_MainGameSubsystem:Start"]({})
+    delays[#delays].fn()
+    T.eq(actorScans, 0)
+    T.eq(levelCalls, 2)
+    T.eq(propReads, readsAfterFirst)
+
+    off()
+    disableMod(m)
+    require("api.world")._reset()
+    _G.RegisterHook = prevReg
+    _G.ExecuteWithDelay = prevDelay
+    _G.FindFirstOf = prevFetch
+    _G.FindAllOf = prevAll
+    _G.StaticFindObject = prevStatic
+end)
