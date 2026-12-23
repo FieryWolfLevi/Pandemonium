@@ -99,17 +99,28 @@ local function probePath(path)
         return "unknown", "open threw: " .. tostring(f)
     end
     if f then
-        local seekOk, pos, serr = pcall(f.seek, f, "end")
-        if seekOk and type(pos) == "number" then
-            closeQuiet(f)
-            return "file", nil
-        end
+        -- Check read(0) before seek("end"): on ext4/Linux, lseek(dir_fd, 0, SEEK_END)
+        -- returns a numeric offset (e.g. LLONG_MAX or 4096) instead of failing, and
+        -- seeking a directory fd first can make a subsequent read return EINVAL instead of EISDIR.
         local readOk, data, rerr, rcode = pcall(f.read, f, 0)
-        closeQuiet(f)
-        if readOk and data == nil and (rcode == 21 or tostring(rerr):lower():find("is a directory", 1, true)) then
+        if not readOk then
+            closeQuiet(f)
+            return "unknown", "existing path is unreadable or unclassifiable: " .. errText(data)
+        end
+        if data == nil and (rcode == 21 or tostring(rerr or ""):lower():find("is a directory", 1, true)) then
+            closeQuiet(f)
             return "directory", nil
         end
-        return "unknown", "existing path is unreadable or unclassifiable: " .. errText(rerr or serr)
+        if data == nil and (rerr ~= nil or rcode ~= nil) then
+            closeQuiet(f)
+            return "unknown", "existing path is unreadable or unclassifiable: " .. errText(rerr)
+        end
+        local seekOk, pos, serr = pcall(f.seek, f, "end")
+        closeQuiet(f)
+        if seekOk and type(pos) == "number" then
+            return "file", nil
+        end
+        return "unknown", "existing path is unreadable or unclassifiable: " .. errText(serr or (not seekOk and pos))
     end
     if code == 2 then
         return "absent", nil

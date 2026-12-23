@@ -1488,3 +1488,43 @@ test("fsindex: deep absolute drive paths use native listDir instead of an incomp
     if not ok then error(err, 0) end
     T.truthy(#calls >= 3, "deeper directories used native listDir")
 end)
+
+test("fs.isDir and mkdirs classify directories even when seek('end') returns a number (ext4/Linux)", function()
+    local root = T.tmpdir()
+    local dir = (root .. "ext4dir"):gsub("/+$", "")
+    T.truthy(fs.mkdirs(dir))
+    local seekCalled = false
+    local readCalled = false
+    faults.with({
+        open = function(original)
+            return function(path, mode, ...)
+                if path ~= dir or mode ~= "rb" then
+                    return original(path, mode, ...)
+                end
+                local f = original(path, mode, ...)
+                if not f then return nil, "open failed" end
+                return {
+                    seek = function(_, ...)
+                        seekCalled = true
+                        return 9223372036854775807
+                    end,
+                    read = function(_, n)
+                        readCalled = true
+                        if seekCalled then
+                            return nil, "Invalid argument", 22
+                        end
+                        return nil, "Is a directory", 21
+                    end,
+                    close = function() return f:close() end,
+                }
+            end
+        end,
+    }, function()
+        eq(fs.isDir(dir), true)
+        local ok, err = fs.mkdirs(dir)
+        eq(ok, true, err)
+        eq(readCalled, true)
+        eq(seekCalled, false)
+    end)
+    eq(table.concat(fs.listFiles(dir), ","), "")
+end)
