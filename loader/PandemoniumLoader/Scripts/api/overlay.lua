@@ -22,12 +22,16 @@ local CLASS_SEARCH_FAM = "/Game/Bacchus/Gameplay/Prop/BP_LookPlayerCamera.BP_Loo
 local CLASS_SEARCH_SUBSYSTEM = "/Script/Bacchus.BCS_SearchModeSubsystem"
 local CLASS_CMD_HIDE_SEARCH = "/Script/Bacchus.BCS_ChobiCommand_HideSearchFam"
 local CLASS_CMD_SHOW_SEARCH = "/Script/Bacchus.BCS_ChobiCommand_ShowSearchFam"
+local CLASS_MEDIA_HANDLER = "/Script/Bacchus.BCS_MediaPlayerHandler"
 local CLASS_MEDIA_PLAYER = "/Script/MediaAssets.MediaPlayer"
 local CLASS_MEDIA_TEXTURE = "/Script/MediaAssets.MediaTexture"
 local CLASS_STATIC_MESH_ACTOR = "/Script/Engine.StaticMeshActor"
 
-local DEFAULT_SYNC_THRESHOLD_TICKS = 1200000 -- 120 ms (~3 frames at 24 fps)
-local VIDEO_SYNC_INTERVAL_MS = 200
+local DEFAULT_SYNC_THRESHOLD_TICKS = 500000 -- 50 ms (~1.2 frames at 24 fps)
+local INITIAL_SYNC_THRESHOLD_TICKS = 250000 -- 25 ms snap tolerance on clip open
+local SEEK_COOLDOWN_SEC = 0.15
+local VIDEO_SYNC_INTERVAL_MS = 50
+local FLIPBOOK_SYNC_INTERVAL_MS = 50
 local SEARCH_SYNC_INTERVAL_MS = 500
 local BATTLE_CHECK_INTERVAL_MS = 500
 local MAX_Z_ORDER = 1000
@@ -39,13 +43,14 @@ local S = {
     videoByStem = {},    -- UPPER_STEM -> { entry, ... }
     imageByStem = {},    -- UPPER_STEM -> { entry, ... }
     imageByPath = {},    -- lower /game/... path -> { entry, ... }
-    videoSlots = {},     -- [i] = { actor, comp, mp, mt, mid, midKind, currentPath, attachedParent, zOrder, visible }
-    flipbookSlots = {},  -- [i] = { actor, comp, mid, currentTex, attachedParent, zOrder, visible }
+    videoSlots = {},     -- [i] = { actor, comp, mp, mt, mid, midKind, currentPath, needInitialSync, lastSeekAt, attachedParent, zOrder, depthSign, visible }
+    flipbookSlots = {},  -- [i] = { actor, comp, mid, currentTex, attachedParent, zOrder, depthSign, visible }
     searchSlots = {},    -- [i] = { actor, comp, mid, currentTex, attachedParent, lastPlaneScale, lastPlaneLoc, zOrder, visible }
     battleActor = nil,
     battleHandler = nil,
     battleLastUrl = nil,
     battleLastFlipbook = nil,
+    battleLastFlipbookFrame = nil,
     cachedMediaPlayers = nil,
     searchActor = nil,
     inSearchMode = false,
@@ -53,6 +58,7 @@ local S = {
     searchNotifyInstalled = false,
     battleNotifyInstalled = false,
     videoSyncTimer = nil,
+    flipbookSyncTimer = nil,
     searchSyncTimer = nil,
     battleCheckTimer = nil,
     assets = {
@@ -245,6 +251,68 @@ function M.shouldSeekSync(baseTicks, overlayTicks, thresholdTicks)
     if type(baseTicks) ~= "number" or type(overlayTicks) ~= "number" then return false end
     local thresh = thresholdTicks or DEFAULT_SYNC_THRESHOLD_TICKS
     return math.abs(overlayTicks - baseTicks) > thresh
+end
+
+---Resolve the active PaperSprite/BakedSourceTexture uppercase stem from a PaperFlipbook KeyFrames array
+---and a 0-based frame index. Accepts plain Lua arrays or UE TArray-like tables.
+function M.spriteStemFromKeyFrames(keyFrames, frameIndex)
+    if type(keyFrames) ~= "table" and type(keyFrames) ~= "userdata" then return nil end
+    local idx = math.max(0, math.floor(tonumber(frameIndex) or 0))
+    local count = 0
+    local okLen, len = pcall(function() return #keyFrames end)
+    if okLen and type(len) == "number" then
+        count = len
+    end
+    if count <= 0 then
+        local okNum, num = pcall(function() return keyFrames:GetArrayNum() end)
+        if okNum and type(num) == "number" then
+            count = num
+        end
+    end
+    if count <= 0 then return nil end
+
+    local acc = 0
+    for i = 1, count do
+        local kf = safeCall(function() return keyFrames[i] end)
+        if kf ~= nil then
+            local run = tonumber(safeCall(function() return kf.FrameRun end)) or 1
+            if run < 1 then run = 1 end
+            acc = acc + run
+            if idx < acc or i == count then
+                local sprite = safeCall(function() return kf.Sprite end)
+                if valid(sprite) or type(sprite) == "table" then
+                    local baked = safeCall(function() return sprite.BakedSourceTexture end)
+                    local bakedName = (valid(baked) or type(baked) == "table") and objectName(baked) or nil
+                    if type(bakedName) == "string" and bakedName ~= "" then
+                        return stripExtension(bakedName):upper()
+                    end
+                    local sprName = objectName(sprite)
+                    if type(sprName) == "string" and sprName ~= "" then
+                        sprName = stripExtension(sprName):gsub("_[Ss]prite$", "")
+                        if sprName ~= "" then
+                            return sprName:upper()
+                        end
+                    end
+                end
+                return nil
+            end
+        end
+    end
+    return nil
+end
+
+---Resolve the currently displayed frame stem from a live PaperFlipbookComponent.
+function M.resolveFlipbookFrameKey(fbComp)
+    if not valid(fbComp) then return nil, nil end
+    local fb = safeCall(function() return fbComp:GetFlipbook() end)
+    if not valid(fb) then
+        fb = safeCall(function() return fbComp.SourceFlipbook end)
+    end
+    if not valid(fb) then return nil, nil end
+    local frameIdx = tonumber(safeCall(function() return fbComp.CachedFrameIndex end)) or 0
+    local kfs = safeCall(function() return fb.KeyFrames end)
+    local stem = M.spriteStemFromKeyFrames(kfs, frameIdx)
+    return stem, frameIdx
 end
 
 local function isBootName(s)
@@ -635,6 +703,7 @@ local function ensureVideoSlot(idx, refActor, planeMovie)
             logWarnOnce("no_mt", "could not construct %s", CLASS_MEDIA_TEXTURE)
             return nil
         end
+        safeCall(function() mt.NewStyleOutput = true end)
         safeCall(function() mt.AutoClear = true end)
         safeCall(function() mt.ClearColor = { R = 0.0, G = 1.0, B = 0.0, A = 1.0 } end)
         safeCall(function() mt:SetMediaPlayer(slot.mp) end)
@@ -672,17 +741,33 @@ local function attachVideoSlot(slot, planeMovie, zOrder)
     local sc = safeCall(function() return planeMovie:K2_GetComponentScale() end)
     local scZ = nonZeroScale(sc and sc.Z or 1.0)
     local depth = M.depthForZOrder(zOrder)
+    local depthSign = 1.0
+    local pmLoc = safeCall(function() return planeMovie:K2_GetComponentLocation() end)
+    local pmUp = safeCall(function() return planeMovie:GetUpVector() end)
+    if pmLoc and pmUp then
+        local gs = safeCall(globalFn("StaticFindObject"), "/Script/Engine.Default__GameplayStatics")
+        local cm = gs and safeCall(function() return gs:GetPlayerCameraManager(planeMovie, 0) end) or nil
+        local camLoc = valid(cm) and safeCall(function() return cm:GetCameraLocation() end) or nil
+        if camLoc then
+            local toCam = { X = camLoc.X - pmLoc.X, Y = camLoc.Y - pmLoc.Y, Z = camLoc.Z - pmLoc.Z }
+            if dot(pmUp, toCam) < 0 then
+                depthSign = -1.0
+            end
+        end
+    end
+    local signedDepth = depth * depthSign
     if slot.attachedParent ~= planeMovie then
         safeCall(function()
             slot.actor:K2_AttachToComponent(planeMovie, makeFName("None"), 1, 1, 1, false)
         end)
         slot.attachedParent = planeMovie
         slot.zOrder = nil
+        slot.depthSign = nil
     end
-    if slot.zOrder ~= zOrder then
+    if slot.zOrder ~= zOrder or slot.depthSign ~= depthSign then
         safeCall(function()
             slot.comp:K2_SetRelativeLocationAndRotation(
-                { X = 0.0, Y = 0.0, Z = depth / scZ },
+                { X = 0.0, Y = 0.0, Z = signedDepth / scZ },
                 { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 },
                 false, {}, true
             )
@@ -690,6 +775,7 @@ local function attachVideoSlot(slot, planeMovie, zOrder)
             slot.comp:SetTranslucentSortPriority(10 + math.floor(zOrder))
         end)
         slot.zOrder = zOrder
+        slot.depthSign = depthSign
     end
 end
 
@@ -779,6 +865,7 @@ local function tickVideoSync()
     local baseTicks = valid(baseMp) and readTicks(baseMp) or nil
     local basePaused = valid(baseMp) and (safeCall(function() return baseMp:IsPaused() end) == true) or false
     local baseRate = valid(baseMp) and safeCall(function() return baseMp:GetRate() end) or nil
+    local now = os.clock()
     local anyVisible = false
 
     for _, slot in pairs(S.videoSlots) do
@@ -798,9 +885,17 @@ local function tickVideoSync()
                         safeCall(function() slot.mp:SetRate(baseRate) end)
                     end
                 end
+                local ready = safeCall(function() return slot.mp:IsReady() end) == true
                 local overTicks = readTicks(slot.mp)
-                if M.shouldSeekSync(baseTicks, overTicks) then
+                if slot.needInitialSync and ready and type(baseTicks) == "number" then
+                    slot.needInitialSync = false
+                    if overTicks == nil or math.abs(overTicks - baseTicks) > INITIAL_SYNC_THRESHOLD_TICKS then
+                        safeCall(function() slot.mp:Seek({ Ticks = baseTicks }) end)
+                        slot.lastSeekAt = now
+                    end
+                elseif M.shouldSeekSync(baseTicks, overTicks) and (now - (slot.lastSeekAt or 0)) >= SEEK_COOLDOWN_SEC then
                     safeCall(function() slot.mp:Seek({ Ticks = baseTicks }) end)
+                    slot.lastSeekAt = now
                 end
             end
         end
@@ -818,6 +913,13 @@ local function startVideoSyncTimer()
     local token = { cancelled = false }
     S.videoSyncTimer = token
     delay(VIDEO_SYNC_INTERVAL_MS, tickVideoSync)
+end
+
+local function stopFlipbookSyncTimer()
+    if S.flipbookSyncTimer then
+        S.flipbookSyncTimer.cancelled = true
+        S.flipbookSyncTimer = nil
+    end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -889,13 +991,51 @@ local function hideAllBattleSlots(closeMedia)
     for _, slot in pairs(S.videoSlots) do hideSlot(slot, closeMedia) end
     for _, slot in pairs(S.flipbookSlots) do hideSlot(slot, false) end
     stopVideoSyncTimer()
+    stopFlipbookSyncTimer()
+    S.battleLastFlipbookFrame = nil
 end
 
 local function hideAllSearchSlots()
     for _, slot in pairs(S.searchSlots) do hideSlot(slot, false) end
 end
 
-local function syncBattleOverlays(force)
+local syncBattleOverlays
+
+local function tickFlipbookSync()
+    if not S.flipbookSyncTimer or S.flipbookSyncTimer.cancelled then return end
+    local actor = S.battleActor
+    if not isLiveActor(actor) or isActorHidden(actor) then
+        stopFlipbookSyncTimer()
+        return
+    end
+    local pf = safeCall(function() return actor.PaperFlipbook_Front end)
+    local pb = safeCall(function() return actor.PaperFlipbook_Back end)
+    local pfVis = isCompVisible(pf)
+    local pbVis = isCompVisible(pb)
+    if not pfVis and not pbVis then
+        stopFlipbookSyncTimer()
+        return
+    end
+    local fIdx = pfVis and (tonumber(safeCall(function() return pf.CachedFrameIndex end)) or -1) or -1
+    local bIdx = pbVis and (tonumber(safeCall(function() return pb.CachedFrameIndex end)) or -1) or -1
+    local frameSig = tostring(bIdx) .. ":" .. tostring(fIdx)
+    if S.battleLastFlipbookFrame ~= frameSig then
+        S.battleLastFlipbookFrame = frameSig
+        syncBattleOverlays(false)
+    end
+    if S.flipbookSyncTimer and not S.flipbookSyncTimer.cancelled then
+        delay(FLIPBOOK_SYNC_INTERVAL_MS, tickFlipbookSync)
+    end
+end
+
+local function startFlipbookSyncTimer()
+    if S.flipbookSyncTimer and not S.flipbookSyncTimer.cancelled then return end
+    local token = { cancelled = false }
+    S.flipbookSyncTimer = token
+    delay(FLIPBOOK_SYNC_INTERVAL_MS, tickFlipbookSync)
+end
+
+syncBattleOverlays = function(force)
     if not hasActiveVideoOverlays() and not hasActiveImageOverlays() then
         hideAllBattleSlots(true)
         return
@@ -926,17 +1066,25 @@ local function syncBattleOverlays(force)
     if pfVis or pbVis then
         for _, slot in pairs(S.videoSlots) do hideSlot(slot, true) end
         stopVideoSyncTimer()
-        local keys = {}
+        local frameKeys = {}
+        local fbKeys = {}
         if pbVis then
+            local sk = M.resolveFlipbookFrameKey(pb)
+            if sk then frameKeys[#frameKeys + 1] = sk end
             local nm = objectName(safeCall(function() return pb:GetFlipbook() end))
-            if nm then keys[#keys + 1] = nm end
+            if nm then fbKeys[#fbKeys + 1] = nm end
         end
         if pfVis then
+            local sk = M.resolveFlipbookFrameKey(pf)
+            if sk then frameKeys[#frameKeys + 1] = sk end
             local nm = objectName(safeCall(function() return pf:GetFlipbook() end))
-            if nm then keys[#keys + 1] = nm end
+            if nm then fbKeys[#fbKeys + 1] = nm end
         end
-        if #keys == 0 and S.battleLastFlipbook then keys[1] = S.battleLastFlipbook end
-        local overlays = M.selectActiveImageOverlays(keys)
+        local overlays = M.selectActiveImageOverlays(frameKeys)
+        if #overlays == 0 then
+            if #fbKeys == 0 and S.battleLastFlipbook then fbKeys[1] = S.battleLastFlipbook end
+            overlays = M.selectActiveImageOverlays(fbKeys)
+        end
         for i, entry in ipairs(overlays) do
             if valid(entry.object) then
                 local slot = ensureSpriteSlot(S.flipbookSlots, i, actor, safeCall(function() return pm:K2_GetComponentLocation() end))
@@ -949,10 +1097,16 @@ local function syncBattleOverlays(force)
         for i = #overlays + 1, #S.flipbookSlots do
             hideSlot(S.flipbookSlots[i], false)
         end
+        local fIdx = pfVis and (tonumber(safeCall(function() return pf.CachedFrameIndex end)) or -1) or -1
+        local bIdx = pbVis and (tonumber(safeCall(function() return pb.CachedFrameIndex end)) or -1) or -1
+        S.battleLastFlipbookFrame = tostring(bIdx) .. ":" .. tostring(fIdx)
+        startFlipbookSyncTimer()
         return
     end
 
     -- Movie mode: hide flipbook slots and sync green-screen .mp4 overlays on PlaneMovie.
+    stopFlipbookSyncTimer()
+    S.battleLastFlipbookFrame = nil
     for _, slot in pairs(S.flipbookSlots) do hideSlot(slot, false) end
     local url = readBaseMovieUrl(force == true or S.battleLastUrl == nil)
     local stem = M.extractMovieStem(url)
@@ -972,12 +1126,14 @@ local function syncBattleOverlays(force)
         local slot = ensureVideoSlot(i, actor, pm)
         if slot then
             attachVideoSlot(slot, pm, entry.zOrder)
-            if slot.currentPath ~= entry.path or force then
+            if slot.currentPath ~= entry.path then
                 local okOpen = safeCall(function() return slot.mp:OpenFile(entry.path) end)
                 if okOpen == false then
                     safeCall(function() slot.mp:OpenUrl("file://" .. entry.path:gsub("\\", "/")) end)
                 end
                 slot.currentPath = entry.path
+                slot.needInitialSync = true
+                slot.lastSeekAt = 0
                 logInfoOnce("open:" .. entry.target .. ":" .. tostring(entry.modId),
                     "video overlay opened stem=%s z=%s path=%s", tostring(stem), tostring(entry.zOrder), tostring(entry.path))
             end
@@ -1029,7 +1185,15 @@ local function syncSearchOverlays(force)
         return
     end
 
-    local overlays = M.selectActiveImageOverlays(searchTextureKeys())
+    local rawOverlays = M.selectActiveImageOverlays(searchTextureKeys())
+    local overlays, seenMod = {}, {}
+    for _, entry in ipairs(rawOverlays) do
+        local key = tostring(entry.modId or entry.seq)
+        if not seenMod[key] then
+            seenMod[key] = true
+            overlays[#overlays + 1] = entry
+        end
+    end
     if #overlays == 0 then
         hideAllSearchSlots()
         return
@@ -1220,6 +1384,25 @@ local function installHooks()
         end)
     end
 
+    for _, fnName in ipairs({ "Play", "OnMediaPlayerOpenFinished" }) do
+        tryHook(CLASS_MEDIA_HANDLER .. ":" .. fnName, function(self)
+            local handler = unwrapParam(self)
+            if not valid(handler) or not isLiveActor(S.battleActor) then return end
+            local isFam = (handler == S.battleHandler)
+            if not isFam then
+                local pName = objectName(safeCall(function() return handler.Player end)) or ""
+                if pName:sub(1, 15) == "MP_MainGame_Fam" then
+                    isFam = true
+                end
+            end
+            if not isFam then return end
+            S.battleHandler = handler
+            S.battleLastUrl = nil
+            syncBattleOverlays(true)
+            delay(60, function() syncBattleOverlays(false) end)
+        end)
+    end
+
     for _, cls in ipairs({ CLASS_CMD_HIDE_SEARCH, CLASS_CMD_SHOW_SEARCH }) do
         tryHook(cls .. ":Execute", function()
             delay(0, function() syncSearchOverlays(true); syncBattleOverlays(true) end)
@@ -1343,6 +1526,7 @@ end
 
 function M._reset()
     stopVideoSyncTimer()
+    stopFlipbookSyncTimer()
     stopSearchSyncTimer()
     stopBattleCheckTimer()
     S.seq = 0
@@ -1357,6 +1541,7 @@ function M._reset()
     S.battleHandler = nil
     S.battleLastUrl = nil
     S.battleLastFlipbook = nil
+    S.battleLastFlipbookFrame = nil
     S.cachedMediaPlayers = nil
     S.searchActor = nil
     S.inSearchMode = false

@@ -60,12 +60,34 @@ test("overlay: depthForZOrder separates stacked layers monotonically", function(
 end)
 
 test("overlay: shouldSeekSync triggers only beyond threshold", function()
+    eq(overlay.shouldSeekSync(10000000, 10250000), false)
     eq(overlay.shouldSeekSync(10000000, 10500000), false)
-    eq(overlay.shouldSeekSync(10000000, 11200000), false)
-    eq(overlay.shouldSeekSync(10000000, 11200001), true)
-    eq(overlay.shouldSeekSync(10000000, 8000000), true)
+    eq(overlay.shouldSeekSync(10000000, 10500001), true)
+    eq(overlay.shouldSeekSync(10000000, 9000000), true)
     eq(overlay.shouldSeekSync(nil, 10000000), false)
     eq(overlay.shouldSeekSync(10000000, nil), false)
+end)
+
+test("overlay: spriteStemFromKeyFrames resolves per-frame sprite names and strips _Sprite", function()
+    local function mockNamed(name)
+        return {
+            IsValid = function() return true end,
+            GetFName = function() return { ToString = function() return name end } end,
+            GetFullName = function() return "PaperSprite /Game/" .. name .. "." .. name end,
+        }
+    end
+    local spr2 = mockNamed("IgnoredSprite")
+    spr2.BakedSourceTexture = mockNamed("T_FAM_RESULT_A_TYPEA_01_BACK_0010")
+    local kfs = {
+        { FrameRun = 2, Sprite = mockNamed("T_FAM_RESULT_A_TYPEA_01_BACK_0001_Sprite") },
+        { FrameRun = 3, Sprite = spr2 },
+    }
+    eq(overlay.spriteStemFromKeyFrames(kfs, 0), "T_FAM_RESULT_A_TYPEA_01_BACK_0001")
+    eq(overlay.spriteStemFromKeyFrames(kfs, 1), "T_FAM_RESULT_A_TYPEA_01_BACK_0001")
+    eq(overlay.spriteStemFromKeyFrames(kfs, 2), "T_FAM_RESULT_A_TYPEA_01_BACK_0010")
+    eq(overlay.spriteStemFromKeyFrames(kfs, 4), "T_FAM_RESULT_A_TYPEA_01_BACK_0010")
+    eq(overlay.spriteStemFromKeyFrames(kfs, 99), "T_FAM_RESULT_A_TYPEA_01_BACK_0010")
+    eq(overlay.spriteStemFromKeyFrames({}, 0), nil)
 end)
 
 test("overlay: sameWorldKey matches streaming sublevels and rejects Boot vs MainGame", function()
@@ -296,6 +318,23 @@ test("assets: overlay() opens #00FF00 video with BaseM_ChromaKey and restores cl
         eq(h.target, "T_FAM_STANDBY_A_TYPEC_07")
         eq(#env.opened, 1)
         T.contains(env.opened[1], "T_FAM_STANDBY_A_TYPEC_07.mp4")
+
+        local foundMT, mtNewStyle = false, nil
+        for _, obj in ipairs(env.constructed) do
+            if obj._full and obj._full:find("MediaTexture", 1, true) then
+                foundMT = true
+                mtNewStyle = obj.NewStyleOutput
+            end
+        end
+        T.truthy(foundMT, "expected MediaTexture construction")
+        eq(mtNewStyle, true, "expected NewStyleOutput=true for Shipping builds")
+
+        -- Repeated OnPlayNewMovie burst for the same clip must NOT restart OpenFile().
+        local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        T.truthy(onPlay, "expected OnPlayNewMovie hook")
+        onPlay(env.battle, nil)
+        onPlay(env.battle, nil)
+        eq(#env.opened, 1)
 
         local foundChroma = false
         for _, p in ipairs(env.midParams) do

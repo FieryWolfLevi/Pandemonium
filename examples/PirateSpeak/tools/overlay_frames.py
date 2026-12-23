@@ -24,8 +24,10 @@ Workflow:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -378,6 +380,12 @@ def build_clip(
         "-",
         "-c:v",
         "libx264",
+        "-g",
+        "1",
+        "-bf",
+        "0",
+        "-tune",
+        "zerolatency",
         "-pix_fmt",
         "yuv420p",
         "-crf",
@@ -422,6 +430,42 @@ def build_clip(
     return len(frame_map)
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def scan_png_overlays(frames_root: Path) -> tuple[str, list[dict[str, Any]]] | None:
+    png_root = frames_root / "PNG_Overlays"
+    manifest_path = png_root / "png_manifest.json"
+    if not manifest_path.is_file():
+        return None
+    meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+    target_prefix = str(meta.get("target_prefix") or "Content/Bacchus/Art/Character/Fam/Texture").strip("/")
+    results: list[dict[str, Any]] = []
+    for item in meta.get("files", []):
+        rel = str(item["rel"])
+        orig_sha = str(item["orig_sha256"])
+        fp = png_root / rel
+        if not fp.exists():
+            status = "deleted"
+        elif sha256_file(fp) == orig_sha:
+            status = "untouched"
+        else:
+            status = "edited"
+        results.append({
+            "rel": rel,
+            "path": fp,
+            "status": status,
+            "width": item.get("width"),
+            "height": item.get("height"),
+        })
+    return target_prefix, results
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     frames_root = Path(args.frames).resolve()
     out_root = Path(args.output).resolve()
@@ -461,6 +505,25 @@ def cmd_build(args: argparse.Namespace) -> int:
                 prev_path = Path(args.preview_dir).resolve() / rel
                 build_preview_clip(clip_dir, meta, prev_path, args.crf)
 
+    png_copied = 0
+    png_skipped = 0
+    png_scan = scan_png_overlays(frames_root)
+    if png_scan is not None and not args.clip:
+        target_prefix, png_items = png_scan
+        overlays_mod_root = MOD_DIR / "overlays"
+        for item in png_items:
+            if item["status"] != "edited":
+                png_skipped += 1
+                continue
+            src_png: Path = item["path"]
+            if not png_has_alpha(src_png):
+                print(f"    WARN: PNG overlay {item['rel']} has no alpha channel (may draw opaque box)", file=sys.stderr)
+            dst_png = overlays_mod_root / target_prefix / item["rel"]
+            dst_png.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_png, dst_png)
+            png_copied += 1
+        print(f"PNG overlays: {png_copied} edited copied, {png_skipped} untouched/deleted skipped.")
+
     print(f"\nDone: {built} overlay .mp4(s) built, {skipped} untouched clip(s) skipped.")
     return 0
 
@@ -491,6 +554,12 @@ def build_preview_clip(clip_dir: Path, meta: dict[str, Any], out_path: Path, crf
         "-",
         "-c:v",
         "libx264",
+        "-g",
+        "1",
+        "-bf",
+        "0",
+        "-tune",
+        "zerolatency",
         "-pix_fmt",
         "yuv420p",
         "-crf",
@@ -598,6 +667,16 @@ def cmd_stats(args: argparse.Namespace) -> int:
         f"\nClips: {len(items)} total ({complete} done, {partial} partial, {untouched} untouched)\n"
         f"Frames: {tot_raw} original -> {tot_uniq} unique (-{pct:.1f}%) | {tot_drawn}/{tot_uniq} drawn"
     )
+    png_scan = scan_png_overlays(frames_root)
+    if png_scan is not None and not args.clip:
+        _, png_items = png_scan
+        n_edit = sum(1 for x in png_items if x["status"] == "edited")
+        n_untouched = sum(1 for x in png_items if x["status"] == "untouched")
+        n_deleted = sum(1 for x in png_items if x["status"] == "deleted")
+        print(
+            f"PNG overlays: {len(png_items)} total "
+            f"({n_edit} edited, {n_untouched} untouched, {n_deleted} deleted)"
+        )
     return 0
 
 
