@@ -47,6 +47,79 @@ MOOD_PRESETS: dict[str, dict[str, float]] = {
 
 DEFAULT_GAIN_DB = 8.2
 DEFAULT_REFERENCE_SUBDIR = Path("reference/assets/PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Audio/Voice")
+DEFAULT_REFERENCE_AUDIO_SUBDIR = Path("reference/assets/PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Audio")
+AUDIO_EXTENSIONS = (".ogg", ".wav", ".mp3", ".flac")
+
+CATEGORY_ORDER = (
+    "voice_dialogue",
+    "voice_nonverbal",
+    "voice_unscripted",
+    "sfx_vocal",
+    "sfx",
+    "bgm",
+    "me",
+)
+
+CATEGORY_INFO: dict[str, dict[str, str]] = {
+    "voice_dialogue": {
+        "bus": "voice",
+        "mode": "TTS (default)",
+        "folder": "replace/Content/Bacchus/Audio/Voice",
+        "description": "Spoken dialogue lines dubbed by default.",
+    },
+    "voice_nonverbal": {
+        "bus": "voice",
+        "mode": "TTS (opt-in)",
+        "folder": "replace/Content/Bacchus/Audio/Voice",
+        "description": "Non-verbal laughs, hums ('mmh'), groans, and puke reactions (pass --include-nonverbal).",
+    },
+    "voice_unscripted": {
+        "bus": "voice",
+        "mode": "Manual / add text",
+        "folder": "replace/Content/Bacchus/Audio/Voice",
+        "description": "Voice WAVs without a matching dialogue text entry.",
+    },
+    "sfx_vocal": {
+        "bus": "sfx",
+        "mode": "Manual audio",
+        "folder": "replace/Content/Bacchus/Audio/SE",
+        "description": "Character/vocal SFX (vomit, kiss, cheers/drinking reactions) to swap for voice/gender changes.",
+    },
+    "sfx": {
+        "bus": "sfx",
+        "mode": "Manual audio",
+        "folder": "replace/Content/Bacchus/Audio/SE",
+        "description": "UI, gameplay, ambient, and footstep sound effects.",
+    },
+    "bgm": {
+        "bus": "music",
+        "mode": "Manual audio",
+        "folder": "replace/Content/Bacchus/Audio/BGM",
+        "description": "Background music tracks.",
+    },
+    "me": {
+        "bus": "music",
+        "mode": "Manual audio",
+        "folder": "replace/Content/Bacchus/Audio/ME",
+        "description": "Short music stingers / jingles.",
+    },
+}
+
+VOCAL_SFX_STEMS = {
+    "BATTLE_TRICK_PUKEYKISS_000",
+    "BATTLE_TRICK_PUKEYKISS_010",
+    "BATTLE_TRICK_PUKEYKISS_020",
+    "BATTLE_TRICK_PUKEYKISS_030",
+    "CheersReaction",
+    "DrinkingReaction",
+    "Kiss",
+    "KeyPuke",
+    "PaperPuke",
+    "PlayerVomit",
+    "PlayerVomit_Toilet",
+    "LEVEL4_OVERKILL_PUKE_SE",
+    "T_PLAYER_PUKEYKISS_A_SE",
+}
 
 # Audio analysis settings for calibration.
 ANALYSIS_SR = 16000
@@ -457,13 +530,242 @@ def find_reference_dir(mod_dir: Path, explicit: str | None) -> Path | None:
     return None
 
 
+def find_reference_audio_root(mod_dir: Path, ref_dir: Path | None) -> Path | None:
+    if ref_dir is not None:
+        if ref_dir.name == "Voice" and ref_dir.parent.name == "Audio":
+            return ref_dir.parent
+        if ref_dir.name == "Audio" and (ref_dir / "Voice").is_dir():
+            return ref_dir
+    workspace_root = mod_dir.parents[1] if len(mod_dir.parents) >= 2 else mod_dir
+    for candidate in (workspace_root / DEFAULT_REFERENCE_AUDIO_SUBDIR, Path.cwd() / DEFAULT_REFERENCE_AUDIO_SUBDIR):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def entry_category(item: dict) -> str:
+    cat = item.get("category")
+    if isinstance(cat, str) and cat:
+        return cat
+    mood = item.get("mood", "normal")
+    text = (item.get("tts_text") or "").strip()
+    return "voice_nonverbal" if (mood == "skip" or not text) else "voice_dialogue"
+
+
+def entry_replace_relpath(item: dict) -> str:
+    rel = item.get("replace_relpath")
+    if isinstance(rel, str) and rel:
+        return rel
+    return f"Content/Bacchus/Audio/Voice/{item['voice_key']}"
+
+
+def entry_output_path(item: dict, mod_dir: Path, out_dir: Path, custom_out_dir: bool, fmt: str) -> Path:
+    cat = entry_category(item)
+    rel = entry_replace_relpath(item)
+    if custom_out_dir and cat in ("voice_dialogue", "voice_nonverbal", "voice_unscripted"):
+        return out_dir / f"{Path(rel).name}.{fmt}"
+    return mod_dir / "replace" / f"{rel}.{fmt}"
+
+
+def entry_has_replacement(item: dict, mod_dir: Path, out_dir: Path, custom_out_dir: bool) -> bool:
+    base = entry_output_path(item, mod_dir, out_dir, custom_out_dir, "ogg").with_suffix("")
+    return any(base.with_suffix(ext).is_file() for ext in AUDIO_EXTENSIONS)
+
+
+def resolve_reference_wav(item: dict, ref_dir: Path | None, ref_audio_root: Path | None) -> Path | None:
+    rel = entry_replace_relpath(item)
+    marker = "Content/Bacchus/Audio/"
+    if ref_audio_root is not None and rel.startswith(marker):
+        candidate = ref_audio_root / f"{rel[len(marker):]}.wav"
+        if candidate.is_file():
+            return candidate
+    if ref_dir is not None:
+        stem = item.get("key") or Path(rel).name
+        candidate = ref_dir / f"{stem}.wav"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as wf:
+        return round(wf.getnframes() / wf.getframerate(), 2)
+
+
+def scaffold_audio_dirs(mod_dir: Path) -> list[Path]:
+    base = mod_dir / "replace" / "Content" / "Bacchus" / "Audio"
+    targets = [base / "Voice", base / "BGM", base / "ME", base / "SE", base / "SE" / "Footstep"]
+    for d in targets:
+        d.mkdir(parents=True, exist_ok=True)
+    return targets
+
+
+def print_status(entries: list[dict], mod_dir: Path, out_dir: Path, custom_out_dir: bool) -> None:
+    counts: dict[str, int] = {}
+    present: dict[str, int] = {}
+    for item in entries:
+        cat = entry_category(item)
+        counts[cat] = counts.get(cat, 0) + 1
+        if entry_has_replacement(item, mod_dir, out_dir, custom_out_dir):
+            present[cat] = present.get(cat, 0) + 1
+    ordered = list(CATEGORY_ORDER) + sorted(c for c in counts if c not in CATEGORY_INFO)
+    print(f"Audio catalog status ({len(entries)} total entries):")
+    print(f"  {'category':<18} {'count':>5} {'found':>5}  {'bus':<6} {'mode':<18} folder")
+    for cat in ordered:
+        n = counts.get(cat, 0)
+        if n == 0 and cat not in CATEGORY_INFO:
+            continue
+        info = CATEGORY_INFO.get(cat, {"bus": "?", "mode": "?", "folder": "?"})
+        print(f"  {cat:<18} {n:>5} {present.get(cat, 0):>5}  {info['bus']:<6} {info['mode']:<18} {info['folder']}")
+    print("\nCategory notes:")
+    for cat in ordered:
+        if cat in CATEGORY_INFO:
+            print(f"  - {cat}: {CATEGORY_INFO[cat]['description']}")
+
+
+def print_category_entries(entries: list[dict], category: str, mod_dir: Path, out_dir: Path, custom_out_dir: bool) -> int:
+    matched = [item for item in entries if entry_category(item) == category]
+    if not matched:
+        print(f"[warn] No entries found for category '{category}'. Known: {', '.join(CATEGORY_ORDER)}")
+        return 1
+    print(f"Entries in '{category}' ({len(matched)}):")
+    for item in matched:
+        mark = "OK " if entry_has_replacement(item, mod_dir, out_dir, custom_out_dir) else "   "
+        dur = item.get("target_duration")
+        dur_s = f"{dur:.2f}s" if isinstance(dur, (int, float)) else "?"
+        text = (item.get("tts_text") or "").strip()
+        extra = f" | {text}" if text else ""
+        rec = f" [recommended_mood={item['recommended_mood']}]" if item.get("recommended_mood") else ""
+        print(f"  {mark}{item['voice_key']} ({dur_s}){rec}{extra}")
+    return 0
+
+
+def sync_reference_catalog(script_path: Path, ref_audio_path: Path) -> int:
+    if not ref_audio_path.is_dir():
+        print(f"[error] Reference Audio directory not found: {ref_audio_path}", file=sys.stderr)
+        return 1
+    entries = json.loads(script_path.read_text(encoding="utf-8"))
+    by_rel = {entry_replace_relpath(item): item for item in entries}
+    by_key = {item["voice_key"]: item for item in entries}
+    added = 0
+    for wav_path in sorted(ref_audio_path.rglob("*.wav")):
+        rel = wav_path.relative_to(ref_audio_path)
+        top = rel.parts[0]
+        if top not in ("Voice", "SE", "BGM", "ME"):
+            continue
+        rel_no_ext = rel.with_suffix("").as_posix()
+        replace_rel = f"Content/Bacchus/Audio/{rel_no_ext}"
+        if replace_rel in by_rel:
+            continue
+        stem = wav_path.stem
+        vkey = stem if top == "Voice" else rel_no_ext
+        if vkey in by_key:
+            continue
+        dur = wav_duration(wav_path)
+        if top == "Voice":
+            rec = {
+                "voice_key": vkey,
+                "group": "Voice_Unscripted",
+                "key": stem,
+                "sound_target": f"/Game/Bacchus/Audio/Voice/{stem}",
+                "replace_relpath": replace_rel,
+                "target_duration": dur,
+                "category": "voice_unscripted",
+                "bus": "voice",
+                "default_enabled": False,
+                "tts_supported": False,
+                "mood": "skip",
+                "tts_text": "",
+                "skip_reason": "unscripted_voice",
+                "notes": "Voice WAV with no matching dialogue text entry; add tts_text or replace manually.",
+            }
+        elif top == "SE":
+            sub_no_ext = rel.relative_to("SE").with_suffix("").as_posix()
+            is_vocal = stem in VOCAL_SFX_STEMS
+            is_footstep = len(rel.parts) > 2 and rel.parts[1] == "Footstep"
+            rec = {
+                "voice_key": vkey,
+                "group": "SE_Vocal" if is_vocal else ("SE_Footstep" if is_footstep else "SE"),
+                "key": stem,
+                "sound_target": f"/Game/Bacchus/Audio/SE/{sub_no_ext}",
+                "replace_relpath": replace_rel,
+                "target_duration": dur,
+                "category": "sfx_vocal" if is_vocal else "sfx",
+                "bus": "sfx",
+                "default_enabled": False,
+                "tts_supported": False,
+                "mood": "skip",
+                "tts_text": "",
+                "skip_reason": "manual_audio_vocal_sfx" if is_vocal else "manual_audio_sfx",
+            }
+            if is_vocal:
+                rec["notes"] = "Character/vocal SFX; replace manually when swapping character voice/gender."
+        elif top == "BGM":
+            rec = {
+                "voice_key": vkey,
+                "group": "BGM",
+                "key": stem,
+                "sound_target": f"/Game/Bacchus/Audio/BGM/{stem}",
+                "replace_relpath": replace_rel,
+                "target_duration": dur,
+                "category": "bgm",
+                "bus": "music",
+                "default_enabled": False,
+                "tts_supported": False,
+                "mood": "skip",
+                "tts_text": "",
+                "skip_reason": "manual_audio_bgm",
+            }
+        else:
+            rec = {
+                "voice_key": vkey,
+                "group": "ME",
+                "key": stem,
+                "sound_target": f"/Game/Bacchus/Audio/ME/{stem}",
+                "replace_relpath": replace_rel,
+                "target_duration": dur,
+                "category": "me",
+                "bus": "music",
+                "default_enabled": False,
+                "tts_supported": False,
+                "mood": "skip",
+                "tts_text": "",
+                "skip_reason": "manual_audio_me",
+            }
+        entries.append(rec)
+        by_rel[replace_rel] = rec
+        by_key[vkey] = rec
+        added += 1
+    if added > 0:
+        script_path.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"Synced reference Audio tree: {added} new entr{'y' if added == 1 else 'ies'} added (total: {len(entries)}).")
+    return 0
+
+
+def format_skipped_summary(skipped_by_cat: dict[str, int]) -> str:
+    if not skipped_by_cat:
+        return "none"
+    parts = []
+    ordered = list(CATEGORY_ORDER) + sorted(c for c in skipped_by_cat if c not in CATEGORY_INFO)
+    for cat in ordered:
+        n = skipped_by_cat.get(cat, 0)
+        if n <= 0:
+            continue
+        if cat == "voice_nonverbal":
+            parts.append(f"{cat}: {n} (pass --include-nonverbal to dub)")
+        else:
+            parts.append(f"{cat}: {n}")
+    return ", ".join(parts)
+
+
 def main() -> int:
     script_dir = Path(__file__).resolve().parent
     mod_dir = script_dir.parent
+    default_out_dir = mod_dir / "replace" / "Content" / "Bacchus" / "Audio" / "Voice"
 
-    parser = argparse.ArgumentParser(description="Generate Pirate-Japanese VOICEVOX dubs for PirateSpeak.")
+    parser = argparse.ArgumentParser(description="Generate Pirate-Japanese VOICEVOX dubs and manage the full game audio catalog for PirateSpeak.")
     parser.add_argument("--script", type=Path, default=script_dir / "pirate_ja_voices.json", help="Path to pirate_ja_voices.json")
-    parser.add_argument("--out-dir", type=Path, default=mod_dir / "replace" / "Content" / "Bacchus" / "Audio" / "Voice", help="Output folder for voice files")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Override output folder for Voice files (default: replace/Content/Bacchus/Audio/Voice)")
     parser.add_argument("--reference-dir", default=None, help="Folder containing the original <KEY>.wav voice files (enables per-clip calibration)")
     parser.add_argument("--no-calibrate", action="store_true", help="Use only the fixed mood presets; do not calibrate per clip against reference WAVs")
     parser.add_argument("--calibration-passes", type=int, default=4, help="Maximum synthesis passes per clip (default: 4; stops early when matched)")
@@ -474,32 +776,68 @@ def main() -> int:
     parser.add_argument("--speaker-id", type=int, default=None, help="Explicit VOICEVOX speaker ID (skips name lookup)")
     parser.add_argument("--format", choices=("ogg", "wav"), default="ogg", help="Output audio format (default: ogg)")
     parser.add_argument("--ogg-quality", type=int, default=5, help="Vorbis quality 0..10 for ogg (default: 5)")
+    parser.add_argument("--include-nonverbal", action="store_true", help="Also generate voice_nonverbal clips ('mmh', laughs, groans, puke reactions)")
+    parser.add_argument("--categories", default="", help="Comma-separated categories to generate (default: voice_dialogue, or +voice_nonverbal with --include-nonverbal)")
+    parser.add_argument("--status", "--list-categories", dest="status", action="store_true", help="Show counts and replacement coverage for all audio categories")
+    parser.add_argument("--list-category", default="", help="List all entries in one category (e.g. voice_nonverbal, sfx_vocal, bgm, me)")
+    parser.add_argument("--scaffold-audio-dirs", action="store_true", help="Create empty replace/Content/Bacchus/Audio/{Voice,BGM,ME,SE,SE/Footstep} folders")
+    parser.add_argument("--sync-reference", type=Path, default=None, help="Scan a Content/Bacchus/Audio reference folder and append any new WAVs to --script")
     parser.add_argument("--overwrite", action="store_true", help="Re-generate files that already exist")
     parser.add_argument("--limit", type=int, default=0, help="Stop after generating N clips (0 = all)")
     parser.add_argument("--only", default="", help="Comma-separated list of voice_keys to generate")
     parser.add_argument("--dry-run", action="store_true", help="Print what would be generated without calling VOICEVOX")
     args = parser.parse_args()
 
+    custom_out_dir = args.out_dir is not None
+    out_dir = args.out_dir if custom_out_dir else default_out_dir
+
+    if args.scaffold_audio_dirs:
+        created = scaffold_audio_dirs(mod_dir)
+        print("Scaffolded audio folders:")
+        for d in created:
+            print(f"  {d}")
+        if not args.status and not args.list_category and args.sync_reference is None and not args.dry_run:
+            return 0
+
+    if args.sync_reference is not None:
+        return sync_reference_catalog(args.script, args.sync_reference.expanduser())
+
+    entries = json.loads(args.script.read_text(encoding="utf-8"))
+
+    if args.status:
+        print_status(entries, mod_dir, out_dir, custom_out_dir)
+        if not args.list_category:
+            return 0
+
+    if args.list_category:
+        return print_category_entries(entries, args.list_category.strip(), mod_dir, out_dir, custom_out_dir)
+
     if args.format == "ogg" and not args.dry_run and shutil.which("ffmpeg") is None:
         print("[error] ffmpeg is required for --format ogg (or pass --format wav).", file=sys.stderr)
         return 1
 
-    entries = json.loads(args.script.read_text(encoding="utf-8"))
+    if args.categories.strip():
+        allowed_categories = {c.strip() for c in args.categories.split(",") if c.strip()}
+    else:
+        allowed_categories = {"voice_dialogue"}
+        if args.include_nonverbal:
+            allowed_categories.add("voice_nonverbal")
     only_set = {k.strip() for k in args.only.split(",") if k.strip()} if args.only else None
 
     queue = []
-    skipped_mood = 0
+    skipped_by_cat: dict[str, int] = {}
     for item in entries:
         vkey = item["voice_key"]
-        mood = item.get("mood", "normal")
+        cat = entry_category(item)
         text = (item.get("tts_text") or "").strip()
         if only_set is not None and vkey not in only_set:
             continue
-        if mood == "skip" or not text:
-            skipped_mood += 1
+        if cat not in allowed_categories or not text:
+            skipped_by_cat[cat] = skipped_by_cat.get(cat, 0) + 1
             continue
         queue.append(item)
 
+    skipped_total = sum(skipped_by_cat.values())
     if args.limit > 0:
         queue = queue[: args.limit]
 
@@ -511,17 +849,25 @@ def main() -> int:
             ref_dir = find_reference_dir(mod_dir, args.reference_dir)
             if ref_dir is None:
                 print("[warn] Original voice WAVs not found; per-clip calibration disabled. Use --reference-dir PATH to enable it.")
+    ref_audio_root = find_reference_audio_root(mod_dir, ref_dir)
 
-    calibrate = ref_dir is not None and np is not None and not args.no_calibrate
+    calibrate = (ref_dir is not None or ref_audio_root is not None) and np is not None and not args.no_calibrate
 
     if args.dry_run:
-        ref_hits = sum(1 for item in queue if calibrate and (ref_dir / f"{item['voice_key']}.wav").is_file())
+        ref_hits = sum(1 for item in queue if calibrate and resolve_reference_wav(item, ref_dir, ref_audio_root) is not None)
         mode = f"per-clip calibration ({ref_hits}/{len(queue)} have reference WAVs)" if calibrate else "mood presets only"
-        print(f"[dry-run] Would generate {len(queue)} {args.format} file(s) into {args.out_dir} (skipped {skipped_mood} non-verbal) using {mode}.")
+        print(f"[dry-run] Would generate {len(queue)} {args.format} file(s) using {mode}.")
+        print(f"          Categories queued: {', '.join(sorted(allowed_categories))}")
+        print(f"          Skipped {skipped_total}: {format_skipped_summary(skipped_by_cat)}")
         if calibrate:
-            print(f"           Reference folder: {ref_dir}")
+            print(f"          Reference folder: {ref_dir or ref_audio_root}")
         for item in queue[:10]:
-            print(f"  {item['voice_key']}.{args.format} [{item['mood']}]: {item['tts_text']}")
+            cat = entry_category(item)
+            mood = item.get("mood", "normal")
+            if mood == "skip":
+                mood = item.get("recommended_mood") or "normal"
+            out_path = entry_output_path(item, mod_dir, out_dir, custom_out_dir, args.format)
+            print(f"  {out_path.name} [{cat}/{mood}]: {item['tts_text']}")
         return 0
 
     base_url = args.url.rstrip("/")
@@ -530,11 +876,9 @@ def main() -> int:
     else:
         speaker_id, label = resolve_speaker_id(base_url, args.speaker_name, args.style_name, DEFAULT_SPEAKER_ID)
 
+    print(f"VOICEVOX Engine: {base_url} | Speaker: {label} | Clips: {len(queue)} | Skipped {skipped_total}: {format_skipped_summary(skipped_by_cat)}")
     if calibrate:
-        print(f"VOICEVOX Engine: {base_url} | Speaker: {label} | Clips: {len(queue)} (skipped {skipped_mood} non-verbal)")
-        print(f"Calibrating per clip against reference WAVs: {ref_dir} (max {args.calibration_passes} passes)")
-    else:
-        print(f"VOICEVOX Engine: {base_url} | Speaker: {label} | Clips: {len(queue)} (skipped {skipped_mood} non-verbal)")
+        print(f"Calibrating per clip against reference WAVs: {ref_dir or ref_audio_root} (max {args.calibration_passes} passes)")
 
     generated = 0
     existing = 0
@@ -545,15 +889,18 @@ def main() -> int:
     for idx, item in enumerate(queue, 1):
         vkey = item["voice_key"]
         mood = item.get("mood", "normal")
-        out_path = args.out_dir / f"{vkey}.{args.format}"
+        if mood == "skip":
+            mood = item.get("recommended_mood") or "normal"
+        out_path = entry_output_path(item, mod_dir, out_dir, custom_out_dir, args.format)
         if out_path.exists() and not args.overwrite:
             existing += 1
             continue
         try:
             target = None
+            best = None
             if calibrate:
-                ref_wav = ref_dir / f"{vkey}.wav"
-                if ref_wav.is_file():
+                ref_wav = resolve_reference_wav(item, ref_dir, ref_audio_root)
+                if ref_wav is not None:
                     target = analyze_audio(ref_wav)
                     best = calibrate_clip(
                         base_url, speaker_id, item["tts_text"], mood, target,
@@ -563,8 +910,6 @@ def main() -> int:
                     source_metrics = best["metrics"]
                     passes_used = best["passes_used"]
                     gain_db = clamp(target["rms_db"] - source_metrics["rms_db"], -10.0, 18.0)
-                else:
-                    best = None
 
             if target is None:
                 wav_bytes = synthesize_wav(base_url, speaker_id, item["tts_text"], mood)
@@ -590,10 +935,9 @@ def main() -> int:
             print(f"[error] {vkey}: {exc}", file=sys.stderr)
 
     if generated > 0 or existing > 0:
-        marker = (args.out_dir.parents[3] / ".voices_ready") if len(args.out_dir.parents) > 3 else None
-        if marker is not None:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text("ok\n", encoding="utf-8")
+        marker = mod_dir / "replace" / ".voices_ready"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("ok\n", encoding="utf-8")
 
     if calibrated:
         def summarize(pairs: list[dict]) -> tuple[float, ...]:
@@ -609,7 +953,7 @@ def main() -> int:
             n = len(after_errors)
             print(f"After calibration MAE ({n} clips): " + " | ".join(f"{l}: {v:.2f}" for l, v in zip(labels, a)))
 
-    print(f"Done! Generated: {generated}, Already existed: {existing}, Failed: {failed}, Skipped non-verbal: {skipped_mood}")
+    print(f"Done! Generated: {generated}, Already existed: {existing}, Failed: {failed}, Skipped: {skipped_total} ({format_skipped_summary(skipped_by_cat)})")
     print("Reminder: include credit 'VOICEVOX:春歌ナナ' when distributing generated voice files.")
     return 0 if failed == 0 else 1
 

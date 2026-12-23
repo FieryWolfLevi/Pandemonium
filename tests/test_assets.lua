@@ -963,3 +963,40 @@ test("assets: texture() pins imported Texture2D in GameInstance.ReferencedObject
         if not ok then error(err, 0) end
     end)
 end)
+
+test("assets: replaceFromFolder maps replace/Content/Bacchus/Audio subfolders with per-bus targets", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "replace/Content/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_000.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/BGM/bgm010.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/ME/me001.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/SE/ClickButton.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/SE/Footstep/Footstep_Bar_L.ogg", "ogg")
+    local calls = {}
+    local audio = {
+        replace = function(target, file, opts)
+            calls[#calls + 1] = { target = target, file = file, bus = opts and opts.bus }
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local mod = newMod(env, "AudioBusMod", dir, newConflicts(), { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/Voice", { bus = "voice" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/BGM", { bus = "music" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/ME", { bus = "music" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/SE", { bus = "sfx" })
+        eq(n, 2); eq(errs, nil)
+
+        local byTarget = {}
+        for _, c in ipairs(calls) do byTarget[c.target] = c end
+        eq(byTarget["BAR_F_NEXTBATTLE_PHASE000_000"].bus, "voice")
+        eq(byTarget["/Game/Bacchus/Audio/BGM/bgm010"].bus, "music")
+        eq(byTarget["/Game/Bacchus/Audio/ME/me001"].bus, "music")
+        eq(byTarget["/Game/Bacchus/Audio/SE/ClickButton"].bus, "sfx")
+        eq(byTarget["/Game/Bacchus/Audio/SE/Footstep/Footstep_Bar_L"].bus, "sfx")
+        mod.assets.restoreAll()
+    end)
+end)

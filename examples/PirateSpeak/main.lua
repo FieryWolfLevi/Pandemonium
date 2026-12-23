@@ -68,17 +68,32 @@ local function init()
             Mod.log.warn("Overlay warnings from overlays/: %s", formatErr(overlayErr))
         end
 
-        local marker = Mod.dir and io.open(Mod.dir .. "replace/.voices_ready", "r")
-        if marker then
+        local function loadMarkedAudio(markerName, folders, busName, label)
+            local marker = Mod.dir and io.open(Mod.dir .. "replace/" .. markerName, "r")
+            if not marker then return end
             marker:close()
-            local voiceCount, voiceErr = Mod.assets.replaceFromFolder("replace", { bus = "voice" })
-            if voiceCount and voiceCount > 0 then
-                Mod.log.info("Loaded %d Pirate-Japanese voice replacement(s).", voiceCount)
+            local total = 0
+            local warnings = {}
+            for _, relFolder in ipairs(folders) do
+                local count, err = Mod.assets.replaceFromFolder(relFolder, { bus = busName })
+                if count and count > 0 then
+                    total = total + count
+                end
+                if err then
+                    warnings[#warnings + 1] = formatErr(err)
+                end
             end
-            if voiceErr then
-                Mod.log.warn("Could not load voice replacements from replace/: %s", formatErr(voiceErr))
+            if total > 0 then
+                Mod.log.info("Loaded %d %s replacement(s).", total, label)
+            end
+            if #warnings > 0 then
+                Mod.log.warn("Could not load %s replacements: %s", label, table.concat(warnings, "; "))
             end
         end
+
+        loadMarkedAudio(".voices_ready", { "replace/Content/Bacchus/Audio/Voice" }, "voice", "Pirate-Japanese voice")
+        loadMarkedAudio(".music_ready", { "replace/Content/Bacchus/Audio/BGM", "replace/Content/Bacchus/Audio/ME" }, "music", "music")
+        loadMarkedAudio(".sfx_ready", { "replace/Content/Bacchus/Audio/SE" }, "sfx", "SFX")
     end
 end
 

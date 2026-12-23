@@ -134,6 +134,8 @@ local function exportContentPath(path)
     local rel = path:gsub("\\", "/"):gsub("^/+", ""):gsub("^%./", "")
     local _, projectEnd = ("/" .. rel:lower()):find("/" .. EXPORT_PROJECT .. "/content/", 1, true)
     if projectEnd then return rel:sub(projectEnd) end
+    local _, replaceContentEnd = ("/" .. rel:lower()):find("/replace/content/", 1, true)
+    if replaceContentEnd then return rel:sub(replaceContentEnd) end
     if rel:lower():sub(1, 14) == "assets_export/" then rel = rel:sub(15) end
     if rel:lower():sub(1, 8) == "content/" then return rel:sub(9) end
 end

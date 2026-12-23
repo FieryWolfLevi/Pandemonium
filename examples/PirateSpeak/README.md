@@ -35,16 +35,40 @@ Two one-command scripts wrap `tools/overlay_frames.py` (which also exposes `stat
    ```
 5. Launch or reload the game — `main.lua` loads everything under `overlays/` with `{ overlay = true }`.
 
-## Generating the Pirate-Japanese Voice Dub
+## Generating Voices & Replacing Any Game Audio
+
+`tools/pirate_ja_voices.json` catalogs all **890** audio files in the game, clearly tagged by `category` so modders can swap only spoken lines, dub non-verbal reactions too (e.g., for a male/different character voice), or replace music and SFX:
+
+| Category | Count | Mixer Bus | Mode | Folder |
+|---|---:|---|---|---|
+| `voice_dialogue` | 665 | `voice` | TTS (default) | `replace/Content/Bacchus/Audio/Voice` |
+| `voice_nonverbal` | 33 | `voice` | TTS (opt-in) | `replace/Content/Bacchus/Audio/Voice` |
+| `voice_unscripted` | 11 | `voice` | Manual / add text | `replace/Content/Bacchus/Audio/Voice` |
+| `sfx_vocal` | 13 | `sfx` | Manual audio | `replace/Content/Bacchus/Audio/SE` |
+| `sfx` | 131 | `sfx` | Manual audio | `replace/Content/Bacchus/Audio/SE` |
+| `bgm` | 31 | `music` | Manual audio | `replace/Content/Bacchus/Audio/BGM` |
+| `me` | 6 | `music` | Manual audio | `replace/Content/Bacchus/Audio/ME` |
 
 1. Start a local [VOICEVOX](https://voicevox.hiroshiba.jp/) Engine (default `http://127.0.0.1:50021`) and make sure `ffmpeg` is on your `PATH` (or pass `--format wav`). Install `numpy` (`python3 -m pip install numpy`) to enable per-clip calibration.
-2. Run:
+2. Inspect the catalog or scaffold empty replacement folders anytime:
+   ```sh
+   python3 tools/generate_voices.py --status
+   python3 tools/generate_voices.py --list-category voice_nonverbal
+   python3 tools/generate_voices.py --list-category sfx_vocal
+   python3 tools/generate_voices.py --scaffold-audio-dirs
+   ```
+   If the game adds new WAVs in an update, run `python3 tools/generate_voices.py --sync-reference <path-to-Content/Bacchus/Audio>` to append them without overwriting your edits.
+3. Generate the voice dub:
    ```sh
    python3 tools/generate_voices.py
    ```
-   This renders the Pirate-Japanese lines with **Haruka Nana (春歌ナナ)** into `replace/Content/Bacchus/Audio/Voice/<KEY>.ogg` (skipping non-verbal laughs/groans/puke SFX so the original reactions remain intact).
+   - Default generates the 665 `voice_dialogue` clips with **Haruka Nana (春歌ナナ)** into `replace/Content/Bacchus/Audio/Voice/<KEY>.ogg` (skipping non-verbal laughs/hums/groans/puke SFX so the original reactions remain intact).
+   - Pass `--include-nonverbal` (or `--categories voice_dialogue,voice_nonverbal`) to also dub the 33 `voice_nonverbal` reactions using each entry's `recommended_mood` (useful when swapping to a completely different voice/gender).
    - If the original game voice WAVs are found (default: `reference/assets/PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Audio/Voice` in the workspace, or pass `--reference-dir PATH`), each line is tuned per clip for duration, pauses, pitch, intonation, and loudness. Pass `--no-calibrate` to use only the fixed mood presets, or `--verbose-calibration` to inspect the per-pass measurements.
-3. Place a `.voices_ready` marker file in `replace/` and launch or reload the game — `main.lua` automatically loads any voice files present in `replace/` onto the `"voice"` bus.
+4. Enable replacement folders by placing marker files in `replace/` (the generator creates `.voices_ready` automatically):
+   - `replace/.voices_ready` → loads `replace/Content/Bacchus/Audio/Voice` on the `"voice"` bus.
+   - `replace/.music_ready` → loads `replace/Content/Bacchus/Audio/BGM` and `replace/Content/Bacchus/Audio/ME` on the `"music"` bus.
+   - `replace/.sfx_ready` → loads `replace/Content/Bacchus/Audio/SE` (including `Footstep/` and `sfx_vocal` clips) on the `"sfx"` bus.
 
 ## Editing Translations
 
