@@ -737,4 +737,240 @@ test("drinks-ext: hideAbv hides and restores Points and Image_67 on board drink 
     eq(pt2.vis, 3)
 end)
 
+test("drinks-ext: Sinoff Ice -1 ABV applies via SelectedGlassBoth + drink event, handles consecutive shots, guards post-drink, and re-hooks on Blueprint reload", function()
+    resetEngine()
+    local hooks = {}
+    local unregistered = {}
+    local nextHookId = 1
+    local gameListeners = {}
+    local clsAddrMap = {
+        ["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 1001,
+        ["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C"] = 2001,
+    }
+    rawset(_G, "StaticFindObject", function(path)
+        local addr = clsAddrMap[path]
+        if addr then
+            return { GetAddress = function() return addr end, IsValid = function() return true end }
+        end
+        return nil
+    end)
+    rawset(_G, "RegisterHook", function(path, pre, post)
+        local pId, poId = nextHookId, nextHookId + 1
+        nextHookId = nextHookId + 2
+        hooks[path] = { pre = pre, post = post, preId = pId, postId = poId }
+        return pId, poId
+    end)
+    rawset(_G, "UnregisterHook", function(id)
+        unregistered[id] = true
+        return true
+    end)
+
+    local drinkData = { DrinkID = 2001, Alcohol = 4 }
+    local playerStatus = {
+        AlcoholCurrent = 0,
+        AlcoholMax = 15,
+        bBusted = false,
+        SetCurrentAlcohol = function(self, v) self.AlcoholCurrent = v end,
+    }
+    local playerActor = {
+        DrinkerStatus = playerStatus,
+        GetFullName = function() return "BP_Drinker_Player_C /Game/Test.Drinker_Player" end,
+    }
+    local glass = {
+        SelectedBy = playerActor,
+        DrinkData = drinkData,
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BP_Glass_C" then return { glass } end
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function(cls)
+        if cls == "BCS_Drinker_Player" then return playerActor end
+        return nil
+    end)
+
+    local base = makeBase()
+    base.on = function(ev, fn)
+        gameListeners[ev] = gameListeners[ev] or {}
+        gameListeners[ev][#gameListeners[ev] + 1] = fn
+        return function() end
+    end
+    local modInfo = { id = "SinoffTest", cleanups = {} }
+    local modObj = makeMod(base)
+    local x = ext.forMod(modInfo, {}, modObj)
+    ext._installModifierHooks(modObj)
+
+    local sgb = hooks[ext.PATHS.selectedGlassBothActivate]
+    local cheerAct = hooks[ext.PATHS.cheerActivate]
+    local cheerEnd = hooks[ext.PATHS.cheerEnd]
+    local setupDeck = hooks[ext.PATHS.setupDrinkDeck]
+    T.truthy(sgb and cheerAct and cheerEnd and setupDeck)
+    T.truthy(hooks[ext.PATHS.applyDrinkPlayer])
+
+    -- Turn 1: Sinoff Ice onConsume runs inside "drink" (Apply Drink Player never fires).
+    local h1 = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(h1.isActive(), true, "modifier queued during Turn 1 drink must survive Turn 1")
+
+    -- Post-drink guard: phase("SelectedGlassBoth") right after Turn 1's drink must NOT re-arm on Turn 1's glass.
+    drinkData.Alcohol = 4
+    for _, fn in ipairs(gameListeners.phase or {}) do fn("SelectedGlassBoth") end
+    eq(drinkData.Alcohol, 4, "phase handler must not re-arm on Turn 1's already-consumed glasses")
+
+    -- Turn 2: a fresh SelectedGlassBoth activation resets turnDrinkApplied even WITHOUT SetupDrinkDeck or Cheer:K2_OnEndAbility.
+    sgb.pre()
+    eq(drinkData.Alcohol, 3, "Turn 2 must receive -1 ABV via SelectedGlassBoth even without SetupDrinkDeck/CheerEnd")
+
+    -- Turn 2 drink event: consecutive Sinoff Ice queues mod #2 BEFORE game_drinks_ext's drink handler.
+    local h2 = assert(x.nextDrinkModifier({ target = "player", addAbv = -1, preventPuke = true }))
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(drinkData.Alcohol, 4, "Turn 2 drink event must restore Alcohol back to 4")
+    eq(h1.isActive(), false, "mod #1 must be consumed on Turn 2")
+    eq(h2.isActive(), true, "newly queued mod #2 must NOT be consumed on Turn 2")
+
+    -- Turn 3: Cheer:K2_ActivateAbilityFromEvent applies mod #2 (5 -> 4), drink event restores & consumes.
+    cheerEnd.post()
+    drinkData.Alcohol = 5
+    cheerAct.pre()
+    eq(drinkData.Alcohol, 4, "Turn 3 must receive -1 ABV via Cheer:K2_ActivateAbilityFromEvent")
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(drinkData.Alcohol, 5)
+    eq(h2.isActive(), false)
+
+    -- Round 2 Blueprint reload: SetupDrinkDeck detects new class addr, unregisters old hooks, re-hooks.
+    local oldSgbPreId = sgb.preId
+    clsAddrMap["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 9001
+    setupDeck.pre()
+    eq(unregistered[oldSgbPreId], true, "stale SelectedGlassBoth hook must be unregistered on Blueprint reload")
+    T.truthy(hooks[ext.PATHS.selectedGlassBothActivate].preId ~= oldSgbPreId, "SelectedGlassBoth must be re-hooked")
+
+    -- Round 2 same-address SerialNumber reload via BCS_MainGameSubsystem:Start: re-hooks Cheer/SelectedGlassBoth/Reroll unconditionally.
+    local gs = hooks[ext.PATHS.gameStart]
+    T.truthy(gs, "BCS_MainGameSubsystem:Start hook must be installed")
+    local sgbBeforeStart = hooks[ext.PATHS.selectedGlassBothActivate].preId
+    local cheerBeforeStart = hooks[ext.PATHS.cheerActivate].preId
+    local rerollHook = hooks[ext.PATHS.reroll]
+    T.truthy(rerollHook, "Reroll hook must be installed")
+    local rerollBeforeStart = rerollHook.preId
+    gs.pre()
+    eq(unregistered[sgbBeforeStart], true, "gameStart must unregister SelectedGlassBoth even with same class addr")
+    eq(unregistered[cheerBeforeStart], true, "gameStart must unregister Cheer even with same class addr")
+    eq(unregistered[rerollBeforeStart], true, "gameStart must unregister Reroll even with same class addr")
+    T.truthy(hooks[ext.PATHS.selectedGlassBothActivate].preId ~= sgbBeforeStart, "SelectedGlassBoth must be re-hooked on gameStart")
+    T.truthy(hooks[ext.PATHS.cheerActivate].preId ~= cheerBeforeStart, "Cheer must be re-hooked on gameStart")
+    T.truthy(hooks[ext.PATHS.reroll].preId ~= rerollBeforeStart, "Reroll must be re-hooked on gameStart")
+end)
+
+test("drinks-ext: Round 2 reload works even when startup StaticFindObject returned nil, and selectedGlassesFor uses GlassesOnBoard + addr + reverse select", function()
+    resetEngine()
+    local hooks = {}
+    local unregistered = {}
+    local nextHookId = 1
+    local gameListeners = {}
+    local clsAddrMap = {} -- intentionally empty at startup
+    rawset(_G, "StaticFindObject", function(path)
+        local addr = clsAddrMap[path]
+        if addr then
+            return { GetAddress = function() return addr end, IsValid = function() return true end }
+        end
+        return nil
+    end)
+    rawset(_G, "RegisterHook", function(path, pre, post)
+        local pId, poId = nextHookId, nextHookId + 1
+        nextHookId = nextHookId + 2
+        hooks[path] = { pre = pre, post = post, preId = pId, postId = poId }
+        return pId, poId
+    end)
+    rawset(_G, "UnregisterHook", function(id)
+        unregistered[id] = true
+        return true
+    end)
+
+    -- Two distinct wrapper tables representing the SAME player UObject (addr 500) and fam (addr 600).
+    local playerDrinkData = { DrinkID = 10, Alcohol = 4 }
+    local famDrinkData = { DrinkID = 20, Alcohol = 5 }
+    local playerStatus = { AlcoholCurrent = 0, AlcoholMax = 15, bBusted = false }
+    local playerActor = {
+        DrinkerStatus = playerStatus,
+        GetAddress = function() return 500 end,
+        GetFullName = function() return "BP_Drinker_Player_C /Game/Test.BP_PL0000_C_0" end,
+    }
+    local playerSelWrapper = {
+        GetAddress = function() return 500 end,
+        GetFullName = function() return "Object /Game/Test.OtherWrapperP" end,
+    }
+    local famActor = {
+        DrinkerStatus = { AlcoholCurrent = 0, AlcoholMax = 15, bBusted = false },
+        GetAddress = function() return 600 end,
+        GetFullName = function() return "BP_BT0000_C /Game/Test.BP_BT0000_C_1" end,
+    }
+    local famSelWrapper = {
+        GetAddress = function() return 600 end,
+        GetFullName = function() return "Object /Game/Test.OtherWrapperF" end,
+    }
+    local boardGlasses = {
+        { SelectedBy = playerSelWrapper, DrinkData = playerDrinkData },
+        { SelectedBy = famSelWrapper, DrinkData = famDrinkData },
+        GetArrayNum = function() return 2 end,
+    }
+    local mg = {
+        Player = playerActor,
+        Bartender = famActor,
+        bIsReverseGlassSelect = false,
+        GlassPlacementHandler = { GlassesOnBoard = boardGlasses },
+        GetFullName = function() return "BCS_MainGameSubsystem /Game/Test.Live" end,
+    }
+    rawset(_G, "FindAllOf", function(cls)
+        if cls == "BCS_MainGameSubsystem" then return { mg } end
+        if cls == "BP_Glass_C" then return {} end -- must NOT rely on FindAllOf("BP_Glass_C") when GlassesOnBoard exists
+        return {}
+    end)
+    rawset(_G, "FindFirstOf", function() return nil end)
+
+    local base = makeBase()
+    base.on = function(ev, fn)
+        gameListeners[ev] = gameListeners[ev] or {}
+        gameListeners[ev][#gameListeners[ev] + 1] = fn
+        return function() end
+    end
+    local modInfo = { id = "BoardMatchTest", cleanups = {} }
+    local modObj = makeMod(base)
+    local x = ext.forMod(modInfo, {}, modObj)
+    ext._installModifierHooks(modObj)
+
+    local sgb = hooks[ext.PATHS.selectedGlassBothActivate]
+    local setupDeck = hooks[ext.PATHS.setupDrinkDeck]
+    local gs = hooks[ext.PATHS.gameStart]
+    T.truthy(sgb and setupDeck and gs)
+
+    -- Normal select: player gets -1 on playerDrinkData via GlassesOnBoard + GetAddress() match.
+    local h1 = assert(x.nextDrinkModifier({ target = "player", addAbv = -1 }))
+    -- Populate Blueprint class addrs lazily on first Round 1 activation (startup was nil).
+    clsAddrMap["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 1111
+    clsAddrMap["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_Cheer.GA_MainGameState_Cheer_C"] = 2222
+    sgb.pre()
+    eq(playerDrinkData.Alcohol, 3, "must match player glass via GlassesOnBoard + GetAddress()")
+    eq(famDrinkData.Alcohol, 5, "must not modify fam glass")
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(playerDrinkData.Alcohol, 4)
+    eq(h1.isActive(), false)
+
+    -- Reverse glass select: player modifier must apply to fam-selected glass (the glass the player actually drinks).
+    mg.bIsReverseGlassSelect = true
+    local h2 = assert(x.nextDrinkModifier({ target = "player", addAbv = -2 }))
+    sgb.pre()
+    eq(playerDrinkData.Alcohol, 4, "reverse select must not touch fam's glass")
+    eq(famDrinkData.Alcohol, 3, "reverse select must modify the glass player drinks (SelectedBy=fam)")
+    for _, fn in ipairs(gameListeners.drink or {}) do fn({ who = "player" }) end
+    eq(famDrinkData.Alcohol, 5)
+    eq(h2.isActive(), false)
+
+    -- Startup was nil, then Round 1 lazily captured 1111, then Round 2 changed to 3333 -> SetupDrinkDeck detects and re-hooks.
+    local oldId = sgb.preId
+    clsAddrMap["/Game/Bacchus/Gameplay/MainGame/State/GA_MainGameState_SelectedGlassBoth.GA_MainGameState_SelectedGlassBoth_C"] = 3333
+    setupDeck.pre()
+    eq(unregistered[oldId], true, "lazy class addr capture must detect Round 2 Blueprint reload")
+    T.truthy(hooks[ext.PATHS.selectedGlassBothActivate].preId ~= oldId, "SelectedGlassBoth must be re-hooked")
+end)
+
 resetEngine()

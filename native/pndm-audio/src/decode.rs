@@ -4,13 +4,12 @@ use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 /// Hard per-file ceiling for in-memory decoding, regardless of the cache.
 ///
@@ -113,48 +112,43 @@ fn decode_source(
         hint.with_extension(extension);
     }
 
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             stream,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|err| format!("unsupported audio container: {err}"))?;
-    let mut format = probed.format;
 
     let track = format
-        .default_track()
-        .or_else(|| {
-            format
-                .tracks()
-                .iter()
-                .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
-        })
+        .default_track(TrackType::Audio)
         .ok_or_else(|| "audio file has no playable track".to_string())?;
     let track_id = track.id;
+    let codec_params = track
+        .codec_params
+        .as_ref()
+        .and_then(|params| params.audio())
+        .ok_or_else(|| "audio file has no playable track".to_string())?
+        .clone();
 
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
         .map_err(|err| format!("unsupported audio codec: {err}"))?;
 
     let mut samples: Vec<f32> = Vec::new();
-    let mut channels = track
-        .codec_params
-        .channels
-        .map(|c| c.count() as u16)
-        .unwrap_or(0);
-    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(0);
-    let mut sample_buffer: Option<SampleBuffer<f32>> = None;
+    let mut channels = codec_params.channels.map(|c| c.count() as u16).unwrap_or(0);
+    let mut sample_rate = codec_params.sample_rate.unwrap_or(0);
 
     loop {
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
             Err(Error::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(Error::ResetRequired) => return Err("audio stream requires a reset".to_string()),
             Err(err) => return Err(format!("cannot read audio packet: {err}")),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
 
@@ -167,39 +161,32 @@ fn decode_source(
             Err(err) => return Err(format!("cannot decode audio packet: {err}")),
         };
 
-        let spec = *decoded.spec();
-        if spec.channels.count() == 0 || spec.rate == 0 {
+        let spec = decoded.spec();
+        if spec.channels().count() == 0 || spec.rate() == 0 {
             continue;
         }
         if channels == 0 {
-            channels = spec.channels.count() as u16;
+            channels = spec.channels().count() as u16;
         }
         if sample_rate == 0 {
-            sample_rate = spec.rate;
+            sample_rate = spec.rate();
         }
-
-        // A few containers change the stream format mid-file; recreate the
-        // temporary buffer when that happens.
-        let needs_buffer = sample_buffer
-            .as_ref()
-            .is_none_or(|buffer| buffer.capacity() < decoded.frames());
-        if needs_buffer {
-            sample_buffer = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-        }
-        let Some(buffer) = sample_buffer.as_mut() else {
-            continue;
-        };
-        buffer.copy_interleaved_ref(decoded);
-        samples.extend_from_slice(buffer.samples());
 
         // Refuse before the allocation grows past the caller's limit.  Checked
         // per packet so a small compressed file cannot expand without bound.
-        if samples.len().saturating_mul(std::mem::size_of::<f32>()) > max_bytes {
+        let packet_samples = decoded.samples_interleaved();
+        let new_len = samples.len().saturating_add(packet_samples);
+        if new_len.saturating_mul(std::mem::size_of::<f32>()) > max_bytes {
             return Err(format!(
                 "decoded audio is larger than the {} MiB limit",
                 max_bytes / (1024 * 1024)
             ));
         }
+
+        // Copy the decoded packet directly into the interleaved output buffer.
+        let start = samples.len();
+        samples.resize(new_len, 0.0);
+        decoded.copy_to_slice_interleaved::<f32, _>(&mut samples[start..]);
     }
 
     let channels = channels.max(1);
@@ -266,6 +253,56 @@ mod tests {
         assert_eq!(decoded.channels, 2);
         assert_eq!(decoded.frames, 2);
         assert_eq!(decoded.samples.len(), 4);
+    }
+
+    #[test]
+    fn decodes_a_long_wav_across_multiple_packets() {
+        // Larger than one demuxer packet so the decode loop appends several
+        // decoded buffers without dropping or duplicating frames.
+        let frames = 8_192usize;
+        let source: Vec<i16> = (0..frames).map(|i| (i % 2_000) as i16 - 1_000).collect();
+        let bytes = wav_i16(44_100, 1, &source);
+        let decoded = decode_bytes(&bytes, Some("wav")).expect("decode long wav");
+
+        assert_eq!(decoded.channels, 1);
+        assert_eq!(decoded.sample_rate, 44_100);
+        assert_eq!(decoded.frames, frames);
+        for (i, sample) in decoded.samples.iter().enumerate().step_by(257) {
+            let expected = f32::from(source[i]) / 32_768.0;
+            assert!(
+                (sample - expected).abs() < 1e-4,
+                "frame {i}: {sample} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_long_stereo_wav_with_interleaving_across_packets() {
+        let frames = 6_000usize;
+        let mut source = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            source.push((i % 1_000) as i16);
+            source.push(-((i % 1_000) as i16));
+        }
+        let bytes = wav_i16(48_000, 2, &source);
+        let decoded = decode_bytes(&bytes, Some("wav")).expect("decode long stereo wav");
+
+        assert_eq!(decoded.channels, 2);
+        assert_eq!(decoded.sample_rate, 48_000);
+        assert_eq!(decoded.frames, frames);
+        for i in 0..frames {
+            let left = decoded.samples[i * 2];
+            let right = decoded.samples[i * 2 + 1];
+            let expected = (i % 1_000) as f32 / 32_768.0;
+            assert!(
+                (left - expected).abs() < 1e-4,
+                "left frame {i}: {left} != {expected}"
+            );
+            assert!(
+                (right + expected).abs() < 1e-4,
+                "right frame {i}: {right} != -{expected}"
+            );
+        }
     }
 
     #[test]

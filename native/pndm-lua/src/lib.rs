@@ -920,6 +920,27 @@ impl LuaHost {
             })?,
         )?;
 
+        let refresh_loc = core.clone();
+        globals.set(
+            "RefreshLocalizeTextData",
+            lua.create_function(move |lua, asset: Value| {
+                refresh_loc.trace_global("RefreshLocalizeTextData");
+                let Some(object) = value_object(&asset)?.filter(|object| *object != 0) else {
+                    return lua_nil_error(
+                        lua,
+                        "RefreshLocalizeTextData: expected a LocalizeTextData UObject",
+                    );
+                };
+                let result = timed("RefreshLocalizeTextData", "asset", || {
+                    refresh_loc.backend.refresh_localize_text_data(object)
+                });
+                match result {
+                    Ok(()) => Ok(MultiValue::from_vec(vec![Value::Boolean(true)])),
+                    Err(err) => lua_nil_error(lua, err),
+                }
+            })?,
+        )?;
+
         let dump = core.clone();
         globals.set(
             "DumpReflection",

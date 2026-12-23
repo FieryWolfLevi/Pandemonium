@@ -201,7 +201,8 @@ def render():
                     raise SystemExit(f"no standard text for {spdx}: add tools/release/licenses/{spdx}.txt")
                 text = open(path, encoding="utf-8").read().strip()
             lines += [f"### {spdx}", "", "```text", text, "```", ""]
-    return "\n".join(lines), len(keys), missing
+    # Upstream licence files can contain trailing blanks that fail git diff --check.
+    return re.sub(r"[ \t]+$", "", "\n".join(lines), flags=re.MULTILINE), len(keys), missing
 
 
 def main():

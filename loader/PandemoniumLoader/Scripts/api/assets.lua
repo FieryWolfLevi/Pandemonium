@@ -16,8 +16,11 @@ local ownership = require("core.ownership")
 -- nil, err. Pure helpers live on M and are unit tested without the game.
 local log = require("core.log")
 local coreFs = require("core.fs")
+local loaderPaths = require("core.paths")
 local textMod = require("api.text")
 local engine = require("api.engine_util")
+local mediaMod = require("api.media")
+local overlayMod = require("api.overlay")
 
 local M = {}
 M.apiVersion = require("core.version")
@@ -49,6 +52,8 @@ local S = {
     owner = {},    -- target -> modId when no shared conflict registry is available
     watch = { installed = false, pending = false, trigger = nil, throttleMs = PATHS.throttleMs },
     warned = {},
+    overlayCache = nil, -- nil = unread, false = absent/invalid, table = { dir, videos }
+    cachedVideoLogged = false,
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -129,8 +134,31 @@ local function exportContentPath(path)
     local rel = path:gsub("\\", "/"):gsub("^/+", ""):gsub("^%./", "")
     local _, projectEnd = ("/" .. rel:lower()):find("/" .. EXPORT_PROJECT .. "/content/", 1, true)
     if projectEnd then return rel:sub(projectEnd) end
+    local _, replaceContentEnd = ("/" .. rel:lower()):find("/replace/content/", 1, true)
+    if replaceContentEnd then return rel:sub(replaceContentEnd) end
     if rel:lower():sub(1, 14) == "assets_export/" then rel = rel:sub(15) end
     if rel:lower():sub(1, 8) == "content/" then return rel:sub(9) end
+end
+
+-- When replaceFromFolder starts inside a direct documented layout (Game/..., voice/ or
+-- text/), return the consumed layout prefix so each relative file still maps to its target.
+local function directLayoutPrefix(folder)
+    if type(folder) ~= "string" then return nil end
+    local norm = folder:gsub("\\", "/"):gsub("^/+", ""):gsub("/+$", "")
+    if norm == "" then return nil end
+    local padded = "/" .. norm .. "/"
+    local lower = padded:lower()
+    -- Prefer the layout below a replace/ folder; an absolute path may contain unrelated
+    -- parent segments such as a directory named Game.
+    local replaceAt = lower:find("/replace/", 1, true)
+    local searchFrom = replaceAt and (replaceAt + #"/replace/" - 1) or 1
+    local first = nil
+    for _, name in ipairs({ "game/", "voice/", "text/" }) do
+        local at = lower:find("/" .. name, searchFrom, true)
+        if at and (first == nil or at < first) then first = at end
+    end
+    if not first then return nil end
+    return padded:sub(first + 1)
 end
 
 local function exportTarget(content, kind)
@@ -271,7 +299,10 @@ local function importTexture(abs, modId)
     local firstErr
     if imp then
         local ok, tex, err = pcall(imp, abs)
-        if ok and valid(tex) then return tex end
+        if ok and valid(tex) then
+            pcall(engine.pinObject, tex)
+            return tex
+        end
         firstErr = ok and tostring(err or tex) or tostring(tex)
     end
 
@@ -290,7 +321,10 @@ local function importTexture(abs, modId)
             if not valid(imported) then error("could not import " .. tostring(full)) end
             return imported
         end)
-        if ok and valid(tex) then return tex end
+        if ok and valid(tex) then
+            pcall(engine.pinObject, tex)
+            return tex
+        end
         firstErr = firstErr or (ok and tostring(err) or tostring(tex))
     end
     return nil, firstErr or "ImportTexture is unavailable"
@@ -845,13 +879,235 @@ function M.forMod(m, api, Mod)
             return fail("texture", "could not import %s: %s", path, tostring(err))
         end
         S.textures[abs] = tex
+        pcall(engine.pinObject, tex)
         return tex
+    end
+
+local function restoreOverlay(h)
+    if not h.active then return false, "already restored" end
+    local ok, count, err = pcall(overlayMod.unregister, h.inner)
+    if not ok then return false, tostring(count) end
+    if count == false or (count == nil and err ~= nil) then
+        return false, tostring(err or "overlay restore failed")
+    end
+    h.active = false
+    return true, type(count) == "number" and count or 1
+end
+
+local function supersedeOverlay(id, kind, target)
+    if type(target) ~= "string" or target == "" then return true end
+    for i = #S.handles, 1, -1 do
+        local h = S.handles[i]
+        if h.active and h.overlay and h.modId == id and h.kind == kind
+            and type(h.target) == "string" and h.target:lower() == target:lower() then
+            local ok, restoreErr = h.restore(h)
+            if not ok then
+                return nil, string.format("could not replace overlay %s: %s", target, tostring(restoreErr))
+            end
+        end
+    end
+    return true
+end
+
+local function overlayCacheDir(fs, modDir)
+    local cacheRoot = loaderPaths.get("cache")
+    if type(cacheRoot) == "string" and cacheRoot ~= "" then
+        return fs.join(cacheRoot, "overlays") .. "/"
+    end
+    if type(modDir) == "string" and modDir ~= "" then
+        local norm = modDir:gsub("\\", "/")
+        local root = norm:match("^(.*)/[Mm][Oo][Dd][Ss]/")
+        if root and root ~= "" then
+            return root .. "/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/cache/overlays/"
+        end
+    end
+    return nil
+end
+
+local function loadOverlayCache(fs, modDir)
+    if S.overlayCache ~= nil then return S.overlayCache end
+    if not fs or type(fs.read) ~= "function" then
+        S.overlayCache = false
+        return false
+    end
+    local cacheDir = overlayCacheDir(fs, modDir)
+    if not cacheDir then
+        S.overlayCache = false
+        return false
+    end
+    local jsonMod = require("core.json")
+    local raw = fs.read(cacheDir .. "index.json")
+    if type(raw) ~= "string" or raw == "" then
+        S.overlayCache = false
+        return false
+    end
+    local ok, data = pcall(jsonMod.decode, raw)
+    if not ok or type(data) ~= "table" or data.version ~= 1 or type(data.videos) ~= "table" then
+        S.overlayCache = false
+        return false
+    end
+    S.overlayCache = { dir = cacheDir, videos = data.videos }
+    return S.overlayCache
+end
+
+local function cacheEntryHasMod(entry, modId)
+    if type(entry) ~= "table" or type(entry.sources) ~= "table" then return false end
+    local needle = tostring(modId or ""):lower()
+    for _, src in ipairs(entry.sources) do
+        if type(src) == "table" and type(src.mod) == "string" and src.mod:lower() == needle then
+            return true
+        end
+    end
+    return false
+end
+
+local function restoreCachedVideoOverlay(h)
+    if not h.active then return false, "already restored" end
+    local ok, count, err = mediaMod.restoreCachedOverlay(h.modId, h.stem)
+    if not ok then return false, tostring(err or count or "cached video restore failed") end
+    h.active = false
+    return true, type(count) == "number" and count or 1
+end
+
+local function replaceOverlay(m, id, dir, fs, Mod, target, file, opts)
+    if type(target) ~= "string" or target == "" then
+        return nil, "overlay: give a target path/name or use an exported file path"
+    end
+    local kind, kerr = M.kindOfFile(file)
+    if not kind then return nil, kerr end
+    if kind ~= "image" and kind ~= "video" then
+        return nil, string.format(
+            "overlay only supports image (.png) and video (.mp4) files (got .%s)",
+            tostring(M.extension(file) or kind))
+    end
+    local zOrder, zerr = overlayMod.resolveZOrder(opts)
+    if not zOrder then return nil, zerr end
+
+    local abs, ferr = resolveModFile(fs, dir, file)
+    if not abs then return nil, ferr end
+
+    local superseded, serr = supersedeOverlay(id, kind, target)
+    if not superseded then return nil, serr end
+
+    -- Prefer pre-composited native single-plane cache for video overlays when available.
+    if kind == "video" and type(overlayMod.extractMovieStem) == "function" then
+        local stem = overlayMod.extractMovieStem(target)
+        local cache = stem and loadOverlayCache(fs, dir) or false
+        if cache then
+            local entry = cache.videos[stem] or cache.videos[stem:upper()]
+            if entry and type(entry.file) == "string" and entry.file ~= ""
+                and cacheEntryHasMod(entry, id) then
+                local cachedAbs = cache.dir .. entry.file
+                if not (fs.exists and not fs.exists(cachedAbs)) then
+                    local ok, countOrErr = mediaMod.replaceCachedOverlay(m, stem, cachedAbs)
+                    if ok then
+                        if not S.cachedVideoLogged then
+                            S.cachedVideoLogged = true
+                            log.info("[assets] pre-composited video overlay cache active (%s)", cache.dir)
+                        end
+                        local h = newHandle({
+                            kind = "video", overlay = true, cached = true, zOrder = zOrder,
+                            target = target, stem = stem, file = file, path = cachedAbs,
+                            count = countOrErr, modId = id, mod = Mod,
+                        })
+                        h.restore = restoreCachedVideoOverlay
+                        h.isActive = function(self) return self.active end
+                        return h
+                    end
+                end
+            end
+        end
+    end
+
+    local tex, loader
+    if kind == "image" then
+        tex = S.textures[abs]
+        if not valid(tex) then
+            tex = nil
+            loader = function()
+                local cached = S.textures[abs]
+                if valid(cached) then return cached end
+                local loaded, ierr = importTexture(abs, id)
+                if not valid(loaded) then
+                    return nil, "could not import " .. abs .. ": " .. tostring(ierr)
+                end
+                S.textures[abs] = loaded
+                pcall(engine.pinObject, loaded)
+                return loaded
+            end
+        end
+    end
+
+    local entry, rerr = overlayMod.register({
+        modId = id,
+        kind = kind,
+        target = target,
+        path = abs,
+        object = tex,
+        loader = loader,
+        zOrder = zOrder,
+    })
+    if not entry then return nil, rerr or "could not register overlay" end
+
+    local h = newHandle({
+        kind = kind, overlay = true, zOrder = zOrder,
+        target = target, file = file, path = abs,
+        object = tex, inner = entry, modId = id, mod = Mod,
+    })
+    h.restore = restoreOverlay
+    h.isActive = function(self) return self.active end
+    return h
+end
+
+    -- Mod.assets.overlay(target, file, opts): stack a transparent PNG or #00FF00 green-screen MP4 on top of a game asset.
+    function assets.overlay(target, file, opts)
+        local o, oerr = checkOpts(opts)
+        if not o then return fail("overlay", "%s", oerr) end
+        if type(file) ~= "string" or file == "" then
+            return fail("overlay", "give a file name")
+        end
+        local kind, kerr = M.kindOfFile(file)
+        if not kind then return fail("overlay", "%s", tostring(kerr)) end
+        if kind ~= "image" and kind ~= "video" then
+            return fail("overlay", "overlay only supports image (.png) and video (.mp4) files (got .%s)",
+                tostring(M.extension(file) or kind))
+        end
+        local content = exportContentPath(target)
+        local fileContent = exportContentPath(file)
+        if not fileContent and type(file) == "string" then
+            local norm = file:gsub("\\", "/")
+            local _, contentEnd = ("/" .. norm:lower()):find("/content/", 1, true)
+            if contentEnd then fileContent = norm:sub(contentEnd) end
+        end
+        content = content or (target == nil and fileContent)
+        if content then
+            local sourceKind, sourceErr = M.kindOfFile(content)
+            if not sourceKind then return fail("overlay", "%s", sourceErr) end
+            local resolved, err = exportTarget(content, sourceKind)
+            if not resolved then return fail("overlay", "%s", err) end
+            if sourceKind ~= kind then
+                return fail("overlay", "exported target requires an overlay of kind %s", sourceKind)
+            end
+            target = resolved
+        end
+        if m.enabled == false then return fail("overlay", "mod is disabled") end
+        local handle, err = replaceOverlay(m, id, dir, fs, Mod, target, file, o)
+        if not handle then return fail("overlay", "%s", tostring(err)) end
+        ownership.defer(m, "restore overlay " .. tostring(handle.target), function()
+            if handle.active then
+                return handle:restore()
+            end
+        end)
+        return handle
     end
 
     -- Dispatch by replacement file extension. Exported targets also carry a source extension.
     function assets.replace(target, file, opts)
         local o, oerr = checkOpts(opts)
         if not o then return fail("replace", "%s", oerr) end
+        if o.overlay == true then
+            return assets.overlay(target, file, o)
+        end
         if type(file) ~= "string" or file == "" then
             return fail("replace", "give a file name")
         end
@@ -1065,6 +1321,7 @@ function M.forMod(m, api, Mod)
             root = coreFs.join(dir or "", folder)
         end
         local contentPrefix = exportContentPath(folder .. "/")
+        local directPrefix = contentPrefix == nil and directLayoutPrefix(folder) or nil
 
         local files, errs = {}, {}
         local function walk(path, relDir, depth)
@@ -1111,7 +1368,14 @@ function M.forMod(m, api, Mod)
         table.sort(files)
         local count = 0
         for _, rel in ipairs(files) do
-            local layoutPath = contentPrefix and ("Content/" .. contentPrefix .. rel) or rel
+            local layoutPath
+            if contentPrefix then
+                layoutPath = "Content/" .. contentPrefix .. rel
+            elseif directPrefix then
+                layoutPath = directPrefix .. rel
+            else
+                layoutPath = rel
+            end
             local target, kind, terr = M.targetFromRelative(layoutPath)
             if not target then
                 errs[#errs + 1] = rel .. ": " .. tostring(terr)
@@ -1130,6 +1394,16 @@ function M.forMod(m, api, Mod)
                 end
             end
         end
+        if count == 0 then
+            local msg = string.format(
+                "replaceFromFolder: no replacement files found in %s%s", tostring(folder),
+                (#errs > 0) and " (only errors were reported)" or " (is the folder empty or hidden by a dotfile/marker?)")
+            if Mod and Mod.log and type(Mod.log.warn) == "function" then
+                Mod.log.warn("[assets] %s", msg)
+            else
+                log.modWarn(id, "[assets] %s", msg)
+            end
+        end
         return count, (#errs > 0) and errs or nil
     end
 
@@ -1139,12 +1413,15 @@ end
 
 -- Test hook: clears module state. Not part of the public API.
 function M._reset()
+    overlayMod._reset()
     S.textures = {}
     S.handles = {}
     S.added = {}
     S.owner = {}
     S.watch = { installed = false, pending = false, trigger = nil, throttleMs = PATHS.throttleMs }
     S.warned = {}
+    S.overlayCache = nil
+    S.cachedVideoLogged = false
 end
 
 return M

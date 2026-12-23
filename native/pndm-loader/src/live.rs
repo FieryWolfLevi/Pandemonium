@@ -380,6 +380,20 @@ impl EngineOps for LiveEngine {
         }
     }
 
+    fn call_thiscall_void(&self, target: usize, this: usize) -> Result<(), String> {
+        if target == 0 || this == 0 {
+            return Err("call_thiscall_void: null target or this".to_string());
+        }
+        if !winmem::is_readable(target, 16) {
+            return Err("call_thiscall_void: target is not readable".to_string());
+        }
+        // SAFETY: game-thread only; `target` was resolved and byte-verified from
+        // the live `ULocalizeTextData::PostLoad` vtable thunk.
+        let func: unsafe extern "C" fn(*mut c_void) = unsafe { core::mem::transmute(target) };
+        unsafe { func(this as *mut c_void) };
+        Ok(())
+    }
+
     fn find_name(&self, name: &str) -> Option<(u32, u32)> {
         NameSource::find_name(&self.names, name)
     }

@@ -27,6 +27,7 @@ extensions so the files don't end in `.txt`. You don't need a separate Lua insta
   "name": "My Mod",
   "version": "1.0.0",
   "api": "1.x",
+  "game": "1.0.2",
   "lua": "main.lua",
   "settings": [
     { "key": "hotkey", "label": "Greeting key", "type": "key", "default": "F6" }
@@ -88,7 +89,7 @@ PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/
   PandemoniumLoader.log        run log (truncated every start)
   config/state.json            enabled flags, load order, loader settings
   cache/offsets.json           engine offsets keyed by executable hash
-  cache/fsindex.txt            startup snapshot of Mods/ and Content/Paks/~mods
+  cache/fsindex.txt            startup shallow snapshot of Mods/ and Content/Paks/~mods (deeper folders use the native directory listing)
   update/pending/              verified, staged self-update
   update/previous/             rollback copy of the last update
   update/boot-ok               boot-success marker
@@ -114,7 +115,7 @@ If you use newer features, narrow the range to match the API you need.
 | `id` | yes | letters, digits, `_`; must equal the folder name |
 | `name`, `version` | yes | text |
 | `api` | recommended | semver range of the **mod API** your mod needs: `^1.0`, `~1.1`, `>=1.1`, `1.1.0`, `1.x`, or several joined by spaces (`>=1.1 <2`). Not satisfied by the loader's `Mod.apiVersion`: the mod is not loaded (state `error`, "needs mod API ^2.0, loader has 1.x"). Missing: warning "no api declared", treated as `^1.0` |
-| `game` | no | game version the mod was tested on (`"1.0.1"`). A different running game version still loads the mod but shows a warning (newer: "may break"; older: "may not work") |
+| `game` | no | game version the mod was tested on (`"1.0.2"`). A different running game version still loads the mod but shows a warning (newer: "may break"; older: "may not work") |
 | `author`, `description` | no | text |
 | `icon` | no | relative path of a square PNG (128x128 recommended) shown in the Mods menu. If omitted, `icon.png` is used when it exists; otherwise a placeholder with the mod's initial is shown |
 | `lua` | no | relative path of the entry script. If omitted, `main.lua` is used when it exists |
@@ -206,8 +207,20 @@ Enabling a Lua mod in the menu runs it immediately; disabling it needs a restart
 Put IoStore output in `MyMod/paks/`. **All three files are required**: `X.pak`, `X.utoc`, `X.ucas`
 (a set missing one is skipped with a warning). At startup (and on enable/disable) the loader copies each complete set
 to `Content/Paks/~mods/PNDM_<id>_<name>_P.pak/.utoc/.ucas` and deletes `PNDM_*` files of disabled or removed mods.
-It never touches other files in that folder. The engine mounts paks only at startup, so any pak change needs a restart
-(the menu tells the player). A replaced pak of identical size is not re-copied; bump the file name or toggle the mod.
+It never touches other files in that folder.
+
+Each staged file has a `.pndmsig` sidecar containing a full-content `v2` digest (`v2:<size>:<hash>`) of the source.
+Every launch hashes the whole source set to compare with that sidecar and also hashes the staged destination bytes,
+so an edit anywhere in a source file is detected even when its length and timestamps did not change (for example one
+byte at offset 128 KiB in a 256 KiB triple member), and a same-size damaged destination is repaired even when its sidecar
+still matches the source. An interrupted A-to-B copy whose source was reverted to A is likewise detected and repaired.
+Unchanged, verified sets are not re-copied: their destination files are left untouched and stay current. Missing or
+old-format sidecars are re-copied once. A source read, destination read, copy or sidecar failure is never marked current;
+the failed set is removed and retried on the next launch, while other mods' paks and unrelated files are left alone.
+
+The engine mounts paks only at startup, so any staged pak change needs a restart (the menu tells the player). After an
+edit, the next launch stages the new bytes under the same `PNDM_*` names without renaming or toggling the mod, and the
+launch after that skips copying again. Restart the game once more to mount the staged pak in UE.
 
 Building a pak with the UE 5.8 editor (project matching the game's `Bacchus` paths):
 
@@ -350,7 +363,7 @@ Every module is loaded lazily and isolated: if one fails, the others (and your m
 | Souls, player, coins | Permanent-soul drink unlocks; `Mod.game.player.getCoins/addCoins/setCoins`; `Mod.ui.confirmSpend{cost=...}` | Partly tested: coins and `confirmSpend` | [souls and economy](api/souls_economy.md) |
 | Run lifecycle and coin sources | `Mod.run` / `Mod.route` reset on new game, game over and endings; events `bunny`, `soulAcquired` | Experimental | [lifecycle](api/lifecycle.md) |
 | World, FX, console | `Mod.world.*`, `Mod.world.light`, `Mod.world.fog`, `Mod.fx.motionBlur`, `Mod.console(cmd)` | Experimental | [world and motion blur](api/world.md) |
-| UI widgets | `Mod.ui.toast/panel/subtitle/message/confirmSpend/overlay`, `Mod.ui.title.addButton/addScreen` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
+| UI widgets | `Mod.ui.toast/panel/subtitle/banner/message/confirm/confirmSpend/spendPrompt/choiceModal/settingsPanel/overlay`, `Mod.ui.title.*` | Partly tested: `toast`, `overlay`, `confirmSpend` | [UI widgets and coin spending](api/ui_widgets.md) |
 | Trophies and routes | `Mod.trophies.*`, `Mod.route.*` | Tested (pure Lua, no game access) | [trophies](api/trophies.md), [route](api/route.md) |
 | Endings and modes | `Mod.endings.list/get/on/add`, `Mod.modes.*` | `Mod.endings.trigger` handles custom definitions only; vanilla ending detection is experimental | [endings](api/endings.md), [modes](api/modes.md) |
 | Persistent storage | `Mod.storage.open/namespace/list/delete` | Tested: versioned JSON stores, `saveNamespace` isolation, schema migrations | [storage](api/storage.md) |

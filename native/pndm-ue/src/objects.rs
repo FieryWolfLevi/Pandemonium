@@ -29,6 +29,10 @@ pub const RF_BEGIN_DESTROYED: u32 = 0x0000_8000;
 pub const RF_FINISH_DESTROYED: u32 = 0x0001_0000;
 /// `RF_MirroredGarbage`: the garbage collector marked the object as garbage.
 pub const RF_MIRRORED_GARBAGE: u32 = 0x4000_0000;
+/// `EInternalObjectFlags::RootSet` (`1 << 30`), stored inside `FUObjectItem`.
+/// UE 5.8 checks this internal flag during garbage collection rather than
+/// `UObject::ObjectFlags & RF_MarkAsRootSet`.
+pub const EINTERNAL_ROOT_SET: u32 = 1 << 30;
 
 /// True when `ObjectFlags` marks a class default or an archetype/template.
 pub fn flags_mark_template(flags: u32) -> bool {
@@ -265,6 +269,37 @@ impl<'m, M: Memory> ObjectArray<'m, M> {
             _ => return None,
         };
         Some(read_u32(self.memory, flags)? & (GARBAGE | UNREACHABLE) == 0)
+    }
+
+    /// Set `EInternalObjectFlags::RootSet` (`1 << 30`) on `object`'s `FUObjectItem`.
+    ///
+    /// UE 5.8 checks this internal flag during garbage collection rather than
+    /// `UObject::ObjectFlags & RF_MarkAsRootSet`.
+    pub fn set_root_set(&self, object: ObjPtr) -> Result<(), String> {
+        let index = self
+            .internal_index(object)
+            .ok_or_else(|| "cannot read object InternalIndex".to_string())?;
+        if self.get(index) != Some(object) {
+            return Err("FUObjectItem slot does not match object".to_string());
+        }
+        let pointer = self
+            .item_address(index)
+            .ok_or_else(|| "cannot locate FUObjectItem slot".to_string())?;
+        let flags_addr = match self.layout.object_offset {
+            0 => pointer.checked_add(8),
+            8 => pointer.checked_sub(4),
+            _ => None,
+        }
+        .ok_or_else(|| "unsupported FUObjectItem layout for RootSet".to_string())?;
+        let flags = read_u32(self.memory, flags_addr)
+            .ok_or_else(|| "cannot read FUObjectItem internal flags".to_string())?;
+        if flags & EINTERNAL_ROOT_SET != 0 {
+            return Ok(());
+        }
+        self.memory
+            .write_into(flags_addr, &(flags | EINTERNAL_ROOT_SET).to_le_bytes())
+            .then_some(())
+            .ok_or_else(|| "cannot write FUObjectItem internal flags".to_string())
     }
 
     /// Read a bounded contiguous block of item pointers and serials with one
@@ -792,5 +827,87 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn set_root_set_supports_ue58_and_classic_layouts() {
+        struct Writable(std::cell::RefCell<Vec<u8>>);
+        impl Memory for Writable {
+            fn read_into(&self, addr: usize, buf: &mut [u8]) -> bool {
+                let data = self.0.borrow();
+                let Some(slice) = data.get(addr..addr + buf.len()) else {
+                    return false;
+                };
+                buf.copy_from_slice(slice);
+                true
+            }
+            fn write_into(&self, addr: usize, buf: &[u8]) -> bool {
+                let mut data = self.0.borrow_mut();
+                let Some(slice) = data.get_mut(addr..addr + buf.len()) else {
+                    return false;
+                };
+                slice.copy_from_slice(buf);
+                true
+            }
+        }
+        fn w_u32(mem: &Writable, addr: usize, value: u32) {
+            mem.0.borrow_mut()[addr..addr + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn w_u64(mem: &Writable, addr: usize, value: u64) {
+            mem.0.borrow_mut()[addr..addr + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let global = 0x1_0000usize;
+        let objects = 0x2_0000usize;
+        let chunk = 0x3_0000usize;
+        let object = 0x4_0000usize;
+
+        // UE 5.8 layout: object_offset = 8, EInternalObjectFlags at item + 0x04.
+        let memory = Writable(std::cell::RefCell::new(vec![0u8; 0x5_0000]));
+        w_u64(&memory, global, objects as u64);
+        w_u32(&memory, global + 0x14, 1);
+        w_u64(&memory, objects, chunk as u64);
+        w_u64(&memory, chunk + 0x08, object as u64);
+        w_u32(&memory, chunk + 0x04, 0x0200_4000);
+        w_u32(&memory, object + 0x0c, 0);
+        let mut ue58 = layout();
+        ue58.object_offset = 8;
+        let array = ObjectArray::new(&memory, global, ue58);
+        array.set_root_set(ObjPtr::from_raw(object)).unwrap();
+        assert_eq!(
+            read_u32(&memory, chunk + 0x04),
+            Some(0x0200_4000 | EINTERNAL_ROOT_SET)
+        );
+        // Idempotent.
+        array.set_root_set(ObjPtr::from_raw(object)).unwrap();
+        assert_eq!(
+            read_u32(&memory, chunk + 0x04),
+            Some(0x0200_4000 | EINTERNAL_ROOT_SET)
+        );
+
+        // Classic layout: object_offset = 0, flags at item + 0x08.
+        let classic_mem = Writable(std::cell::RefCell::new(vec![0u8; 0x5_0000]));
+        w_u64(&classic_mem, global, objects as u64);
+        w_u32(&classic_mem, global + 0x14, 1);
+        w_u64(&classic_mem, objects, chunk as u64);
+        w_u64(&classic_mem, chunk, object as u64);
+        w_u32(&classic_mem, chunk + 0x08, 0x0000_0004);
+        w_u32(&classic_mem, object + 0x0c, 0);
+        let array = ObjectArray::new(&classic_mem, global, layout());
+        array.set_root_set(ObjPtr::from_raw(object)).unwrap();
+        assert_eq!(
+            read_u32(&classic_mem, chunk + 0x08),
+            Some(0x0000_0004 | EINTERNAL_ROOT_SET)
+        );
+
+        // Mismatched slot is refused.
+        let bad = ObjPtr::from_raw(object + 0x100);
+        assert!(array.set_root_set(bad).is_err());
+
+        // Unsupported object_offset is refused.
+        let mut weird = layout();
+        weird.object_offset = 4;
+        let array = ObjectArray::new(&classic_mem, global, weird);
+        assert!(array.set_root_set(ObjPtr::from_raw(object)).is_err());
     }
 }

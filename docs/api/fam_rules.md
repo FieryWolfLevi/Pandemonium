@@ -25,6 +25,10 @@ hook (not at loader boot).
 `DA_FamSkillItem_0010` has no text and is unused. `Prohibition` (18) is in no story-level pool, so it
 never appears unless a mod adds it.
 
+`Mod.game.famRules.builtin` lists the 18 built-in rule ids (sorted, without the unused id 10),
+and `Mod.game.famRules.events` lists the event names accepted by `Mod.game.famRules.on`
+(currently `"ruleChanged"`).
+
 ## Reading and editing level pools
 
 ```lua

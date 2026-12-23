@@ -56,6 +56,14 @@ PandemoniumInstaller --install --from-dir DIR
                                      install from a local release folder
 PandemoniumInstaller --install --allow-unsigned
                                      install a GitHub release without a signature check
+PandemoniumInstaller pndm validate <dir>
+                                     check mod.json against the mod schema and loader rules
+PandemoniumInstaller pndm pack <dir> [--out DIR]
+                                     build <id>-<version>.zip plus SHA256SUMS
+PandemoniumInstaller pndm overlays build [--game DIR] [--force]
+                                     pre-composite enabled video overlays into PandemoniumLoader/cache/overlays/
+PandemoniumInstaller pndm overlays status [--game DIR]
+                                     show matched, cached and pending video overlay clips
 ```
 
 `--game-dir` also accepts the inner `PUKEY_GODDESS_SHOT_TRICK` folder.

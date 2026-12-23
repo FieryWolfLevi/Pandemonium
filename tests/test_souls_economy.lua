@@ -134,7 +134,17 @@ test("souls: modify writes price/spawn/duration and rejects bad patches", functi
         GetEnum = function() return fakeEnum() end,
         FText = function(s) return { ToString = function() return s end } end,
         ExecuteInGameThread = function(fn) fn() end,
-        RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+        RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
     }, function()
         local g = soulsMod.forMod({ id = "M", dir = "Mods/M/", enabled = true }, {}, {})
         T.truthy(g.souls.modify("Greed", { price = 99, spawn = "bar", duration = "nextRound" }))
@@ -281,7 +291,17 @@ test("souls: onSwallow hook context and error isolation", function()
             assets[#assets + 1] = o
             return o
         end,
-        RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+        RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
         ExecuteInGameThread = function(fn) fn() end,
     }, function()
         local g = soulsMod.forMod({ id = "M", dir = "Mods/M/", enabled = true }, {}, {})
@@ -321,7 +341,17 @@ test("souls: polling finds custom souls in a progress container", function()
             assets[#assets + 1] = o
             return o
         end,
-        RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+        RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
         ExecuteInGameThread = function(fn) fn() end,
     }, function()
         local g = soulsMod.forMod({ id = "M", dir = "Mods/M/", enabled = true }, {}, {})
@@ -394,7 +424,17 @@ local function withDrinkBindings(fn)
             return o
         end,
         FName = function(name) return name end,
-        RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+        RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
         ExecuteInGameThread = function(f) f() end,
     }, function()
         fn(facade, swallow, unlocks, drinks, function() reset() end, function()
@@ -610,7 +650,17 @@ test("coins: pre-hook chains deltas and isolates errors", function()
         end,
     } }
     withGlobals({
-        RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+        RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
         FText = function(s) return s end,
     }, function()
         local g = soulsMod.forMod({ id = "C", dir = "Mods/C/", enabled = true }, {}, Mod)
@@ -1013,7 +1063,17 @@ do
                 assets[#assets + 1] = o
                 return o
             end,
-            RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+            RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
             GetEnum = function() return fakeEnum() end,
             FText = function(s) return { ToString = function() return s end } end,
             FName = function(s) return { ToString = function() return s end } end,
@@ -1126,7 +1186,17 @@ do
                 assets[#assets + 1] = o
                 return o
             end,
-            RegisterHook = function(path, pre, post) hooks[path] = { pre = pre, post = post } end,
+            RegisterHook = function(path, pre, post)
+            local entry = hooks[path]
+            if not entry then
+                entry = { pres = {}, posts = {} }
+                entry.pre = function(...) for _, f in ipairs(entry.pres) do f(...) end end
+                entry.post = function(...) for _, f in ipairs(entry.posts) do f(...) end end
+                hooks[path] = entry
+            end
+            if type(pre) == "function" then entry.pres[#entry.pres + 1] = pre end
+            if type(post) == "function" then entry.posts[#entry.posts + 1] = post end
+        end,
             GetEnum = function() return fakeEnum() end,
             FText = function(s) return { ToString = function() return s end } end,
             FName = function(s) return { ToString = function() return s end } end,

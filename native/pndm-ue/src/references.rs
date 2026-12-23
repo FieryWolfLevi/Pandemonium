@@ -726,11 +726,13 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         current.map(|property| (address, property))
     }
 
-    /// Mark `object` as rooted, the same `RF_MarkAsRootSet` bit the delegate
-    /// helper objects are constructed with.
+    /// Mark `object` as rooted in both `UObject::ObjectFlags`
+    /// (`RF_MarkAsRootSet`) and its `FUObjectItem` internal GC flags
+    /// (`EInternalObjectFlags::RootSet`).
     ///
     /// Used for engine-owned objects that have no other owner (for example an
-    /// imported `UTexture2D`), so the garbage collector keeps them alive.
+    /// imported `UTexture2D`), so the garbage collector keeps them alive across
+    /// level transitions.
     pub fn add_to_root(&self, object: ObjPtr) -> Result<(), String> {
         use crate::delegates::RF_MARK_AS_ROOT_SET;
         let layouts = self
@@ -740,16 +742,17 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             .raw()
             .checked_add(layouts.uobject.flags as usize)
             .ok_or_else(|| "object flags address overflows".to_string())?;
-        let memory = self.array().memory();
+        let array = self.array();
+        let memory = array.memory();
         let flags = read_u32(memory, address)
             .ok_or_else(|| "cannot read the object's ObjectFlags".to_string())?;
-        if flags & RF_MARK_AS_ROOT_SET != 0 {
-            return Ok(());
+        if flags & RF_MARK_AS_ROOT_SET == 0 {
+            memory
+                .write_into(address, &(flags | RF_MARK_AS_ROOT_SET).to_le_bytes())
+                .then_some(())
+                .ok_or_else(|| "cannot write the object's ObjectFlags".to_string())?;
         }
-        memory
-            .write_into(address, &(flags | RF_MARK_AS_ROOT_SET).to_le_bytes())
-            .then_some(())
-            .ok_or_else(|| "cannot write the object's ObjectFlags".to_string())
+        array.set_root_set(object)
     }
 
     fn is_live_object(&self, object: ObjPtr) -> bool {
@@ -894,6 +897,115 @@ pub fn import_texture<M: Memory, S: NameSource>(
     Ok(texture)
 }
 
+/// Vtable slot index of `UObject::PostLoad` (`+0x98`) in UE 5.8 Shipping.
+const POST_LOAD_VTABLE_SLOT: usize = 19;
+
+/// Resolve `ULocalizeTextData::RegisterLocalizeTexts` from the object's
+/// `PostLoad` vtable thunk (`+0x98`).
+///
+/// Matches the exact Shipping thunk:
+/// `push rbx; sub rsp, 0x20; mov rbx, rcx; call rel32;`
+/// `mov rcx, rbx; add rsp, 0x20; pop rbx; jmp rel32`
+/// (with optional `0x40` REX prefix on `push rbx`).
+pub fn resolve_localize_register_fn(
+    memory: &dyn Memory,
+    object: ObjPtr,
+) -> Result<usize, String> {
+    let vtable = read_ptr(memory, object.raw())
+        .filter(|&p| p != 0)
+        .ok_or_else(|| "RefreshLocalizeTextData: cannot read object vtable".to_string())?;
+    let slot_addr = vtable
+        .checked_add(POST_LOAD_VTABLE_SLOT * 8)
+        .ok_or_else(|| "RefreshLocalizeTextData: vtable slot overflow".to_string())?;
+    let post_load = read_ptr(memory, slot_addr)
+        .filter(|&p| p != 0)
+        .ok_or_else(|| "RefreshLocalizeTextData: cannot read PostLoad slot".to_string())?;
+    let mut code = [0u8; 32];
+    if !memory.read_into(post_load, &mut code) {
+        return Err("RefreshLocalizeTextData: cannot read PostLoad thunk".to_string());
+    }
+    let off = usize::from(code[0] == 0x40);
+    let need = off + 26;
+    if need > code.len() {
+        return Err("RefreshLocalizeTextData: PostLoad thunk too short".to_string());
+    }
+    let b = &code[off..];
+    let ok = b[0] == 0x53 // push rbx
+        && b[1..5] == [0x48, 0x83, 0xec, 0x20] // sub rsp, 0x20
+        && b[5..8] == [0x48, 0x8b, 0xd9] // mov rbx, rcx
+        && b[8] == 0xe8 // call rel32 (Super::PostLoad)
+        && b[13..16] == [0x48, 0x8b, 0xcb] // mov rcx, rbx
+        && b[16..20] == [0x48, 0x83, 0xc4, 0x20] // add rsp, 0x20
+        && b[20] == 0x5b // pop rbx
+        && b[21] == 0xe9; // jmp rel32 (RegisterLocalizeTexts)
+    if !ok {
+        return Err("RefreshLocalizeTextData: unexpected PostLoad thunk bytes".to_string());
+    }
+    let rel = i32::from_le_bytes([b[22], b[23], b[24], b[25]]);
+    let jmp_addr = post_load
+        .checked_add(off + 21)
+        .ok_or_else(|| "RefreshLocalizeTextData: thunk address overflow".to_string())?;
+    let target = jmp_addr
+        .checked_add(5)
+        .map(|next| next.wrapping_add(rel as isize as usize))
+        .filter(|&t| t != 0)
+        .ok_or_else(|| "RefreshLocalizeTextData: invalid jump target".to_string())?;
+    let mut probe = [0u8; 16];
+    if !memory.read_into(target, &mut probe) {
+        return Err("RefreshLocalizeTextData: target function is not readable".to_string());
+    }
+    Ok(target)
+}
+
+fn is_localize_text_data<M: Memory, S: NameSource>(
+    reflection: &mut Reflection<'_, M, S>,
+    object: ObjPtr,
+) -> bool {
+    let mut class = reflection.class(object);
+    for _ in 0..32 {
+        let Some(current) = class else {
+            break;
+        };
+        if reflection.name(current).as_deref() == Some("LocalizeTextData") {
+            return true;
+        }
+        class = reflection.super_struct(current);
+    }
+    false
+}
+
+/// Re-register a live `LocalizeTextData` asset into `FStringTableRegistry` and
+/// `FTextLocalizationManager` (`PolyglotTextSource` + live display table +
+/// `DirtyTextRevision()`). Game thread only.
+pub fn refresh_localize_text_data<M: Memory, S: NameSource>(
+    reflection: &mut Reflection<'_, M, S>,
+    ops: &dyn EngineOps,
+    object: ObjPtr,
+) -> Result<(), String> {
+    if !reflection.is_live_object(object) {
+        return Err("RefreshLocalizeTextData: object is not live".to_string());
+    }
+    if !is_localize_text_data(reflection, object) {
+        let name = reflection
+            .class_name(object)
+            .unwrap_or_else(|| "?".to_string());
+        return Err(format!(
+            "RefreshLocalizeTextData: expected LocalizeTextData, got {name}"
+        ));
+    }
+    let target = resolve_localize_register_fn(reflection.array().memory(), object)?;
+    if !ops.is_readable(target, 16) {
+        return Err("RefreshLocalizeTextData: target address is not readable".to_string());
+    }
+    let _diag = ops.enter_call("RefreshLocalizeTextData");
+    ops.call_thiscall_void(target, object.raw())?;
+    // Pin modified LocalizeTextData assets so UE GC does not unload and reload
+    // them from disk across level transitions (e.g., Title -> Battle), which
+    // would re-run vanilla PostLoad and overwrite custom translations.
+    reflection.add_to_root(object)?;
+    Ok(())
+}
+
 /// First live world-context object: a `PlayerController`, `GameInstance` or
 /// `World` instance, including subclasses.  Template/CDO objects are skipped.
 fn world_context<M: Memory, S: NameSource>(
@@ -901,7 +1013,7 @@ fn world_context<M: Memory, S: NameSource>(
 ) -> Option<ObjPtr> {
     const CONTEXT_CLASSES: [&str; 3] = ["PlayerController", "GameInstance", "World"];
     for name in CONTEXT_CLASSES {
-        if let Some(object) = reflection.find_first_of(name) {
+        for object in reflection.find_all_of(name) {
             if !reflection.is_template_object(object) {
                 return Some(object);
             }
@@ -1586,6 +1698,7 @@ mod tests {
 
     #[test]
     fn add_to_root_sets_the_root_flag() {
+        use crate::objects::EINTERNAL_ROOT_SET;
         let (world, referencer, _, _) = direct_world();
         let reflection = world.reflect();
         reflection
@@ -1595,11 +1708,148 @@ mod tests {
             world.read_u32_at(referencer + 0x08) & RF_MARK_AS_ROOT_SET,
             RF_MARK_AS_ROOT_SET
         );
+        let index = reflection.array().internal_index(ObjPtr::from_raw(referencer)).unwrap();
+        let item_flags = CHUNK + index as usize * 0x18 + 0x04;
+        assert_eq!(
+            world.read_u32_at(item_flags) & EINTERNAL_ROOT_SET,
+            EINTERNAL_ROOT_SET
+        );
         // Idempotent.
         reflection
             .add_to_root(ObjPtr::from_raw(referencer))
             .unwrap();
         assert_eq!(world.read_u32_at(referencer + 0x08), RF_MARK_AS_ROOT_SET);
+        assert_eq!(world.read_u32_at(item_flags), EINTERNAL_ROOT_SET);
+    }
+
+    #[test]
+    fn resolve_localize_register_fn_decodes_postload_thunk() {
+        let mut world = World::new();
+        let class = world.class("LocalizeTextData");
+        let asset = world.object("DA_LocalizeTextData_UI", class, 0, 0);
+        let vtable = world.allocate(0x100);
+        let thunk = world.allocate(0x40);
+        let target = world.allocate(0x40);
+        world.put_ptr(asset, vtable);
+        world.put_ptr(vtable + POST_LOAD_VTABLE_SLOT * 8, thunk);
+
+        // Exact UE 5.8 Shipping thunk bytes with REX prefix `0x40`.
+        let rel = (target as isize - (thunk as isize + 27)) as i32;
+        let mut code = vec![
+            0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x82, 0x65, 0x95, 0xfd,
+            0x48, 0x8b, 0xcb, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xe9,
+        ];
+        code.extend_from_slice(&rel.to_le_bytes());
+        code.resize(32, 0xcc);
+        world.memory.0.borrow_mut()[thunk..thunk + 32].copy_from_slice(&code);
+
+        assert_eq!(
+            resolve_localize_register_fn(&world.memory, ObjPtr::from_raw(asset)).unwrap(),
+            target
+        );
+
+        // Without optional `0x40` REX prefix.
+        let rel_no_rex = (target as isize - (thunk as isize + 26)) as i32;
+        let mut code_no_rex = vec![
+            0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x82, 0x65, 0x95, 0xfd, 0x48,
+            0x8b, 0xcb, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xe9,
+        ];
+        code_no_rex.extend_from_slice(&rel_no_rex.to_le_bytes());
+        code_no_rex.resize(32, 0xcc);
+        world.memory.0.borrow_mut()[thunk..thunk + 32].copy_from_slice(&code_no_rex);
+        assert_eq!(
+            resolve_localize_register_fn(&world.memory, ObjPtr::from_raw(asset)).unwrap(),
+            target
+        );
+
+        // Non-matching thunk bytes are rejected.
+        world.memory.0.borrow_mut()[thunk..thunk + 32].fill(0x90);
+        assert!(resolve_localize_register_fn(&world.memory, ObjPtr::from_raw(asset)).is_err());
+
+        // Non-LocalizeTextData object is rejected.
+        let other_class = world.class("OtherAsset");
+        let other = world.object("NotLocalize", other_class, 0, 0);
+        let mut reflection = world.reflect();
+        let err = refresh_localize_text_data(&mut reflection, &FakeOps, ObjPtr::from_raw(other))
+            .unwrap_err();
+        assert!(err.contains("LocalizeTextData"), "{err}");
+    }
+
+    #[test]
+    fn refresh_localize_text_data_roots_asset_and_invokes_register_fn() {
+        use crate::objects::EINTERNAL_ROOT_SET;
+        struct RecordingOps(RefCell<Vec<(usize, usize)>>);
+        impl EngineOps for RecordingOps {
+            fn find_name(&self, _name: &str) -> Option<(u32, u32)> {
+                None
+            }
+            fn fname_to_string(&self, _index: u32, _number: u32) -> Option<String> {
+                None
+            }
+            fn malloc(&self, _size: usize) -> Option<usize> {
+                None
+            }
+            fn free(&self, _ptr: usize) {}
+            fn process_event(&self, _object: usize, _function: usize, _parms: *mut u8) {}
+            fn call_thiscall_void(&self, target: usize, this: usize) -> Result<(), String> {
+                self.0.borrow_mut().push((target, this));
+                Ok(())
+            }
+            fn string_to_text(
+                &self,
+                _layouts: &Layouts,
+                _memory: &dyn Memory,
+                _text: &str,
+            ) -> Option<Vec<u8>> {
+                None
+            }
+            fn text_to_string(
+                &self,
+                _layouts: &Layouts,
+                _memory: &dyn Memory,
+                _text: &[u8],
+            ) -> Option<String> {
+                None
+            }
+            fn call_step(&self, _step: CallStep) {}
+        }
+
+        let mut world = World::new();
+        let class = world.class("LocalizeTextData");
+        let asset = world.object("DA_LocalizeTextData_Battle", class, 0, 0);
+        let vtable = world.allocate(0x100);
+        let thunk = world.allocate(0x40);
+        let target = world.allocate(0x40);
+        world.put_ptr(asset, vtable);
+        world.put_ptr(vtable + POST_LOAD_VTABLE_SLOT * 8, thunk);
+
+        let rel = (target as isize - (thunk as isize + 27)) as i32;
+        let mut code = vec![
+            0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x82, 0x65, 0x95, 0xfd,
+            0x48, 0x8b, 0xcb, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xe9,
+        ];
+        code.extend_from_slice(&rel.to_le_bytes());
+        code.resize(32, 0xcc);
+        world.memory.0.borrow_mut()[thunk..thunk + 32].copy_from_slice(&code);
+
+        let ops = RecordingOps(RefCell::new(Vec::new()));
+        let mut reflection = world.reflect();
+        refresh_localize_text_data(&mut reflection, &ops, ObjPtr::from_raw(asset)).unwrap();
+
+        assert_eq!(*ops.0.borrow(), vec![(target, asset)]);
+        assert_eq!(
+            world.read_u32_at(asset + 0x08) & RF_MARK_AS_ROOT_SET,
+            RF_MARK_AS_ROOT_SET
+        );
+        let index = reflection
+            .array()
+            .internal_index(ObjPtr::from_raw(asset))
+            .unwrap();
+        let item_flags = CHUNK + index as usize * 0x18 + 0x04;
+        assert_eq!(
+            world.read_u32_at(item_flags) & EINTERNAL_ROOT_SET,
+            EINTERNAL_ROOT_SET
+        );
     }
 
     #[test]
@@ -1613,6 +1863,19 @@ mod tests {
         assert!(parse_reference_path("Map[#3]").is_some());
         assert!(parse_reference_path("").is_none());
         assert!(parse_reference_path("Bad[1").is_none());
+    }
+
+    #[test]
+    fn world_context_skips_cdo_and_returns_live_world() {
+        let mut world = World::new();
+        let world_class = world.class("World");
+        // Lower-index template/CDO (RF_CLASS_DEFAULT_OBJECT = 0x10).
+        let cdo = world.object("Default__World", world_class, 0, 0);
+        world.put_u32(cdo + 0x08, 0x10);
+        // Higher-index live World instance.
+        let live_world = world.object("LV_Main", world_class, 0, 0);
+        let mut reflection = world.reflect();
+        assert_eq!(world_context(&mut reflection), Some(ObjPtr::from_raw(live_world)));
     }
 
     #[test]

@@ -66,23 +66,36 @@ Mod.ui.panel("Settings")
 
 | Field | Default | Meaning |
 |---|---|---|
-| `title` | none | heading shown above the rows |
-| `x`, `y` | `80`, `100` | screen position in pixels |
-| `width`, `height` | `460`, `360` | panel size in pixels (minimum 80 x 48) |
+| `title` | none | heading above the rows or on the game's native plaque; omit for a blank frame |
+| `x`, `y` | `80`, `100` | top-left screen position in Slate units (Slate applies the viewport DPI scale); for an outer frame this stays the top-left of the expanded host |
+| `width`, `height` | `460`, `360` | panel size in Slate units (minimum 80 x 48); for an outer frame these describe the content/frame box before the frame expands the host |
 | `hidden` | `false` | create it hidden (also accepts `visible = false`) |
 | `input` | `true` | show the mouse cursor while the panel is visible |
 | `pause` | `false` | pause the game while the panel is visible |
 | `z` | `1000` | viewport Z order |
+| `background` | none | optional panel backdrop fill with alpha; strict colour string/table. Omitted keeps the native dark backdrop |
+| `frame` | none | optional panel frame: `true` prefers the game's native frame asset with a solid fallback, or a table configures colour/width/placement/padding/asset (with `asset = true` the native frame is used and supplied solid fields are ignored while it is available) |
+| `titleColor` | none | optional heading/title text colour |
+| `titlePlacement` | `"outside"` | Solid frames only: `"outside"` puts the title above the opening; `"inside"` puts it within the opening above the rows |
+| `titleAlign` | `"left"` | heading alignment: `"left"`, `"center"` or `"right"` |
+| `titlePadding` | none | extra heading padding: a non-negative number or `{ Left, Top, Right, Bottom }` in Slate units (0..64) |
+| `buttonBackground` | none | optional fill/background colour for this panel's button rows; accepts a colour string or table (see [Button colours](#button-colours)) |
+| `buttonColor` | none | optional label/text colour for this panel's button rows; accepts a colour string or table |
+| `buttonTint` | none | tint the original button textures instead of replacing them |
+| `buttonHoverTint` | none | override the hovered texture tint or solid hover fill |
 
 `Mod.ui.panel("Title")` is a shortcut for `Mod.ui.panel{ title = "Title" }`.
+`settingsPanel` forwards the button defaults to its underlying panel. Checkbox rows inherit
+the panel's button colours and tints. Slider arrows, message choices and title/menu controls keep their native
+colours even when panel button defaults are set.
 
 ### Methods
 
 | Method | Purpose |
 |---|---|
 | `panel:text(str)` | add a wrapped text row |
-| `panel:button(label, fn)` | add a button; `fn()` runs when clicked |
-| `panel:checkbox(label, value, fn)` | add a checkbox row; `fn(newValue)` runs when toggled |
+| `panel:button(label, fn, opts?)` | add a button; `fn()` runs when clicked; optional `opts` can override `background`, `color`, `tint` and `hoverTint` for this row |
+| `panel:checkbox(label, value, fn)` | add a checkbox row; `fn(newValue)` runs once when toggled by the pointer row or a native checkbox state change |
 | `panel:slider(label, min, max, value, fn)` | add a slider row with `<` / `>` buttons; `fn(newValue)` receives the clamped value |
 | `panel:show()` | show the panel |
 | `panel:hide()` | hide the panel but keep its rows |
@@ -94,7 +107,136 @@ chosen from the range. Checkbox and slider callbacks are isolated: an error is l
 not break the game or the UI.
 
 Rows are created in the order the methods are called. Calling `show()` again after `hide()` keeps the
-existing rows.
+existing rows. Panel option defaults and per-row option tables survive `hide()`/`show()` and rebuilds;
+caller colour tables are copied and never mutated.
+
+### Button colours
+
+Use `panel:button("Play", play, {tint="#71d5ff", color="#fff4ba", hoverTint="#ffcb73"})`
+to keep the game's textured button shape. A tint multiplies the native artwork, so the
+displayed colour depends on the texture. Use `background` instead for a flat colour.
+The row's fill mode overrides the panel's; `background` wins over `tint` at the same level.
+`hoverTint` overrides the hover colour in both modes. `settingsPanel` also forwards
+`buttonTint` and `buttonHoverTint`.
+
+`panel:button(label, fn, opts)` accepts optional per-button `background` (fill) and `color` (label text)
+fields. They override the panel's `buttonBackground` / `buttonColor` defaults per field; a missing or
+invalid row field falls back to a valid panel default, and an invalid panel field falls back to the
+native look. Unknown option names warn and are ignored. Colour values are:
+
+- A hex string in `#RRGGBB` or `#RRGGBBAA` form, case-insensitive hex digits. Hex strings are **sRGB**
+  (like CSS/web colours): RGB channels are converted to linear `LinearColor`, the optional alpha byte
+  defaults to `1` and is not gamma-converted. `#141414` renders dark, `#336699` near `(51, 102, 153)`,
+  and `#33669980` is half-transparent.
+- A fresh table `{ R = ..., G = ..., B = ..., A = ... }` with uppercase keys and finite numbers in
+  `[0, 1]`; `A` is optional and defaults to `1`. Numeric tables are passed directly as linear
+  `LinearColor` channels (matching native `SetBrushColor`), so `{ R = 0.2, G = 0.1, B = 0.1 }` displays
+  brighter than `#336699` does. Short hex, non-hex text, lowercase/unknown keys, arrays, missing
+  channels, NaN/infinity and out-of-range values are rejected. Shared colour constants and caller
+  tables are never changed.
+
+A dark theme example (hex labels and table overrides):
+
+```lua
+local panel = Mod.ui.panel{
+    title = "Themed Menu", x = 80, y = 120, width = 460, height = 360,
+    buttonBackground = "#141414",   -- dark sRGB hex fill for every button row
+    buttonColor = "#f5f5f5",        -- light text
+}
+panel:button("Start", function() end)
+panel:button("Settings", function() end, { background = { R = 0.12, G = 0.08, B = 0.2, A = 1 }, color = "#ffcc33" })
+panel:button("Delete", function() end, { background = "#7a1f1f", color = "#ffffff" })
+```
+
+Normal uses the requested background exactly. Hovered and pressed backgrounds are derived visibly
+distinct variants (blended towards white or black in display sRGB, preferring the direction that keeps
+readable contrast with the requested text colour); near-black/near-white backgrounds use the available
+direction. The requested alpha is preserved exactly in every state, including an explicit alpha of zero,
+and the chosen text colour is mirrored to the hovered/pressed foreground style fields when available.
+The styled fill is applied to a fresh reflected `ButtonStyle` on the inner button after attachment; the
+template is never mutated. Button labels keep the stock 1.3.2 styling: the 20 pt default in the
+48-unit row, native content-slot padding, native `NormalPadding`/`PressedPadding` (including the native
+pressed movement), centred alignment/justification and `NavText`/`NavButton` lookup. No guessed
+screen-pixel offset and no forced 28 pt font are applied. This keeps the original 1.3.2 input paths
+(no mandatory modal blocking). With no colour options the
+native look/defaults are unchanged.
+
+### Optional panel background, frame and title
+
+All visual theme fields are optional. With none of them the default panel structure, native
+backdrop, title position/colour and input paths are unchanged. Colours use the same strict
+[colour formats](#button-colours) as buttons (hex is display sRGB, numeric tables are linear,
+alpha is preserved, including an explicit zero). `settingsPanel` forwards `background`, `frame`,
+`titleColor`, `titlePlacement`, `titleAlign` and `titlePadding` to its panel.
+
+```lua
+-- Backdrop with alpha plus a centred, coloured heading (no frame).
+local panel = Mod.ui.panel{
+    title = "Themed Menu", width = 460, height = 360,
+    background = "#0b1220cc",       -- dark blue backdrop, ~80% opaque
+    titleColor = "#9ad7ff",
+    titleAlign = "center",
+    titlePadding = 4,
+}
+
+-- Configurable solid frame, inset so the panel keeps its outer size.
+local framed = Mod.ui.panel{
+    title = "Inner frame", width = 460, height = 420,
+    background = "#101820e0",
+    frame = { color = "#5cc8ff", width = 6, placement = "inner", padding = 4 },
+    titleColor = "#d8f3ff",
+    titlePlacement = "inside",
+}
+framed:button("Close", function() framed:destroy() end)
+
+-- Native WB_Common_Frame_C frame and heading plaque, like the Mods menu.
+local native = Mod.ui.panel{
+    title = "Native frame", width = 460, height = 520,
+    background = "#050107f0",
+    frame = true,                    -- falls back to a solid frame if assets are unavailable
+    titlePlacement = "outside",      -- uses the frame's heading plaque
+}
+native:button("Close", function() native:destroy() end)
+
+-- Outer frame: content keeps the unstyled size; the host grows right/down from x,y.
+local outer = Mod.ui.panel{
+    title = "Outer frame", x = 80, y = 100, width = 460, height = 360,
+    frame = { color = "#ffb347", width = 4, placement = "outer", padding = 2 },
+    titleAlign = "right",
+}
+```
+
+#### Frame fields
+
+`frame` is `false`/omitted (no frame), `true`, or a table:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `color` | cool grey linear `{ 0.66, 0.66, 0.72, 1 }` | solid frame colour with alpha |
+| `width` | `2` | border thickness in Slate units (Slate applies the DPI scale); `0` draws no strips, negative/non-finite/invalid values warn and fall back to `2`, values above `64` are clamped to `64`, and an inner frame is further clamped so minimum content bounds remain |
+| `placement` | `"inner"` | `"inner"` keeps the panel `width`/`height` and insets content by `width` plus `padding`; `"outer"` preserves the unstyled content dimensions and expands the host by `2*width` plus horizontal/vertical padding plus the reserved outside-title row (40 Slate units plus title padding when a separate title is shown), growing right/down from `x,y` without clipping content |
+| `padding` | `0` | extra gap between the frame and content as a non-negative number or `{ Left, Top, Right, Bottom }`, in Slate units (0..64) |
+| `asset` | see below | prefer the game's native `WB_Common_Frame_C` widget when `true`. `frame = true`, `frame = {}` and tables naming only `placement` prefer it; naming `color`, `width` or `padding` selects the configurable solid frame unless `asset = true` is explicit. While `asset = true` selects the native frame, supplied solid `color`, `width` and `padding` fields are accepted but ignored. If the asset is unavailable or creation fails, the panel warns once and uses the solid frame with those fields (or their defaults) |
+
+With `asset = true` (including a bare `frame = true`), the native frame is used and supplied
+solid `color`, `width` and `padding` values are ignored; they are used only when the native asset
+is unavailable or creation fails and the solid frame fallback is built. Unknown frame/panel option
+names warn and are ignored. Frame strips and the native frame
+widget are hit-test invisible, so decoration does not steal pointer input. The native asset is
+stretched with anchored canvas slots (`0..1`) and the frame strips use anchored edges; no
+texture size or aspect ratio is forced. Content anchors/slots and frame thickness use native Slate
+units, so 100/125/150/200% UI scales stay relative instead of using hard-coded screen pixels.
+`"inner"`/`"outer"` describe the **frame**; `titlePlacement` (`"inside"`/`"outside"`) separately
+describes the **title** and never reuses those words. On a panel too small for a separate outside
+title row, an inner frame clamps its width to `0` as needed and falls back to placing the title inside
+rather than overflowing the host. The native frame asset uses the anchored content opening (roughly
+8.5% side and 15% top / 14% bottom insets); an outer native frame expands the host so that opening
+keeps the unstyled content dimensions.
+
+Native frames use the game's green heading when `title` is supplied. Omit `title` or pass an
+empty string for a blank frame. Custom title colour, alignment and padding apply to non-native
+frames and unframed panels; `titlePlacement` affects only solid frames. `examples/PanelLab` adds a title-screen
+button for cycling through the background, solid frame and native frame examples.
 
 ## Subtitles
 
@@ -174,9 +316,21 @@ local ok, handle = Mod.ui.title.customize({
 UMG Button `OnClicked` delegates cannot be bound from Lua yet. Buttons therefore use the game's native
 navigation-button widget, and clicks are observed through one hook on the game's navigation component - the
 same mechanism the loader's own Mods menu uses. A click handler runs on a later tick, so it is safe for a
-callback to add or remove widgets. Checkboxes use a clickable row with a real UMG checkbox as its state
-indicator; sliders are changed with the `<` / `>` buttons, which keeps them usable with both mouse and
-controller navigation.
+callback to add or remove widgets. Checkbox rows label the full-row native navigation button and use a real
+UMG checkbox as the state indicator. A pointer click on the row toggles the stored value, synchronises the
+native checkbox and runs the row callback once without rebuilding the panel. The native checkbox
+`OnCheckStateChanged` delegate is also bound (via `BindDelegate`, with the delegate property
+`Add`/`Remove` fallback) when available, so keyboard, gamepad or accessibility activation updates the
+stored row value and runs the same callback once; programmatic `SetIsChecked` synchronisation is guarded
+so it cannot fire a duplicate callback. If the native state-change binding is unavailable, the panel logs
+one `checkbox_bind` warning and checkbox rows remain pointer-driven. Sliders bind the native
+`OnValueChanged` delegate (via `BindDelegate`, with the delegate
+property `Add`/`Remove` fallback) when available; dragging the thumb and the `<` / `>` steppers both
+update the stored/label value in place, snapping to the row step. A user drag callback does not write
+the snapped value back with `SetValue` under the pointer, so the native thumb follows the drag; stepper
+and programmatic updates still synchronise the native slider. A visible panel with sliders also
+reads the thumb values every 50 ms when timers are available, so missing events do not leave
+the number stale. Repeated samples in the same step do not trigger duplicate callbacks.
 
 ## Lifetimes and failures
 

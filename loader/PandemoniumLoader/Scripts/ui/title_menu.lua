@@ -1263,7 +1263,10 @@ end
 -- Subtitle reveal, one character at a time like the Settings screen's dialogue text.
 local subToken = 0
 local voiceComp -- audio component of the welcome line, stopped when the panel closes
+local voiceStop -- stop closure when a Mod.audio.replace handle played instead
 local function stopWelcome()
+    if type(voiceStop) == "function" then pcall(voiceStop) end
+    voiceStop = nil
     if voiceComp ~= nil and valid(voiceComp) then pcall(function() voiceComp:Stop() end) end
     voiceComp = nil
 end
@@ -1296,6 +1299,21 @@ local function playWelcome()
     lastVoice = key
     local ok, e = pcall(function()
         local media = require("api.media")
+        stopWelcome()
+        if type(media.playReplacementForKey) == "function" then
+            local repHandle = media.playReplacementForKey(VOICE_DIR .. key)
+            if repHandle ~= nil then
+                voiceStop = function()
+                    if type(media.stopAudio) == "function" then
+                        media.stopAudio(repHandle)
+                    elseif type(media.stopVoice) == "function" then
+                        media.stopVoice()
+                    end
+                end
+                log("welcome voice %s played via replacement", key)
+                return
+            end
+        end
         local sound, lerr = media.loadSound(VOICE_DIR .. key)
         if not sound then error("asset not loaded: " .. tostring(lerr)) end
         local dur, cls = "?", "?"
@@ -1303,7 +1321,6 @@ local function playWelcome()
         pcall(function() cls = sound:GetClass():GetName() end)
         log("welcome voice asset %s class=%s duration=%s", sound:GetName(), cls, dur)
         local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        stopWelcome()
         local comp = gs:SpawnSound2D(S.title, sound, 1.0, 1.0, 0.0, nil, false, true)
         voiceComp = comp
         local playing = "?"

@@ -784,3 +784,219 @@ test("assets: partial native restoration reports failure and still restores earl
         eq(video:isActive(), false)
     end)
 end)
+
+test("assets: replaceFromFolder maps direct voice, Game and text folders", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "replace/voice/VOICE_DIRECT.ogg", "ogg")
+    T.write(dir .. "replace/Game/Bacchus/Art/UI/T_Direct.png", "png")
+    T.write(dir .. "replace/text/System.json", [[{ "MYMOD_DIRECT": { "en": "Hi" } }]])
+    env.assets["/Game/Bacchus/Art/UI/T_Direct"] = env.oldTex
+    env.assets["/Game/Bacchus/Art/UI/T_Direct.T_Direct"] = env.oldTex
+    env.textRemove = true
+    local audioCalls = {}
+    local audio = {
+        replace = function(target, file)
+            audioCalls[#audioCalls + 1] = { target = target, file = file }
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local mod = newMod(env, "MYMOD", dir, newConflicts(), { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("replace/voice")
+        eq(n, 1); eq(errs, nil)
+        eq(audioCalls[1].target, "VOICE_DIRECT")
+        T.contains(audioCalls[1].file, "replace/voice/VOICE_DIRECT.ogg")
+
+        n, errs = mod.assets.replaceFromFolder("replace/Game/Bacchus/Art")
+        eq(n, 1); eq(errs, nil)
+        eq(env.replaceCalls[1].old, env.oldTex)
+
+        n, errs = mod.assets.replaceFromFolder("replace/text")
+        eq(n, 1); eq(errs, nil)
+        eq(env.textAdds[1].group, "System")
+        eq(env.textAdds[1].key, "MYMOD_DIRECT")
+
+        local restored, detail = mod.assets.restoreAll()
+        eq(restored, 3, tostring(detail))
+        eq(detail, nil)
+        eq(mod.assets.restore("VOICE_DIRECT"), false)
+
+        -- A direct folder below a parent directory named Game still finds the replace/ layout.
+        T.write(dir .. "Game/Project/replace/voice/ABS_VOICE.ogg", "ogg")
+        n, errs = mod.assets.replaceFromFolder(dir .. "Game/Project/replace/voice")
+        eq(n, 1); eq(errs, nil)
+        eq(audioCalls[#audioCalls].target, "ABS_VOICE")
+        eq(mod.assets.restore("ABS_VOICE"), true)
+    end)
+end)
+
+test("assets: direct replaceFromFolder layouts report negatives and collisions", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "bad/voice/not-audio.png", "png")
+    T.write(dir .. "bad/Game/Bacchus/Art/T_Mesh.uasset", "mesh")
+    T.write(dir .. "bad/text/System.txt", "txt")
+    T.write(dir .. "collide/voice/COLLIDE.ogg", "ogg")
+    local audio = {
+        replace = function(target, file)
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local conflicts = newConflicts()
+        local mod = newMod(env, "MYMOD", dir, conflicts, { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("bad/voice")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "voice/ only accepts audio files")
+
+        n, errs = mod.assets.replaceFromFolder("bad/Game")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "unsupported asset type '.uasset'")
+
+        n, errs = mod.assets.replaceFromFolder("bad/text")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "unsupported asset type '.txt'")
+
+        n, errs = mod.assets.replaceFromFolder("collide/voice")
+        eq(n, 1); eq(errs, nil)
+        local other = newMod(env, "OTHER", dir, conflicts, { audio = audio })
+        n, errs = other.assets.replaceFromFolder("collide/voice")
+        eq(n, 0); T.truthy(errs)
+        T.contains(table.concat(errs, "\n"), "already used by MYMOD")
+        mod.assets.restoreAll()
+    end)
+end)
+
+test("assets: replaceFromFolder finds deep voice layouts despite a shallow fsindex marker", function()
+    local env = makeEnv()
+    local root = T.tmpdir()
+    local modDir = root .. "Mods/MyMod/"
+    T.write(modDir .. "replace/Content/Bacchus/Audio/Voice/KEY.ogg", "ogg")
+    T.write(root .. "cache/fsindex.txt", table.concat({
+        "D\tMods",
+        "D\tMods/MyMod",
+        "D\tMods/MyMod/replace",
+        "D\tMods/MyMod/replace/Content",
+        "D\tMods/MyMod/replace/Content/Bacchus",
+    }, "\n") .. "\n")
+    fs.useIndex(root .. "cache/fsindex.txt", root)
+    local calls = {}
+    local audio = {
+        replace = function(target, file)
+            calls[#calls + 1] = { target = target, file = file }
+            return audioHandle(env)
+        end,
+    }
+    local ok, err = pcall(function()
+        withEnv(env, function()
+            local mod = newMod(env, "MyMod", modDir, newConflicts(), { audio = audio })
+            local n, errs = mod.assets.replaceFromFolder("replace", { bus = "voice" })
+            eq(n, 1); eq(errs, nil)
+            eq(calls[1].target, "KEY")
+            T.contains(calls[1].file, "replace/Content/Bacchus/Audio/Voice/KEY.ogg")
+            mod.assets.restoreAll()
+        end)
+    end)
+    fs.useIndex(nil, nil)
+    if not ok then error(err, 0) end
+end)
+
+test("assets: replaceFromFolder warns when an existing folder has no files", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.truthy(fs.mkdirs(dir .. "empty"))
+    withEnv(env, function()
+        local mod = newMod(env, "M", dir, newConflicts())
+        local before = #T.logs
+        local n, errs = mod.assets.replaceFromFolder("empty")
+        eq(n, 0); eq(errs, nil)
+        local joined = table.concat(T.logs, "\n", before + 1)
+        T.contains(joined, "no replacement files found")
+        T.contains(joined, "empty")
+    end)
+end)
+
+test("assets: texture() pins imported Texture2D in GameInstance.ReferencedObjects once", function()
+    local engineUtil = require("api.engine_util")
+    engineUtil._resetPins()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "art/hat.png", "png")
+    local pinned = {}
+    local gi = {
+        IsValid = function() return true end,
+        ReferencedObjects = {
+            Add = function(_, obj) pinned[#pinned + 1] = obj end,
+        },
+    }
+    local world = {
+        IsValid = function() return true end,
+        OwningGameInstance = gi,
+    }
+    local fakeTex = {
+        IsValid = function() return true end,
+        GetAddress = function() return 0xDEADBEEF end,
+        GetFullName = function() return "Texture2D Transient.hat" end,
+    }
+    withEnv(env, function()
+        local origImp = _G.ImportTexture
+        local origFind = _G.FindFirstOf
+        _G.ImportTexture = function() return fakeTex end
+        _G.FindFirstOf = function(cls)
+            if cls == "World" then return world end
+            if cls == "GameInstance" then return gi end
+            return origFind and origFind(cls) or nil
+        end
+        local ok, err = pcall(function()
+            local mod = newMod(env, "M", dir, newConflicts())
+            local t1 = assert(mod.assets.texture("art/hat.png"))
+            local t2 = assert(mod.assets.texture("art/hat.png"))
+            eq(t1, fakeTex)
+            eq(t2, fakeTex)
+            eq(#pinned, 1)
+            eq(pinned[1], fakeTex)
+        end)
+        _G.ImportTexture = origImp
+        _G.FindFirstOf = origFind
+        engineUtil._resetPins()
+        if not ok then error(err, 0) end
+    end)
+end)
+
+test("assets: replaceFromFolder maps replace/Content/Bacchus/Audio subfolders with per-bus targets", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "replace/Content/Bacchus/Audio/Voice/BAR_F_NEXTBATTLE_PHASE000_000.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/BGM/bgm010.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/ME/me001.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/SE/ClickButton.ogg", "ogg")
+    T.write(dir .. "replace/Content/Bacchus/Audio/SE/Footstep/Footstep_Bar_L.ogg", "ogg")
+    local calls = {}
+    local audio = {
+        replace = function(target, file, opts)
+            calls[#calls + 1] = { target = target, file = file, bus = opts and opts.bus }
+            return audioHandle(env)
+        end,
+    }
+    withEnv(env, function()
+        local mod = newMod(env, "AudioBusMod", dir, newConflicts(), { audio = audio })
+        local n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/Voice", { bus = "voice" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/BGM", { bus = "music" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/ME", { bus = "music" })
+        eq(n, 1); eq(errs, nil)
+        n, errs = mod.assets.replaceFromFolder("replace/Content/Bacchus/Audio/SE", { bus = "sfx" })
+        eq(n, 2); eq(errs, nil)
+
+        local byTarget = {}
+        for _, c in ipairs(calls) do byTarget[c.target] = c end
+        eq(byTarget["BAR_F_NEXTBATTLE_PHASE000_000"].bus, "voice")
+        eq(byTarget["/Game/Bacchus/Audio/BGM/bgm010"].bus, "music")
+        eq(byTarget["/Game/Bacchus/Audio/ME/me001"].bus, "music")
+        eq(byTarget["/Game/Bacchus/Audio/SE/ClickButton"].bus, "sfx")
+        eq(byTarget["/Game/Bacchus/Audio/SE/Footstep/Footstep_Bar_L"].bus, "sfx")
+        mod.assets.restoreAll()
+    end)
+end)
