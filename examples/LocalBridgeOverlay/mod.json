@@ -1,0 +1,12 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "LocalBridgeOverlay",
+  "name": "Local Bridge Overlay Example",
+  "version": "1.0.0",
+  "api": "^1.4.0",
+  "game": "1.0.2",
+  "author": "FieryWolfLevi",
+  "description": "Sends game state to local clients and handles bounded JSON commands over the opt-in loopback bridge.",
+  "lua": "main.lua"
+}

@@ -57,6 +57,10 @@ T.test("E1: title.customize applies versionText, hideButtons, onShow and cleans 
     T.eq(verText, "Modded Title")
     T.eq(vis, 2)
     T.eq(Mod.ui.title.getWidget(), fakeTitle)
+    local restored, restoredCount = Mod.ui.title.restore()
+    T.truthy(restored); T.eq(restoredCount, 1)
+    T.falsy(handle:isActive())
+    T.eq(verText, "1.0.1")
 
     disableMod(m)
     T.falsy(handle:isActive())
@@ -276,6 +280,30 @@ T.test("E2: levels.extend and extendStory support >20 levels, XP cap, and cleanu
     T.eq(Mod.game.levels.getMaxStoryLevel(), 5)
     T.truthy(Mod.game.levels.setStoryLevel(4))
     T.eq(Mod.game.levels.getStoryLevel(), 4)
+    T.eq(Mod.game.player.getMaxStoryLevel(), 5)
+    T.eq(Mod.game.player.getStoryLevel(), 4)
+    T.truthy(Mod.game.player.setStoryLevel(3))
+    T.eq(Mod.game.player.getStoryLevel(), 3)
+    T.eq(Mod.game.player.getXPCap(), 25000)
+    T.truthy(Mod.game.levels.getExtended(21) ~= nil)
+    T.eq(Mod.game.levels.getExtended(20), nil)
+    local okMax, hMax = Mod.game.levels.setMaxLevel(32, function(lv)
+        return { xp = 10000 + (lv - 20) * 1000, alcoholMax = 100 + (lv - 20) * 5 }
+    end)
+    T.truthy(okMax); T.truthy(hMax:isActive())
+    T.eq(Mod.game.player.getMaxLevel(), 32)
+    local okCap, hCap = Mod.game.levels.setXPCap(30000)
+    T.truthy(okCap); T.truthy(hCap:isActive())
+    T.eq(Mod.game.player.getXPCap(), 30000)
+    T.truthy(Mod.game.player.setLevel(22))
+    T.truthy(Mod.game.player.addLevel(1))
+    T.eq(Mod.game.player.getLevel(), 23)
+    T.truthy(Mod.game.player.setXP(1000))
+    T.truthy(Mod.game.player.addXP(500))
+    T.eq(Mod.game.player.getXP(), 1500)
+    T.falsy(Mod.game.player.addLevel(1.5))
+    T.falsy(Mod.game.player.addXP("x"))
+    T.truthy(hMax:off()); T.truthy(hCap:off())
 
     disableMod(m)
     T.falsy(h1:isActive())
@@ -328,6 +356,19 @@ T.test("E3: cutscene.play completes once, interrupts safely, and cleans up on di
     T.eq(compCount2, 1)
     T.eq(compOk2, false)
     T.eq(compReason2, "skipped")
+
+    -- explicit Mod.cutscene.stop stops the active cutscene once
+    local stopReason = nil
+    local h4 = Mod.cutscene.play({
+        source = function() end,
+        hideHud = false,
+        onInterrupt = function(r) stopReason = r end,
+    })
+    T.truthy(Mod.cutscene.isPlaying())
+    T.truthy(Mod.cutscene.stop("manual-stop"))
+    T.eq(stopReason, "manual-stop")
+    T.falsy(h4:isPlaying())
+    T.falsy(Mod.cutscene.stop("again"))
 
     -- automatic cleanup on mod disable interrupts active cutscene
     local disReason = nil

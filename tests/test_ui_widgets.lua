@@ -203,6 +203,7 @@ test("ui widgets: nested focus returns to the remaining owner and reports input 
     _G.FindAllOf = function() return {} end
 
     local ok, err = pcall(function()
+        require("core.input_ownership").shared:observeMode({ kind = "gameOnly" })
         local a, b = { id = "FocusA" }, { id = "FocusB" }
         local first = W.forMod(a, {}, nil).panel({})
         local second = W.forMod(b, {}, nil).panel({})
@@ -280,6 +281,7 @@ test("ui widgets: banner, confirm, spendPrompt, choiceModal, and JSON settingsPa
         local json = require("core.json")
         local rec = { id = "UiNew", name = "UiNew", enabled = true, dir = T.tmpdir(), cleanups = {} }
         local stored = {}
+        local coinGets, coinAdds = 0, 0
         local fakeMod = {
             id = rec.id, name = rec.name,
             config = {
@@ -288,8 +290,8 @@ test("ui widgets: banner, confirm, spendPrompt, choiceModal, and JSON settingsPa
             },
             game = {
                 player = {
-                    getCoins = function() return 50 end,
-                    addCoins = function() return true end,
+                    getCoins = function() coinGets = coinGets + 1; return 50 end,
+                    addCoins = function() coinAdds = coinAdds + 1; return true end,
                 },
             },
         }
@@ -316,11 +318,17 @@ test("ui widgets: banner, confirm, spendPrompt, choiceModal, and JSON settingsPa
         truthy(b:isOpen())
         b:close(); falsy(b:isOpen())
 
+        -- Non-spending confirm never reads or deducts coins.
         local c = U.confirm({ title = "Sure?", text = "Proceed?" })
-        truthy(c:isOpen()); c:close(); falsy(c:isOpen())
+        truthy(c:isOpen()); eq(coinGets, 0); eq(coinAdds, 0)
+        c:close(); falsy(c:isOpen())
 
         local okSpend, spHandle = U.spendPrompt({ cost = 20 })
-        truthy(okSpend); truthy(spHandle:isOpen()); spHandle:close(); falsy(spHandle:isOpen())
+        truthy(okSpend); truthy(spHandle:isOpen()); eq(coinGets, 1); eq(coinAdds, 0)
+        spHandle:close(); falsy(spHandle:isOpen())
+        local okSpend2, spHandle2 = U.confirmSpend({ cost = 10 })
+        truthy(okSpend2); truthy(spHandle2:isOpen()); eq(coinGets, 2); eq(coinAdds, 0)
+        spHandle2:close(); falsy(spHandle2:isOpen())
 
         local cm = U.choiceModal({ title = "Pick", choices = { "One", "Two" }, cancelLabel = "Back" })
         truthy(cm:isOpen()); cm:close(); falsy(cm:isOpen())
@@ -386,6 +394,7 @@ test("ui widgets: UE5 SetInputMode_GameAndUIEx, SetUserFocus, and pause restorat
     _G.FindAllOf = function() return {} end
 
     local ok, err = pcall(function()
+        require("core.input_ownership").shared:observeMode({ kind = "gameOnly" })
         local rec = { id = "UE5Focus", enabled = true, cleanups = {} }
         local U = W.forMod(rec, {}, nil)
         local m = U.confirm({ title = "PauseTest", text = "Body", pause = true })

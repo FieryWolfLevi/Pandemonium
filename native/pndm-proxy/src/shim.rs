@@ -4,8 +4,6 @@
 //! `DllMain` only calls `DisableThreadLibraryCalls` and `CreateThread`; every
 //! filesystem operation happens on the worker, outside the loader lock.
 
-#![allow(non_snake_case)]
-
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::Write;

@@ -96,6 +96,46 @@
 ---@field choice fun(def: Pndm.DialogueChoiceDef): table|nil, string|nil show a standalone mod-owned choice modal using Mod.ui.message; does not inject into game-owned choices
 ---@field injectChoice fun(def: Pndm.DialogueInjectChoiceDef): Pndm.DialogueInjectChoiceHandle|nil, string|nil inject a custom choice option into game-owned choice dialogs
 ---@field emit fun(event: Pndm.DialogueReactionEvent, ctx?: table): integer advanced: feed a reaction from a custom integration
+---@field lipSync fun(opts?: Pndm.LipSyncOptions): Pndm.LipSyncHandle|nil, string|nil wrap BCS_FamLipSyncComponent: configure the mouth table/movie component/target material and reset the mouth animation
+---@field lipSyncState fun(opts?: table): Pndm.LipSyncState|nil, string|nil read the live BCS_FamLipSyncComponent identity, movie component name, mouth table and clip count
+---@field stopLipSync fun(reason?: string): boolean restore the component fields and reset the lip-sync animation
+
+---@class Pndm.LipSyncOptions
+---@field component? userdata explicit BCS_FamLipSyncComponent (defaults to the live component)
+---@field mouthTable? string|userdata BCS_FamMouthDataAsset or `/Game/...` path (default keeps the component's table)
+---@field movieName? string Name of the movie component that shows the mouth (default keeps the component's name)
+---@field material? userdata target material passed to SetTargetMaterial (default keeps the component's material)
+---@field reset? boolean call ResetLipSync after applying the options (default true)
+---@field seconds? number optional auto-restore delay in seconds (default 0 = until stopped)
+---@field onComplete? fun(completed: boolean, reason?: string)
+
+---@class Pndm.LipSyncHandle
+---@field id integer
+---@field kind "lipsync"
+---@field active boolean
+---@field component userdata BCS_FamLipSyncComponent being driven
+---@field mouthTable? userdata current BCS_FamMouthDataAsset
+---@field movieName? string current movie component name
+---@field material? userdata current target material (the material whose MouthVisible scalar is driven)
+---@field mouthOpen? number last MouthVisible level driven by speak()/setMouth()
+---@field subsystem userdata alias of component
+---@field isActive fun(self: Pndm.LipSyncHandle): boolean
+---@field stop fun(self: Pndm.LipSyncHandle, reason?: string): boolean, string|nil
+---@field reset fun(self: Pndm.LipSyncHandle): boolean call ResetLipSync again and close the driven mouth
+---@field speak fun(self: Pndm.LipSyncHandle, seconds?: number, level?: number): boolean, string|nil drive the mouth material's MouthVisible scalar to level (default 0.5s, 0.85) and close it after seconds
+---@field setMouth fun(self: Pndm.LipSyncHandle, level: number): boolean, string|nil set MouthVisible immediately to 0..1 without a timer
+---@field update fun(self: Pndm.LipSyncHandle, opts: Pndm.LipSyncOptions): boolean, string|nil apply more options and reset
+---@field onComplete fun(self: Pndm.LipSyncHandle, fn: fun(completed: boolean, reason?: string)): Pndm.LipSyncHandle
+---@field onInterrupt fun(self: Pndm.LipSyncHandle, fn: fun(reason?: string)): Pndm.LipSyncHandle
+
+---@class Pndm.LipSyncState
+---@field available boolean
+---@field component userdata BCS_FamLipSyncComponent
+---@field owner? userdata owning actor (BCS_Drinker_Bartender)
+---@field movieName? string current MovieComponentName
+---@field mouthTable? userdata current MouthTable asset
+---@field clips integer number of mouth clips in MouthTable
+---@field material? userdata current target material (MovieMaterial or PlaneMovie slot 0)
 
 ---@class Pndm.DrinkDef
 ---@field reaction? string[] text keys said when this drink is drunk (wired by the drink integration)

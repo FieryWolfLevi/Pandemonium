@@ -130,6 +130,17 @@ pub struct DataTableRow {
 /// Marker class names that identify a `UEnum` object in the live object array.
 const ENUM_CLASS_NAMES: [&str; 3] = ["Enum", "UserDefinedEnum", "EnumBase"];
 
+/// A rendered local `FName`, not a transitive path.
+///
+/// The address selects the memo entry; the live name key validates its
+/// contents.  Outer links are deliberately not cached here: every path read
+/// follows the live links, including those of independently cached ancestors.
+#[derive(Clone, Debug)]
+struct PathMemo {
+    name_key: (u32, u32),
+    name: String,
+}
+
 /// One incremental-index entry.
 ///
 /// The `(index, serial)` pair is what a positive lookup validates before it
@@ -184,6 +195,9 @@ pub struct Reflection<'m, M: Memory, S: NameSource> {
     path_index: HashMap<String, IndexedObject>,
     /// Only paths shared by multiple slots need a secondary ordered index.
     path_duplicates: HashMap<String, BTreeMap<u32, IndexedObject>>,
+    /// Address -> validated rendered local name.  Siblings reuse rendered
+    /// ancestor names, but never skip validation of the live outer chain.
+    path_memo: HashMap<usize, PathMemo>,
     /// `(class pointer, property name)` -> resolved property.  Class and
     /// property metadata is immutable once loaded, so repeated property reads
     /// (the hot path for Lua `obj.Field`) never walk the whole field chain
@@ -250,6 +264,7 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             path_cache: HashMap::new(),
             path_index: HashMap::new(),
             path_duplicates: HashMap::new(),
+            path_memo: HashMap::new(),
             property_cache: HashMap::new(),
             property_index: HashMap::new(),
             struct_properties_cache: HashMap::new(),
@@ -356,30 +371,74 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
         self.name(class)
     }
 
-    /// `/Script/CoreUObject.Object`-style path built from the outer chain.
+    /// `/Script/CoreUObject.Object`-style path built from the live outer chain.
+    ///
+    /// Only rendered local names are memoized.  A matching name key permits
+    /// reuse of that component, never of an unchecked ancestor path.
+    ///
+    /// The traversal is bounded by MAX_OUTER_DEPTH.  As in path_matches and
+    /// capture_outer_chain, a self-outer terminates the chain.
     pub fn path_name(&mut self, object: ObjPtr) -> Option<String> {
-        let mut keys = Vec::new();
-        let mut current = Some(object);
-        while let Some(outer) = current {
-            if keys.len() >= MAX_OUTER_DEPTH {
+        use std::collections::hash_map::Entry;
+
+        // Store addresses, not cloned Strings or per-node ancestor snapshots.
+        // The root component can be copied directly into the result, so a
+        // root-only path needs no temporary vector allocation.
+        let mut descendants: Vec<usize> = Vec::new();
+        let mut descendant_bytes = 0usize;
+        let mut current = object;
+
+        let mut path = loop {
+            if descendants.len() >= MAX_OUTER_DEPTH {
                 return None;
             }
-            keys.push(self.array.name_key(outer)?);
-            let parent = self.array.outer_ptr(outer);
-            // A self-referential chain is the common synthetic/corrupt case;
-            // stop immediately instead of spinning to the depth bound.
-            if parent == Some(outer) {
-                break;
-            }
-            current = parent;
-        }
-        keys.reverse();
 
-        let mut parts = Vec::with_capacity(keys.len());
-        for (comparison_index, number) in keys {
-            parts.push(self.names.name(comparison_index, number)?);
+            let name_key = self.array.name_key(current)?;
+            let parent = self.array.outer_ptr(current);
+            let raw = current.raw();
+
+            let component = match self.path_memo.entry(raw) {
+                Entry::Occupied(mut entry) => {
+                    if entry.get().name_key != name_key {
+                        let name = self.names.name(name_key.0, name_key.1)?;
+                        entry.insert(PathMemo { name_key, name });
+                    }
+                    entry.into_mut()
+                }
+                Entry::Vacant(entry) => {
+                    let name = self.names.name(name_key.0, name_key.1)?;
+                    entry.insert(PathMemo { name_key, name })
+                }
+            };
+
+            match parent {
+                Some(next) if next != current => {
+                    // One separator per descendant is sufficient capacity,
+                    // including when a rendered component happens to be empty.
+                    descendant_bytes = descendant_bytes
+                        .checked_add(component.name.len())?
+                        .checked_add(1)?;
+                    descendants.push(raw);
+                    current = next;
+                }
+                _ => {
+                    let capacity = component.name.len().checked_add(descendant_bytes)?;
+                    let mut result = String::with_capacity(capacity);
+                    result.push_str(&component.name);
+                    break result;
+                }
+            }
+        };
+
+        for raw in descendants.into_iter().rev() {
+            let component = self.path_memo.get(&raw)?;
+            if !path.is_empty() {
+                path.push('.');
+            }
+            path.push_str(&component.name);
         }
-        Some(parts.join("."))
+
+        Some(path)
     }
 
     /// Validate a cached path against the live outer chain without building a
@@ -506,6 +565,14 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             .iter()
             .map(|path| path.rsplit('.').next().unwrap_or(path))
             .collect();
+        // Resolve the leaf FNames once so the scan compares raw `(ComparisonIndex, Number)`
+        // pairs and never renders every live object's name through the engine.  Sources that
+        // cannot intern/lookup names (tests, read-only mocks) keep the rendered comparison.
+        let raw_keys: Vec<Option<(u32, u32)>> = leaves
+            .iter()
+            .map(|leaf| self.names.source().find_name(leaf))
+            .collect();
+        let any_raw = raw_keys.iter().any(Option::is_some);
 
         let count = self.array.count();
         let mut batch = [SlotSnapshot::default(); 128];
@@ -517,14 +584,21 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
                     let Some(object) = slot.object else {
                         continue;
                     };
-                    let Some(name) = self.name(object) else {
-                        continue;
+                    let key = if any_raw {
+                        self.array.name_key(object)
+                    } else {
+                        None
                     };
                     for (i, leaf) in leaves.iter().enumerate() {
-                        if results[i].is_none()
-                            && name == *leaf
-                            && self.path_matches(object, paths[i])
-                        {
+                        if results[i].is_some() {
+                            continue;
+                        }
+                        let matches = if let Some(raw) = raw_keys[i] {
+                            key == Some(raw)
+                        } else {
+                            self.name(object).is_some_and(|name| name == *leaf)
+                        };
+                        if matches && self.path_matches(object, paths[i]) {
                             results[i] = Some(object);
                             remaining -= 1;
                             if remaining == 0 {
@@ -536,17 +610,25 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
                 index = index.saturating_add(read as u32);
             } else {
                 if let Some(object) = self.array.get(index) {
-                    if let Some(name) = self.name(object) {
-                        for (i, leaf) in leaves.iter().enumerate() {
-                            if results[i].is_none()
-                                && name == *leaf
-                                && self.path_matches(object, paths[i])
-                            {
-                                results[i] = Some(object);
-                                remaining -= 1;
-                                if remaining == 0 {
-                                    return results;
-                                }
+                    let key = if any_raw {
+                        self.array.name_key(object)
+                    } else {
+                        None
+                    };
+                    for (i, leaf) in leaves.iter().enumerate() {
+                        if results[i].is_some() {
+                            continue;
+                        }
+                        let matches = if let Some(raw) = raw_keys[i] {
+                            key == Some(raw)
+                        } else {
+                            self.name(object).is_some_and(|name| name == *leaf)
+                        };
+                        if matches && self.path_matches(object, paths[i]) {
+                            results[i] = Some(object);
+                            remaining -= 1;
+                            if remaining == 0 {
+                                return results;
                             }
                         }
                     }
@@ -1430,6 +1512,12 @@ impl<'m, M: Memory, S: NameSource> Reflection<'m, M, S> {
             }
         } else if previous.is_none() && observed.is_none() {
             return;
+        }
+        if previous.is_some() {
+            // Retain the existing cleanup of memoized addresses on slot churn.
+            // Path correctness does not depend on this clear: each path_name
+            // call follows live links and validates local names.
+            self.path_memo.clear();
         }
         let path = observed.and_then(|entry| self.path_name(entry.object));
         let outer_chain = observed.and_then(|entry| self.capture_outer_chain(entry.object));

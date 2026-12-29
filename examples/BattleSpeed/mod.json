@@ -1,0 +1,29 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "BattleSpeed",
+  "name": "Battle Speed",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "game": "1.0.2",
+  "description": "Toggle a reversible 2x battle animation play-rate for pouring, shuffling and drinking.",
+  "lua": "main.lua",
+  "settings": [
+    {
+      "key": "speedKey",
+      "label": "Toggle battle speed key",
+      "type": "key",
+      "default": "F8"
+    },
+    {
+      "key": "multiplier",
+      "label": "Battle animation speed",
+      "type": "number",
+      "default": 2.0,
+      "min": 0.25,
+      "max": 4.0,
+      "step": 0.05,
+      "description": "Clamped by the API to 0.25..4.0; scales play rates, not global time."
+    }
+  ]
+}

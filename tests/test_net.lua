@@ -87,10 +87,18 @@ T.test("net: two-peer lobby lifecycle, metadata, invite overlay, and events", fu
     T.eq(modA.net.personaName("76561198000000002"), "Bob")
 
     local eventsA, eventsB = {}, {}
-    for _, evName in ipairs({ "lobbyCreated", "lobbyJoined", "memberJoined", "memberLeft", "lobbyDataUpdated" }) do
-        modA.net.on(evName, function(ev) eventsA[#eventsA + 1] = ev end)
-        modB.net.on(evName, function(ev) eventsB[#eventsB + 1] = ev end)
-    end
+    modA.net.on("lobbyCreated", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("lobbyCreated", function(ev) eventsB[#eventsB + 1] = ev end)
+    modA.net.on("lobbyJoined", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("lobbyJoined", function(ev) eventsB[#eventsB + 1] = ev end)
+    modA.net.on("memberJoined", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("memberJoined", function(ev) eventsB[#eventsB + 1] = ev end)
+    modA.net.on("memberLeft", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("memberLeft", function(ev) eventsB[#eventsB + 1] = ev end)
+    modA.net.on("lobbyDataUpdated", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("lobbyDataUpdated", function(ev) eventsB[#eventsB + 1] = ev end)
+    modA.net.on("sessionFailed", function(ev) eventsA[#eventsA + 1] = ev end)
+    modB.net.on("sessionFailed", function(ev) eventsB[#eventsB + 1] = ev end)
 
     local ok, err = modA.net.createLobby({ type = "friends", maxMembers = 2 })
     T.eq(ok, true, tostring(err))

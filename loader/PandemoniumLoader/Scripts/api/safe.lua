@@ -39,7 +39,7 @@ end
 
 function S.forMod(m, api, Mod)
     local id = m.id
-    local function alive() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
     local localSlots = {}
     local safe = {}
 

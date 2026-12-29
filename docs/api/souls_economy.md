@@ -1,5 +1,7 @@
 # Souls, player stats, keys and per-run data
 
+Runnable examples: [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules), [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker).
+
 These APIs are added by `api/game_souls.lua` and `api/run_state.lua`:
 
 * `Mod.addSoul` / `Mod.game.souls` - read, patch, register, slot-assign, and grant souls.
@@ -134,7 +136,10 @@ Mod.game.player.setLives(0)            -- last life
 
 Setters return `true` or `false, reason`. They prefer the game's own player-progress functions and fall
 back to the live drinker status; if the running game exposes no writable field they fail softly and log
-once.
+once. `setLives` / `addLives` report success only when the readable LP matches the clamped target, and
+when no direct setter is available they use the zero-argument `DecreaseLP` one step at a time and
+return `false, "lives read-back mismatch"` if lives end partially changed or unchanged. A successful
+read-back at the maximum still counts as the requested above-maximum clamp.
 
 `Mod.game.player.addCoins` and `Mod.game.player.setCoins` round down the amount and return
 `ok, err`. The latter rejects negative balances and usually applies the difference through

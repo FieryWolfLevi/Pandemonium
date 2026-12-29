@@ -1,0 +1,3406 @@
+{
+  "apiVersion": "1.4.0",
+  "commit": "239fa909e45197c1a7093cf172ef0ffc95cb32f141b12574eb8b8e295abd41f3",
+  "loaderVersion": "1.3.3",
+  "snapshot": {
+    "callables": [
+      "Mod.addCard",
+      "Mod.addDrink",
+      "Mod.addRule",
+      "Mod.addSoul",
+      "Mod.anim.chain",
+      "Mod.anim.onPostMatch",
+      "Mod.anim.play",
+      "Mod.anim.playAfterMatch",
+      "Mod.anim.stop",
+      "Mod.anim.stopAll",
+      "Mod.assets.add",
+      "Mod.assets.get",
+      "Mod.assets.overlay",
+      "Mod.assets.replace",
+      "Mod.assets.replaceFromFolder",
+      "Mod.assets.restore",
+      "Mod.assets.restoreAll",
+      "Mod.assets.texture",
+      "Mod.audio.list",
+      "Mod.audio.play",
+      "Mod.audio.playFile",
+      "Mod.audio.replace",
+      "Mod.audio.restoreAll",
+      "Mod.audio.stopAll",
+      "Mod.audio.voice",
+      "Mod.battle.addTempCard",
+      "Mod.battle.endsCardPhase",
+      "Mod.battle.everyNGlasses",
+      "Mod.battle.everyNTurns",
+      "Mod.battle.excludeFromChaosTrick",
+      "Mod.battle.forceGlassPick",
+      "Mod.battle.getGlasses",
+      "Mod.battle.modifyGlass",
+      "Mod.battle.onPhase",
+      "Mod.battle.removeTempCard",
+      "Mod.battle.setMaxIntox",
+      "Mod.battle.skipConsumption",
+      "Mod.battle.skipSelection",
+      "Mod.battle.skipTurn",
+      "Mod.config.get",
+      "Mod.config.set",
+      "Mod.console",
+      "Mod.counters.add",
+      "Mod.counters.define",
+      "Mod.counters.get",
+      "Mod.counters.has",
+      "Mod.counters.list",
+      "Mod.counters.max",
+      "Mod.counters.onChange",
+      "Mod.counters.onReach",
+      "Mod.counters.reset",
+      "Mod.counters.resetRun",
+      "Mod.counters.set",
+      "Mod.cutscene.current",
+      "Mod.cutscene.isPlaying",
+      "Mod.cutscene.play",
+      "Mod.cutscene.stop",
+      "Mod.data.all",
+      "Mod.data.clear",
+      "Mod.data.delete",
+      "Mod.data.flush",
+      "Mod.data.get",
+      "Mod.data.set",
+      "Mod.debug.classOf",
+      "Mod.debug.conflicts",
+      "Mod.debug.dump",
+      "Mod.debug.eventLog.clear",
+      "Mod.debug.eventLog.disable",
+      "Mod.debug.eventLog.enable",
+      "Mod.debug.eventLog.entries",
+      "Mod.debug.eventLog.isEnabled",
+      "Mod.debug.eventLog.onEvent",
+      "Mod.debug.eventLog.record",
+      "Mod.debug.eventLog.stats",
+      "Mod.debug.functions",
+      "Mod.debug.inspect",
+      "Mod.debug.inspector.diff",
+      "Mod.debug.inspector.find",
+      "Mod.debug.inspector.hide",
+      "Mod.debug.inspector.readPath",
+      "Mod.debug.inspector.show",
+      "Mod.debug.inspector.snapshot",
+      "Mod.debug.inspector.watch",
+      "Mod.debug.profiler.dashboard",
+      "Mod.debug.profiler.disable",
+      "Mod.debug.profiler.enable",
+      "Mod.debug.profiler.hide",
+      "Mod.debug.profiler.isEnabled",
+      "Mod.debug.profiler.measure",
+      "Mod.debug.profiler.reset",
+      "Mod.debug.profiler.show",
+      "Mod.debug.profiler.snapshot",
+      "Mod.debug.profiler.write",
+      "Mod.debug.scenario.begin",
+      "Mod.debug.scenario.defer",
+      "Mod.debug.scenario.finish",
+      "Mod.debug.scenario.reload",
+      "Mod.debug.scenario.resetState",
+      "Mod.debug.scenario.run",
+      "Mod.debug.scenario.status",
+      "Mod.delay",
+      "Mod.dialogue.add",
+      "Mod.dialogue.addLine",
+      "Mod.dialogue.choice",
+      "Mod.dialogue.emit",
+      "Mod.dialogue.injectChoice",
+      "Mod.dialogue.pool",
+      "Mod.dialogue.react",
+      "Mod.dialogue.redirect",
+      "Mod.dialogue.replace",
+      "Mod.dialogue.replaceLine",
+      "Mod.dialogue.restoreLine",
+      "Mod.dialogue.say",
+      "Mod.dialogue.subtitle",
+      "Mod.effects.active",
+      "Mod.effects.apply",
+      "Mod.effects.clear",
+      "Mod.effects.count",
+      "Mod.effects.define",
+      "Mod.effects.describe",
+      "Mod.effects.exists",
+      "Mod.effects.has",
+      "Mod.effects.list",
+      "Mod.effects.on",
+      "Mod.effects.remove",
+      "Mod.effects.stacks",
+      "Mod.endings.add",
+      "Mod.endings.clearUnlocked",
+      "Mod.endings.gallery",
+      "Mod.endings.get",
+      "Mod.endings.isUnlocked",
+      "Mod.endings.list",
+      "Mod.endings.on",
+      "Mod.endings.trigger",
+      "Mod.endings.unlock",
+      "Mod.enum",
+      "Mod.enum.entries",
+      "Mod.enum.name",
+      "Mod.enum.value",
+      "Mod.events.emit",
+      "Mod.events.on",
+      "Mod.export",
+      "Mod.find",
+      "Mod.findAll",
+      "Mod.findByName",
+      "Mod.findWhenReady",
+      "Mod.fx.cameraShake",
+      "Mod.fx.cameraShakeActive",
+      "Mod.fx.chromaticAberration",
+      "Mod.fx.drunk",
+      "Mod.fx.drunkDistortion",
+      "Mod.fx.filmGrain",
+      "Mod.fx.flashRim",
+      "Mod.fx.motionBlur",
+      "Mod.fx.postProcess",
+      "Mod.fx.reset",
+      "Mod.fx.screenSmoke",
+      "Mod.fx.stop",
+      "Mod.fx.vignette",
+      "Mod.game.addCoins",
+      "Mod.game.drinks.add",
+      "Mod.game.drinks.addFromFile",
+      "Mod.game.drinks.get",
+      "Mod.game.drinks.hideAbv",
+      "Mod.game.drinks.lineup",
+      "Mod.game.drinks.list",
+      "Mod.game.drinks.modify",
+      "Mod.game.drinks.nextModifier",
+      "Mod.game.drinks.probe",
+      "Mod.game.drinks.refresh",
+      "Mod.game.drinks.unlock",
+      "Mod.game.fam.onPick",
+      "Mod.game.fam.state",
+      "Mod.game.famRules.add",
+      "Mod.game.famRules.get",
+      "Mod.game.famRules.list",
+      "Mod.game.famRules.on",
+      "Mod.game.famRules.pool",
+      "Mod.game.famRules.setPool",
+      "Mod.game.famRules.trigger",
+      "Mod.game.keys.has",
+      "Mod.game.keys.list",
+      "Mod.game.levels.count",
+      "Mod.game.levels.extend",
+      "Mod.game.levels.extendStory",
+      "Mod.game.levels.get",
+      "Mod.game.levels.getExtended",
+      "Mod.game.levels.getMaxStoryLevel",
+      "Mod.game.levels.getStoryLevel",
+      "Mod.game.levels.modify",
+      "Mod.game.levels.probe",
+      "Mod.game.levels.setMaxLevel",
+      "Mod.game.levels.setStoryLevel",
+      "Mod.game.levels.setXPCap",
+      "Mod.game.loadData",
+      "Mod.game.minigames.heavenOrHell",
+      "Mod.game.minigames.onCoinFlip",
+      "Mod.game.minigames.onGlassPick",
+      "Mod.game.minigames.outcome",
+      "Mod.game.minigames.setOutcome",
+      "Mod.game.minigames.setSpeed",
+      "Mod.game.minigames.speed",
+      "Mod.game.minigames.state",
+      "Mod.game.on",
+      "Mod.game.phase",
+      "Mod.game.player.addCoins",
+      "Mod.game.player.addLevel",
+      "Mod.game.player.addLives",
+      "Mod.game.player.addXP",
+      "Mod.game.player.get",
+      "Mod.game.player.getCoins",
+      "Mod.game.player.getLevel",
+      "Mod.game.player.getMaxLevel",
+      "Mod.game.player.getMaxStoryLevel",
+      "Mod.game.player.getStoryLevel",
+      "Mod.game.player.getXP",
+      "Mod.game.player.getXPCap",
+      "Mod.game.player.setAlcohol",
+      "Mod.game.player.setAlcoholMax",
+      "Mod.game.player.setCoins",
+      "Mod.game.player.setLevel",
+      "Mod.game.player.setLives",
+      "Mod.game.player.setStoryLevel",
+      "Mod.game.player.setXP",
+      "Mod.game.ruleNames",
+      "Mod.game.rules.clear",
+      "Mod.game.rules.get",
+      "Mod.game.rules.names",
+      "Mod.game.rules.probe",
+      "Mod.game.rules.set",
+      "Mod.game.setCoins",
+      "Mod.game.souls.acquire",
+      "Mod.game.souls.add",
+      "Mod.game.souls.assignSlot",
+      "Mod.game.souls.get",
+      "Mod.game.souls.getAcquired",
+      "Mod.game.souls.getAssigned",
+      "Mod.game.souls.grant",
+      "Mod.game.souls.isActive",
+      "Mod.game.souls.isOwned",
+      "Mod.game.souls.list",
+      "Mod.game.souls.modify",
+      "Mod.game.souls.on",
+      "Mod.game.state",
+      "Mod.game.tricks.add",
+      "Mod.game.tricks.addFromFile",
+      "Mod.game.tricks.addToken",
+      "Mod.game.tricks.give",
+      "Mod.game.tricks.list",
+      "Mod.game.tricks.modify",
+      "Mod.game.tricks.tokens",
+      "Mod.gameInfo",
+      "Mod.gameThread",
+      "Mod.hook",
+      "Mod.import",
+      "Mod.input.actions",
+      "Mod.input.bindAction",
+      "Mod.input.gamepadName",
+      "Mod.input.hint",
+      "Mod.input.info",
+      "Mod.input.isGamepad",
+      "Mod.input.isSteamDeck",
+      "Mod.input.onChange",
+      "Mod.input.type",
+      "Mod.isValid",
+      "Mod.key",
+      "Mod.keys.bind",
+      "Mod.keys.fromSetting",
+      "Mod.lang.current",
+      "Mod.lang.set",
+      "Mod.lang.t",
+      "Mod.loader.conflictText",
+      "Mod.loader.conflicts",
+      "Mod.loader.get",
+      "Mod.loader.inspectConflict",
+      "Mod.loader.mods",
+      "Mod.loader.profiles.active",
+      "Mod.loader.profiles.apply",
+      "Mod.loader.profiles.delete",
+      "Mod.loader.profiles.diff",
+      "Mod.loader.profiles.get",
+      "Mod.loader.profiles.list",
+      "Mod.loader.profiles.rename",
+      "Mod.loader.profiles.save",
+      "Mod.log",
+      "Mod.log.debug",
+      "Mod.log.error",
+      "Mod.log.info",
+      "Mod.log.warn",
+      "Mod.media.list",
+      "Mod.media.replace",
+      "Mod.media.restore",
+      "Mod.media.skipIntro",
+      "Mod.modes.active",
+      "Mod.modes.add",
+      "Mod.modes.get",
+      "Mod.modes.launch",
+      "Mod.modes.list",
+      "Mod.modes.start",
+      "Mod.modes.stop",
+      "Mod.net.available",
+      "Mod.net.broadcast",
+      "Mod.net.closeSession",
+      "Mod.net.createLobby",
+      "Mod.net.currentLobby",
+      "Mod.net.getLobbyData",
+      "Mod.net.getLobbyMembers",
+      "Mod.net.getLobbyOwner",
+      "Mod.net.inviteOverlay",
+      "Mod.net.joinLobby",
+      "Mod.net.leaveLobby",
+      "Mod.net.localId",
+      "Mod.net.on",
+      "Mod.net.onMessage",
+      "Mod.net.personaName",
+      "Mod.net.poll",
+      "Mod.net.send",
+      "Mod.net.setLobbyData",
+      "Mod.net.status",
+      "Mod.nextDrinkModifier",
+      "Mod.nextTick",
+      "Mod.onConfigChanged",
+      "Mod.onObject",
+      "Mod.onTitleScreen",
+      "Mod.random.chance",
+      "Mod.random.float",
+      "Mod.random.getSeed",
+      "Mod.random.info",
+      "Mod.random.int",
+      "Mod.random.next",
+      "Mod.random.pick",
+      "Mod.random.range",
+      "Mod.random.restore",
+      "Mod.random.save",
+      "Mod.random.seed",
+      "Mod.random.seedFromRun",
+      "Mod.random.seedInput",
+      "Mod.random.shuffle",
+      "Mod.random.stream",
+      "Mod.random.weighted",
+      "Mod.reflect.get",
+      "Mod.reflect.set",
+      "Mod.require",
+      "Mod.route.clearRun",
+      "Mod.route.get",
+      "Mod.route.new",
+      "Mod.run.all",
+      "Mod.run.close",
+      "Mod.run.delete",
+      "Mod.run.get",
+      "Mod.run.id",
+      "Mod.run.load",
+      "Mod.run.onGameStart",
+      "Mod.run.onReset",
+      "Mod.run.reset",
+      "Mod.run.set",
+      "Mod.run.started",
+      "Mod.run.track",
+      "Mod.safe.find",
+      "Mod.safe.hook",
+      "Mod.safe.patchProperty",
+      "Mod.safe.weakRef",
+      "Mod.status.apply",
+      "Mod.status.clear",
+      "Mod.status.get",
+      "Mod.status.has",
+      "Mod.status.list",
+      "Mod.status.remove",
+      "Mod.status.stacks",
+      "Mod.status.tickTurn",
+      "Mod.storage.delete",
+      "Mod.storage.list",
+      "Mod.storage.namespace",
+      "Mod.storage.open",
+      "Mod.text.add",
+      "Mod.text.addFromFile",
+      "Mod.text.currentLanguage",
+      "Mod.text.entries",
+      "Mod.text.find",
+      "Mod.text.format",
+      "Mod.text.get",
+      "Mod.text.groups",
+      "Mod.text.languages",
+      "Mod.text.onLanguageChanged",
+      "Mod.text.registerBundle",
+      "Mod.text.setLanguage",
+      "Mod.text.shape",
+      "Mod.text.version",
+      "Mod.timer.after",
+      "Mod.timer.cancelAll",
+      "Mod.timer.every",
+      "Mod.timer.nextFrame",
+      "Mod.trophies.add",
+      "Mod.trophies.get",
+      "Mod.trophies.isUnlocked",
+      "Mod.trophies.list",
+      "Mod.trophies.onUnlock",
+      "Mod.trophies.progress",
+      "Mod.trophies.reset",
+      "Mod.trophies.stats",
+      "Mod.trophies.unlock",
+      "Mod.ui.banner",
+      "Mod.ui.choiceModal",
+      "Mod.ui.confirm",
+      "Mod.ui.confirmSpend",
+      "Mod.ui.message",
+      "Mod.ui.overlay",
+      "Mod.ui.panel",
+      "Mod.ui.settingsPanel",
+      "Mod.ui.spendPrompt",
+      "Mod.ui.subtitle",
+      "Mod.ui.title.addButton",
+      "Mod.ui.title.addScreen",
+      "Mod.ui.title.customize",
+      "Mod.ui.title.getWidget",
+      "Mod.ui.title.restore",
+      "Mod.ui.toast",
+      "Mod.util.clamp",
+      "Mod.util.contains",
+      "Mod.util.deepCopy",
+      "Mod.util.endsWith",
+      "Mod.util.format",
+      "Mod.util.json.array",
+      "Mod.util.json.decode",
+      "Mod.util.json.encode",
+      "Mod.util.keys",
+      "Mod.util.lerp",
+      "Mod.util.merge",
+      "Mod.util.random",
+      "Mod.util.round",
+      "Mod.util.split",
+      "Mod.util.startsWith",
+      "Mod.util.trim",
+      "Mod.util.values",
+      "Mod.world.addInteractable",
+      "Mod.world.fog",
+      "Mod.world.freeCamera",
+      "Mod.world.hud",
+      "Mod.world.interactables",
+      "Mod.world.light",
+      "Mod.world.location",
+      "Mod.world.on",
+      "Mod.world.onEnterRoom",
+      "Mod.world.player",
+      "Mod.world.removeInteractable",
+      "Mod.world.setTimeScale",
+      "Mod.world.setWalkSpeed",
+      "Mod.world.spawnActor",
+      "Mod.world.teleport",
+      "Mod.world.triggerInteractable",
+      "Mod.world.zone"
+    ],
+    "tables": [
+      "Mod.anim",
+      "Mod.assets",
+      "Mod.audio",
+      "Mod.battle",
+      "Mod.config",
+      "Mod.counters",
+      "Mod.cutscene",
+      "Mod.data",
+      "Mod.debug",
+      "Mod.debug.eventLog",
+      "Mod.debug.inspector",
+      "Mod.debug.profiler",
+      "Mod.debug.scenario",
+      "Mod.dialogue",
+      "Mod.effects",
+      "Mod.endings",
+      "Mod.endings.headings",
+      "Mod.endings.vanilla",
+      "Mod.events",
+      "Mod.fx",
+      "Mod.game",
+      "Mod.game.drinks",
+      "Mod.game.events",
+      "Mod.game.fam",
+      "Mod.game.famRules",
+      "Mod.game.famRules.builtin",
+      "Mod.game.famRules.events",
+      "Mod.game.keys",
+      "Mod.game.levels",
+      "Mod.game.minigames",
+      "Mod.game.player",
+      "Mod.game.rules",
+      "Mod.game.souls",
+      "Mod.game.tricks",
+      "Mod.input",
+      "Mod.keys",
+      "Mod.lang",
+      "Mod.loader",
+      "Mod.loader.profiles",
+      "Mod.media",
+      "Mod.modes",
+      "Mod.modes.moods",
+      "Mod.modes.skipTips",
+      "Mod.modes.vanilla",
+      "Mod.net",
+      "Mod.random",
+      "Mod.reflect",
+      "Mod.route",
+      "Mod.run",
+      "Mod.run.handlers",
+      "Mod.safe",
+      "Mod.status",
+      "Mod.storage",
+      "Mod.text",
+      "Mod.timer",
+      "Mod.trophies",
+      "Mod.ui",
+      "Mod.ui.title",
+      "Mod.util",
+      "Mod.util.json",
+      "Mod.world"
+    ],
+    "values": [
+      "Mod.anim.apiVersion",
+      "Mod.apiVersion",
+      "Mod.assets.apiVersion",
+      "Mod.audio.apiVersion",
+      "Mod.debug.modId",
+      "Mod.dir",
+      "Mod.endings.event",
+      "Mod.game.apiVersion",
+      "Mod.id",
+      "Mod.loadStage",
+      "Mod.media.apiVersion",
+      "Mod.name",
+      "Mod.net.maxPayloadBytes",
+      "Mod.version"
+    ],
+    "aliases": {
+      "Pndm.AlcoholFn": [
+        "fun(ctx: Pndm.DrinkContext): number"
+      ],
+      "Pndm.AssetKind": [
+        "\"image\"|\"audio\"|\"video\"|\"text\""
+      ],
+      "Pndm.AudioBus": [
+        "\"voice\"|\"sfx\"|\"music\"|\"ui\""
+      ],
+      "Pndm.BattlePhase": [
+        "\"1stCheers\"",
+        "\"BustBartender\"",
+        "\"BustBoth\"",
+        "\"BustPlayer\"",
+        "\"Cheer\"",
+        "\"ChoiseSkillItem\"",
+        "\"CoinFlip\"",
+        "\"CustomDeck\"",
+        "\"DrawCard\"",
+        "\"Ending\"",
+        "\"GameOver\"",
+        "\"PlayDrinkToBoard\"",
+        "\"ReduceAlcohol\"",
+        "\"SelectGlassBartender\"",
+        "\"SelectGlassPlayer\"",
+        "\"SelectTrickCard\"",
+        "\"SelectedGlassBoth\"",
+        "\"ShuffleDrinksOnBoard\"",
+        "\"Start\"",
+        "\"SuggestChangeRules\"",
+        "string unknown `Ending*` variants use their own suffix"
+      ],
+      "Pndm.BattleResult": [
+        "\"win\"|\"overkill\"|\"draw\"|\"lose\"|\"overkillLose\""
+      ],
+      "Pndm.BattleSlot": [
+        "\"left\"|\"center\"|\"right\""
+      ],
+      "Pndm.BattleWho": [
+        "\"player\"|\"fam\"|\"bartender\"|\"both\""
+      ],
+      "Pndm.CoinFlipOutcome": [
+        "\"front\"|\"back\"|\"water\"|\"hell\"|\"heaven\"|\"hellspirytus\"|boolean"
+      ],
+      "Pndm.CoinSource": [
+        "\"battle bonus\"|\"win\"|\"overkill\"|\"discard\"|\"bunny\"|\"soul purchase\"|\"rule change\"|\"unknown\""
+      ],
+      "Pndm.CoinSourceEventHandlers": [
+        "fun(info: Pndm.BunnyEvent) bunny",
+        "fun(soulName: string|nil, info: Pndm.SoulAcquiredEvent) soulAcquired"
+      ],
+      "Pndm.CoinsChangingHandler": [
+        "fun(delta: integer, source: string): number|nil"
+      ],
+      "Pndm.DialogueReactionEvent": [
+        "\"barTalk\" a bar-talk line started; ctx.key, ctx.text, ctx.speaker",
+        "\"draw\" the battle ended in a draw; ctx.result",
+        "\"drink\" Femme or the player drinks; ctx.drink is the first glass, ctx.drinks the list",
+        "\"lose\" the battle ended in a loss or overkill loss; ctx.result",
+        "\"ruleChange\" Femme changed the house rules; ctx.rules",
+        "\"soul\" a soul was gained; ctx.soul (needs a game integration or Mod.dialogue.emit)",
+        "\"trick\" a card is used; ctx.trick / ctx.card",
+        "\"turnStart\" a new turn started; ctx.state, ctx.turn",
+        "\"win\" the battle ended in a win or overkill; ctx.result"
+      ],
+      "Pndm.DrinkModifierExpires": [
+        "\"drink\"|\"turn\"|\"battle\""
+      ],
+      "Pndm.DrinkModifierTarget": [
+        "\"player\"|\"fam\"|\"bartender\"|\"both\""
+      ],
+      "Pndm.EndingHeading": [
+        "\"BAD\"|\"TRUE END?\"|\"TRUE\"|\"HAPPY\""
+      ],
+      "Pndm.GameEventHandlers": [
+        "fun(delta: integer, total: integer) coinsChanged",
+        "fun(ev: Pndm.DrinkEvent) drink",
+        "fun(index: integer) roundChange, levelChange",
+        "fun(info: table) trickUsed",
+        "fun(state: Pndm.GameState) gameStart, turnStart, lifeLost",
+        "fun(text: string, speaker: string): string|nil dialogue"
+      ],
+      "Pndm.GameEventName": [
+        "\"alcoholChanged\"  experimental",
+        "\"battleEnd\"       experimental",
+        "\"bunny\"           experimental: rabbit interaction, see docs/api/lifecycle.md",
+        "\"cardTierChanged\" experimental",
+        "\"coinsChanged\"",
+        "\"coinsChanging\"   pre-hook of AddCoin; the handler may return a new amount",
+        "\"dialogue\"",
+        "\"drink\"",
+        "\"gameStart\"",
+        "\"levelChange\"",
+        "\"lifeLost\"",
+        "\"lineup\"          experimental: editable three-drink lineup, see docs/api/game_drinks_ext.md",
+        "\"phase\"           experimental: see docs/api/game_phases.md",
+        "\"reroll\"          the bar's reroll button was pressed (fn(state))",
+        "\"roundChange\"",
+        "\"ruleChanged\"     experimental",
+        "\"soulAcquired\"    experimental: soul acquisition, fn(soulName, info)",
+        "\"trickUsed\"",
+        "\"turnStart\""
+      ],
+      "Pndm.GamePhaseEventHandlers": [
+        "fun(cardId: integer, oldTier: integer, newTier: integer) cardTierChanged",
+        "fun(delta: integer, total: integer, source: Pndm.CoinSource) coinsChanged",
+        "fun(name: Pndm.BattlePhase, state: Pndm.GameState) phase",
+        "fun(result: Pndm.BattleResult) battleEnd",
+        "fun(ruleIds: (integer|string)[]) ruleChanged",
+        "fun(who: \"player\"|\"fam\", old: number, new: number, max: number) alcoholChanged"
+      ],
+      "Pndm.GlassPickKind": [
+        "\"coinflip\"|\"heavenOrHell\"|\"check\"|\"checkAlcohol\"|\"remove\"|\"removeGlass\"|\"multiply\"|\"multiplyAlcohol\"|\"all\"|\"*\""
+      ],
+      "Pndm.InputType": [
+        "\"keyboard\"|\"gamepad\"|\"touch\""
+      ],
+      "Pndm.LifecycleEvent": [
+        "\"ending\"",
+        "\"gameOver\"",
+        "\"newGame\"",
+        "\"runReset\""
+      ],
+      "Pndm.LineupHandler": [
+        "fun(ids: integer[], ctx: Pndm.DrinkContext)"
+      ],
+      "Pndm.LobbyType": [
+        "\"private\"|\"friends\"|\"public\"|\"invisible\""
+      ],
+      "Pndm.NetEventName": [
+        "\"lobbyCreated\"",
+        "\"lobbyDataUpdated\"",
+        "\"lobbyJoined\"",
+        "\"memberJoined\"",
+        "\"memberLeft\"",
+        "\"sessionFailed\""
+      ],
+      "Pndm.Permission": [
+        "\"network\" # reserved: the mod uses HTTP",
+        "string # unknown names are accepted for forward compatibility"
+      ],
+      "Pndm.Pool": [
+        "\"start\"|\"special\"|\"rule\"|\"card\""
+      ],
+      "Pndm.RoutePersist": [
+        "\"run\"|\"save\""
+      ],
+      "Pndm.SettingType": [
+        "\"bool\"|\"number\"|\"choice\"|\"key\"|\"string\""
+      ],
+      "Pndm.SkipMode": [
+        "\"turn\"|\"selection\"|\"consumption\""
+      ],
+      "Pndm.StatusExpires": [
+        "\"turn\"|\"battle\"|\"run\"|\"manual\"|\"time\""
+      ],
+      "Pndm.StatusStacking": [
+        "\"stack\"|\"refresh\"|\"replace\"|\"ignore\"|\"independent\""
+      ],
+      "Pndm.StorageMigrateAllFn": [
+        "fun(data: table, fromVersion: integer, toVersion: integer): table|boolean|nil, string|nil"
+      ],
+      "Pndm.StorageMigrationFn": [
+        "fun(data: table, fromVersion: integer): table|boolean|nil, string|nil"
+      ],
+      "Pndm.TextGroup": [
+        "\"Battle\"|\"BarTalk\"|\"Bar_Femme\"|\"Bar_Souls\"|\"Drink\"|\"EndingCall\"|\"Event\"|\"FamRule\"",
+        "\"Help\"|\"Item\"|\"Past\"|\"SoulsSkill\"|\"System\"|\"Trick\"|\"Trophy\"|\"UI\"|\"DEMO\""
+      ],
+      "Pndm.TextLanguage": [
+        "\"ja\"|\"en\"|\"zh-hans\"|\"zh-hant\"|\"ko\"|\"fr\"|\"de\"|\"pl\"|\"ru\"|\"pt-br\"|\"es\"|\"es-419\"|\"it\"|\"tr\"|\"th\""
+      ],
+      "Pndm.UIColor": [
+        "string|Pndm.UIColorTable"
+      ],
+      "Pndm.UIFramePlacement": [
+        "\"inner\"|\"outer\""
+      ],
+      "Pndm.UITitleAlign": [
+        "\"left\"|\"center\"|\"right\""
+      ],
+      "Pndm.UITitlePlacement": [
+        "\"outside\"|\"inside\""
+      ],
+      "Pndm.Update": [
+        "Pndm.UpdateGithub|Pndm.UpdateUrl"
+      ]
+    },
+    "enums": [],
+    "events": [
+      "alcoholChanged",
+      "applied",
+      "barTalk",
+      "battleEnd",
+      "bunny",
+      "cardTierChanged",
+      "coinsChanged",
+      "coinsChanging",
+      "dialogue",
+      "draw",
+      "drink",
+      "ending",
+      "enterRoom",
+      "expired",
+      "gameOver",
+      "gameStart",
+      "interact",
+      "levelChange",
+      "lifeLost",
+      "lineup",
+      "lobbyCreated",
+      "lobbyDataUpdated",
+      "lobbyJoined",
+      "lose",
+      "memberJoined",
+      "memberLeft",
+      "newGame",
+      "phase",
+      "removed",
+      "reroll",
+      "roundChange",
+      "ruleChange",
+      "ruleChanged",
+      "runReset",
+      "sessionFailed",
+      "soul",
+      "soulAcquired",
+      "swallow",
+      "trick",
+      "trickUsed",
+      "turnStart",
+      "win"
+    ],
+    "handles": {
+      "Pndm.AnimationChainHandle": [
+        "currentIndex",
+        "currentMontage",
+        "interrupt",
+        "isPlaying",
+        "stop"
+      ],
+      "Pndm.AssetHandle": [
+        "active",
+        "count",
+        "file",
+        "isActive",
+        "kind",
+        "object",
+        "overlay",
+        "partial",
+        "path",
+        "restore",
+        "target",
+        "zOrder"
+      ],
+      "Pndm.AudioReplaceHandle": [
+        "file",
+        "isActive",
+        "modId",
+        "path",
+        "restore",
+        "target"
+      ],
+      "Pndm.CutsceneHandle": [
+        "id",
+        "interrupt",
+        "isPlaying",
+        "kind",
+        "onComplete",
+        "onInterrupt",
+        "skip",
+        "stop"
+      ],
+      "Pndm.DialogueHandle": [
+        "cancel",
+        "isActive",
+        "key",
+        "onFinished"
+      ],
+      "Pndm.DialogueInjectChoiceHandle": [
+        "active",
+        "isActive",
+        "off"
+      ],
+      "Pndm.DrinkModifierHandle": [
+        "cancel",
+        "id",
+        "isActive"
+      ],
+      "Pndm.EffectHandle": [
+        "expiresIn",
+        "id",
+        "isActive",
+        "remove",
+        "stacks"
+      ],
+      "Pndm.ExtensionHandle": [
+        "active",
+        "isActive",
+        "off"
+      ],
+      "Pndm.FindReadyHandle": [
+        "active",
+        "attempts",
+        "cancel",
+        "isActive"
+      ],
+      "Pndm.HookHandle": [
+        "id",
+        "ids",
+        "isActive",
+        "path",
+        "unhook"
+      ],
+      "Pndm.InputActionHandle": [
+        "keys",
+        "unbind"
+      ],
+      "Pndm.InspectorWatchHandle": [
+        "isActive",
+        "last",
+        "poll",
+        "stop"
+      ],
+      "Pndm.InteractableHandle": [
+        "actor",
+        "id",
+        "isEnabled",
+        "remove",
+        "setEnabled",
+        "trigger"
+      ],
+      "Pndm.KeyHandle": [
+        "id",
+        "isActive",
+        "signature",
+        "unbind"
+      ],
+      "Pndm.ObjectHookHandle": [
+        "classPath",
+        "id",
+        "isActive",
+        "unhook"
+      ],
+      "Pndm.SafeHookHandle": [
+        "id",
+        "ids",
+        "isActive",
+        "path",
+        "stats",
+        "unhook"
+      ],
+      "Pndm.SafePatchHandle": [
+        "info",
+        "isActive",
+        "restore"
+      ],
+      "Pndm.SpawnedActorHandle": [
+        "actor",
+        "destroy",
+        "isValid",
+        "location",
+        "rotation"
+      ],
+      "Pndm.StatusHandle": [
+        "cancel",
+        "data",
+        "expires",
+        "getStacks",
+        "id",
+        "instanceId",
+        "isActive",
+        "label",
+        "maxStacks",
+        "refresh",
+        "remainingTurns",
+        "remove",
+        "stacking",
+        "stacks",
+        "target"
+      ],
+      "Pndm.StorageHandle": [
+        "all",
+        "clear",
+        "close",
+        "delete",
+        "flush",
+        "get",
+        "has",
+        "isOpen",
+        "namespace",
+        "path",
+        "reload",
+        "save",
+        "set",
+        "version"
+      ],
+      "Pndm.TextBundleHandle": [
+        "isActive",
+        "restore",
+        "stats",
+        "unregister"
+      ],
+      "Pndm.TimerHandle": [
+        "cancel",
+        "isActive"
+      ],
+      "Pndm.UITitleHandle": [
+        "active",
+        "isActive",
+        "off"
+      ]
+    },
+    "classes": {
+      "Pndm.Animation": [
+        "apiVersion",
+        "chain",
+        "onPostMatch",
+        "play",
+        "playAfterMatch",
+        "stop",
+        "stopAll"
+      ],
+      "Pndm.AnimationChainHandle": [
+        "currentIndex",
+        "currentMontage",
+        "interrupt",
+        "isPlaying",
+        "stop"
+      ],
+      "Pndm.AnimationChainOptions": [
+        "blendOut",
+        "onComplete",
+        "onInterrupt",
+        "rate"
+      ],
+      "Pndm.AnimationChainStep": [
+        "blendOut",
+        "delay",
+        "montage",
+        "onComplete",
+        "onStart",
+        "rate"
+      ],
+      "Pndm.AnimationOptions": [
+        "blendOut",
+        "rate"
+      ],
+      "Pndm.AnimationPlayback": [
+        "duration",
+        "stop"
+      ],
+      "Pndm.AnimationPostMatchOptions": [
+        "onTransition",
+        "once"
+      ],
+      "Pndm.AssetHandle": [
+        "active",
+        "count",
+        "file",
+        "isActive",
+        "kind",
+        "object",
+        "overlay",
+        "partial",
+        "path",
+        "restore",
+        "target",
+        "zOrder"
+      ],
+      "Pndm.AssetOverlayOptions": [
+        "zOrder"
+      ],
+      "Pndm.AssetReplaceOptions": [
+        "bus",
+        "classFilter",
+        "group",
+        "includeDefaults",
+        "max",
+        "overlay",
+        "throttleMs",
+        "volume",
+        "watch",
+        "zOrder"
+      ],
+      "Pndm.Assets": [
+        "add",
+        "apiVersion",
+        "get",
+        "overlay",
+        "replace",
+        "replaceFromFolder",
+        "restore",
+        "restoreAll",
+        "texture"
+      ],
+      "Pndm.Audio": [
+        "apiVersion",
+        "list",
+        "play",
+        "playFile",
+        "replace",
+        "restoreAll",
+        "stopAll",
+        "voice"
+      ],
+      "Pndm.AudioFileOptions": [
+        "bus",
+        "loop",
+        "volume"
+      ],
+      "Pndm.AudioNative": [
+        "available",
+        "duration",
+        "getBusVolume",
+        "isPlaying",
+        "load",
+        "play",
+        "setBusVolume",
+        "stop",
+        "stopAll"
+      ],
+      "Pndm.AudioOptions": [
+        "pitch",
+        "volume"
+      ],
+      "Pndm.AudioPlayOptions": [
+        "bus",
+        "loop",
+        "volume"
+      ],
+      "Pndm.AudioReplaceHandle": [
+        "file",
+        "isActive",
+        "modId",
+        "path",
+        "restore",
+        "target"
+      ],
+      "Pndm.Battle": [
+        "addTempCard",
+        "endsCardPhase",
+        "everyNGlasses",
+        "everyNTurns",
+        "excludeFromChaosTrick",
+        "forceGlassPick",
+        "getGlasses",
+        "modifyGlass",
+        "onPhase",
+        "removeTempCard",
+        "setMaxIntox",
+        "skipConsumption",
+        "skipSelection",
+        "skipTurn"
+      ],
+      "Pndm.BattleCadenceOptions": [
+        "offset",
+        "persistAcrossBattles",
+        "who"
+      ],
+      "Pndm.BattlePhaseOptions": [
+        "once",
+        "phase"
+      ],
+      "Pndm.BunnyEvent": [
+        "functionName",
+        "script",
+        "source"
+      ],
+      "Pndm.CardArtConfig": [
+        "background",
+        "fallback",
+        "ranks"
+      ],
+      "Pndm.CardDef": [
+        "art",
+        "background",
+        "description",
+        "drawRate",
+        "fallback",
+        "icon",
+        "icons",
+        "id",
+        "name",
+        "neutralize",
+        "onRankChange",
+        "onUse",
+        "params",
+        "rankParams",
+        "ranks",
+        "requiredAlcohol",
+        "special",
+        "template",
+        "unlock"
+      ],
+      "Pndm.CardPhaseContext": [
+        "cardId",
+        "phase",
+        "skillItem",
+        "turn"
+      ],
+      "Pndm.CardPhaseGuardOptions": [
+        "cardId",
+        "ends"
+      ],
+      "Pndm.CardRankDef": [
+        "art",
+        "description",
+        "icon",
+        "params",
+        "requiredAlcohol"
+      ],
+      "Pndm.CardUseContext": [
+        "addAlcohol",
+        "fam",
+        "giveCard",
+        "id",
+        "info",
+        "name",
+        "player",
+        "previousRank",
+        "rank",
+        "revealGlass",
+        "setGlassAlcohol",
+        "trickId"
+      ],
+      "Pndm.ChaosExclusionToken": [
+        "active",
+        "clear"
+      ],
+      "Pndm.CoinFlipEvent": [
+        "drink",
+        "forced",
+        "front",
+        "side",
+        "source"
+      ],
+      "Pndm.Config": [
+        "get",
+        "set"
+      ],
+      "Pndm.Conflict": [
+        "id",
+        "kind",
+        "mods"
+      ],
+      "Pndm.ConflictInspect": [
+        "activeMods",
+        "conflict",
+        "id",
+        "kind",
+        "known",
+        "owners"
+      ],
+      "Pndm.ConflictReport": [
+        "claims",
+        "conflicts",
+        "kinds",
+        "mods"
+      ],
+      "Pndm.CounterEntry": [
+        "max",
+        "min",
+        "name",
+        "scope",
+        "value"
+      ],
+      "Pndm.CounterOpts": [
+        "initial",
+        "max",
+        "min",
+        "scope"
+      ],
+      "Pndm.Counters": [
+        "add",
+        "define",
+        "get",
+        "has",
+        "list",
+        "max",
+        "onChange",
+        "onReach",
+        "reset",
+        "resetRun",
+        "set"
+      ],
+      "Pndm.CreateLobbyOptions": [
+        "maxMembers",
+        "type"
+      ],
+      "Pndm.Cutscene": [
+        "apiVersion",
+        "current",
+        "isPlaying",
+        "play",
+        "stop"
+      ],
+      "Pndm.CutsceneHandle": [
+        "id",
+        "interrupt",
+        "isPlaying",
+        "kind",
+        "onComplete",
+        "onInterrupt",
+        "skip",
+        "stop"
+      ],
+      "Pndm.CutscenePlayOptions": [
+        "audio",
+        "hideHud",
+        "maxSeconds",
+        "onComplete",
+        "onInterrupt",
+        "pause",
+        "run",
+        "skippable",
+        "source",
+        "steps",
+        "volume"
+      ],
+      "Pndm.CutsceneRunnerContext": [
+        "finish",
+        "isCancelled",
+        "wait"
+      ],
+      "Pndm.CutsceneStep": [
+        "fn",
+        "opts",
+        "say",
+        "subtitle",
+        "wait"
+      ],
+      "Pndm.Data": [
+        "all",
+        "clear",
+        "delete",
+        "flush",
+        "get",
+        "set"
+      ],
+      "Pndm.Debug": [
+        "classOf",
+        "conflicts",
+        "dump",
+        "eventLog",
+        "functions",
+        "inspect",
+        "inspector",
+        "modId",
+        "profiler",
+        "scenario"
+      ],
+      "Pndm.Dialogue": [
+        "add",
+        "addLine",
+        "choice",
+        "emit",
+        "injectChoice",
+        "pool",
+        "react",
+        "redirect",
+        "replace",
+        "replaceLine",
+        "restoreLine",
+        "say",
+        "subtitle"
+      ],
+      "Pndm.DialogueAddDef": [
+        "group",
+        "key",
+        "text",
+        "voice"
+      ],
+      "Pndm.DialogueChoiceDef": [
+        "options",
+        "prompt"
+      ],
+      "Pndm.DialogueChoiceOption": [
+        "onPick",
+        "text",
+        "when"
+      ],
+      "Pndm.DialogueHandle": [
+        "cancel",
+        "isActive",
+        "key",
+        "onFinished"
+      ],
+      "Pndm.DialogueInjectChoiceContext": [
+        "choices",
+        "count",
+        "widget"
+      ],
+      "Pndm.DialogueInjectChoiceDef": [
+        "forwardIndex",
+        "onPick",
+        "order",
+        "text",
+        "when"
+      ],
+      "Pndm.DialogueInjectChoiceHandle": [
+        "active",
+        "isActive",
+        "off"
+      ],
+      "Pndm.DialogueInjectChoicePickContext": [
+        "baseCount",
+        "host",
+        "index",
+        "widget"
+      ],
+      "Pndm.DialogueLineEdit": [
+        "text",
+        "voice"
+      ],
+      "Pndm.DialoguePicker": [
+        "entries",
+        "pick",
+        "say"
+      ],
+      "Pndm.DialoguePoolEntry": [
+        "key",
+        "weight",
+        "when"
+      ],
+      "Pndm.DialogueSayOptions": [
+        "lang",
+        "native",
+        "onFinished",
+        "pitch",
+        "seconds",
+        "voice",
+        "volume"
+      ],
+      "Pndm.DrinkConsumedContext": [
+        "drink",
+        "drinks",
+        "id",
+        "who"
+      ],
+      "Pndm.DrinkContext": [
+        "challenge",
+        "difficulty",
+        "fam",
+        "level",
+        "player",
+        "round",
+        "rules",
+        "turn"
+      ],
+      "Pndm.DrinkDef": [
+        "alcohol",
+        "description",
+        "followsBartender",
+        "icon",
+        "id",
+        "ignorePerGlassEffects",
+        "name",
+        "onConsumed",
+        "onlyByTransform",
+        "reaction",
+        "special",
+        "template",
+        "tp",
+        "unlock",
+        "unlockedBySoul"
+      ],
+      "Pndm.DrinkEntry": [
+        "alcohol",
+        "id",
+        "name",
+        "tp"
+      ],
+      "Pndm.DrinkEntryExt": [
+        "alcoholDynamic",
+        "cardOverrides",
+        "cards",
+        "descriptionByLang",
+        "nameByLang",
+        "pool",
+        "reaction",
+        "unlockedBySoul"
+      ],
+      "Pndm.DrinkEvent": [
+        "drinks",
+        "who"
+      ],
+      "Pndm.DrinkExt": [
+        "abv",
+        "alcohol",
+        "cards",
+        "description",
+        "name",
+        "onConsume",
+        "onConsumed",
+        "pool",
+        "reaction",
+        "tp",
+        "unlockedBySoul",
+        "weights"
+      ],
+      "Pndm.DrinkModifierHandle": [
+        "cancel",
+        "id",
+        "isActive"
+      ],
+      "Pndm.DrinkModifierOpts": [
+        "addAbv",
+        "capAbv",
+        "expires",
+        "multAbv",
+        "preventPuke",
+        "target",
+        "uses"
+      ],
+      "Pndm.DrinkerState": [
+        "alcohol",
+        "max",
+        "object"
+      ],
+      "Pndm.DrinkerStatus": [
+        "alcohol",
+        "max"
+      ],
+      "Pndm.DumpSummary": [
+        "classes",
+        "enums",
+        "files",
+        "packages",
+        "structs",
+        "usmap"
+      ],
+      "Pndm.EffectApplyOpts": [
+        "data",
+        "duration",
+        "source",
+        "stacks"
+      ],
+      "Pndm.EffectContext": [
+        "data",
+        "effect",
+        "previousStacks",
+        "reason",
+        "refreshed",
+        "source",
+        "stacks",
+        "target"
+      ],
+      "Pndm.EffectDef": [
+        "apply",
+        "duration",
+        "maxStacks",
+        "name",
+        "remove",
+        "stacking"
+      ],
+      "Pndm.EffectHandle": [
+        "expiresIn",
+        "id",
+        "isActive",
+        "remove",
+        "stacks"
+      ],
+      "Pndm.EffectListEntry": [
+        "duration",
+        "id",
+        "maxStacks",
+        "name",
+        "own",
+        "owner",
+        "stacking"
+      ],
+      "Pndm.EffectSnapshot": [
+        "applied",
+        "data",
+        "effect",
+        "expiresIn",
+        "id",
+        "source",
+        "stacks",
+        "target"
+      ],
+      "Pndm.Effects": [
+        "active",
+        "apply",
+        "clear",
+        "count",
+        "define",
+        "describe",
+        "exists",
+        "has",
+        "list",
+        "on",
+        "remove",
+        "stacks"
+      ],
+      "Pndm.EndingDef": [
+        "custom",
+        "description",
+        "gallery",
+        "heading",
+        "id",
+        "reset",
+        "save",
+        "title",
+        "video",
+        "voice",
+        "when"
+      ],
+      "Pndm.EndingEvent": [
+        "className",
+        "id",
+        "object"
+      ],
+      "Pndm.EndingGalleryEntry": [
+        "custom",
+        "description",
+        "heading",
+        "id",
+        "textKey",
+        "title",
+        "unlocked",
+        "unlockedAt",
+        "video",
+        "voice"
+      ],
+      "Pndm.EndingInfo": [
+        "heading",
+        "id",
+        "textKey",
+        "title"
+      ],
+      "Pndm.EndingTriggerOptions": [
+        "ctx",
+        "reset",
+        "skipWhen"
+      ],
+      "Pndm.EndingTriggerResult": [
+        "id",
+        "isolated",
+        "reset",
+        "unlocked"
+      ],
+      "Pndm.Endings": [
+        "add",
+        "clearUnlocked",
+        "event",
+        "gallery",
+        "get",
+        "headings",
+        "isUnlocked",
+        "list",
+        "on",
+        "trigger",
+        "unlock",
+        "vanilla"
+      ],
+      "Pndm.EnumApi": [
+        "entries",
+        "name",
+        "value"
+      ],
+      "Pndm.EnumTable": [],
+      "Pndm.EventLog": [
+        "clear",
+        "disable",
+        "enable",
+        "entries",
+        "isEnabled",
+        "onEvent",
+        "record",
+        "stats"
+      ],
+      "Pndm.EventLogEntry": [
+        "event",
+        "seq",
+        "source",
+        "summary",
+        "time"
+      ],
+      "Pndm.EventLogStats": [
+        "count",
+        "dropped",
+        "enabled",
+        "maxEntries",
+        "seq"
+      ],
+      "Pndm.Events": [
+        "emit",
+        "on"
+      ],
+      "Pndm.ExtensionHandle": [
+        "active",
+        "isActive",
+        "off"
+      ],
+      "Pndm.FX": [
+        "cameraShake",
+        "cameraShakeActive",
+        "chromaticAberration",
+        "drunk",
+        "drunkDistortion",
+        "filmGrain",
+        "flashRim",
+        "motionBlur",
+        "postProcess",
+        "reset",
+        "screenSmoke",
+        "stop",
+        "vignette"
+      ],
+      "Pndm.FamChallengeMultipliers": [
+        "coinCost",
+        "coinGain",
+        "famCoinGain"
+      ],
+      "Pndm.FamGlass": [
+        "Alcohol",
+        "DrinkID",
+        "IsSelected",
+        "bSelected",
+        "index",
+        "obj",
+        "object",
+        "selectable"
+      ],
+      "Pndm.FamRule": [
+        "active",
+        "category",
+        "custom",
+        "description",
+        "id",
+        "levels",
+        "loaded",
+        "name",
+        "textKey"
+      ],
+      "Pndm.FamRuleChanged": [
+        "added",
+        "initial",
+        "previous",
+        "removed",
+        "rules"
+      ],
+      "Pndm.FamRuleCtx": [
+        "fam",
+        "game",
+        "id",
+        "name",
+        "rule",
+        "rules"
+      ],
+      "Pndm.FamRuleDef": [
+        "category",
+        "challengeBonusMul",
+        "challengeMultiplier",
+        "challengeMultipliers",
+        "description",
+        "everyGlasses",
+        "everyRounds",
+        "everyTurns",
+        "excludeFromChaosTrick",
+        "hiddenAbv",
+        "hiddenAbvs",
+        "id",
+        "levels",
+        "name",
+        "onApply",
+        "onRemove",
+        "onTrigger",
+        "onTurn",
+        "rerolls",
+        "template"
+      ],
+      "Pndm.FamRuleTriggerCtx": [
+        "count",
+        "trigger"
+      ],
+      "Pndm.FamState": [
+        "alcohol",
+        "gauge",
+        "lastPick",
+        "level",
+        "max",
+        "round",
+        "rules",
+        "turn"
+      ],
+      "Pndm.FindReadyHandle": [
+        "active",
+        "attempts",
+        "cancel",
+        "isActive"
+      ],
+      "Pndm.FindReadyOptions": [
+        "attempts",
+        "interval"
+      ],
+      "Pndm.FogOptions": [
+        "density",
+        "startDistance"
+      ],
+      "Pndm.Game": [
+        "addCoins",
+        "apiVersion",
+        "drinks",
+        "events",
+        "fam",
+        "famRules",
+        "keys",
+        "levels",
+        "loadData",
+        "minigames",
+        "on",
+        "phase",
+        "player",
+        "ruleNames",
+        "rules",
+        "setCoins",
+        "souls",
+        "state",
+        "tricks"
+      ],
+      "Pndm.GameDrinks": [
+        "add",
+        "addFromFile",
+        "get",
+        "list",
+        "modify",
+        "unlock"
+      ],
+      "Pndm.GameDrinksExt": [
+        "add",
+        "addFromFile",
+        "get",
+        "hideAbv",
+        "lineup",
+        "list",
+        "modify",
+        "nextModifier",
+        "probe",
+        "refresh",
+        "unlock"
+      ],
+      "Pndm.GameFam": [
+        "onPick",
+        "state"
+      ],
+      "Pndm.GameFamRules": [
+        "add",
+        "builtin",
+        "events",
+        "get",
+        "list",
+        "on",
+        "pool",
+        "setPool",
+        "trigger"
+      ],
+      "Pndm.GameInfo": [
+        "build",
+        "source",
+        "version"
+      ],
+      "Pndm.GameKeys": [
+        "has",
+        "list"
+      ],
+      "Pndm.GameLevels": [
+        "count",
+        "extend",
+        "extendStory",
+        "get",
+        "getExtended",
+        "getMaxStoryLevel",
+        "getStoryLevel",
+        "modify",
+        "probe",
+        "setMaxLevel",
+        "setStoryLevel",
+        "setXPCap"
+      ],
+      "Pndm.GameMinigames": [
+        "heavenOrHell"
+      ],
+      "Pndm.GamePlayer": [
+        "addCoins",
+        "addLevel",
+        "addLives",
+        "addXP",
+        "get",
+        "getCoins",
+        "getLevel",
+        "getMaxLevel",
+        "getMaxStoryLevel",
+        "getStoryLevel",
+        "getXP",
+        "getXPCap",
+        "setAlcohol",
+        "setAlcoholMax",
+        "setCoins",
+        "setLevel",
+        "setLives",
+        "setStoryLevel",
+        "setXP"
+      ],
+      "Pndm.GameRules": [
+        "clear",
+        "get",
+        "names",
+        "set"
+      ],
+      "Pndm.GameRulesExt": [
+        "clear",
+        "get",
+        "names",
+        "probe",
+        "set"
+      ],
+      "Pndm.GameSouls": [
+        "acquire",
+        "add",
+        "assignSlot",
+        "get",
+        "getAcquired",
+        "getAssigned",
+        "grant",
+        "isActive",
+        "isOwned",
+        "list",
+        "modify",
+        "on"
+      ],
+      "Pndm.GameState": [
+        "alcoholMax",
+        "challenge",
+        "coins",
+        "difficulty",
+        "fam",
+        "handLimit",
+        "inGame",
+        "level",
+        "lifePoints",
+        "phase",
+        "player",
+        "round",
+        "tricks",
+        "turn"
+      ],
+      "Pndm.GameTricks": [
+        "add",
+        "addFromFile",
+        "addToken",
+        "give",
+        "list",
+        "modify",
+        "tokens"
+      ],
+      "Pndm.GlassInfo": [
+        "alcohol",
+        "defaultAlcohol",
+        "drinkId",
+        "drinkName",
+        "glass",
+        "index",
+        "isSpecial",
+        "knownToBartender",
+        "knownToPlayer",
+        "label",
+        "multiplier",
+        "opened",
+        "placedBy",
+        "selectedBy",
+        "tp"
+      ],
+      "Pndm.GlassPatch": [
+        "alcohol",
+        "drink",
+        "drinkId",
+        "knownToBartender",
+        "knownToPlayer",
+        "label",
+        "multiplier",
+        "opened",
+        "updateDefault"
+      ],
+      "Pndm.HeavenOrHellController": [
+        "onCoinFlip",
+        "onGlassPick",
+        "outcome",
+        "setOutcome",
+        "setSpeed",
+        "speed",
+        "state"
+      ],
+      "Pndm.HeavenOrHellOptions": [
+        "onCoinFlip",
+        "onGlassPick",
+        "outcome",
+        "speed"
+      ],
+      "Pndm.HideAbvToken": [
+        "active",
+        "clear",
+        "set"
+      ],
+      "Pndm.HookContext": [
+        "getReturn",
+        "isPost",
+        "isPre",
+        "setReturn",
+        "skip"
+      ],
+      "Pndm.HookHandle": [
+        "id",
+        "ids",
+        "isActive",
+        "path",
+        "unhook"
+      ],
+      "Pndm.HookOptions": [
+        "block",
+        "post",
+        "pre"
+      ],
+      "Pndm.Input": [
+        "actions",
+        "bindAction",
+        "gamepadName",
+        "hint",
+        "info",
+        "isGamepad",
+        "isSteamDeck",
+        "onChange",
+        "type"
+      ],
+      "Pndm.InputActionHandle": [
+        "keys",
+        "unbind"
+      ],
+      "Pndm.InputActionSpec": [
+        "alt",
+        "altKey",
+        "ctrl",
+        "key",
+        "label",
+        "shift"
+      ],
+      "Pndm.InputInfo": [
+        "error",
+        "evidence",
+        "gamepad",
+        "steamDeck",
+        "type"
+      ],
+      "Pndm.Inspector": [
+        "diff",
+        "find",
+        "hide",
+        "readPath",
+        "show",
+        "snapshot",
+        "watch"
+      ],
+      "Pndm.InspectorDiff": [
+        "added",
+        "changed",
+        "removed"
+      ],
+      "Pndm.InspectorEntry": [
+        "class",
+        "fullName",
+        "name",
+        "object"
+      ],
+      "Pndm.InspectorProperty": [
+        "kind",
+        "name",
+        "raw",
+        "value"
+      ],
+      "Pndm.InspectorSnapshot": [
+        "class",
+        "fullName",
+        "functions",
+        "name",
+        "properties",
+        "raw",
+        "valid"
+      ],
+      "Pndm.InspectorWatchHandle": [
+        "isActive",
+        "last",
+        "poll",
+        "stop"
+      ],
+      "Pndm.InteractableDef": [
+        "actorClass",
+        "enabled",
+        "id",
+        "label",
+        "location",
+        "onInteract",
+        "radius",
+        "room",
+        "rotation",
+        "when",
+        "zone"
+      ],
+      "Pndm.InteractableHandle": [
+        "actor",
+        "id",
+        "isEnabled",
+        "remove",
+        "setEnabled",
+        "trigger"
+      ],
+      "Pndm.InteractableInfo": [
+        "enabled",
+        "id",
+        "label",
+        "location",
+        "modId",
+        "radius",
+        "room",
+        "zone"
+      ],
+      "Pndm.Json": [
+        "array",
+        "decode",
+        "encode"
+      ],
+      "Pndm.KeyHandle": [
+        "id",
+        "isActive",
+        "signature",
+        "unbind"
+      ],
+      "Pndm.KeyModifiers": [
+        "alt",
+        "ctrl",
+        "shift"
+      ],
+      "Pndm.Keys": [
+        "bind",
+        "fromSetting"
+      ],
+      "Pndm.Lang": [
+        "current",
+        "set",
+        "t"
+      ],
+      "Pndm.LevelExtendOptions": [
+        "curve",
+        "levels",
+        "maxLevel",
+        "xpCap"
+      ],
+      "Pndm.LevelPatch": [
+        "alcoholMax",
+        "handLimit",
+        "initialHand",
+        "lives",
+        "xp"
+      ],
+      "Pndm.LevelProbe": [
+        "error",
+        "firstRow",
+        "firstRowValues",
+        "found",
+        "keys",
+        "mapping",
+        "name",
+        "path",
+        "rawValuePointers",
+        "rows",
+        "unresolved"
+      ],
+      "Pndm.LevelRow": [
+        "alcoholMax",
+        "handLimit",
+        "initialHand",
+        "key",
+        "level",
+        "lives",
+        "lp",
+        "missing",
+        "names",
+        "soulCapacity",
+        "trickCount",
+        "xp",
+        "xpHard"
+      ],
+      "Pndm.LightOptions": [
+        "intensity"
+      ],
+      "Pndm.Loader": [
+        "conflictText",
+        "conflicts",
+        "get",
+        "inspectConflict",
+        "mods",
+        "profiles"
+      ],
+      "Pndm.LoaderProfiles": [
+        "active",
+        "apply",
+        "delete",
+        "diff",
+        "get",
+        "list",
+        "rename",
+        "save"
+      ],
+      "Pndm.LobbyMember": [
+        "id",
+        "isLocal",
+        "isOwner",
+        "name"
+      ],
+      "Pndm.Location": [
+        "x",
+        "y",
+        "z"
+      ],
+      "Pndm.Log": [
+        "debug",
+        "error",
+        "info",
+        "warn"
+      ],
+      "Pndm.Manifest": [
+        "api",
+        "apiVersion",
+        "author",
+        "authors",
+        "dependencies",
+        "description",
+        "format",
+        "game",
+        "homepage",
+        "icon",
+        "id",
+        "issues",
+        "license",
+        "loadAfter",
+        "loadStage",
+        "lua",
+        "name",
+        "paks",
+        "permissions",
+        "saveNamespace",
+        "settings",
+        "touchesSave",
+        "update",
+        "version"
+      ],
+      "Pndm.MaxIntoxOptions": [
+        "mode",
+        "round",
+        "who"
+      ],
+      "Pndm.MaxIntoxToken": [
+        "clear",
+        "set",
+        "value"
+      ],
+      "Pndm.Media": [
+        "apiVersion",
+        "list",
+        "replace",
+        "restore",
+        "skipIntro"
+      ],
+      "Pndm.MediaEntry": [
+        "file",
+        "name",
+        "player",
+        "replaced",
+        "replacement",
+        "source",
+        "texture"
+      ],
+      "Pndm.MinigameOutcomeToken": [
+        "active",
+        "clear",
+        "set"
+      ],
+      "Pndm.MinigameSpeedToken": [
+        "active",
+        "clear",
+        "set",
+        "value"
+      ],
+      "Pndm.MinigameState": [
+        "lastFlip",
+        "outcomeForced",
+        "speed"
+      ],
+      "Pndm.Mod": [
+        "addCard",
+        "addDrink",
+        "addRule",
+        "addSoul",
+        "anim",
+        "apiVersion",
+        "assets",
+        "audio",
+        "battle",
+        "config",
+        "console",
+        "counters",
+        "cutscene",
+        "data",
+        "debug",
+        "dialogue",
+        "dir",
+        "effects",
+        "endings",
+        "enum",
+        "events",
+        "fx",
+        "game",
+        "id",
+        "input",
+        "keys",
+        "lang",
+        "loadStage",
+        "loader",
+        "log",
+        "media",
+        "modes",
+        "name",
+        "net",
+        "nextDrinkModifier",
+        "random",
+        "route",
+        "run",
+        "safe",
+        "status",
+        "storage",
+        "text",
+        "timer",
+        "trophies",
+        "ui",
+        "util",
+        "version",
+        "world"
+      ],
+      "Pndm.ModInfo": [
+        "api",
+        "author",
+        "authors",
+        "compat",
+        "description",
+        "enabled",
+        "error",
+        "gameTested",
+        "homepage",
+        "id",
+        "issues",
+        "license",
+        "loadStage",
+        "name",
+        "permissions",
+        "state",
+        "touchesSave",
+        "update",
+        "version",
+        "warnings"
+      ],
+      "Pndm.ModeDef": [
+        "id",
+        "level",
+        "name",
+        "rounds",
+        "rules",
+        "save",
+        "startCoins"
+      ],
+      "Pndm.ModeEntry": [
+        "custom",
+        "id",
+        "level",
+        "rounds",
+        "rules"
+      ],
+      "Pndm.ModeLaunchOpts": [
+        "persist",
+        "replace",
+        "requireGame",
+        "reset",
+        "transition"
+      ],
+      "Pndm.ModeSession": [
+        "id",
+        "isActive",
+        "isolated",
+        "mode",
+        "save",
+        "setState",
+        "state",
+        "stop"
+      ],
+      "Pndm.ModeSkipTip": [
+        "coins",
+        "rounds"
+      ],
+      "Pndm.ModeState": [
+        "coins",
+        "completed",
+        "level",
+        "modeId",
+        "round",
+        "rounds"
+      ],
+      "Pndm.Modes": [
+        "active",
+        "add",
+        "get",
+        "launch",
+        "list",
+        "moods",
+        "skipTips",
+        "start",
+        "stop",
+        "vanilla"
+      ],
+      "Pndm.Net": [
+        "available",
+        "broadcast",
+        "closeSession",
+        "createLobby",
+        "currentLobby",
+        "getLobbyData",
+        "getLobbyMembers",
+        "getLobbyOwner",
+        "inviteOverlay",
+        "joinLobby",
+        "leaveLobby",
+        "localId",
+        "maxPayloadBytes",
+        "on",
+        "onMessage",
+        "personaName",
+        "poll",
+        "send",
+        "setLobbyData",
+        "status"
+      ],
+      "Pndm.NetEvent": [
+        "key",
+        "lobbyId",
+        "locked",
+        "memberId",
+        "name",
+        "ok",
+        "ownerId",
+        "peerId",
+        "reason",
+        "response",
+        "result",
+        "type",
+        "value"
+      ],
+      "Pndm.NetMessageMeta": [
+        "channel",
+        "receivedUsec",
+        "reliable"
+      ],
+      "Pndm.NetNative": [
+        "available",
+        "closeSession",
+        "createLobby",
+        "currentLobby",
+        "getLobbyData",
+        "getLobbyMembers",
+        "getLobbyOwner",
+        "inviteOverlay",
+        "joinLobby",
+        "leaveLobby",
+        "localId",
+        "maxWirePayloadBytes",
+        "personaName",
+        "poll",
+        "send",
+        "setAcceptSessions",
+        "setLobbyData",
+        "setPumpCallback",
+        "status"
+      ],
+      "Pndm.NetSendOptions": [
+        "noDelay",
+        "noNagle",
+        "reliable"
+      ],
+      "Pndm.NetStatus": [
+        "appId",
+        "available",
+        "dllLoaded",
+        "lobbyId",
+        "loggedOn",
+        "overlayEnabled",
+        "personaName",
+        "pipeActive",
+        "reason",
+        "relayStatus",
+        "steamId"
+      ],
+      "Pndm.ObjectHookHandle": [
+        "classPath",
+        "id",
+        "isActive",
+        "unhook"
+      ],
+      "Pndm.Objects": [
+        "findWhenReady",
+        "reflect"
+      ],
+      "Pndm.PlayerState": [
+        "alcohol",
+        "alcoholMax",
+        "coins",
+        "level",
+        "lives",
+        "playerLevel",
+        "round"
+      ],
+      "Pndm.PostProcessOptions": [
+        "bloom",
+        "chromaticAberration",
+        "filmGrain",
+        "flashRim",
+        "grain",
+        "motionBlur",
+        "screenSmoke",
+        "vignette"
+      ],
+      "Pndm.ProfileApplyResult": [
+        "disabled",
+        "dryRun",
+        "enabled",
+        "failed",
+        "ok",
+        "plan",
+        "restartRequired"
+      ],
+      "Pndm.ProfileDetail": [
+        "active",
+        "created",
+        "mods",
+        "name"
+      ],
+      "Pndm.ProfilePlan": [
+        "disable",
+        "enable",
+        "missing",
+        "name",
+        "unchanged"
+      ],
+      "Pndm.ProfileSummary": [
+        "active",
+        "created",
+        "enabled",
+        "mods",
+        "name"
+      ],
+      "Pndm.Profiler": [
+        "dashboard",
+        "disable",
+        "enable",
+        "hide",
+        "isEnabled",
+        "measure",
+        "reset",
+        "show",
+        "snapshot",
+        "write"
+      ],
+      "Pndm.ProfilerMod": [
+        "calls",
+        "errors",
+        "maxMs",
+        "mod",
+        "rows",
+        "totalMs"
+      ],
+      "Pndm.ProfilerRow": [
+        "avgMs",
+        "calls",
+        "errors",
+        "kind",
+        "label",
+        "lastMs",
+        "maxMs",
+        "totalMs"
+      ],
+      "Pndm.ProfilerSnapshot": [
+        "elapsed",
+        "enabled",
+        "mods",
+        "totalCalls",
+        "totalMs"
+      ],
+      "Pndm.Random": [
+        "chance",
+        "float",
+        "getSeed",
+        "info",
+        "int",
+        "next",
+        "pick",
+        "range",
+        "restore",
+        "save",
+        "seed",
+        "seedFromRun",
+        "seedInput",
+        "shuffle",
+        "stream",
+        "weighted"
+      ],
+      "Pndm.RandomStream": [
+        "chance",
+        "draws",
+        "float",
+        "int",
+        "name",
+        "next",
+        "pick",
+        "range",
+        "reset",
+        "setState",
+        "shuffle",
+        "state",
+        "weighted"
+      ],
+      "Pndm.ReferenceChange": [
+        "object",
+        "old",
+        "property"
+      ],
+      "Pndm.ReferenceHit": [
+        "object",
+        "property"
+      ],
+      "Pndm.ReferenceOptions": [
+        "classFilter",
+        "dryRun",
+        "includeDefaults",
+        "max",
+        "record"
+      ],
+      "Pndm.Reflect": [
+        "get",
+        "set"
+      ],
+      "Pndm.ReloadResult": [
+        "elapsedMs",
+        "errors",
+        "mods",
+        "ok",
+        "reason",
+        "reloaded",
+        "restartRequired",
+        "status"
+      ],
+      "Pndm.RoomInfo": [
+        "level",
+        "previous",
+        "room",
+        "source",
+        "zone"
+      ],
+      "Pndm.Rotation": [
+        "pitch",
+        "roll",
+        "yaw"
+      ],
+      "Pndm.Route": [
+        "advance",
+        "bindWorld",
+        "current",
+        "id",
+        "is",
+        "isComplete",
+        "next",
+        "onComplete",
+        "persist",
+        "progress",
+        "reset",
+        "room",
+        "stepInfo",
+        "steps"
+      ],
+      "Pndm.RouteOptions": [
+        "persist"
+      ],
+      "Pndm.RouteProgress": [
+        "complete",
+        "current",
+        "index",
+        "room",
+        "total"
+      ],
+      "Pndm.RouteStepDef": [
+        "interactable",
+        "name",
+        "onEnter",
+        "room"
+      ],
+      "Pndm.RouteStepInfo": [
+        "interactable",
+        "name",
+        "room"
+      ],
+      "Pndm.Routes": [
+        "clearRun",
+        "get",
+        "new"
+      ],
+      "Pndm.Run": [
+        "all",
+        "close",
+        "delete",
+        "get",
+        "handlers",
+        "id",
+        "load",
+        "onGameStart",
+        "onReset",
+        "reset",
+        "set",
+        "started",
+        "track"
+      ],
+      "Pndm.RunResetContext": [
+        "detail",
+        "endingId",
+        "id",
+        "previousId",
+        "reason",
+        "started"
+      ],
+      "Pndm.Safe": [
+        "find",
+        "hook",
+        "patchProperty",
+        "weakRef"
+      ],
+      "Pndm.SafeFindOptions": [
+        "byName",
+        "className",
+        "label",
+        "warn",
+        "weak"
+      ],
+      "Pndm.SafeHookHandle": [
+        "id",
+        "ids",
+        "isActive",
+        "path",
+        "stats",
+        "unhook"
+      ],
+      "Pndm.SafeHookOptions": [
+        "allowInvalidSelf"
+      ],
+      "Pndm.SafeHookStats": [
+        "active",
+        "calls",
+        "errors",
+        "lastError",
+        "path",
+        "skippedInvalidSelf"
+      ],
+      "Pndm.SafePatchHandle": [
+        "info",
+        "isActive",
+        "restore"
+      ],
+      "Pndm.SafePatchInfo": [
+        "active",
+        "className",
+        "lastError",
+        "original",
+        "property",
+        "restored",
+        "targetName",
+        "value"
+      ],
+      "Pndm.SafePatchOptions": [
+        "allowNilOriginal",
+        "byName",
+        "className",
+        "strictRestore",
+        "verify"
+      ],
+      "Pndm.SafeWeakRef": [
+        "get",
+        "info",
+        "isValid",
+        "read",
+        "release",
+        "with",
+        "write"
+      ],
+      "Pndm.SafeWeakRefInfo": [
+        "className",
+        "fullName",
+        "label",
+        "lastError",
+        "released",
+        "valid"
+      ],
+      "Pndm.SaveBackup": [
+        "dir",
+        "failed",
+        "files",
+        "saveDir",
+        "stamp"
+      ],
+      "Pndm.ScenarioControls": [
+        "begin",
+        "defer",
+        "finish",
+        "reload",
+        "resetState",
+        "run",
+        "status"
+      ],
+      "Pndm.ScenarioStatus": [
+        "active",
+        "cleanups",
+        "durationMs",
+        "name"
+      ],
+      "Pndm.ScenarioSummary": [
+        "cleanupError",
+        "cleanupOk",
+        "durationMs",
+        "name"
+      ],
+      "Pndm.ScheduleOptions": [
+        "cancelOnBattleEnd",
+        "scope"
+      ],
+      "Pndm.Setting": [
+        "choices",
+        "default",
+        "description",
+        "key",
+        "label",
+        "max",
+        "maxLength",
+        "min",
+        "step",
+        "type"
+      ],
+      "Pndm.SkipContext": [
+        "kind",
+        "phase",
+        "turn",
+        "who"
+      ],
+      "Pndm.SkipOptions": [
+        "count",
+        "mode",
+        "persist",
+        "when",
+        "who"
+      ],
+      "Pndm.SoftObject": [
+        "Get",
+        "GetPathName",
+        "IsNull",
+        "Load",
+        "ToString"
+      ],
+      "Pndm.SoulAcquireOpts": [
+        "duration",
+        "force"
+      ],
+      "Pndm.SoulAcquiredEvent": [
+        "functionName",
+        "name",
+        "script",
+        "source"
+      ],
+      "Pndm.SoulDef": [
+        "description",
+        "duration",
+        "enabled",
+        "id",
+        "name",
+        "nextRoundEffect",
+        "onSwallow",
+        "passiveEffect",
+        "price",
+        "slots",
+        "soulId",
+        "spawn",
+        "template",
+        "unlocksDrink"
+      ],
+      "Pndm.SoulEntry": [
+        "asset",
+        "custom",
+        "description",
+        "duration",
+        "id",
+        "kind",
+        "loaded",
+        "name",
+        "object",
+        "path",
+        "price",
+        "slots",
+        "soulId",
+        "spawn",
+        "spawnValue",
+        "textKeys",
+        "tier"
+      ],
+      "Pndm.SoulGrantEntry": [
+        "count",
+        "duration",
+        "id",
+        "soul",
+        "soulId"
+      ],
+      "Pndm.SoulNextRoundEffect": [
+        "alcoholMaxBonus",
+        "coinGainedMultiplier",
+        "freeChangeCountBonus",
+        "requiredAlcoholOffset"
+      ],
+      "Pndm.SoulPassiveEffect": [
+        "alcoholMaxBonus",
+        "freeChangeCountBonus",
+        "handLimitBonus"
+      ],
+      "Pndm.SoulPatch": [
+        "description",
+        "duration",
+        "enabled",
+        "name",
+        "price",
+        "slots",
+        "spawn"
+      ],
+      "Pndm.SoulSwallowContext": [
+        "duration",
+        "id",
+        "name",
+        "object",
+        "path",
+        "price",
+        "soul",
+        "source",
+        "spawn"
+      ],
+      "Pndm.SoulTextKeys": [
+        "name",
+        "rank1",
+        "rank2",
+        "text"
+      ],
+      "Pndm.SpawnActorOptions": [
+        "destroyOnCleanup"
+      ],
+      "Pndm.SpawnedActorHandle": [
+        "actor",
+        "destroy",
+        "isValid",
+        "location",
+        "rotation"
+      ],
+      "Pndm.Status": [
+        "apply",
+        "clear",
+        "get",
+        "has",
+        "list",
+        "remove",
+        "stacks",
+        "tickTurn"
+      ],
+      "Pndm.StatusApplyOptions": [
+        "data",
+        "duration",
+        "expires",
+        "id",
+        "label",
+        "maxStacks",
+        "onApply",
+        "onExpire",
+        "onRemove",
+        "onStack",
+        "onTick",
+        "refreshDuration",
+        "seconds",
+        "stacking",
+        "stacks",
+        "target",
+        "turns"
+      ],
+      "Pndm.StatusHandle": [
+        "cancel",
+        "data",
+        "expires",
+        "getStacks",
+        "id",
+        "instanceId",
+        "isActive",
+        "label",
+        "maxStacks",
+        "refresh",
+        "remainingTurns",
+        "remove",
+        "stacking",
+        "stacks",
+        "target"
+      ],
+      "Pndm.Storage": [
+        "delete",
+        "list",
+        "namespace",
+        "open"
+      ],
+      "Pndm.StorageHandle": [
+        "all",
+        "clear",
+        "close",
+        "delete",
+        "flush",
+        "get",
+        "has",
+        "isOpen",
+        "namespace",
+        "path",
+        "reload",
+        "save",
+        "set",
+        "version"
+      ],
+      "Pndm.StorageOpenOpts": [
+        "allowDowngrade",
+        "autoSave",
+        "defaults",
+        "migrate",
+        "migrations",
+        "name",
+        "namespace",
+        "version"
+      ],
+      "Pndm.StoryExtendOptions": [
+        "levels",
+        "maxStoryLevel"
+      ],
+      "Pndm.TempCardOptions": [
+        "allowOverLimit",
+        "faceDown",
+        "removeOnBattleEnd",
+        "sealed",
+        "turns"
+      ],
+      "Pndm.TempCardToken": [
+        "asset",
+        "id",
+        "isActive",
+        "remove",
+        "turnsRemaining"
+      ],
+      "Pndm.Text": [
+        "add",
+        "addFromFile",
+        "currentLanguage",
+        "entries",
+        "find",
+        "format",
+        "get",
+        "groups",
+        "languages",
+        "onLanguageChanged",
+        "registerBundle",
+        "setLanguage",
+        "shape",
+        "version"
+      ],
+      "Pndm.TextBundleHandle": [
+        "isActive",
+        "restore",
+        "stats",
+        "unregister"
+      ],
+      "Pndm.TextBundleSpec": [
+        "fallback",
+        "files",
+        "group",
+        "language",
+        "languages",
+        "modText",
+        "overrides"
+      ],
+      "Pndm.TextLanguageInfo": [
+        "builtin",
+        "code",
+        "fallback",
+        "name",
+        "nativeName",
+        "rtl"
+      ],
+      "Pndm.TextLanguageSpec": [
+        "code",
+        "fallback",
+        "font",
+        "name",
+        "nativeName",
+        "rtl"
+      ],
+      "Pndm.TextMatch": [
+        "group",
+        "key",
+        "text"
+      ],
+      "Pndm.TextRow": [
+        "de",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "pl",
+        "ru",
+        "th",
+        "tr"
+      ],
+      "Pndm.Timer": [
+        "after",
+        "cancelAll",
+        "every",
+        "nextFrame"
+      ],
+      "Pndm.TimerHandle": [
+        "cancel",
+        "isActive"
+      ],
+      "Pndm.TokenDef": [
+        "description",
+        "drawRate",
+        "icon",
+        "id",
+        "name",
+        "params",
+        "perGlass",
+        "requiredAlcohol",
+        "special",
+        "template",
+        "turns",
+        "unlock"
+      ],
+      "Pndm.TokenInfo": [
+        "id",
+        "name",
+        "perGlass",
+        "template",
+        "tuned",
+        "turns",
+        "turnsSet"
+      ],
+      "Pndm.TrickDef": [
+        "art",
+        "background",
+        "description",
+        "drawRate",
+        "fallback",
+        "icon",
+        "icons",
+        "id",
+        "name",
+        "neutralize",
+        "onRankChange",
+        "onUse",
+        "params",
+        "rankParams",
+        "ranks",
+        "requiredAlcohol",
+        "special",
+        "template",
+        "unlock"
+      ],
+      "Pndm.Trophies": [
+        "add",
+        "get",
+        "isUnlocked",
+        "list",
+        "onUnlock",
+        "progress",
+        "reset",
+        "stats",
+        "unlock"
+      ],
+      "Pndm.TrophyDef": [
+        "counter",
+        "description",
+        "goal",
+        "hidden",
+        "icon",
+        "id",
+        "name"
+      ],
+      "Pndm.TrophyEntry": [
+        "progress",
+        "unlocked",
+        "unlockedAt"
+      ],
+      "Pndm.TrophyProgress": [
+        "cur",
+        "max"
+      ],
+      "Pndm.TrophyStats": [
+        "percent",
+        "total",
+        "unlocked"
+      ],
+      "Pndm.UI": [
+        "banner",
+        "choiceModal",
+        "confirm",
+        "confirmSpend",
+        "message",
+        "overlay",
+        "panel",
+        "settingsPanel",
+        "spendPrompt",
+        "subtitle",
+        "title",
+        "toast"
+      ],
+      "Pndm.UIBanner": [
+        "close",
+        "hide",
+        "isOpen",
+        "isVisible"
+      ],
+      "Pndm.UIBannerOptions": [
+        "seconds",
+        "text",
+        "title",
+        "y",
+        "z",
+        "zOrder"
+      ],
+      "Pndm.UIButtonOptions": [
+        "background",
+        "color",
+        "hoverTint",
+        "tint"
+      ],
+      "Pndm.UIChoiceModalOptions": [
+        "cancel",
+        "cancelLabel",
+        "choices",
+        "input",
+        "onCancel",
+        "onChoice",
+        "onSelect",
+        "pause",
+        "text",
+        "title",
+        "z"
+      ],
+      "Pndm.UIColorTable": [
+        "A",
+        "B",
+        "G",
+        "R"
+      ],
+      "Pndm.UIConfirmOptions": [
+        "cancelLabel",
+        "confirmLabel",
+        "input",
+        "onCancel",
+        "onConfirm",
+        "pause",
+        "text",
+        "title",
+        "z"
+      ],
+      "Pndm.UIConfirmSpendOptions": [
+        "cancelLabel",
+        "confirmLabel",
+        "cost",
+        "input",
+        "onCancel",
+        "onConfirm",
+        "pause",
+        "text",
+        "title",
+        "z"
+      ],
+      "Pndm.UIFrameOptions": [
+        "asset",
+        "color",
+        "padding",
+        "placement",
+        "width"
+      ],
+      "Pndm.UIMessage": [
+        "close",
+        "isOpen"
+      ],
+      "Pndm.UIMessageButton": [
+        "label",
+        "value"
+      ],
+      "Pndm.UIPadding": [
+        "Bottom",
+        "Left",
+        "Right",
+        "Top"
+      ],
+      "Pndm.UIPanel": [
+        "button",
+        "checkbox",
+        "destroy",
+        "hide",
+        "isDestroyed",
+        "isVisible",
+        "show",
+        "slider",
+        "text"
+      ],
+      "Pndm.UIPanelOptions": [
+        "background",
+        "buttonBackground",
+        "buttonColor",
+        "buttonHoverTint",
+        "buttonTint",
+        "frame",
+        "height",
+        "hidden",
+        "input",
+        "pause",
+        "title",
+        "titleAlign",
+        "titleColor",
+        "titlePadding",
+        "titlePlacement",
+        "width",
+        "x",
+        "y",
+        "z"
+      ],
+      "Pndm.UISettingsPanel": [
+        "getValues",
+        "resetDefaults",
+        "setValue"
+      ],
+      "Pndm.UISettingsPanelOptions": [
+        "json",
+        "onChange",
+        "onReset",
+        "path",
+        "persist",
+        "settings",
+        "showClose",
+        "showReset",
+        "useConfig",
+        "values"
+      ],
+      "Pndm.UITitleButtonOptions": [
+        "onClick",
+        "order",
+        "text"
+      ],
+      "Pndm.UITitleCustomizeOptions": [
+        "background",
+        "hideButtons",
+        "music",
+        "onHide",
+        "onShow",
+        "overlay",
+        "title",
+        "versionText",
+        "z"
+      ],
+      "Pndm.UITitleHandle": [
+        "active",
+        "isActive",
+        "off"
+      ],
+      "Pndm.UITitleMenu": [
+        "addButton",
+        "addScreen",
+        "customize",
+        "getWidget",
+        "restore"
+      ],
+      "Pndm.UITitleScreenOptions": [
+        "build",
+        "order",
+        "title"
+      ],
+      "Pndm.UpdateGithub": [
+        "asset",
+        "github"
+      ],
+      "Pndm.UpdateManifest": [
+        "api",
+        "download",
+        "game",
+        "notes",
+        "sha256",
+        "version"
+      ],
+      "Pndm.UpdateUrl": [
+        "url"
+      ],
+      "Pndm.Util": [
+        "clamp",
+        "contains",
+        "deepCopy",
+        "endsWith",
+        "format",
+        "json",
+        "keys",
+        "lerp",
+        "merge",
+        "random",
+        "round",
+        "split",
+        "startsWith",
+        "trim",
+        "values"
+      ],
+      "Pndm.World": [
+        "addInteractable",
+        "fog",
+        "freeCamera",
+        "hud",
+        "interactables",
+        "light",
+        "location",
+        "on",
+        "onEnterRoom",
+        "player",
+        "removeInteractable",
+        "setTimeScale",
+        "setWalkSpeed",
+        "spawnActor",
+        "teleport",
+        "triggerInteractable",
+        "zone"
+      ],
+      "ScriptDelegate": [
+        "Add",
+        "Clear",
+        "Remove"
+      ]
+    },
+    "deprecated": [
+      "Mod.key"
+    ]
+  }
+}

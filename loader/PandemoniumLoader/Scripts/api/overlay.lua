@@ -36,6 +36,10 @@ local SEARCH_SYNC_INTERVAL_MS = 500
 local BATTLE_CHECK_INTERVAL_MS = 250
 local MAX_Z_ORDER = 1000
 local STAND_FALLBACK_KEYS = { "T_FAM_STAND1_I_TYPEA", "T_FAM_STAND2_I_TYPEA" }
+local PREWARM_GRACE_MS = 3000
+local PREWARM_INTERVAL_MS = 100 -- spread PNG ImportTexture calls across idle/title frames
+local TEXTURE_PRIORITY_URGENT = 1
+local TEXTURE_PRIORITY_PREWARM = 2
 
 local S = {
     seq = 0,
@@ -67,6 +71,12 @@ local S = {
     searchPrewarmScheduled = false,
     prewarmTimer = nil,
     prewarmDone = false,
+    textureQueue = {},       -- pending { entry, priority, seq } texture imports
+    textureQueued = {},      -- entry -> queue item (deduplicates sync + prewarm)
+    texturePumpTimer = nil,  -- token for the one-at-a-time texture import pump
+    textureSeq = 0,
+    textureImportCooldown = false, -- true until the next game tick after an ImportTexture call
+    textureCooldownToken = nil, -- invalidates stale cooldown release timers across reset
     videoCheckCount = 0,
     videoSyncTimer = nil,
     flipbookSyncTimer = nil,
@@ -82,7 +92,19 @@ local S = {
 }
 
 local globalFn, valid, fullName, objectName = engine.globalFn, engine.valid, engine.fullName, engine.objectName
-local delay = engine.delay
+local rawDelay = engine.delay
+local delayDepth = 0
+-- Track whether a delayed callback is currently running. A delay(0) scheduled from a
+-- pre-timer job fires later in this same drain, while one scheduled from a timer callback
+-- fires on the next tick; the texture cooldown release uses this distinction.
+local function delay(ms, fn)
+    return rawDelay(ms, function()
+        delayDepth = delayDepth + 1
+        local ok, err = pcall(fn)
+        delayDepth = delayDepth - 1
+        if not ok then error(err, 0) end
+    end)
+end
 
 local function safeCall(fn, ...)
     local ok, res = pcall(fn, ...)
@@ -1280,6 +1302,139 @@ local function resolveEntryTexture(entry)
     return nil
 end
 
+-- PNG ImportTexture costs ~12-16 ms on the game thread. All lazy loads (visible sync and the
+-- background pre-warm) go through one queue so at most one import is ever issued per game tick.
+local pumpTextureQueue
+local function scheduleTexturePump(ms)
+    ms = math.max(0, math.floor(tonumber(ms) or 0))
+    local current = S.texturePumpTimer
+    if current and not current.cancelled and (current.ms or 0) <= ms then return end
+    if current and not current.cancelled then current.cancelled = true end
+    local token = { cancelled = false, ms = ms }
+    S.texturePumpTimer = token
+    delay(ms, function()
+        if token.cancelled or S.texturePumpTimer ~= token then return end
+        S.texturePumpTimer = nil
+        pumpTextureQueue()
+    end)
+end
+
+local function enqueueTexture(entry, priority)
+    if not entry or entry.loadFailed or valid(entry.object) or type(entry.loader) ~= "function" then
+        return false
+    end
+    priority = priority or TEXTURE_PRIORITY_PREWARM
+    local existing = S.textureQueued[entry]
+    if existing then
+        if priority < (existing.priority or TEXTURE_PRIORITY_PREWARM) then
+            existing.priority = priority
+            scheduleTexturePump(priority == TEXTURE_PRIORITY_URGENT and 0 or PREWARM_INTERVAL_MS)
+        end
+        return false
+    end
+    S.textureSeq = (S.textureSeq or 0) + 1
+    local item = { entry = entry, priority = priority, seq = S.textureSeq }
+    S.textureQueued[entry] = item
+    S.textureQueue[#S.textureQueue + 1] = item
+    scheduleTexturePump(priority == TEXTURE_PRIORITY_URGENT and 0 or PREWARM_INTERVAL_MS)
+    return true
+end
+
+local function dropQueuedTexture(entry)
+    local item = entry and S.textureQueued[entry]
+    if not item then return end
+    S.textureQueued[entry] = nil
+    for i = #S.textureQueue, 1, -1 do
+        if S.textureQueue[i] == item then table.remove(S.textureQueue, i) end
+    end
+end
+
+local function armTextureImportCooldown()
+    -- Prevent a second sync/prewarm/pump pass in the same game tick from issuing another
+    -- ImportTexture; the release runs on the next tick after the current drain.
+    local token = {}
+    S.textureCooldownToken = token
+    S.textureImportCooldown = true
+    local function release()
+        if S.textureCooldownToken ~= token then return end
+        S.textureCooldownToken = nil
+        S.textureImportCooldown = false
+    end
+    if delayDepth > 0 then
+        -- Scheduled from a timer callback: delay(0) already runs on the next tick.
+        if delay(0, release) == false then release() end
+        return
+    end
+    -- Scheduled from a queue job/hook before timers::pump: a plain delay(0) would fire
+    -- later in this same drain (and clear the guard before the urgent pump). Take one
+    -- extra delayed hop so the release runs on the next tick.
+    local function deferRelease()
+        if delay(0, release) == false then release() end
+    end
+    if delay(0, deferRelease) == false then release() end
+end
+
+local function importEntryTextureNow(entry)
+    armTextureImportCooldown()
+    return resolveEntryTexture(entry)
+end
+
+local function resolveEntryTextureBudget(entry, budget)
+    if not entry then return nil end
+    if valid(entry.object) then return entry.object end
+    if entry.loadFailed or type(entry.loader) ~= "function" then return nil end
+    if budget then
+        local remaining = budget.remaining or 0
+        if remaining > 0 and not S.textureImportCooldown and not S.texturePumpTimer
+            and #S.textureQueue == 0 and not S.textureQueued[entry] then
+            budget.remaining = remaining - 1
+            return importEntryTextureNow(entry)
+        end
+        enqueueTexture(entry, TEXTURE_PRIORITY_URGENT)
+        return nil
+    end
+    return importEntryTextureNow(entry)
+end
+
+pumpTextureQueue = function()
+    local queue = S.textureQueue
+    if #queue == 0 then
+        if S.searchPrewarmScheduled and not S.prewarmTimer then S.prewarmDone = true end
+        return
+    end
+    if S.textureImportCooldown then
+        -- An earlier direct visible sync already spent this tick's single import budget.
+        -- Keep the queue intact and retry on the next tick so urgent entries are not dropped.
+        scheduleTexturePump(0)
+        return
+    end
+    local bestIdx, best = 1, queue[1]
+    for i = 2, #queue do
+        local item = queue[i]
+        local ip = item.priority or TEXTURE_PRIORITY_PREWARM
+        local bp = best.priority or TEXTURE_PRIORITY_PREWARM
+        if ip < bp or (ip == bp and item.seq < best.seq) then
+            bestIdx, best = i, item
+        end
+    end
+    table.remove(queue, bestIdx)
+    S.textureQueued[best.entry] = nil
+    local entry = best.entry
+    if entry.active and not valid(entry.object) and not entry.loadFailed then
+        importEntryTextureNow(entry)
+    end
+    if #queue > 0 then
+        local nextPriority = queue[1].priority or TEXTURE_PRIORITY_PREWARM
+        for i = 2, #queue do
+            local p = queue[i].priority or TEXTURE_PRIORITY_PREWARM
+            if p < nextPriority then nextPriority = p end
+        end
+        scheduleTexturePump(nextPriority == TEXTURE_PRIORITY_URGENT and 0 or PREWARM_INTERVAL_MS)
+    elseif S.searchPrewarmScheduled and not S.prewarmTimer then
+        S.prewarmDone = true
+    end
+end
+
 local function applySpriteTexture(slot, tex, zOrder)
     if not slot or not valid(slot.mid) or not valid(tex) then return false end
     if slot.currentTex ~= tex or slot.midFresh then
@@ -1402,8 +1557,9 @@ syncBattleOverlays = function(force)
             if #fbKeys == 0 and S.battleLastFlipbook then fbKeys[1] = S.battleLastFlipbook end
             overlays = M.selectActiveImageOverlays(fbKeys)
         end
+        local texBudget = { remaining = 1 }
         for i, entry in ipairs(overlays) do
-            local tex = resolveEntryTexture(entry)
+            local tex = resolveEntryTextureBudget(entry, texBudget)
             if valid(tex) then
                 local slot = ensureSpriteSlot(S.flipbookSlots, i, actor, safeCall(function() return pm:K2_GetComponentLocation() end))
                 if slot and applySpriteTexture(slot, tex, entry.zOrder) then
@@ -1566,8 +1722,9 @@ local function syncSearchOverlays(force)
         return
     end
 
+    local texBudget = { remaining = 1 }
     for i, entry in ipairs(overlays) do
-        local tex = resolveEntryTexture(entry)
+        local tex = resolveEntryTextureBudget(entry, texBudget)
         if valid(tex) then
             local pLoc = safeCall(function() return plane:K2_GetComponentLocation() end)
             local slot = ensureSpriteSlot(S.searchSlots, i, actor, pLoc)
@@ -1672,29 +1829,11 @@ local function scheduleSearchPrewarm()
     local token = { cancelled = false }
     S.prewarmTimer = token
 
-    local function stepPrewarm()
-        if not S.prewarmTimer or S.prewarmTimer ~= token or token.cancelled then return end
-        if not hasActiveImageOverlays() then
-            S.prewarmTimer = nil
-            S.searchPrewarmScheduled = false
-            return
-        end
-        if S.flipbookSyncTimer ~= nil then
-            delay(750, stepPrewarm)
-            return
-        end
-        for _, entry in ipairs(S.entries) do
-            if entry.active and entry.kind == "image" and not valid(entry.object) and not entry.loadFailed then
-                resolveEntryTexture(entry)
-                delay(750, stepPrewarm)
-                return
-            end
-        end
-        S.prewarmTimer = nil
-        S.prewarmDone = true
-    end
-
-    delay(3000, function()
+    -- Keep PNG imports off startup/loading frames, then trickle every active image overlay
+    -- (Bar sprites first, then battle/flipbook frames) one per PREWARM_INTERVAL_MS. The old
+    -- 750 ms trickle paused during flipbook playback, so a 67-frame mod entered its first
+    -- battle with most textures cold and paid ImportTexture on battle frames.
+    delay(PREWARM_GRACE_MS, function()
         if not S.prewarmTimer or S.prewarmTimer ~= token or token.cancelled then return end
         if not hasActiveImageOverlays() then
             S.prewarmTimer = nil
@@ -1703,21 +1842,25 @@ local function scheduleSearchPrewarm()
         end
         local raw = M.selectActiveImageOverlays(searchTextureKeys())
         local seenMod = {}
-        local loadedAny = false
+        local budget = { remaining = 1 }
         for _, entry in ipairs(raw) do
             local key = tostring(entry.modId or entry.seq)
             if not seenMod[key] then
                 seenMod[key] = true
                 if not valid(entry.object) and not entry.loadFailed then
-                    resolveEntryTexture(entry)
-                    loadedAny = true
+                    resolveEntryTextureBudget(entry, budget)
                 end
             end
         end
-        if loadedAny then
-            delay(750, stepPrewarm)
-        else
-            stepPrewarm()
+        for _, entry in ipairs(S.entries) do
+            if entry.active and entry.kind == "image"
+                and not valid(entry.object) and not entry.loadFailed then
+                enqueueTexture(entry, TEXTURE_PRIORITY_PREWARM)
+            end
+        end
+        S.prewarmTimer = nil
+        if #S.textureQueue == 0 and not S.texturePumpTimer and not S.textureImportCooldown then
+            S.prewarmDone = true
         end
     end)
 end
@@ -1974,6 +2117,7 @@ end
 function M.unregister(entry)
     if not entry or not entry.active then return false, "already restored" end
     entry.active = false
+    dropQueuedTexture(entry)
     for i = #S.entries, 1, -1 do
         if S.entries[i] == entry then table.remove(S.entries, i) end
     end
@@ -2033,6 +2177,15 @@ function M._reset()
         S.prewarmTimer.cancelled = true
         S.prewarmTimer = nil
     end
+    if S.texturePumpTimer then
+        S.texturePumpTimer.cancelled = true
+        S.texturePumpTimer = nil
+    end
+    S.textureQueue = {}
+    S.textureQueued = {}
+    S.textureSeq = 0
+    S.textureImportCooldown = false
+    S.textureCooldownToken = nil
     S.searchNotifyInstalled = false
     S.searchNotifyId = nil
     S.searchNotifyClassAddr = nil

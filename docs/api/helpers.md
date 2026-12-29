@@ -1,9 +1,14 @@
 # Data, timers and utility functions
 
+Runnable example: [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker).
+
 ## Saving a mod’s data
 
-`Mod.data` persists values in the mod’s own `data.json`. Store only JSON-compatible values.
-Player settings live in `config.json` and use the separate `Mod.config` API.
+`Mod.data` persists values in the mod’s own unversioned `data.json`. Store only JSON-compatible values.
+For data that needs a schema version, migrations or isolation by `saveNamespace`, prefer
+[`Mod.storage`](storage.md); it is a separate versioned store, not an alias for `Mod.data`.
+Player settings live in `config.json` and use the separate `Mod.config` API. Call `Mod.data.get/set`
+and the other table functions with dot syntax; handle methods such as `store:save()` use colon syntax.
 
 | Call | Behaviour |
 |---|---|
@@ -13,6 +18,11 @@ Player settings live in `config.json` and use the separate `Mod.config` API.
 | `Mod.data.delete(key)` | Remove a single entry. |
 | `Mod.data.clear()` | Remove every entry in this store, including any run and trophy records that use it. |
 | `Mod.data.flush()` | Write pending changes immediately instead of waiting for the scheduled save. |
+
+After a reload, disable or failed entry, a retained old `Mod.data` handle rejects `set`/`delete`/`clear`
+and a dirty `flush()` with `false, err` (`mod '<id>' is not active` or `Mod.data is closed`) and never touches
+the replacement's `data.json`; `get`/`all` keep returning that handle's cached values, and a clean `flush()`
+remains a no-op `true`. Pending data from a failed cleanup flush is still retried by the loader's cleanup.
 
 Use `Mod.log.error(format, ...)` to report a failed operation. Use `Mod.timer.cancelAll()`
 when every timer belonging to this mod should stop. To cancel one timer, keep its handle.

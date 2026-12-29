@@ -8,10 +8,6 @@ local function obj(props)
     return props
 end
 
-local function collect(bus, name, into)
-    bus.on(name, function(...) into[#into + 1] = table.pack(...) end, "test")
-    return into
-end
 
 test("phases: names and the full state list", function()
     eq(phases.phaseName("GA_MainGameState_CoinFlip_C"), "CoinFlip")
@@ -93,7 +89,8 @@ end)
 test("phases: installer hooks every state ability and dedupes both activation entries", function()
     local hooks = {}
     local bus = events.new({})
-    local seen = collect(bus, "phase", {})
+    local seen = {}
+    bus.on("phase", function(...) seen[#seen + 1] = table.pack(...) end, "test")
     local clock = 0
     local inst = phases.new({
         bus = bus,
@@ -145,8 +142,9 @@ test("phases: alcohol and card-tier polling", function()
     FindAllOf = function() return {} end
 
     local bus = events.new({})
-    local alcohol = collect(bus, "alcoholChanged", {})
-    local tiers = collect(bus, "cardTierChanged", {})
+    local alcohol, tiers = {}, {}
+    bus.on("alcoholChanged", function(...) alcohol[#alcohol + 1] = table.pack(...) end, "test")
+    bus.on("cardTierChanged", function(...) tiers[#tiers + 1] = table.pack(...) end, "test")
     local inst = phases.new({ bus = bus, registerHook = function() end, warn = function() end })
 
     inst:poll() -- baseline, no events
@@ -184,7 +182,8 @@ test("phases: battleEnd is emitted once per battle", function()
     end
 
     local bus = events.new({})
-    local ends = collect(bus, "battleEnd", {})
+    local ends = {}
+    bus.on("battleEnd", function(...) ends[#ends + 1] = table.pack(...) end, "test")
     local clock = 0
     local inst = phases.new({ bus = bus, registerHook = function() end, warn = function() end,
         now = function() clock = clock + 10 return clock end })
@@ -226,7 +225,8 @@ test("phases: rule list diff", function()
     FindFirstOf = function(cls) if cls == "BCS_MainGameSubsystem" then return mg end return nil end
 
     local bus = events.new({})
-    local changes = collect(bus, "ruleChanged", {})
+    local changes = {}
+    bus.on("ruleChanged", function(...) changes[#changes + 1] = table.pack(...) end, "test")
     local inst = phases.new({ bus = bus, registerHook = function() end, warn = function() end })
 
     inst:pollRules()

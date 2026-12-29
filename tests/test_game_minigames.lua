@@ -115,6 +115,17 @@ test("game_minigames: Mod.game.minigames attached with automatic cleanup", funct
     eq(hh.state().outcome, nil)
     eq(hh.state().outcomeForced, false)
 
+    local spd = Mod.game.minigames.speed(15)
+    truthy(spd)
+    eq(Mod.game.minigames.state().speed, 15)
+    truthy(spd:clear())
+    eq(Mod.game.minigames.state().speed, nil)
+    local outAlias = Mod.game.minigames.outcome("hell")
+    truthy(outAlias)
+    eq(Mod.game.minigames.state().outcome, "hell")
+    truthy(outAlias:clear())
+    eq(Mod.game.minigames.state().outcome, nil)
+
     m.enabled = false
     ownership.drain(m.cleanups)
     eq(hh.state().speed, nil)

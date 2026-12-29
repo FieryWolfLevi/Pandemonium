@@ -1188,6 +1188,7 @@ M.bus = bus
 ---------------------------------------------------------------------------------------------------
 function M.forMod(modInfo, api)
     local id, dir = modInfo.id, modInfo.dir
+    local alive = ownership.aliveFn(modInfo)
     local g = { apiVersion = M.apiVersion, events = M.EVENTS, ruleNames = defs.ruleNames }
     -- Data-conflict registry (core.conflicts): claims are recorded even when the registration is rejected.
     local conflicts = api and api.shared and api.shared.conflicts
@@ -1314,7 +1315,7 @@ function M.forMod(modInfo, api)
     ---------------- rules
     g.rules = {}
     function g.rules.set(name, value)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local v, err = defs.checkRule(name, value)
         if v == nil then return fail("rules.set: %s", err) end
         claim("rule", name)
@@ -1348,7 +1349,7 @@ function M.forMod(modInfo, api)
     ---------------- drinks
     g.drinks = {}
     function g.drinks.add(def)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local d, err = defs.normalizeDrink(def)
         if not d then return fail("drinks.add: %s", err) end
         claim("drink", d.id)
@@ -1373,7 +1374,7 @@ function M.forMod(modInfo, api)
         return n
     end
     function g.drinks.modify(drinkId, patch)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local p, err = defs.normalizeDrinkPatch(patch)
         if not p then return fail("drinks.modify: %s", err) end
         ownPatch(S.drinkPatches, drinkId, { fields = p, modDir = dir })
@@ -1416,7 +1417,7 @@ function M.forMod(modInfo, api)
     ---------------- tricks
     g.tricks = {}
     function g.tricks.add(def)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local t, err = defs.normalizeTrick(def)
         if not t then return fail("tricks.add: %s", err) end
         claim("card", t.id)
@@ -1442,7 +1443,7 @@ function M.forMod(modInfo, api)
         return n
     end
     function g.tricks.modify(trickId, patch)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local p, err = defs.normalizeTrickPatch(patch)
         if not p then return fail("tricks.modify: %s", err) end
         ownPatch(S.trickPatches, trickId, { fields = p, modDir = dir })
@@ -1514,13 +1515,14 @@ function M.forMod(modInfo, api)
 
     ---------------- events
     function g.on(name, fn)
+        if not alive() then return function() return false end end
         local known = false
         for _, e in ipairs(M.EVENTS) do if e == name then known = true end end
         if not known then error("Mod.game.on: unknown event '" .. tostring(name) .. "' (known: " .. table.concat(M.EVENTS, ", ") .. ")", 2) end
-        if modInfo.enabled == false then return function() return false end end
+        if type(fn) ~= "function" then error("Mod.game.on: callback must be a function", 2) end
         local off = bus.on(name, function(...)
-            if modInfo.enabled ~= false then return fn(...) end
-        end, id)
+            if alive() then return fn(...) end
+        end, id, alive)
         return ownership.subscription(modInfo, "game event " .. name, off)
     end
 

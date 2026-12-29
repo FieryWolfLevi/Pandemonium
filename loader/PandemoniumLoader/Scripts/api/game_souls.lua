@@ -1649,33 +1649,88 @@ local function getLives(pp)
     return nil
 end
 
+local function getMaxLives(pp)
+    local ok, v = call(pp, "GetMaxLP")
+    if ok then return toNumber(v) end
+    local okField, field = pcall(function() return pp.CurrentMaxLP end)
+    if okField then return toNumber(field) end
+    return nil
+end
+
+-- Report success only when the readable LP matches the requested value after
+-- clamping to the current maximum.  A method that reports acceptance but
+-- leaves lives partial/unchanged is a read-back mismatch, not full success.
 local function setLivesRaw(pp, target)
     target = math.max(0, math.floor(target + 0.5))
+    local goal = target
+    local maxLives = getMaxLives(pp)
+    if maxLives ~= nil and maxLives >= 0 then
+        maxLives = math.max(0, math.floor(maxLives + 0.5))
+        if goal > maxLives then goal = maxLives end
+    end
+    local start = getLives(pp)
+    local moved = false
+    local accepted = false
+    local function note(now)
+        if start ~= nil and now ~= nil and now ~= start then moved = true end
+    end
+    local function tryCall(meth, arg)
+        local ok = call(pp, meth, arg)
+        if not ok then return nil end
+        accepted = true
+        local now = getLives(pp)
+        note(now)
+        if now == nil then return true end
+        if now == goal then return true end
+        return false, "lives read-back mismatch"
+    end
     for _, meth in ipairs({ "SetLP", "SetLives", "SetLifePoint", "SetLifePoints" }) do
         local ok, res = call(pp, meth, target)
-        if ok then return true end
+        if ok then
+            accepted = true
+            local now = getLives(pp)
+            note(now)
+            if now == nil then return true end
+            if now == goal then return true end
+            return false, "lives read-back mismatch"
+        end
     end
-    local current = getLives(pp)
-    if current ~= nil then
-        local diff = target - current
-        if diff == 0 then return true end
-        if call(pp, "AddLP", diff) then return true end
-        if diff > 0 then
-            if call(pp, "AddLives", diff) then return true end
-            if call(pp, "IncreaseLP", diff) then return true end
+    if start == nil then return false end
+    if start == goal then return true end
+    local diff = target - start
+    local r, why = tryCall("AddLP", diff)
+    if r ~= nil then return r, why end
+    if diff > 0 then
+        for _, meth in ipairs({ "AddLives", "IncreaseLP" }) do
+            r, why = tryCall(meth, diff)
+            if r ~= nil then return r, why end
+        end
+    else
+        r, why = tryCall("AddLives", diff)
+        if r ~= nil then return r, why end
+    end
+    local step = diff > 0 and "IncreaseLP" or "DecreaseLP"
+    local n = math.abs(diff)
+    for _ = 1, math.min(n, 99) do
+        local before = getLives(pp)
+        if before == nil or before == goal then break end
+        -- Confirmed native DecreaseLP has zero parameters; never pass an amount.
+        local ok
+        if step == "DecreaseLP" then
+            ok = call(pp, step)
         else
-            if call(pp, "DecreaseLP", -diff) then return true end
-            if call(pp, "AddLives", diff) then return true end
+            ok = call(pp, step, 1)
         end
-        local step = diff > 0 and "IncreaseLP" or "DecreaseLP"
-        local n = math.abs(diff)
-        for _ = 1, math.min(n, 99) do
-            local ok = call(pp, step, 1)
-            if not ok then break end
-        end
+        if ok then accepted = true end
         local after = getLives(pp)
-        if after == target then return true end
+        note(after)
+        if after == goal then return true end
+        if after == nil or after == before then break end
+        if not ok then break end
     end
+    local after = getLives(pp)
+    if after == goal then return true end
+    if moved or accepted then return false, "lives read-back mismatch" end
     return false
 end
 
@@ -1803,9 +1858,10 @@ local function installPlayerApi(m, game)
         if not pp then return false, "game not ready" end
         local current = getLives(pp)
         if current == nil then return false, "cannot read lives" end
-        if setLivesRaw(pp, current + n) then return true end
+        local ok, err = setLivesRaw(pp, current + n)
+        if ok then return true end
         warn("lives", "could not change lives (no SetLP / AddLP / IncreaseLP)")
-        return false, "no writable lives field"
+        return false, err or "no writable lives field"
     end
 
     function player.setLives(n)
@@ -1813,9 +1869,10 @@ local function installPlayerApi(m, game)
         if n == nil or n ~= n then return false, "n must be a number" end
         local pp = progress()
         if not pp then return false, "game not ready" end
-        if setLivesRaw(pp, n) then return true end
+        local ok, err = setLivesRaw(pp, n)
+        if ok then return true end
         warn("lives", "could not change lives (no SetLP / AddLP / IncreaseLP)")
-        return false, "no writable lives field"
+        return false, err or "no writable lives field"
     end
 
     return player
@@ -1958,7 +2015,7 @@ end
 function M.forMod(m, api, Mod)
     local id = m.id
     m._Mod = Mod
-    local alive = function() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
     local getText = textGetter(Mod)
     local links = {}
     local function clearLinks()

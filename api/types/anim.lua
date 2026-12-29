@@ -5,7 +5,7 @@
 
 ---@class Pndm.AnimationPlayback
 ---@field duration number Montage_Play's returned montage duration
----@field stop fun(self: Pndm.AnimationPlayback, blendOut?: number): boolean stop this playback with an optional blend out in seconds
+---@field stop fun(self: Pndm.AnimationPlayback, blendOut?: number): boolean, string|nil stop this playback with an optional blend out in seconds; false reports a rejected Montage_Stop, a disabled owner, or an unverified play-rate restore
 
 ---@class Pndm.AnimationOptions
 ---@field rate? number positive montage play rate (default 1)
@@ -38,6 +38,7 @@
 
 ---@class Pndm.Animation
 ---@field apiVersion string
+---@field setPlayRate fun(multiplier: number, opts?: Pndm.BattleSpeedOptions): Pndm.BattleSpeedToken|nil, string|nil alias of Mod.battle.setSpeed for tracked battle animations and anim montages
 ---@field play fun(instance: userdata, montage: userdata|string, opts?: Pndm.AnimationOptions): Pndm.AnimationPlayback|nil, string|nil play an AnimMontage on an explicit live AnimInstance; string paths must already be loaded
 ---@field chain fun(instance: userdata, steps: (userdata|string|Pndm.AnimationChainStep)[], opts?: Pndm.AnimationChainOptions): Pndm.AnimationChainHandle|nil, string|nil play a sequence of montages with safe interruption and automatic cleanup
 ---@field onPostMatch fun(fn: fun(info: table)): fun() subscribe to post-match transition events

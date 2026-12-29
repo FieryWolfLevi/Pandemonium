@@ -113,7 +113,10 @@ def build(workspace: Path, output: Path, translation: str | None, dubs: Path | N
             dub_files[stem] = path
     if not translated and not dub_files:
         raise BuildError(f'no supported changed dialogue translations or custom dubs to package; unsupported translations ({len(unsupported)}): ' + json.dumps(unsupported, ensure_ascii=False))
-    lines = ['-- Generated dialogue and custom voice replacements.']
+    lines = [
+        '-- Generated dialogue and custom voice replacements.',
+        '-- Minimum loader: PandemoniumLoader 1.1.0 or newer (Mod API ^1.4; API 1.4.0+).',
+    ]
     for stem in sorted(set(translated) | set(dub_files)):
         key = lua_string(stem)
         path = lua_string('voice/' + stem + dub_files[stem].suffix.lower()) if stem in dub_files else None

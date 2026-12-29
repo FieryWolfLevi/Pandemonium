@@ -36,6 +36,10 @@ enum Msg {
     Installed(std::result::Result<InstallReport, String>),
     Uninstalled(std::result::Result<UninstallReport, String>),
     Migrated(std::result::Result<crate::legacy::LegacyBackup, String>),
+    InstalledPreview {
+        generation: u64,
+        result: std::result::Result<String, String>,
+    },
     Progress(String, f32),
 }
 
@@ -87,6 +91,10 @@ struct App {
     loading_release: bool,
     status: Option<Status>,
     legacy: Option<crate::legacy::LegacyInstall>,
+    installed_preview: Option<String>,
+    installed_preview_loading: bool,
+    installed_preview_error: Option<String>,
+    installed_preview_generation: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     job: Option<Job>,
@@ -117,6 +125,10 @@ impl App {
             loading_release: false,
             status: None,
             legacy: None,
+            installed_preview: None,
+            installed_preview_loading: false,
+            installed_preview_error: None,
+            installed_preview_generation: 0,
             tx,
             rx,
             job: None,
@@ -135,9 +147,34 @@ impl App {
         app
     }
 
+    fn spawn_installed_preview(&mut self) {
+        let Some(game) = self.game.clone() else {
+            self.installed_preview = None;
+            self.installed_preview_loading = false;
+            self.installed_preview_error = None;
+            return;
+        };
+        self.installed_preview_generation = self.installed_preview_generation.wrapping_add(1);
+        let generation = self.installed_preview_generation;
+        self.installed_preview = None;
+        self.installed_preview_loading = true;
+        self.installed_preview_error = None;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::installed::inspect_installed(
+                &game.root,
+                &crate::installed::InstalledOptions::default(),
+            )
+            .map(|view| crate::installed::preview_installed(&view))
+            .map_err(|err| err.to_string());
+            let _ = tx.send(Msg::InstalledPreview { generation, result });
+        });
+    }
+
     fn select_game(&mut self, game: GameInstall) {
         self.legacy = crate::legacy::detect(&game.root);
         self.game = Some(game);
+        self.spawn_installed_preview();
         self.screen = if self.legacy.is_some() {
             Screen::Migration
         } else {
@@ -249,6 +286,7 @@ impl App {
         self.completed_at = Some(now);
         self.completion_note = note;
         self.refresh_status();
+        self.spawn_installed_preview();
     }
 
     fn handle(&mut self, msg: Msg, now: f64) {
@@ -275,9 +313,16 @@ impl App {
                 self.refresh_status();
             }
             Msg::Uninstalled(Ok(report)) => {
-                let note = report.override_leftover.filter(|_| cfg!(target_os = "linux")).map(|leftover| format!(
-                    "Proton prefix/user.reg was missing. Remove {leftover} from user.reg if the prefix is recreated."
-                ));
+                let mut notes = Vec::new();
+                if let Some(leftover) = report.override_leftover.filter(|_| cfg!(target_os = "linux")) {
+                    notes.push(format!(
+                        "Proton prefix/user.reg was missing. Remove {leftover} from user.reg if the prefix is recreated."
+                    ));
+                }
+                if !report.preserved.is_empty() {
+                    notes.push(format!("Preserved modified/foreign file(s): {}", report.preserved.join(", ")));
+                }
+                let note = (!notes.is_empty()).then(|| notes.join(" "));
                 self.complete(now, note);
             }
             Msg::Migrated(Ok(backup)) => {
@@ -290,6 +335,21 @@ impl App {
             Msg::Migrated(Err(err)) => {
                 self.screen = Screen::Migration;
                 self.error = Some(err);
+            }
+            Msg::InstalledPreview { generation, result } => {
+                if generation == self.installed_preview_generation {
+                    self.installed_preview_loading = false;
+                    match result {
+                        Ok(preview) => {
+                            self.installed_preview = Some(preview);
+                            self.installed_preview_error = None;
+                        }
+                        Err(err) => {
+                            self.installed_preview = None;
+                            self.installed_preview_error = Some(err);
+                        }
+                    }
+                }
             }
         }
     }
@@ -676,6 +736,32 @@ impl App {
                                     info_row(ui, "Files", "Nothing installed", theme::MUTED);
                                 }
                             });
+
+                        if self.installed_preview_loading {
+                            ui.add_space(10.0);
+                            ui.label(theme::muted(
+                                "Scanning installed external entries (read-only, background)...",
+                                12.5,
+                            ));
+                        } else if let Some(err) = &self.installed_preview_error {
+                            ui.add_space(10.0);
+                            ui.label(theme::muted(
+                                format!("Installed external preview unavailable: {err}"),
+                                12.5,
+                            ));
+                        } else if let Some(preview) = &self.installed_preview {
+                            ui.add_space(10.0);
+                            egui::CollapsingHeader::new("Before launch: installed external mods (read-only)")
+                                .id_salt("installed_preview")
+                                .show(ui, |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("installed_preview_scroll")
+                                        .max_height(180.0)
+                                        .show(ui, |ui| {
+                                            ui.label(theme::muted(preview, 12.5));
+                                        });
+                                });
+                        }
 
                         if !status.missing.is_empty() {
                             ui.add_space(8.0);

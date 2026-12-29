@@ -40,6 +40,81 @@ local function isGithubRepo(v)
     return true
 end
 
+-- Validates the explicit nativeEntry object. Shared by manifest.validate and
+-- Registry/panel recovery for an otherwise-invalid mod.json so metadata/status
+-- stay aligned instead of dropping the native entry row.
+function manifest.validateNativeEntry(raw)
+    local ne = raw
+        if type(ne) ~= "table" or getmetatable(ne) ~= nil then
+            return nil, "'nativeEntry' must be an object"
+        end
+        local function normRel(value)
+            return tostring(value):gsub("\\", "/")
+        end
+        local function validRel(value, needDllExt)
+            if not isString(value) or value == "" then return false end
+            local n = normRel(value)
+            if n:sub(1, 1) == "/" or n:find(":", 1, true) then return false end
+            if value:find('[<>|"?*]') or value:find("%z") then return false end
+            for seg in n:gmatch("[^/]+") do
+                if seg == "." or seg == ".." then return false end
+            end
+            if n:find("//", 1, true) or n:sub(-1) == "/" then return false end
+            if needDllExt then
+                local ext = n:match("%.([^%.]+)$")
+                ext = ext and ext:lower() or ""
+                if ext ~= "dll" and ext ~= "asi" then return false end
+            end
+            return true, n
+        end
+        local function hex64(v)
+            return isString(v) and #v == 64 and v:match("^[0-9a-fA-F]+$") ~= nil
+        end
+        local allowed = { path = true, sha256 = true, architecture = true, role = true, settings = true, gameBuildSha256 = true }
+        for key in pairs(ne) do
+            if not allowed[key] then return nil, "unknown 'nativeEntry' field '" .. tostring(key) .. "'" end
+        end
+        local pathOk, pathNorm = validRel(ne.path, true)
+        if not pathOk then return nil, "'nativeEntry.path' must be a relative .dll/.asi file path inside the mod folder" end
+        if not hex64(ne.sha256) then return nil, "'nativeEntry.sha256' must be 64 hex characters" end
+        if ne.architecture ~= "x64" and ne.architecture ~= "x86" and ne.architecture ~= "arm64" then
+            return nil, "'nativeEntry.architecture' must be \"x64\", \"x86\" or \"arm64\""
+        end
+        if ne.role ~= "standalone" and ne.role ~= "proxy" then
+            return nil, "'nativeEntry.role' must be \"standalone\" or \"proxy\""
+        end
+        local settingsOut = {}
+        if ne.settings ~= nil then
+            if type(ne.settings) ~= "table" then return nil, "'nativeEntry.settings' must be an array" end
+            if #ne.settings > 16 then return nil, "'nativeEntry.settings' has too many entries" end
+            local seenS = {}
+            for i, item in ipairs(ne.settings) do
+                local okS, normS = validRel(item, false)
+                if not okS then
+                    return nil, "'nativeEntry.settings' entry #" .. i .. " must be a relative path inside the mod folder"
+                end
+                local low = normS:lower()
+                if seenS[low] then return nil, "'nativeEntry.settings' has duplicate entry '" .. normS .. "'" end
+                seenS[low] = true
+                settingsOut[#settingsOut + 1] = normS
+            end
+        end
+        local native = {
+            path = pathNorm,
+            sha256 = ne.sha256:lower(),
+            architecture = ne.architecture,
+            role = ne.role,
+            settings = settingsOut,
+        }
+        if ne.gameBuildSha256 ~= nil then
+            if not hex64(ne.gameBuildSha256) then
+                return nil, "'nativeEntry.gameBuildSha256' must be 64 hex characters"
+            end
+            native.gameBuildSha256 = ne.gameBuildSha256:lower()
+        end
+        return native
+end
+
 -- Validates an already-decoded manifest table. folderName is the mod's directory name.
 -- Returns normalized manifest, or nil, errorMessage.
 function manifest.validate(m, folderName)
@@ -192,6 +267,11 @@ function manifest.validate(m, folderName)
     else
         out.loadStage = "ready"
     end
+    if m.nativeEntry ~= nil then
+        local native, nerr = manifest.validateNativeEntry(m.nativeEntry)
+        if not native then return nil, nerr end
+        out.nativeEntry = native
+    end
     if m.saveNamespace ~= nil then
         if not isString(m.saveNamespace) or m.saveNamespace == "" or #m.saveNamespace > 64
             or m.saveNamespace == "." or m.saveNamespace == ".."
@@ -199,6 +279,12 @@ function manifest.validate(m, folderName)
             return nil, "'saveNamespace' must be 1..64 characters of letters, digits, '_', '-', or '.'"
         end
         out.saveNamespace = m.saveNamespace
+    end
+    if m.luaCompat ~= nil then
+        if not isString(m.luaCompat) or m.luaCompat ~= "extlua-4.0-subset-v1" then
+            return nil, "'luaCompat' must be \"extlua-4.0-subset-v1\""
+        end
+        out.luaCompat = m.luaCompat
     end
     if m.dependencies ~= nil then
         if type(m.dependencies) ~= "table" then return nil, "'dependencies' must be an array of mod ids" end

@@ -33,6 +33,37 @@
 ---@field restoreAll fun(): integer undo every audio replacement of this mod (also runs when the mod is disabled)
 ---@field stopAll fun(): integer stop the sounds started through Mod.audio; returns how many were stopped
 ---@field list fun(prefix?: string): string[] loaded SoundWave asset paths (optionally filtered by a case-insensitive substring)
+---@field voiceEffect fun(profile: string, fadeOrOpts?: number|Pndm.VoiceEffectOptions): Pndm.VoiceEffectHandle|nil, string|nil set a native BCS_VoiceEffectSubsystem profile; overlapping owners restore in order on stop/disable
+---@field voiceEffectState fun(opts?: table): Pndm.VoiceEffectState|nil, string|nil read GetVoiceEffect(), GetRegisteredVoiceCount() and the LoadedSubmixes count
+---@field clearVoiceEffect fun(fadeOrOpts?: number|Pndm.VoiceEffectOptions): boolean|nil, table|string|nil call ClearVoiceEffectOverride and return the before/current profile state
+
+---@class Pndm.VoiceEffectOptions
+---@field profile? string profile name (for the state/clear helpers and as an alias of the first voiceEffect argument)
+---@field fade? number crossfade seconds 0..30 (default 0.1)
+---@field fadeSeconds? number alias of fade
+---@field context? userdata explicit world context object
+---@field world? userdata alias of context
+---@field gameInstance? userdata explicit GameInstance for the GameInstanceSubsystem lookup
+
+---@class Pndm.VoiceEffectHandle
+---@field id integer
+---@field kind "voice"
+---@field active boolean
+---@field profile string profile installed by this handle
+---@field previous? string profile that was active before this handle (historical acquisition snapshot; nil = none)
+---@field subsystem userdata BCS_VoiceEffectSubsystem
+---@field isActive fun(self: Pndm.VoiceEffectHandle): boolean true while GetVoiceEffect() still reports this handle's profile
+---@field stop fun(self: Pndm.VoiceEffectHandle, reason?: string): boolean, string|nil restore the nearest surviving owner or original profile, else clear the override; preserves a newer or external profile
+---@field restore fun(self: Pndm.VoiceEffectHandle): boolean, string|nil alias of stop()
+---@field onComplete fun(self: Pndm.VoiceEffectHandle, fn: fun(completed: boolean, reason?: string)): Pndm.VoiceEffectHandle
+---@field onInterrupt fun(self: Pndm.VoiceEffectHandle, fn: fun(reason?: string)): Pndm.VoiceEffectHandle
+
+---@class Pndm.VoiceEffectState
+---@field available boolean
+---@field subsystem userdata BCS_VoiceEffectSubsystem
+---@field current? string active profile name (nil = none / "None")
+---@field registered integer GetRegisteredVoiceCount()
+---@field loadedSubmixes integer number of loaded submix objects
 
 -----------------------------------------------------------------------------------------------
 -- Mod.media

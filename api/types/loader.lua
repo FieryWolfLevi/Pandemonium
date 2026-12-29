@@ -46,6 +46,9 @@
 ---@field touchesSave boolean
 ---@field permissions Pndm.Permission[]
 ---@field loadStage "ready"|"early"
+---@field luaCompat? "extlua-4.0-subset-v1" explicit per-mod external-runtime 4.0-style Lua subset mode, or nil
+---@field native? Pndm.NativeEntry explicit per-mod native DLL metadata, or nil
+---@field nativeEnabled boolean user enablement for the native entry (default false, stored in state.json)
 
 ---@class Pndm.ConflictInspect
 ---@field kind string

@@ -87,7 +87,7 @@ Additional options in `preOrOpts`:
 
 - `allowInvalidSelf` (`boolean?`): skip the `IsValid(self)` guard (default `false`).
 - `handle.stats()` returns `{ path, active, calls, errors, skippedInvalidSelf, lastError }`.
-- `handle.unhook()` removes the hook (also runs automatically on mod teardown).
+- `handle:unhook()` removes the hook (also runs automatically on mod teardown).
 
 ## `Mod.safe.patchProperty(target, propPath, value, opts?)`
 

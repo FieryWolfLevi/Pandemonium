@@ -43,6 +43,10 @@ class BuildLanguageTests(unittest.TestCase):
         self.assertEqual((manifest['id'], manifest['lua'], manifest['format']), ('MyLanguage', 'main.lua', 1))
         self.assertEqual(sorted(p.name for p in self.output.iterdir()), ['main.lua', 'mod.json', 'voice'])
         expected = ','.join(str(b) for b in text.encode('utf-8'))
+        main = (self.output / 'main.lua').read_text()
+        self.assertIn('-- Minimum loader: PandemoniumLoader 1.1.0', main)
+        self.assertNotIn('Mod.requireFeature', main)
+        self.assertNotIn('1.3.0', main)
         script = '''local t, a = 0, 0
 Mod = {dialogue = {replaceLine = function(key, edit)
  assert(key == "ONE"); assert(edit.text.en == string.char(%s)); assert(edit.voice == "voice/ONE.wav")
@@ -59,6 +63,59 @@ assert(loadfile(arg[1]))(); assert(t == 1 and a == 1)
         self.assertEqual(report['translated_dialogue'], 1)
         self.assertEqual(sorted(p.name for p in self.output.iterdir()), ['main.lua', 'mod.json'])
         main = (self.output / 'main.lua').read_text(); self.assertNotIn('Original', main); self.assertNotIn('TWO', main)
+        self.assertIn('-- Minimum loader: PandemoniumLoader 1.1.0', main)
+        self.assertIn('Mod.dialogue.replaceLine', main)
+        self.assertNotIn('Mod.requireFeature', main)
+        self.assertNotIn('1.3.0', main)
+
+    def test_translation_and_voice_dependencies_are_checked_separately(self):
+        inventory = json.loads((Path(__file__).resolve().parents[1] / 'api/inventory.json').read_text())
+        for feature in ('Mod.dialogue.replaceLine', 'Mod.audio.replace'):
+            self.assertEqual(inventory['features'][feature]['minimumLoader'], '1.1.0')
+        self.assertEqual(inventory['starters']['localization.dialogue']['features'],
+                         ['Mod.dialogue.replaceLine'])
+        self.assertEqual(inventory['starters']['localization.voices']['features'],
+                         ['Mod.audio.replace'])
+        self.translation({'A': {'ONE': 'Переклад {0}'}})
+        build.build(self.ws, self.output, 'translations/uk.json', None, 'en')
+        translated_main = (self.output / 'main.lua').read_text()
+        self.assertIn('Mod.dialogue.replaceLine', translated_main)
+        self.assertNotIn('Mod.audio.replace(', translated_main)
+        self.assertIn('-- Minimum loader: PandemoniumLoader 1.1.0', translated_main)
+        other = self.base / 'VoiceOnly'
+        wav(self.dubs / 'TWO.wav', b'\2')
+        build.build(self.ws, other, None, self.dubs, 'en')
+        voice_main = (other / 'main.lua').read_text()
+        self.assertIn('Mod.audio.replace(', voice_main)
+        self.assertNotIn('Mod.dialogue.replaceLine(', voice_main)
+        self.assertIn('-- Minimum loader: PandemoniumLoader 1.1.0', voice_main)
+
+    def test_translated_and_voice_mods_run_with_v1_1_0_style_facade(self):
+        wav(self.dubs / 'TWO.wav', b'\2')
+        self.translation({'A': {'ONE': 'Переклад {0}'}})
+        build.build(self.ws, self.output, 'translations/uk.json', self.dubs, 'en')
+        # Both Mod.dialogue.replaceLine and Mod.audio.replace are present in v1.1.0;
+        # the generated main.lua must not expect Mod.requireFeature or a newer loader.
+        driver = r'''
+local t, a = 0, 0
+Mod = { apiVersion = "1.4.0",
+    dialogue = { replaceLine = function(key, edit) t = t + 1; return true end },
+    audio = { replace = function(key, path, opts) a = a + 1; return {} end },
+    log = setmetatable({ warn = function() end }, { __call = function() end }) }
+assert(loadfile(arg[1]))()
+assert(t == 1 and a == 1)
+'''
+        result = subprocess.run(['lua', '-', str(self.output / 'main.lua')], input=driver,
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dub_only_mod_needs_only_the_older_audio_api(self):
+        wav(self.dubs / 'TWO.wav', b'\2')
+        build.build(self.ws, self.output, None, self.dubs, 'en')
+        main = (self.output / 'main.lua').read_text()
+        self.assertIn('-- Minimum loader: PandemoniumLoader 1.1.0', main)
+        self.assertIn('Mod.audio.replace(', main)
+        self.assertNotIn('requireFeature', main)
     def test_unsupported_only_reports_keys_without_creating_mod(self):
         self.translation({'A': {'MENU': 'Меню'}})
         with self.assertRaisesRegex(build.BuildError, 'MENU'):

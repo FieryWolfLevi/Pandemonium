@@ -70,6 +70,7 @@
 ---@field slider fun(self: Pndm.UIPanel, label: string, min: number, max: number, value?: number, fn?: fun(value: number), step?: number): Pndm.UIPanel add a slider row; fn receives the clamped value
 ---@field show fun(self: Pndm.UIPanel): Pndm.UIPanel show the panel
 ---@field hide fun(self: Pndm.UIPanel): Pndm.UIPanel hide the panel (keeps its rows)
+---@field clear fun(self: Pndm.UIPanel, title?: string): Pndm.UIPanel remove all rows (and optionally replace the title) without destroying the panel
 ---@field destroy fun(self: Pndm.UIPanel): Pndm.UIPanel remove the panel and release its widgets
 ---@field isVisible fun(self: Pndm.UIPanel): boolean
 ---@field isDestroyed fun(self: Pndm.UIPanel): boolean
@@ -151,13 +152,20 @@
 ---@field onConfirm? fun(cost: integer) runs after the cost was deducted
 ---@field onCancel? fun(reason: string)
 ---@class Pndm.UI
----@field confirmSpend fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Ask before spending coins; true when the prompt was shown
----@field spendPrompt fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Ask before spending coins; true, modal when shown
+---@field confirmSpend fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Ask before spending coins; true and the modal handle when shown, or false and an error string
+---@field spendPrompt fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil Preferred spelling for coin spending; same behavior as confirmSpend: true and the modal handle when shown, or false and an error string
 ---@field banner fun(opts: string|Pndm.UIBannerOptions, seconds?: number): Pndm.UIBanner
 ---@field confirm fun(opts: string|Pndm.UIConfirmOptions, text?: string, onConfirm?: fun(), onCancel?: fun(reason: string)): Pndm.UIMessage
 ---@field choiceModal fun(opts: Pndm.UIChoiceModalOptions): Pndm.UIMessage
 ---@field settingsPanel fun(opts?: string|Pndm.UISettingsPanelOptions): Pndm.UISettingsPanel|nil, string|nil
 ---@field title Pndm.UITitleMenu
+---@field pause Pndm.UIMenu Pause Menu (WB_GameMenu_C) injection helpers
+---@field growth Pndm.UIMenu Growth Screen (WB_GameOver_C) injection helpers
+---@field screenImage fun(optsOrImage: string|Pndm.ScreenImageOptions): Pndm.ScreenLayerHandle|nil, string|nil alias of Mod.cutscene.screenImage
+---@field fade fun(opts?: Pndm.ScreenFadeOptions|number): Pndm.ScreenLayerHandle|nil, string|nil alias of Mod.cutscene.fade
+---@field flash fun(opts?: Pndm.ScreenFlashOptions|number): Pndm.ScreenLayerHandle|nil, string|nil alias of Mod.cutscene.flash
+---@field flipbook fun(optsOrImage: string|Pndm.FlipbookOptions): Pndm.ScreenLayerHandle|nil, string|nil alias of Mod.cutscene.flipbook
+---@field staffRoll fun(optsOrData?: string|Pndm.StaffRollOptions): Pndm.ScreenLayerHandle|nil, string|nil alias of Mod.cutscene.staffRoll
 
 ---@class Pndm.UITitleButtonOptions
 ---@field text string localized text or key
@@ -188,4 +196,32 @@
 ---@field addScreen fun(opts: Pndm.UITitleScreenOptions): boolean, string|nil
 ---@field customize fun(opts: Pndm.UITitleCustomizeOptions): boolean, Pndm.UITitleHandle|string|nil
 ---@field restore fun(): boolean, integer
+---@field getWidget fun(): userdata|nil
+
+---@class Pndm.UIMenuButtonOptions
+---@field text string localized text or key
+---@field order? number lower values are placed first
+---@field onClick fun() callback after activation
+---@class Pndm.UIMenuSectionItem
+---@field text string localized text or key
+---@field onClick fun()
+---@class Pndm.UIMenuSectionOptions
+---@field title? string localized heading or key
+---@field order? number lower values are placed first
+---@field buttons? Pndm.UIMenuSectionItem[]
+---@field build? fun(section: Pndm.UIMenuSectionBuilder)
+---@class Pndm.UIMenuSectionBuilder
+---@field button fun(self: Pndm.UIMenuSectionBuilder, text: string, onClick: fun()): Pndm.UIMenuSectionBuilder
+---@field text fun(self: Pndm.UIMenuSectionBuilder, text: string): Pndm.UIMenuSectionBuilder
+
+---@class Pndm.UIMenuHandle
+---@field active boolean
+---@field menu string "pause" or "growth"
+---@field kind "button"|"section"
+---@field off fun(self: Pndm.UIMenuHandle): boolean, string|nil
+---@field isActive fun(self: Pndm.UIMenuHandle): boolean
+
+---@class Pndm.UIMenu
+---@field addButton fun(opts: Pndm.UIMenuButtonOptions): boolean, Pndm.UIMenuHandle|string|nil
+---@field addSection fun(opts: Pndm.UIMenuSectionOptions): boolean, Pndm.UIMenuHandle|string|nil
 ---@field getWidget fun(): userdata|nil

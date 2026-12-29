@@ -1,0 +1,14 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "ChobiStory",
+  "name": "Chobi Story",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "game": "1.0.2",
+  "description": "Show a screen-layer card, play a cut-in, drive lip-sync and switch to the Abyss voice filter.",
+  "lua": "main.lua",
+  "settings": [
+    { "key": "showKey", "label": "Story card key", "type": "key", "default": "F7" }
+  ]
+}

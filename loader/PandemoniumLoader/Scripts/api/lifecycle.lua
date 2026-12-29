@@ -152,6 +152,26 @@ local function readNumber(obj, methods, props)
     return nil
 end
 
+local function stateKeyOf(st)
+    if type(st) ~= "table" then return nil end
+    local level = tonumber(st.level)
+    local round = tonumber(st.round)
+    local lp = tonumber(st.lifePoints)
+    -- A partial snapshot (one unreadable field) cannot prove a distinct position: do not
+    -- fabricate defaults for missing round/lives, return no key so identity stays unchanged.
+    if level == nil or round == nil or lp == nil then return nil end
+    return tostring(level) .. ":" .. tostring(round) .. ":" .. tostring(lp)
+end
+
+local function objectIdentity(obj)
+    if obj == nil then return nil end
+    local key = address(obj)
+    if key ~= nil then return tostring(key) end
+    local ok, value = pcall(tostring, obj)
+    if ok and type(value) == "string" then return value end
+    return nil
+end
+
 -- opts (all optional):
 --   registerHook, notifyOnNewObject, find, getObjectFunctions, schedule, warn, now
 --   startPath, stateClass, titleClass, abilityBase, widgetBase (overrides for tests/probes)
@@ -168,20 +188,24 @@ function M.new(opts)
         delegateCleanups = {},
         titleHooked = {},
         seenEndings = {},
-        recentEndingIds = {},
+        endingLast = {},
         warned = {},
         pendingNewGame = false,
         prevLevel = nil,
         prevRound = nil,
-        lastNewGameAt = nil,
-        lastGameOverAt = nil,
-        lastRunResetAt = nil,
+        -- Run-boundary identity. This is deliberately independent of elapsed time:
+        --   epoch          increments when a new run begins (accepted New Game or GameOver)
+        --   runSeq         increments on every emitted runReset (context metadata only)
+        --   observedEpoch  increments whenever a readable progress snapshot actually changes
+        --   acceptedNewGame / lastGameOver / terminal hold consumed-signal identities
+        epoch = 0,
+        runSeq = 0,
+        observedEpoch = 0,
+        observedKey = nil,
+        acceptedNewGame = nil,
+        lastGameOver = nil,
+        terminal = nil,
     }
-
-    -- A GameOver ability and the following END_000 ending can fire within a few hundred ms; both
-    -- describe the same run boundary, so the second runReset is coalesced (the specific event still
-    -- fires for handlers that subscribe to "gameOver"/"ending").
-    local RUN_RESET_COALESCE = 0.5
 
     local function pathFor(key, fallback)
         return opts[key] or fallback
@@ -199,7 +223,19 @@ function M.new(opts)
     end
 
     function self:now()
-        return tonumber(opts.now and opts.now()) or os.clock()
+        if opts.now ~= nil then
+            local ok, value = pcall(opts.now)
+            if ok then
+                value = tonumber(value)
+                if value ~= nil then return value end
+            end
+        end
+        local ok, value = pcall(os.clock)
+        if ok then
+            value = tonumber(value)
+            if value ~= nil then return value end
+        end
+        return nil
     end
 
     function self:find(cls)
@@ -310,55 +346,141 @@ function M.new(opts)
         }
     end
 
-    function self:triggerRunReset(reason, info)
-        local now = self:now()
-        if self.lastRunResetAt and (now - self.lastRunResetAt) < RUN_RESET_COALESCE then
-            return nil
+    -- Reads the current position and records real state transitions. A missing subsystem or any
+    -- unreadable field yields no key and leaves the last observed identity alone; it never invents
+    -- a transition, so a partial snapshot cannot poison consumed-boundary dedup.
+    function self:readStateTracked()
+        local st = self:readState()
+        local key = stateKeyOf(st)
+        if key ~= nil then
+            if self.observedKey ~= nil and key ~= self.observedKey then
+                self.observedEpoch = self.observedEpoch + 1
+            end
+            self.observedKey = key
         end
-        self.lastRunResetAt = now
+        return st, key
+    end
+
+    -- Emits one runReset. Duplicate suppression happens before this call using the consumed
+    -- signal/state identity; no elapsed-time comparison is involved.
+    function self:triggerRunReset(reason, info)
+        self.runSeq = self.runSeq + 1
         local ctx = {
             reason = reason,
-            at = now,
+            at = self:now(),
             id = type(info) == "table" and info.id or nil,
             info = info,
+            seq = self.runSeq,
         }
         self:emit("runReset", ctx)
         return ctx
     end
 
+    -- New Game identity is the accepted signal plus the position it was accepted at. Repeated
+    -- delivery for the same unconsumed acceptance (same epoch and same readable state) is a
+    -- duplicate; a changed state or an acceptance already consumed by an actual start is a new
+    -- boundary even at the same clock. Missing state cannot prove a change, so it stays pending
+    -- until an accepted start consumes it.
     function self:triggerNewGame(source)
-        local now = self:now()
-        if self.lastNewGameAt and (now - self.lastNewGameAt) < 1 then return false end
-        self.lastNewGameAt = now
+        local _, key = self:readStateTracked()
+        local accepted = self.acceptedNewGame
+        if accepted and not accepted.consumed and accepted.epoch == self.epoch then
+            -- Only two readable, different positions prove a distinct transition. A missing
+            -- side stays on the consumed signal so it cannot cause a duplicate reset.
+            local changed = key ~= nil and accepted.stateKey ~= nil and key ~= accepted.stateKey
+            if not changed then return false end
+        end
+        self.epoch = self.epoch + 1
+        local info = { source = source or "state", at = self:now() }
+        self.acceptedNewGame = { epoch = self.epoch, stateKey = key, source = source, consumed = false }
         self.pendingNewGame = false
-        local info = { source = source or "state", at = now }
+        self.terminal = nil
         self:emit("newGame", info)
         self:triggerRunReset("newGame", info)
         return true
     end
 
-    function self:triggerGameOver(info)
-        local now = self:now()
-        if self.lastGameOverAt and (now - self.lastGameOverAt) < 1 then return false end
-        self.lastGameOverAt = now
+    -- GameOver identity is the run epoch plus the readable position and the activation source.
+    -- A duplicate activation for that same boundary is rejected even much later; a changed
+    -- level/round/lives snapshot, a new run epoch or a different activation object is distinct
+    -- even at the same clock. Once a readable boundary is consumed, later missing or unreadable
+    -- state (one side nil) cannot prove a distinct transition, so it keeps the consumed-signal
+    -- dedup instead of inventing an extra reset; missing state from the start keeps the same
+    -- consumed-signal dedup.
+    function self:triggerGameOver(info, activationKey)
         info = info or {}
-        info.at = now
+        local _, key = self:readStateTracked()
+        local last = self.lastGameOver
+        local sameState = last ~= nil and (key == nil or last.stateKey == nil or key == last.stateKey)
+        if last and last.epoch == self.epoch and sameState
+           and last.observedEpoch == self.observedEpoch then
+            local sameActivation = activationKey == nil or last.activationKey == nil
+                or activationKey == last.activationKey
+            if sameActivation then return false end
+        end
+        self.epoch = self.epoch + 1
+        self.pendingNewGame = false
+        self.acceptedNewGame = nil
+        info.at = self:now()
+        self.lastGameOver = {
+            epoch = self.epoch, stateKey = key, activationKey = activationKey,
+            observedEpoch = self.observedEpoch,
+        }
+        -- The terminal boundary may be completed by END_000 for this same run epoch. Keep it
+        -- pending until that ending (or a newer run) consumes it, regardless of elapsed time.
+        self.terminal = { epoch = self.epoch, stateKey = key, pendingEnding = true }
         self:emit("gameOver", info)
         self:triggerRunReset("gameOver", info)
         return true
     end
 
-    function self:triggerEnding(id, info)
+    -- Ending identity is the resolved id, the run epoch it was observed in and the readable
+    -- position. Same id/epoch/state is a duplicate (even across distinct ending objects);
+    -- changed level/round, a new run epoch or an accepted New Game is a distinct boundary.
+    -- For one id/epoch, once a position is consumed, later missing/unreadable state (one side
+    -- nil) cannot prove a distinct transition, so it dedups instead of inventing an extra reset;
+    -- missing state from the start also keeps consumed-signal dedup. An ending observed before
+    -- a newer run epoch is stale: its specific event is still delivered, but it cannot reset
+    -- the newer run.
+    function self:triggerEnding(id, info, origin)
         info = info or {}
         info.id = id or info.id
-        info.at = self:now()
-        local now = info.at
-        if id then
-            local seenAt = self.recentEndingIds[id]
-            if seenAt and (now - seenAt) < 10 then return false end
-            self.recentEndingIds[id] = now
+        id = info.id
+        local _, key = self:readStateTracked()
+        if type(origin) ~= "table" then
+            origin = { epoch = self.epoch, stateKey = key }
         end
+        if origin.epoch == nil then origin.epoch = self.epoch end
+        local endingBase = tostring(id or "") .. "|" .. tostring(origin.epoch)
+        local endingState = origin.stateKey or "?"
+        local lastState = self.endingLast[endingBase]
+        if lastState ~= nil and (lastState == "?" or endingState == "?" or lastState == endingState) then
+            return false
+        end
+        self.endingLast[endingBase] = endingState
+        info.at = self:now()
+        local stale = origin.epoch ~= self.epoch
+        if stale then info.stale = true end
         self:emit("ending", id, info)
+        if stale then return true end
+        -- An accepted ending is an actual run boundary; it supersedes an earlier
+        -- unconsumed title acceptance even when that start never happened.
+        self.pendingNewGame = false
+        self.acceptedNewGame = nil
+        local term = self.terminal
+        if id == "END_000" and term and term.pendingEnding and term.epoch == origin.epoch then
+            local sameState = term.stateKey == nil or origin.stateKey == nil
+                or term.stateKey == origin.stateKey
+            if sameState then
+                -- END_000 completed the pending GameOver boundary; consume the terminal so a
+                -- later accepted ending can still be its own boundary.
+                self.terminal = nil
+                return true
+            end
+        end
+        -- Any other accepted ending (different id, or END_000 at a changed position) supersedes
+        -- the pending GameOver terminal, so a later END_000 cannot coalesce with the old GameOver.
+        self.terminal = nil
         self:triggerRunReset("ending", info)
         return true
     end
@@ -446,25 +568,39 @@ function M.new(opts)
     end
 
     function self:onStart()
-        local st = self:readState()
+        local st = self:readStateTracked()
         if not st then return false end
         local level = tonumber(st.level)
         if level == nil then return false end
         local round = tonumber(st.round) or 0
         local isStart = level <= 1 and round <= 0
+        local accepted = self.acceptedNewGame
         if isStart then
-            if self.pendingNewGame then
+            if self.pendingNewGame
+               or (accepted and not accepted.consumed and accepted.epoch == self.epoch) then
+                -- The accepted New Game signal is consumed by this actual start; its reset
+                -- already happened and must not be emitted twice.
                 self.pendingNewGame = false
+                if accepted then accepted.consumed = true end
             elseif self.prevLevel ~= nil and (self.prevLevel ~= 1 or (self.prevRound or 0) ~= 0) then
-                self:triggerNewGame("start")
+                -- Fallback new-game detection through an actual level 1 / round 0 transition.
+                if self:triggerNewGame("start") and self.acceptedNewGame then
+                    self.acceptedNewGame.consumed = true
+                    self.pendingNewGame = false
+                end
             end
+        elseif self.pendingNewGame or (accepted and not accepted.consumed) then
+            -- A different real start (for example Continue at a later position) means a pending
+            -- title click was canceled; clear it so a later fallback start is not swallowed.
+            self.pendingNewGame = false
+            if accepted then accepted.consumed = true end
         end
         self.prevLevel, self.prevRound = level, round
         return true
     end
 
-    function self:onGameOver()
-        local st = self:readState()
+    function self:onGameOver(obj)
+        local st = self:readStateTracked()
         if not st then return false end
         local lp = tonumber(st.lifePoints)
         if lp == nil then
@@ -472,8 +608,7 @@ function M.new(opts)
             return false
         end
         if lp > 0 then return false end
-        self:triggerGameOver({ lifePoints = lp, level = st.level, round = st.round })
-        return true
+        return self:triggerGameOver({ lifePoints = lp, level = st.level, round = st.round }, objectIdentity(obj))
     end
 
     function self:onEndingObject(obj)
@@ -484,10 +619,12 @@ function M.new(opts)
         if key == nil then key = tostring(obj) end
         if self.seenEndings[key] then return false end
         self.seenEndings[key] = true
+        local _, observedKey = self:readStateTracked()
+        local origin = { epoch = self.epoch, stateKey = observedKey }
         -- Ending states are created before their parameters are initialized; read one frame later.
         self:schedule(function()
             local id = M.resolveEndingId(obj)
-            self:triggerEnding(id, { id = id, className = cn, object = obj })
+            self:triggerEnding(id, { id = id, className = cn, object = obj }, origin)
         end)
         return true
     end
@@ -510,7 +647,7 @@ function M.new(opts)
         local stateClass = pathFor("stateClass", PATHS.stateClass)
         for _, fnName in ipairs(pathFor("activate", PATHS.activate)) do
             local path = string.format(stateClass, "GameOver", "GameOver") .. ":" .. fnName
-            self:registerHook("gameover:" .. fnName, path, nil, function() self:onGameOver() end)
+            self:registerHook("gameover:" .. fnName, path, nil, function(obj) self:onGameOver(obj) end)
         end
 
         -- Ending states: one observer per base class for the whole process.
@@ -553,7 +690,19 @@ function M.new(opts)
         self.hooked = {}
         self.titleHooked = {}
         self.seenEndings = {}
-        self.recentEndingIds = {}
+        -- A stopped/reloaded detector starts with fresh consumed-signal identity. Stale
+        -- pending/terminal state must not suppress the first boundary after reload.
+        self.endingLast = {}
+        self.pendingNewGame = false
+        self.prevLevel = nil
+        self.prevRound = nil
+        self.epoch = 0
+        self.runSeq = 0
+        self.observedEpoch = 0
+        self.observedKey = nil
+        self.acceptedNewGame = nil
+        self.lastGameOver = nil
+        self.terminal = nil
     end
 
     return self

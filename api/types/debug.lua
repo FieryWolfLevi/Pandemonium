@@ -49,12 +49,13 @@
 
 ---@class Pndm.ReloadResult
 ---@field ok boolean
----@field status "reloaded"|"validation_failed"|"restart_required"|"cleanup_failed"|"busy"|"unavailable"|"error"
+---@field status "reloaded"|"validation_failed"|"restart_required"|"activation_failed"|"cleanup_failed"|"busy"|"unavailable"|"error"
 ---@field restartRequired boolean
 ---@field reason? string
 ---@field reloaded? integer
----@field mods? string[]
----@field errors? table[]
+---@field mods? string[] affected mod ids (reloaded mods, or other mods reloaded after a cleanup failure)
+---@field failed? string[] cleanup-only ids whose cleanup failed and require a restart (activation failures stay in errors)
+---@field errors? table[] deterministic entries with id/kind/message (activation and dependency failures, validation, or cleanup)
 ---@field elapsedMs? number
 
 ---@class Pndm.ScenarioControls

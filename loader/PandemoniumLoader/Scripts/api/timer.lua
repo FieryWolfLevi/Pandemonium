@@ -2,6 +2,7 @@
 -- api.timer: Mod.timer. Callbacks run on the game thread, are pcall-protected and stop when the mod is disabled.
 -- ExecuteWithDelay / ExecuteInGameThread are looked up at call time so tests can stub them.
 local log = require("core.log")
+local breaker = require("core.breaker")
 local ownership = require("core.ownership")
 local profiler = require("core.profiler").shared
 
@@ -139,6 +140,8 @@ end
 
 function T.forMod(m, alive, Mod)
     local id = m.id
+    T._instanceGeneration = (T._instanceGeneration or 0) + 1
+    local instanceGeneration = T._instanceGeneration
     local t = {}
     local handles = {}
     local battleHandles = {}
@@ -167,13 +170,39 @@ function T.forMod(m, alive, Mod)
         end)
         return true, tok
     end
-    local function run(fn)
-        local ok, res = pcall(profiler.wrap(id, "timer", "timer callback", fn))
+    local function run(state, fn)
+        if state and state.quarantined then
+            state:skip()
+            return false, "quarantined"
+        end
+        local ok, res = pcall(profiler.wrap(id, state and state.kind or "timer",
+            state and state.label or "timer callback", fn))
         if not ok then
-            log.modError(id, "timer callback failed: %s", tostring(res))
+            if state then state:fail(res) end
             return false, res
         end
+        if state then state:success() end
         return true, res
+    end
+    local function runnerFor(state, fn)
+        return function() return run(state, fn) end
+    end
+    local function stateFor(label, onTrip)
+        return breaker.new({
+            modId = id,
+            kind = "timer",
+            label = label or "timer callback",
+            onTrip = onTrip,
+        })
+    end
+    local function stateForFunction(fn, kind, label, api)
+        return breaker.forFunction(fn, {
+            modId = id,
+            api = api or kind or "timer",
+            kind = kind or "timer",
+            label = label or "timer callback",
+            generation = instanceGeneration,
+        })
     end
     local function check(ms, fn, what)
         if type(fn) ~= "function" then error("Mod.timer." .. what .. ": callback must be a function", 3) end
@@ -231,15 +260,16 @@ function T.forMod(m, alive, Mod)
     function t.after(ms, fn)
         check(ms, fn, "after")
         local h = newHandle()
+        local state = stateForFunction(fn, "timer", "timer callback", "timer.after")
         if useLoopWheel() then
-            if wheelSchedule(ms, nil, h, alive, run, fn) then return h end
+            if wheelSchedule(ms, nil, h, alive, runnerFor(state, fn), fn) then return h end
         end
         local ok, tok = delay(ms, function()
             h._token = nil
             gameThread(function()
                 if not h.active then return end
                 h:cancel()
-                if alive() then run(fn) end
+                if alive() then run(state, fn) end
             end)
         end)
         if not ok then h:cancel(); log.modError(id, "Mod.timer.after: ExecuteWithDelay unavailable"); return h end
@@ -252,8 +282,11 @@ function T.forMod(m, alive, Mod)
         check(ms, fn, "every")
         if ms < 10 then ms = 10 end
         local h = newHandle()
+        local state = stateFor("timer callback", function()
+            if h.active then h:cancel() end
+        end)
         if useLoopWheel() then
-            if wheelSchedule(ms, ms, h, alive, run, fn) then return h end
+            if wheelSchedule(ms, ms, h, alive, runnerFor(state, fn), fn) then return h end
         end
         local function tick()
             local ok, tok = delay(ms, function()
@@ -262,7 +295,7 @@ function T.forMod(m, alive, Mod)
                     if not h.active then return end
                     local stop = false
                     if alive() then
-                        local rok, res = run(fn)
+                        local rok, res = run(state, fn)
                         if rok and res == true then stop = true end
                     else
                         stop = true
@@ -284,7 +317,8 @@ function T.forMod(m, alive, Mod)
     function t.nextFrame(fn)
         if type(fn) ~= "function" then error("Mod.timer.nextFrame: callback must be a function", 2) end
         local scheduled = generation
-        gameThread(function() if scheduled == generation and alive() then run(fn) end end)
+        local state = stateForFunction(fn, "frame", "timer callback", "timer.nextFrame")
+        gameThread(function() if scheduled == generation and alive() then run(state, fn) end end)
     end
 
     local sched = {}
@@ -298,10 +332,11 @@ function T.forMod(m, alive, Mod)
         if not alive() then h:cancel(); return h end
         if cancelOnBattle then ensureBattleCleanup() end
         local gen, bgen = generation, battleGeneration
+        local state = stateForFunction(fn, "frame", "timer callback", "gameThread")
         gameThread(function()
             if not h.active or gen ~= generation or (cancelOnBattle and bgen ~= battleGeneration) then return end
             h:cancel()
-            if alive() then run(fn) end
+            if alive() then run(state, fn) end
         end)
         return h
     end
@@ -315,10 +350,11 @@ function T.forMod(m, alive, Mod)
         if not alive() then h:cancel(); return h end
         if cancelOnBattle then ensureBattleCleanup() end
         local gen, bgen = generation, battleGeneration
+        local state = stateForFunction(fn, "frame", "timer callback", "nextTick")
         gameThread(function()
             if not h.active or gen ~= generation or (cancelOnBattle and bgen ~= battleGeneration) then return end
             h:cancel()
-            if alive() then run(fn) end
+            if alive() then run(state, fn) end
         end)
         return h
     end
@@ -335,20 +371,21 @@ function T.forMod(m, alive, Mod)
         if not alive() then h:cancel(); return h end
         if cancelOnBattle then ensureBattleCleanup() end
         local gen, bgen = generation, battleGeneration
+        local state = stateForFunction(fn, "timer", "timer callback", "delay")
         local ms = math.max(0, math.floor(seconds * 1000 + 0.5))
         if useLoopWheel() then
             local wrapped = function()
                 if gen ~= generation or (cancelOnBattle and bgen ~= battleGeneration) then return end
                 fn()
             end
-            if wheelSchedule(ms, nil, h, alive, run, wrapped) then return h end
+            if wheelSchedule(ms, nil, h, alive, function() return run(state, wrapped) end, wrapped) then return h end
         end
         local ok, tok = delay(ms, function()
             h._token = nil
             gameThread(function()
                 if not h.active or gen ~= generation or (cancelOnBattle and bgen ~= battleGeneration) then return end
                 h:cancel()
-                if alive() then run(fn) end
+                if alive() then run(state, fn) end
             end)
         end)
         if not ok then

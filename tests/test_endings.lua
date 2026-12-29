@@ -1,4 +1,6 @@
 local endings = require("api.endings")
+local modenv = require("core.modenv")
+local fs = require("core.fs")
 local test, eq = T.test, T.eq
 
 local function logged(sub)
@@ -58,6 +60,9 @@ test("endings: definitions are local data and triggers unlock in isolated storag
     local triggered, res = e.trigger("CUSTOM_1")
     eq(triggered, true); eq(res.unlocked, true); eq(res.isolated, true)
     eq(e.isUnlocked("CUSTOM_1"), true)
+    eq(e.clearUnlocked(5), false)
+    eq(e.clearUnlocked("CUSTOM_1"), true)
+    eq(e.isUnlocked("CUSTOM_1"), false)
 end)
 
 test("endings: observer resolves ids and dedupes objects", function()
@@ -163,4 +168,23 @@ test("endings: observer fails soft when engine helpers are missing", function()
     eq(seen, 0)
     T.truthy(logged("observer unavailable"))
     eq(#e.list(), 11)
+end)
+
+test("endings: Mod facade exposes event, headings, vanilla and unlock", function()
+    local m = { id = "ENF", name = "ENF", version = "1", dir = T.tmpdir(),
+        handlers = { config = {}, title = {} }, enabled = true, cleanups = {} }
+    local _, Mod = modenv.create(m, { fs = fs, getSetting = function() return nil end,
+        setSetting = function() return true end })
+    eq(Mod.endings.event, "ending")
+    eq(#Mod.endings.headings, 4)
+    eq(#Mod.endings.vanilla, 11)
+    local ok, err = Mod.endings.add({ id = "CUSTOM_FACADE", title = "Facade", heading = "TRUE" })
+    eq(ok, true); eq(err, nil)
+    local unlocked, ts = Mod.endings.unlock("CUSTOM_FACADE")
+    eq(unlocked, true); T.truthy(type(ts) == "number")
+    eq(Mod.endings.isUnlocked("CUSTOM_FACADE"), true)
+    local missing, missErr = Mod.endings.unlock("CUSTOM_MISSING")
+    eq(missing, false); T.contains(missErr, "unknown custom ending")
+    local drained, drainErr = require("core.ownership").drain(m.cleanups)
+    T.truthy(drained, tostring(drainErr))
 end)

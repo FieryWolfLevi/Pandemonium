@@ -62,6 +62,26 @@ function S.forMod(m, api, _Mod)
     local nsDir = root .. ns .. "/"
     local openStores = {}
     local t = {}
+    local activation = type(m) == "table" and m.activation or nil
+
+    local function inactiveReason()
+        if type(m) ~= "table" then return "mod is not active" end
+        return ownership.inactiveReason(m, activation)
+    end
+
+    local function inactive() return inactiveReason() ~= nil end
+
+    -- Only a retired activation is stale for save/reload/close; historical bare
+    -- records with m.enabled=false keep their flush/retry and close behavior.
+    local function staleReason()
+        if type(m) ~= "table" then return "mod is not active" end
+        local act = activation
+        if act == nil then act = m.activation end
+        if type(act) == "table" and not ownership.isLive(m, act) then
+            return "mod '" .. tostring(modId) .. "' is not active"
+        end
+        return nil
+    end
 
     local function logWarn(fmt, ...) log.modWarn(modId, "[storage] " .. fmt, ...) end
 
@@ -84,15 +104,18 @@ function S.forMod(m, api, _Mod)
     end
 
     function t.delete(name)
-        if m.enabled == false then return nil, "mod is disabled" end
+        local why = inactiveReason()
+        if why then return nil, why end
         name = name == nil and "default" or name
         if not isValidIdent(name) then
             return nil, "delete: invalid store name '" .. tostring(name) .. "'"
         end
         local path = nsDir .. name .. ".json"
-        if openStores[name] then
-            openStores[name]:close()
-            openStores[name] = nil
+        local entry = openStores[name]
+        if entry then
+            local closeOk = entry.store:close()
+            if not closeOk then entry.discard() end
+            if openStores[name] == entry then openStores[name] = nil end
         end
         if type(fs.exists) == "function" and not fs.exists(path) then
             return true
@@ -103,7 +126,8 @@ function S.forMod(m, api, _Mod)
     end
 
     function t.open(opts)
-        if m.enabled == false then return nil, "mod is disabled" end
+        local why = inactiveReason()
+        if why then return nil, why end
         if type(opts) == "string" then
             opts = { name = opts }
         elseif opts == nil then
@@ -242,19 +266,31 @@ function S.forMod(m, api, _Mod)
                 name = name,
                 data = data,
             }
-            local text, jerr = json.encode(payload)
-            if not text then
-                logWarn("encode failed for %s: %s", name, tostring(jerr))
-                return false, tostring(jerr)
+            local encOk, text, jerr = pcall(json.encode, payload)
+            if not encOk then
+                logWarn("encode failed for %s: %s", name, tostring(text))
+                return false, "encode failed: " .. tostring(text)
+            end
+            if type(text) ~= "string" then
+                local detail = jerr ~= nil and tostring(jerr) or "result is not a string"
+                logWarn("encode failed for %s: %s", name, detail)
+                return false, "encode failed: " .. detail
             end
             if type(fs.mkdirs) == "function" then
-                local mok, merr = fs.mkdirs(nsDir)
+                local cok, mok, merr = pcall(fs.mkdirs, nsDir)
+                if not cok then return false, "mkdirs failed: " .. tostring(mok) end
                 if not mok then return false, "mkdirs failed: " .. tostring(merr) end
             end
-            local wok, werr = fs.write(path, text .. "\n")
+            if type(fs.write) ~= "function" then return false, "write failed: filesystem write unavailable" end
+            local callOk, wok, werr = pcall(fs.write, path, text .. "\n")
+            if not callOk then
+                logWarn("write failed for %s: %s", path, tostring(wok))
+                return false, "write failed: " .. tostring(wok)
+            end
             if not wok then
-                logWarn("write failed for %s: %s", path, tostring(werr))
-                return false, tostring(werr)
+                local detail = werr ~= nil and tostring(werr) or "write failed"
+                logWarn("write failed for %s: %s", path, detail)
+                return false, detail
             end
             dirty = false
             return true
@@ -283,12 +319,14 @@ function S.forMod(m, api, _Mod)
         function store.set(...)
             local key, value = unwrap(...)
             if closed then return false, "storage handle is closed" end
-            if m.enabled == false then return false, "mod is disabled" end
+            local why = inactiveReason()
+            if why then return false, why end
             if type(key) ~= "string" or key == "" then
                 return false, "set: key must be a non-empty string"
             end
             if value ~= nil then
-                local ok, err = json.encode(value)
+                local encOk, ok, err = pcall(json.encode, value)
+                if not encOk then return false, "set: value is not JSON-encodable: " .. tostring(ok) end
                 if not ok then return false, "set: value is not JSON-encodable: " .. tostring(err) end
             end
             data[key] = value == nil and nil or copy(value)
@@ -309,7 +347,8 @@ function S.forMod(m, api, _Mod)
 
         function store.clear()
             if closed then return false, "storage handle is closed" end
-            if m.enabled == false then return false, "mod is disabled" end
+            local why = inactiveReason()
+            if why then return false, why end
             data = {}
             dirty = true
             if autoSave then return writeToDisk() end
@@ -317,13 +356,27 @@ function S.forMod(m, api, _Mod)
         end
 
         function store.save()
-            if not dirty and type(fs.exists) == "function" and fs.exists(path) then return true end
+            -- A closed clean handle keeps its historical no-op flush; an open stale
+            -- handle must not write its old generation over a replacement.
+            if not closed then
+                local why = staleReason()
+                if why then return false, why end
+            end
+            if not dirty then
+                if type(fs.exists) ~= "function" then return writeToDisk() end
+                local eok, exists = pcall(fs.exists, path)
+                if not eok then return false, "write failed: " .. tostring(exists) end
+                if exists then return true end
+            end
             return writeToDisk()
         end
         store.flush = store.save
 
         function store.reload()
             if closed then return false, "storage handle is closed" end
+            local why = staleReason()
+            if why then return false, why end
+            if dirty then return false, "reload: storage has unsaved changes" end
             local ok, err = loadFromDisk()
             if not ok then return false, err end
             if dirty then return writeToDisk() end
@@ -333,25 +386,38 @@ function S.forMod(m, api, _Mod)
         function store.version() return currentVersion end
         function store.namespace() return ns end
         function store.path() return path end
-        function store.isOpen() return not closed and m.enabled ~= false end
+        function store.isOpen() return not closed and not inactive() end
+
+        local function closeStore(skipWrite)
+            if closed then return true end
+            if dirty and not skipWrite then
+                local ok, err = writeToDisk()
+                if not ok then return false, err end
+            end
+            closed = true
+            local entry = openStores[name]
+            if entry and entry.store == store then openStores[name] = nil end
+            return true
+        end
 
         function store.close()
             if closed then return true end
-            local ok, err = true, nil
-            if dirty then ok, err = writeToDisk() end
-            closed = true
-            if openStores[name] == store then openStores[name] = nil end
-            return ok, err
+            local why = staleReason()
+            if why then return false, why end
+            return closeStore(false)
         end
 
-        openStores[name] = store
+        local entry = { store = store }
+        function entry.discard() return closeStore(true) end
+        openStores[name] = entry
         ownership.defer(m, "storage " .. name, function()
-            if not closed then
-                if dirty then pcall(writeToDisk) end
-                closed = true
-                if openStores[name] == store then openStores[name] = nil end
+            if closed then return true end
+            if dirty then
+                local ok, err = writeToDisk()
+                if not ok then return false, err end
             end
-        end)
+            return closeStore(true)
+        end, { retryable = true })
 
         return store
     end

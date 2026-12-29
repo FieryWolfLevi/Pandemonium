@@ -24,7 +24,7 @@ use pndm_ue::{
 };
 
 use crate::live::LiveEngine;
-use crate::{text_bridge_with_cdo, CalibratedContext, Log};
+use crate::{millis, text_bridge_with_cdo, CalibratedContext, Log};
 
 const M4_NOTIFY_WINDOW: Duration = Duration::from_secs(30);
 const M4_TICK_WINDOW: Duration = Duration::from_secs(5);
@@ -39,6 +39,12 @@ static DELEGATE_HOOKS: DelegateRegistry = DelegateRegistry::new();
 static NATIVE_HOOKS: NativeHookRegistry = NativeHookRegistry::new();
 static OBJECT_NOTIFICATIONS: ObjectCreateRegistry = ObjectCreateRegistry::new();
 static PROCESS_EVENT_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// Transient objects (for example battle SFX/UI AudioComponents) can be destroyed before
+/// their deferred creation notification runs. Keep the diagnostic on the buffered debug
+/// path and bounded: crash::write_line flushes the log file on every line, so one stale
+/// notification per transient component otherwise turns a single tick into a multi-ms hitch.
+const STALE_DEFERRED_LOG_LIMIT: usize = 8;
+static STALE_DEFERRED_LOGS: AtomicUsize = AtomicUsize::new(0);
 static STATIC_CONSTRUCT_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HOOK_ENV: OnceLock<HookEnv> = OnceLock::new();
 
@@ -166,9 +172,12 @@ fn publish_created(object: usize) {
                 if let Some(object) = reference.resolve(&array) {
                     let _ = catch_unwind(AssertUnwindSafe(|| callback(object.raw())));
                 } else {
-                    crate::crash::write_line(
-                        "[PandemoniumLoader] stale UObject in deferred notification",
-                    );
+                    let stale = STALE_DEFERRED_LOGS.fetch_add(1, Ordering::Relaxed);
+                    if stale < STALE_DEFERRED_LOG_LIMIT {
+                        crate::crash::write_debug_line(
+                            "[PandemoniumLoader] stale UObject in deferred notification",
+                        );
+                    }
                 }
             };
             if pndm_lua::in_lua() {
@@ -974,6 +983,7 @@ pub(crate) fn install_runtime(
     context: CalibratedContext,
     log: &mut Log,
 ) -> Result<Runtime, String> {
+    let install_started = Instant::now();
     let gu_rva = offsets
         .rva("GUObjectArray")
         .ok_or_else(|| "cache has no GUObjectArray RVA".to_string())?;
@@ -983,25 +993,45 @@ pub(crate) fn install_runtime(
     let array = ObjectArray::new(&M4_MEMORY, gu, layout);
     let limit = context.name_index_limit;
 
+    let t0 = Instant::now();
     let mut source = EngineNameSource::new(module_base, offsets)?;
+    let t1 = Instant::now();
     source.set_fname_layout(context.fname_layout);
     source.set_name_index_limit(limit);
     let engine_names = source.clone();
     let mut reflection = Reflection::new(array, source).with_layouts(context.layouts);
+    let t2 = Instant::now();
     let mut engine = LiveEngine::new(module_base, image_size, offsets, engine_names)?;
+    let t3 = Instant::now();
+    log.log(&format!(
+        "M4: setup source {} reflection {} engine {}",
+        millis(t1 - t0),
+        millis(t2 - t1),
+        millis(t3 - t2)
+    ));
     engine.set_name_layout(context.fname_layout);
     engine.set_name_index_limit(limit);
     engine.set_layouts(context.layouts);
+    let anchors_started = Instant::now();
+    let anchors_objects = reflection.count();
     let found = reflection.find_objects_by_paths_direct(&[
         "/Script/CoreUObject.Function",
         "/Script/Engine.Default__KismetTextLibrary",
     ]);
+    log.log(&format!(
+        "M4: runtime anchors ({} objects, {}; setup {})",
+        anchors_objects,
+        millis(anchors_started.elapsed()),
+        millis(install_started.elapsed())
+    ));
     let ufunction_class = found[0].map(|class| class.raw()).unwrap_or(0);
     if ufunction_class == 0 {
         log.log("M4: /Script/CoreUObject.Function not found; UFunction class check disabled");
     }
     engine.set_object_check(gu, layout, ufunction_class);
+    let bridge_started = Instant::now();
     let bridge = text_bridge_with_cdo(&mut reflection, found[1], log);
+    log.log(&format!("M4: text bridge ({})", millis(bridge_started.elapsed())));
     match bridge {
         Some(bridge) => engine.set_text_bridge(bridge),
         None => log.log("M4: KismetTextLibrary bridge unavailable; FText rendering will be raw"),

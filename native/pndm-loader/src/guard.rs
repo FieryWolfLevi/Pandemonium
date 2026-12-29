@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pndm_common::backup;
+use pndm_common::logfile::StartupLock;
 use pndm_common::safeboot::{self, Choice, CrashRecord};
 use pndm_common::LoaderPaths;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -46,67 +47,22 @@ fn who(record: &CrashRecord) -> String {
     }
 }
 
-fn read(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok()
-}
+struct WindowsUi;
 
-/// Run before mods load.  Handles an unacknowledged crash record: counts
-/// consecutive crashes, auto-disables a repeatedly crashing built-in feature,
-/// or asks the player how to start.  The record is acknowledged afterwards.
-pub fn safe_start(paths: &LoaderPaths) {
-    let record_path = paths.crash_record();
-    let streak_path = paths.crash_streak();
-    let record = read(&record_path).and_then(|text| CrashRecord::parse(&text));
-    let unacknowledged = record.filter(|record| !record.acknowledged);
-
-    let previous = read(&streak_path).and_then(|text| safeboot::Streak::parse(&text));
-    let streak = safeboot::next_streak(previous.as_ref(), unacknowledged.as_ref().map(|r| r.culprit()));
-    match &streak {
-        Some(streak) => {
-            let _ = std::fs::write(&streak_path, streak.to_json());
-        }
-        None => {
-            let _ = std::fs::remove_file(&streak_path);
-        }
+impl safeboot::SafeStartUi for WindowsUi {
+    fn log(&mut self, text: &str) {
+        log(text);
     }
-    let (Some(record), Some(streak)) = (unacknowledged, streak) else {
-        return;
-    };
-    log(&format!(
-        "safe start: previous run crashed ({:#010X}) in {} (consecutive: {})",
-        record.code,
-        record.culprit(),
-        streak.count
-    ));
 
-    let state_path = paths.state();
-    let state_text = read(&state_path);
-    let mut new_state = None;
-
-    if paths.switch("no-lua").exists() {
-        // Nothing to ask: no mods run this session.
-        log("safe start: no-lua is set, not asking");
-    } else if let Some(feature) = safeboot::auto_disable_feature(&streak) {
-        new_state = Some(safeboot::disable_feature_in_state(state_text.as_deref(), feature));
-        log(&format!("safe start: feature \"{feature}\" crashed twice in a row; disabled"));
-        message_box(
-            &format!(
-                "The built-in feature \"{feature}\" crashed the game twice in a row, so it was switched off. \
-                 The game starts without it. To turn it back on, set \"{feature}\" to true under \"features\" in {}.",
-                state_path.display()
-            ),
-            "PandemoniumLoader - feature disabled",
-            MB_ICONINFORMATION | MB_OK | MB_TOPMOST | MB_SETFOREGROUND,
-        );
-    } else {
-        let culprit = who(&record);
+    fn crash_prompt(&mut self, record: &CrashRecord, log_hint: &str) -> Choice {
+        let culprit = who(record);
         let (text, flags, can_disable) = if record.culprit_id().is_some() {
             (
                 format!(
                     "The game crashed last time while running {culprit}.\n\n\
                      Yes: start normally\n\
                      No: start with {culprit} disabled\n\
-                     Cancel: start without any mods this time"
+                     Cancel: start without any mods this time{log_hint}"
                 ),
                 MB_YESNOCANCEL,
                 true,
@@ -116,7 +72,7 @@ pub fn safe_start(paths: &LoaderPaths) {
                 format!(
                     "The game crashed last time ({culprit}).\n\n\
                      OK: start normally\n\
-                     Cancel: start without any mods this time"
+                     Cancel: start without any mods this time{log_hint}"
                 ),
                 MB_OKCANCEL,
                 false,
@@ -127,33 +83,50 @@ pub fn safe_start(paths: &LoaderPaths) {
             "PandemoniumLoader - safe start",
             flags | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
         );
-        let choice = if answer == IDCANCEL {
+        if answer == IDCANCEL {
             Choice::NoMods
         } else if answer == IDNO && can_disable {
             Choice::DisableCulprit
         } else {
             Choice::Normal
-        };
-        log(&format!("safe start: choice {choice:?}"));
-        new_state = safeboot::apply_choice(choice, record.culprit_id(), state_text.as_deref());
-        if choice == Choice::NoMods {
-            safeboot::set_session_no_mods(true);
         }
     }
 
-    if let Some(text) = new_state {
-        if let Err(err) = std::fs::write(&state_path, text) {
-            log(&format!("safe start: cannot write {}: {err}", state_path.display()));
-            message_box(
-                &format!("Could not update {}: {err}", state_path.display()),
-                "PandemoniumLoader",
-                MB_ICONERROR | MB_OK | MB_TOPMOST | MB_SETFOREGROUND,
-            );
-        }
+    fn feature_disabled(&mut self, feature: &str, state_path: &Path, log_hint: &str) {
+        message_box(
+            &format!(
+                "The built-in feature \"{feature}\" crashed the game twice in a row, so it was switched off. \
+                 The game starts without it. To turn it back on, set \"{feature}\" to true under \"features\" in {}.{log_hint}",
+                state_path.display()
+            ),
+            "PandemoniumLoader - feature disabled",
+            MB_ICONINFORMATION | MB_OK | MB_TOPMOST | MB_SETFOREGROUND,
+        );
     }
-    if let Some(acked) = read(&record_path).and_then(|text| safeboot::acknowledge(&text)) {
-        let _ = std::fs::write(&record_path, acked);
+
+    fn state_write_failed(&mut self, state_path: &Path, err: &std::io::Error) {
+        message_box(
+            &format!("Could not update {}: {err}", state_path.display()),
+            "PandemoniumLoader",
+            MB_ICONERROR | MB_OK | MB_TOPMOST | MB_SETFOREGROUND,
+        );
     }
+}
+
+/// Run before mods load under the caller's startup ownership. The host-tested
+/// `pndm_common::safeboot::run_safe_start` flow handles strict metadata
+/// classification, pending crash identity, state validation/update, streak and
+/// acknowledgement while this module supplies only the Windows dialogs/logging.
+pub fn safe_start(paths: &LoaderPaths, startup: Option<&StartupLock>) {
+    if pndm_common::safeboot::session_no_mods() {
+        log("safe start: session already has no Lua mods (Safe Mode), skipping crash prompt");
+        return;
+    }
+    let Some(startup) = startup else {
+        return;
+    };
+    let mut ui = WindowsUi;
+    let _ = safeboot::run_safe_start(startup, paths, &mut ui);
 }
 
 /// Back up the save folder on a background thread (newest [`backup::KEEP`]

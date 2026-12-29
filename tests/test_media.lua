@@ -4,8 +4,8 @@ local test, eq = T.test, T.eq
 
 local GLOBALS = {
     "FindAllOf", "FindFirstOf", "StaticFindObject", "LoadAsset",
-    "NotifyOnNewObject", "RegisterHook", "ExecuteWithDelay", "ExecuteInGameThread",
-    "PndmAudio",
+    "NotifyOnNewObject", "UnregisterNotify", "RegisterHook", "ExecuteWithDelay",
+    "ExecuteInGameThread", "PndmAudio",
 }
 
 local function makeEnv()
@@ -422,6 +422,14 @@ test("audio: replace mutes the SoundWave, mirrors the file and restores the volu
         h2:restore()
         eq(#mx.stops, 2)
         eq(wave.Volume, 0.8)
+
+        local h3 = mod.audio.replace("KEY", "voice/key.ogg")
+        T.truthy(h3)
+        local restoredAll, restoreAllErr = mod.audio.restoreAll()
+        eq(restoredAll, 1); eq(restoreAllErr, nil)
+        eq(h3:isActive(), false)
+        eq(wave.Volume, 0.8)
+        eq(mod.audio.restoreAll(), 0, "repeated restoreAll is safe")
     end)
 end)
 
@@ -1325,6 +1333,213 @@ test("media: NotifyOnNewObject AudioComponent catches C++ voice playback with 30
         delayedComp.Sound = sound
         pendingDelays[1].fn()
         eq(#mx.plays, 2)
+    end)
+end)
+
+test("media: AudioComponent observer coalesces stale retries, ignores SFX, and unregisters with last voice", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local notified = {}
+        local pending = {}
+        local unregistered = {}
+        local observerIds = {}
+        local nextId = 200
+        _G.NotifyOnNewObject = function(cls, cb)
+            notified[cls] = cb
+            nextId = nextId + 1
+            if cls == "/Script/Engine.AudioComponent" then
+                observerIds[#observerIds + 1] = nextId
+            end
+            return nextId
+        end
+        _G.UnregisterNotify = function(id)
+            unregistered[#unregistered + 1] = id
+            return true
+        end
+        _G.ExecuteWithDelay = function(ms, fn)
+            pending[#pending + 1] = { ms = ms, fn = fn }
+            return true
+        end
+        local mx = mockMixer(env)
+        local Mod = modWithText(env, { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = require("core.fs") }, Mod)
+        local h = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+        local observer = notified["/Script/Engine.AudioComponent"]
+        eq(type(observer), "function", "dialogue-backed voice replacement installs the observer")
+        eq(#observerIds, 1)
+
+        -- Non-voice SFX component is rejected without scheduling a delayed retry.
+        local sfxSound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/SE/CLICK.CLICK" end,
+            GetName = function() return "CLICK" end,
+        }
+        observer({ IsValid = function() return true end, Sound = sfxSound })
+        eq(#pending, 0, "non-voice SFX must not arm a retry timer")
+
+        -- Two transient nil-Sound components share one 30 ms retry timer.
+        local staleComp = { IsValid = function() return false end, Sound = nil }
+        local delayedComp = { IsValid = function() return true end, Sound = nil }
+        observer(staleComp)
+        observer(delayedComp)
+        eq(#pending, 1, "transient components coalesce into one retry timer")
+        eq(pending[1].ms, 30)
+        local sound = {
+            IsValid = function() return true end,
+            GetFullName = function() return "SoundWave /Game/Bacchus/Audio/Voice/SYS_SETTINGS_030.SYS_SETTINGS_030" end,
+            GetName = function() return "SYS_SETTINGS_030" end,
+        }
+        delayedComp.Sound = sound
+        local beforePlays = #mx.plays
+        local beforePending = #pending
+        pending[1].fn()
+        eq(#mx.plays, beforePlays + 1, "surviving component plays the voice replacement")
+        eq(#pending, beforePending, "stale/destroyed component is skipped without another retry")
+
+        -- Restoring the last voice unregisters the class-wide observer.
+        local savedNotify = _G.NotifyOnNewObject
+        _G.NotifyOnNewObject = function() return true end
+        T.truthy(h:restore())
+        _G.NotifyOnNewObject = savedNotify
+        eq(#unregistered, 1, "last voice restore unregisters AudioComponent observer")
+        eq(unregistered[1], observerIds[1])
+
+        -- Restoring and re-registering installs a fresh observer id.
+        local h2 = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+        eq(#observerIds, 2, "re-registered voice gets a fresh observer id")
+        T.truthy(h2:restore())
+        eq(#unregistered, 2)
+        eq(unregistered[2], observerIds[2])
+
+        -- Poll fallback (no text/dialogue handler) must not register the class-wide observer.
+        notified["/Script/Engine.AudioComponent"] = nil
+        local pollMod = modWithText(env, nil, "P", dir, "en")
+        pollMod.text = nil
+        local m2 = { id = "P", dir = dir, cleanups = {}, enabled = true }
+        local pollFacade = media.forMod(m2, { fs = require("core.fs") }, pollMod)
+        local h3 = assert(pollFacade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+        eq(notified["/Script/Engine.AudioComponent"], nil, "poll fallback does not install AudioComponent observer")
+        T.truthy(h3:restore())
+    end)
+end)
+
+test("media: AudioComponent observer unregisters with last voice even while SFX replacement remains", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    T.write(dir .. "voice/sfx.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local notified = {}
+        local pending = {}
+        local unregistered = {}
+        local observerIds = {}
+        local nextId = 300
+        local savedNotify
+        _G.NotifyOnNewObject = function(cls, cb)
+            notified[cls] = cb
+            nextId = nextId + 1
+            if cls == "/Script/Engine.AudioComponent" then
+                observerIds[#observerIds + 1] = nextId
+            end
+            return nextId
+        end
+        _G.UnregisterNotify = function(id)
+            unregistered[#unregistered + 1] = id
+            return true
+        end
+        _G.ExecuteWithDelay = function(ms, fn)
+            pending[#pending + 1] = { ms = ms, fn = fn }
+            return true
+        end
+        mockMixer(env)
+        local Mod = modWithText(env, { { key = "SYS_SETTINGS_030", text = "Welcome to settings!" } }, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = require("core.fs") }, Mod)
+        local hv = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+        local hs = assert(facade.audio.replace("/Game/Custom/SFX", "voice/sfx.ogg"))
+        eq(#observerIds, 1, "dialogue-backed voice installs one class-wide observer")
+        local observer = notified["/Script/Engine.AudioComponent"]
+        T.truthy(type(observer) == "function")
+        savedNotify = _G.NotifyOnNewObject
+        _G.NotifyOnNewObject = function() return true end
+        T.truthy(hv:restore())
+        _G.NotifyOnNewObject = savedNotify
+        eq(#unregistered, 1, "observer unregisters when last voice is restored while SFX remains")
+        eq(unregistered[1], observerIds[1])
+        T.truthy(hs:isActive(), "non-voice SFX replacement remains active")
+        -- Generation guard: an old observer callback cannot queue retries against the SFX. Before
+        -- the fix next(S.audio) is still non-nil, so this would arm a 30 ms retry timer.
+        local timersBefore = #pending
+        observer({ IsValid = function() return true end, Sound = nil })
+        eq(#pending, timersBefore, "stale observer callback must not arm a retry while only SFX remains")
+        T.truthy(hs:restore())
+        eq(#unregistered, 1, "restoring the remaining SFX does not double-unregister")
+    end)
+end)
+
+test("media: AudioComponent observer stays for active voice, then unregisters with poll fallback remaining", function()
+    local env = makeEnv()
+    local dir = T.tmpdir()
+    T.write(dir .. "voice/SYS_SETTINGS_030.ogg", "ogg")
+    T.write(dir .. "voice/KEY.ogg", "ogg")
+    T.write(dir .. "voice/POLL.ogg", "ogg")
+    withEnv(env, function()
+        media._reset()
+        local notified = {}
+        local unregistered = {}
+        local observerIds = {}
+        local nextId = 350
+        _G.NotifyOnNewObject = function(cls, cb)
+            notified[cls] = cb
+            nextId = nextId + 1
+            if cls == "/Script/Engine.AudioComponent" then
+                observerIds[#observerIds + 1] = nextId
+            end
+            return nextId
+        end
+        _G.UnregisterNotify = function(id)
+            unregistered[#unregistered + 1] = id
+            return true
+        end
+        _G.ExecuteWithDelay = function(ms, fn) return true end
+        mockMixer(env)
+        local entries = {
+            { key = "SYS_SETTINGS_030", text = "Welcome to settings!" },
+            { key = "KEY", text = "Hello" },
+        }
+        local Mod = modWithText(env, entries, "M", dir, "en")
+        local m = { id = "M", dir = dir, cleanups = {}, enabled = true }
+        local facade = media.forMod(m, { fs = require("core.fs") }, Mod)
+        local h1 = assert(facade.audio.replace("SYS_SETTINGS_030", "voice/SYS_SETTINGS_030.ogg"))
+        local h2 = assert(facade.audio.replace("KEY", "voice/KEY.ogg"))
+        eq(#observerIds, 1, "shared observer for two dialogue-backed voices")
+        T.truthy(h1:restore())
+        eq(#unregistered, 0, "observer stays while another dialogue-backed voice remains active")
+        notified["/Script/Engine.AudioComponent"] = nil
+        local pollMod = modWithText(env, { { key = "POLL", text = "Polled" } }, "P", dir, "en")
+        pollMod.text = nil
+        local m2 = { id = "P", dir = dir, cleanups = {}, enabled = true }
+        local pollFacade = media.forMod(m2, { fs = require("core.fs") }, pollMod)
+        local hPoll = assert(pollFacade.audio.replace("POLL", "voice/POLL.ogg"))
+        eq(notified["/Script/Engine.AudioComponent"], nil, "poll fallback never installs the observer")
+        eq(#observerIds, 1, "poll fallback does not allocate an observer id")
+        T.truthy(h2:restore())
+        eq(#unregistered, 1, "observer unregisters when last dialogue voice restored while poll voice remains")
+        eq(unregistered[1], observerIds[1])
+        T.truthy(hPoll:isActive(), "poll-fallback voice remains active")
+        T.truthy(hPoll:restore())
+        eq(#unregistered, 1, "poll fallback restore does not call UnregisterNotify when no observer is registered")
+        -- Poll-only replacements still skip the observer after the earlier unregistration.
+        local hPoll2 = assert(pollFacade.audio.replace("POLL", "voice/POLL.ogg"))
+        eq(notified["/Script/Engine.AudioComponent"], nil)
+        eq(#observerIds, 1)
+        T.truthy(hPoll2:restore())
+        eq(#unregistered, 1)
     end)
 end)
 

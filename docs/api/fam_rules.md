@@ -1,5 +1,7 @@
 # Femme's rules and AI (`Mod.game.famRules`, `Mod.game.fam`)
 
+Runnable example: [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules).
+
 `Mod.game.famRules` exposes the rules Femme can bring into a duel (the game's `DA_FamSkillItem_*`
 assets and the per-level pools in `DA_GameLevel_*`), plus a way to register mod rules. `Mod.game.fam`
 reads Femme's live state and can override which glass she picks.
@@ -228,7 +230,7 @@ ExecuteInGameThread(function()
         end
     end
 end)
--- Call the off functions and, if registered, startHook.unhook() when finished.
+-- Call the off functions and, if registered, startHook:unhook() when finished.
 ```
 
 After confirming a reflected setter's signature, test it after the last vanilla initialization

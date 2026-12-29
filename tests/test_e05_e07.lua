@@ -226,6 +226,44 @@ T.test("E6: anim.playAfterMatch fires on post-match event and cleans up", functi
     ownership.drain(m.cleanups)
 end)
 
+T.test("E6: anim.onPostMatch validates callbacks and anim.stopAll stops owned montages", function()
+    local handlers = {}
+    local fakeMod = {
+        game = {
+            on = function(ev, fn)
+                if ev == "matchEnd" then
+                    handlers[#handlers + 1] = fn
+                    return function() handlers = {} end
+                end
+            end,
+        },
+    }
+    local m = makeMod("e6_cover")
+    local anim = animMod.forMod(m, {}, fakeMod)
+    local seen = {}
+    local off = anim.onPostMatch(function(info) seen[#seen + 1] = info end)
+    T.truthy(type(off) == "function")
+    T.eq(#handlers, 1)
+    handlers[1]({ event = "matchEnd" })
+    T.eq(#seen, 1)
+    T.eq(select(1, pcall(anim.onPostMatch, "bad")), false)
+    ownership.drain(m.cleanups)
+
+    local m2 = makeMod("e6_stopall")
+    local anim2 = animMod.forMod(m2, {}, {})
+    local inst = makeAnimInstance()
+    local m1, m2Montage = makeMontage(0x4001, "S1"), makeMontage(0x4002, "S2")
+    T.truthy(anim2.play(inst, m1))
+    T.truthy(anim2.play(inst, m2Montage))
+    local count, err = anim2.stopAll()
+    T.eq(err, nil)
+    T.eq(count, 2)
+    T.eq(inst.Montage_IsActive(inst, m1), false)
+    T.eq(inst.Montage_IsActive(inst, m2Montage), false)
+    T.eq(anim2.stopAll(), 0)
+    ownership.drain(m2.cleanups)
+end)
+
 T.test("E7: custom endings trigger, isolated reset, gallery, and automatic cleanup", function()
     local dataStore = {}
     local runResets, routeClears = 0, 0

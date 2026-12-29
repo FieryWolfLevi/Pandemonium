@@ -68,6 +68,14 @@ pub trait Services: 'static {
         None
     }
 
+    /// Opt-in loopback event bridge exposed as the `PndmBridge` global.
+    ///
+    /// Hosts without a bridge keep the default (`None`); the Lua global is
+    /// still installed and fails soft through `available()`.
+    fn bridge(&self) -> Option<Arc<dyn crate::bridge::Bridge>> {
+        None
+    }
+
     /// Trigger an in-game background update stage (`PNDM.installUpdate()`).
     ///
     /// Hosts without self-update support keep the default (`Err(...)`);
@@ -92,6 +100,7 @@ pub struct MockServices {
     pub jobs: std::sync::Mutex<Vec<u64>>,
     audio: std::sync::Mutex<Option<Arc<dyn crate::audio::Audio>>>,
     net: std::sync::Mutex<Option<Arc<dyn crate::net::Net>>>,
+    bridge: std::sync::Mutex<Option<Arc<dyn crate::bridge::Bridge>>>,
     #[allow(clippy::type_complexity)]
     install_update_handler:
         std::sync::Mutex<Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>>,
@@ -125,6 +134,18 @@ impl MockServices {
     pub fn with_net(net: Arc<dyn crate::net::Net>) -> Arc<Self> {
         let services = Self::new();
         services.set_net(net);
+        services
+    }
+
+    /// Install the local event bridge used by `PndmBridge` and `Mod.bridge`.
+    pub fn set_bridge(&self, bridge: Arc<dyn crate::bridge::Bridge>) {
+        *self.bridge.lock().unwrap() = Some(bridge);
+    }
+
+    /// Create services with a local event bridge already installed.
+    pub fn with_bridge(bridge: Arc<dyn crate::bridge::Bridge>) -> Arc<Self> {
+        let services = Self::new();
+        services.set_bridge(bridge);
         services
     }
 
@@ -216,6 +237,10 @@ impl Services for MockServices {
 
     fn net(&self) -> Option<Arc<dyn crate::net::Net>> {
         self.net.lock().unwrap().clone()
+    }
+
+    fn bridge(&self) -> Option<Arc<dyn crate::bridge::Bridge>> {
+        self.bridge.lock().unwrap().clone()
     }
 
     fn install_update(&self) -> Result<(), String> {

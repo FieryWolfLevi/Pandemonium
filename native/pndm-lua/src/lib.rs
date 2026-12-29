@@ -11,6 +11,7 @@
 
 pub mod audio;
 pub mod backend;
+pub mod bridge;
 pub mod mods;
 pub mod net;
 pub mod services;
@@ -21,6 +22,10 @@ mod mods_folder;
 pub mod startup;
 
 pub use audio::{Bus, MockAudio, PlayOptions, UnavailableAudio};
+pub use bridge::{
+    begin_tick, budget_remaining, budget_status, Bridge, BridgeBudgetStatus, BridgeMessage,
+    BridgePollResult, BridgeStatus, LocalBridge, MockBridge, MockBridgeEvent, UnavailableBridge,
+};
 pub use net::{
     CreateLobbyOptions, LobbyMember, LobbyType, MockNet, Net, NetEvent, NetMessage, NetStatus,
     PollResult, SendOptions, UnavailableNet,
@@ -181,6 +186,17 @@ struct Core {
     /// Optional Lua pump callback called on the game thread when `pump_net()`
     /// observes pending events or messages.
     net_pump: RefCell<Option<Rc<RegistryKey>>>,
+    /// Opt-in loopback event bridge behind `PndmBridge`.
+    bridge: std::sync::Arc<dyn bridge::Bridge>,
+    /// Optional Lua pump callback called on the game thread when
+    /// `pump_bridge()` observes pending client messages.
+    bridge_pump: RefCell<Option<Rc<RegistryKey>>>,
+    /// Native inbox messages already polled but waiting for budget/Lua pump
+    /// delivery.  Preserves FIFO order across budget exhaustion.
+    bridge_pending: RefCell<VecDeque<bridge::BridgeMessage>>,
+    /// Hint from Lua routers that at least one router has pending handler
+    /// work (snapshot continuation) even when no native batch is waiting.
+    bridge_lua_pending: Cell<bool>,
 }
 
 impl Core {
@@ -371,6 +387,9 @@ impl LuaHost {
         let native_net: std::sync::Arc<dyn net::Net> = services
             .net()
             .unwrap_or_else(|| std::sync::Arc::new(net::UnavailableNet::default()));
+        let native_bridge: std::sync::Arc<dyn bridge::Bridge> = services
+            .bridge()
+            .unwrap_or_else(|| std::sync::Arc::new(bridge::UnavailableBridge::default()));
         let core = Rc::new(Core {
             backend,
             services,
@@ -385,6 +404,10 @@ impl LuaHost {
             delegate_callbacks: RefCell::new(HashMap::new()),
             net: native_net,
             net_pump: RefCell::new(None),
+            bridge: native_bridge,
+            bridge_pump: RefCell::new(None),
+            bridge_pending: RefCell::new(VecDeque::new()),
+            bridge_lua_pending: Cell::new(false),
         });
         let host = Self { lua, core };
         host.install_globals().map_err(|err| err.to_string())?;
@@ -481,6 +504,9 @@ impl LuaHost {
         table
             .set("savebackup", dir(paths.savebackup_dir()))
             .map_err(|err| err.to_string())?;
+        table
+            .set("native", dir(paths.native_dir()))
+            .map_err(|err| err.to_string())?;
         // Windows LocalLow folder (where the game keeps its saves), empty
         // when the shell cannot report it.
         table
@@ -502,6 +528,8 @@ impl LuaHost {
             ("update_log", file(paths.update_log())),
             ("update_denylist", file(paths.update_denylist())),
             ("install", file(paths.install_manifest())),
+            ("native_status", file(paths.native_status())),
+            ("native_in_progress", file(paths.native_in_progress())),
             ("perf", file(paths.switch("perf"))),
             ("perf_csv", file(paths.perf_csv())),
             ("debug", file(paths.switch("debug"))),
@@ -527,6 +555,9 @@ impl LuaHost {
         let session = lua.create_table().map_err(|err| err.to_string())?;
         session
             .set("noMods", pndm_common::safeboot::session_no_mods())
+            .map_err(|err| err.to_string())?;
+        session
+            .set("safeMode", pndm_common::safeboot::session_safe_mode())
             .map_err(|err| err.to_string())?;
         pndm.set("session", session).map_err(|err| err.to_string())?;
         // PNDM.setContext(id) -> previous id: marks the running mod/feature
@@ -1454,11 +1485,20 @@ impl LuaHost {
             .unwrap_or_else(|| std::sync::Arc::new(audio::UnavailableAudio::default()));
         install_audio_globals(lua, &globals, native_audio)?;
         install_net_globals(lua, &globals, core.clone())?;
+        install_bridge_globals(lua, &globals, core.clone())?;
 
         let pndm: Table = match globals.get::<Table>("PNDM") {
             Ok(existing) => existing,
             Err(_) => lua.create_table()?,
         };
+        // QueryPerformanceCounter-backed monotonic wall clock; the input-lock deadline uses the
+        // same native wall clock as the game and is unaffected by world pause or time dilation.
+        pndm.set(
+            "monotonicSeconds",
+            lua.create_function(|_, (): ()| {
+                Ok(pndm_hook::perf::now_nanos() as f64 / 1_000_000_000.0)
+            })?,
+        )?;
         let updater = core.clone();
         pndm.set(
             "installUpdate",
@@ -2126,6 +2166,404 @@ pub fn pump_net() {
     if let Err(err) = host.call_lua(func, vec![Value::Table(table)]) {
         host.core.log(format!("PndmNet pump failed: {err}"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// PndmBridge global
+// ---------------------------------------------------------------------------
+
+/// Install the `PndmBridge` table backed by `core.bridge`.
+///
+/// Every failure is returned as `false, reason` (or `nil, reason`) so mods
+/// cannot crash the game on bad arguments or when the bridge is disabled.
+fn install_bridge_globals(lua: &Lua, globals: &Table, core: Rc<Core>) -> mlua::Result<()> {
+    let table = lua.create_table()?;
+    let bridge = core.bridge.clone();
+
+    let avail = bridge.clone();
+    table.set(
+        "available",
+        lua.create_function(move |lua, ()| match avail.available() {
+            Ok(()) => Ok(MultiValue::from_vec(vec![Value::Boolean(true), Value::Nil])),
+            Err(reason) => Ok(MultiValue::from_vec(vec![
+                Value::Boolean(false),
+                Value::String(lua.create_string(&reason)?),
+            ])),
+        })?,
+    )?;
+
+    let status = bridge.clone();
+    table.set(
+        "status",
+        lua.create_function(move |lua, ()| bridge_status_to_lua(lua, &status.status()))?,
+    )?;
+
+    let emit = bridge.clone();
+    table.set(
+        "emit",
+        lua.create_function(move |lua, (topic, data): (Value, Option<Value>)| {
+            let topic = match topic {
+                Value::String(value) => value.to_string_lossy(),
+                other => {
+                    return bridge_bool_error(
+                        lua,
+                        &format!("emit: topic must be a string, got {}", other.type_name()),
+                    )
+                }
+            };
+            let data = match data {
+                None | Some(Value::Nil) => "null".to_string(),
+                Some(Value::String(value)) => value.to_string_lossy(),
+                Some(other) => {
+                    return bridge_bool_error(
+                        lua,
+                        &format!(
+                            "emit: data must be JSON text, got {}",
+                            other.type_name()
+                        ),
+                    )
+                }
+            };
+            match emit.emit(&topic, &data) {
+                Ok(_) => Ok(MultiValue::from_vec(vec![Value::Boolean(true), Value::Nil])),
+                Err(reason) => Ok(MultiValue::from_vec(vec![
+                    Value::Boolean(false),
+                    Value::String(lua.create_string(&reason)?),
+                ])),
+            }
+        })?,
+    )?;
+
+    let pending_core = core.clone();
+    table.set(
+        "_setPendingWork",
+        lua.create_function(move |_, pending: Value| {
+            pending_core
+                .bridge_lua_pending
+                .set(matches!(pending, Value::Boolean(true)));
+            Ok(())
+        })?,
+    )?;
+
+    table.set(
+        "_spend",
+        lua.create_function(move |_, units: Value| {
+            let units = match units {
+                Value::Integer(n) if n > 0 => n as u64,
+                Value::Number(n) if n.is_finite() && n >= 0.0 => n as u64,
+                _ => 1,
+            };
+            Ok(bridge::spend_work(units))
+        })?,
+    )?;
+
+    let poll_core = core.clone();
+    table.set(
+        "poll",
+        lua.create_function(move |lua, ()| {
+            if bridge::budget_remaining() == 0 {
+                let _ = bridge::spend_work(1);
+                return bridge_poll_to_lua(lua, &bridge::BridgePollResult::default());
+            }
+            let mut messages = Vec::new();
+            {
+                let mut pending = poll_core.bridge_pending.borrow_mut();
+                while let Some(message) = pending.pop_front() {
+                    // Pending messages were polled from the native inbox in
+                    // an earlier epoch; charge their delivery/conversion to
+                    // the current epoch and stop at budget exhaustion.
+                    if !bridge::spend_work(1) {
+                        pending.push_front(message);
+                        break;
+                    }
+                    let cost = 1u64.saturating_add(bridge::json_value_cost(&message.data));
+                    bridge::charge_work(cost);
+                    messages.push(message);
+                }
+            }
+            if messages.is_empty() && poll_core.bridge_pending.borrow().is_empty() {
+                // Native poll charges its own messages in the current epoch.
+                messages = poll_core.bridge.poll().messages;
+            }
+            bridge_poll_to_lua(
+                lua,
+                &bridge::BridgePollResult { messages },
+            )
+        })?,
+    )?;
+
+    let pump_core = core.clone();
+    table.set(
+        "setPumpCallback",
+        lua.create_function(move |lua, cb: Option<Value>| {
+            let previous = pump_core.bridge_pump.borrow_mut().take();
+            if let Some(prev) = previous {
+                if let Ok(key) = Rc::try_unwrap(prev) {
+                    let _ = lua.remove_registry_value(key);
+                }
+            }
+            match cb {
+                None | Some(Value::Nil) => Ok(true),
+                Some(Value::Function(func)) => {
+                    let key = lua.create_registry_value(func)?;
+                    *pump_core.bridge_pump.borrow_mut() = Some(Rc::new(key));
+                    Ok(true)
+                }
+                Some(_) => Ok(false),
+            }
+        })?,
+    )?;
+
+    table.set("maxFrameBytes", bridge::MAX_FRAME_BYTES as i64)?;
+    table.set("maxTopicBytes", bridge::MAX_TOPIC_BYTES as i64)?;
+    table.set("maxNamespaceBytes", bridge::MAX_NAMESPACE_BYTES as i64)?;
+    table.set("maxClients", bridge::MAX_CLIENTS as i64)?;
+    table.set("defaultPort", bridge::DEFAULT_PORT as i64)?;
+    table.set(
+        "threadId",
+        lua.create_function(move |_, ()| Ok(bridge::current_thread_id() as i64))?,
+    )?;
+
+    globals.set("PndmBridge", table)?;
+    Ok(())
+}
+
+fn bridge_bool_error(lua: &Lua, reason: &str) -> mlua::Result<MultiValue> {
+    Ok(MultiValue::from_vec(vec![
+        Value::Boolean(false),
+        Value::String(lua.create_string(reason)?),
+    ]))
+}
+
+fn lua_count(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
+}
+
+fn bridge_status_to_lua(lua: &Lua, status: &bridge::BridgeStatus) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.set("available", status.available)?;
+    table.set("enabled", status.enabled)?;
+    table.set("listening", status.listening)?;
+    table.set(
+        "address",
+        match &status.address {
+            Some(address) => Value::String(lua.create_string(address)?),
+            None => Value::Nil,
+        },
+    )?;
+    table.set(
+        "port",
+        match status.port {
+            Some(port) => Value::Integer(i64::from(port)),
+            None => Value::Nil,
+        },
+    )?;
+    table.set("clients", lua_count(status.clients as u64))?;
+    table.set("framesReceived", lua_count(status.frames_received))?;
+    table.set("messagesReceived", lua_count(status.messages_received))?;
+    table.set("messagesDelivered", lua_count(status.messages_delivered))?;
+    table.set("eventsEmitted", lua_count(status.events_emitted))?;
+    table.set("eventFramesQueued", lua_count(status.event_frames_queued))?;
+    table.set("oversizedRejected", lua_count(status.oversized_rejected))?;
+    table.set("invalidRejected", lua_count(status.invalid_rejected))?;
+    table.set("clientsRejected", lua_count(status.clients_rejected))?;
+    table.set("messagesDropped", lua_count(status.messages_dropped))?;
+    table.set("blankFrames", lua_count(status.blank_frames))?;
+    table.set(
+        "framingScannedBytes",
+        lua_count(status.framing_scanned_bytes),
+    )?;
+    table.set("jsonParses", lua_count(status.json_parses))?;
+    table.set("jsonEncodes", lua_count(status.json_encodes))?;
+    table.set("jsonConversions", lua_count(status.json_conversions))?;
+    table.set("acceptAttempts", lua_count(status.accept_attempts))?;
+    table.set("acceptRetries", lua_count(status.accept_retries))?;
+    table.set("readAttempts", lua_count(status.read_attempts))?;
+    table.set("readRetries", lua_count(status.read_retries))?;
+    table.set("readBytes", lua_count(status.read_bytes))?;
+    table.set("writeAttempts", lua_count(status.write_attempts))?;
+    table.set("writeRetries", lua_count(status.write_retries))?;
+    table.set("writeBytes", lua_count(status.write_bytes))?;
+    table.set("setupFailures", lua_count(status.setup_failures))?;
+    table.set("messagesDeferred", lua_count(status.messages_deferred))?;
+    table.set("pollDeferred", lua_count(status.poll_deferred))?;
+    table.set(
+        "eventFramesDeferred",
+        lua_count(status.event_frames_deferred),
+    )?;
+    table.set("tickEpoch", lua_count(status.tick_epoch))?;
+    table.set("budgetLimit", lua_count(status.budget_limit))?;
+    table.set("budgetRemaining", lua_count(status.budget_remaining))?;
+    table.set("budgetTicks", lua_count(status.budget_ticks))?;
+    table.set("budgetDenials", lua_count(status.budget_denials))?;
+    table.set(
+        "budgetExhaustions",
+        lua_count(status.budget_exhaustions),
+    )?;
+    // Lua router-wide callback counters are filled by Mod.bridge.status();
+    // low-level PndmBridge has no router, so report zeroes rather than nil.
+    table.set("callbacksStarted", 0)?;
+    table.set("callbacksDeferred", 0)?;
+    table.set("callbacksRetiredSkipped", 0)?;
+    table.set("callbacksFailed", 0)?;
+    table.set("subscriptions", 0)?;
+    table.set(
+        "reason",
+        match &status.reason {
+            Some(reason) => Value::String(lua.create_string(reason)?),
+            None => Value::Nil,
+        },
+    )?;
+    Ok(table)
+}
+
+fn json_number_to_lua(value: &serde_json::Number) -> Value {
+    if let Some(value) = value.as_i64() {
+        Value::Integer(value)
+    } else if let Some(value) = value.as_u64() {
+        if value <= i64::MAX as u64 {
+            Value::Integer(value as i64)
+        } else {
+            Value::Number(value as f64)
+        }
+    } else {
+        match value.as_f64() {
+            Some(value) if value.is_finite() => Value::Number(value),
+            _ => Value::Nil,
+        }
+    }
+}
+
+fn json_to_lua(lua: &Lua, value: &serde_json::Value, depth: usize) -> mlua::Result<Value> {
+    if depth > 64 {
+        return Err(mlua::Error::RuntimeError(
+            "JSON nesting exceeds 64 levels".to_string(),
+        ));
+    }
+    Ok(match value {
+        serde_json::Value::Null => Value::Nil,
+        serde_json::Value::Bool(value) => Value::Boolean(*value),
+        serde_json::Value::Number(value) => json_number_to_lua(value),
+        serde_json::Value::String(value) => Value::String(lua.create_string(value)?),
+        serde_json::Value::Array(items) => {
+            let table = lua.create_table()?;
+            for (index, item) in items.iter().enumerate() {
+                table.set(index + 1, json_to_lua(lua, item, depth + 1)?)?;
+            }
+            Value::Table(table)
+        }
+        serde_json::Value::Object(entries) => {
+            let table = lua.create_table()?;
+            for (key, item) in entries {
+                table.set(key.as_str(), json_to_lua(lua, item, depth + 1)?)?;
+            }
+            Value::Table(table)
+        }
+    })
+}
+
+fn bridge_poll_to_lua(lua: &Lua, result: &bridge::BridgePollResult) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    let messages = lua.create_table()?;
+    for (index, message) in result.messages.iter().enumerate() {
+        let row = lua.create_table()?;
+        row.set("topic", message.topic.as_str())?;
+        row.set("data", json_to_lua(lua, &message.data, 0)?)?;
+        row.set("clientId", lua_count(message.client_id))?;
+        row.set("frameBytes", lua_count(message.frame_bytes as u64))?;
+        messages.set(index + 1, row)?;
+    }
+    table.set("messages", messages)?;
+    Ok(table)
+}
+
+/// Game-thread tick pump for `PndmBridge`.
+///
+/// Called from `pndm-loader`'s tick observer next to `pump_net()`.  It does zero
+/// Lua work when the bridge is disabled, idle, or no Lua pump callback is set.
+pub fn pump_bridge() {
+    if in_lua() {
+        return;
+    }
+    let Some(host) = current_host() else {
+        return;
+    };
+    let lua_pending = host.core.bridge_lua_pending.get();
+    let has_core_pending = !host.core.bridge_pending.borrow().is_empty();
+    if !lua_pending && !has_core_pending && !host.core.bridge.has_active_work() {
+        return;
+    }
+    let pump_key = host.core.bridge_pump.borrow().clone();
+    let Some(pump_key) = pump_key else {
+        return;
+    };
+    if !bridge::has_budget() {
+        return;
+    }
+    let mut messages = Vec::new();
+    let mut drained_pending = false;
+    if has_core_pending {
+        // Each earlier polled message is delivered as one bounded item in the
+        // current epoch; keep any remainder at the front of the FIFO.
+        drained_pending = true;
+        let mut pending = host.core.bridge_pending.borrow_mut();
+        while let Some(message) = pending.pop_front() {
+            if !bridge::spend_work(1) {
+                pending.push_front(message);
+                break;
+            }
+            let cost = 1u64.saturating_add(bridge::json_value_cost(&message.data));
+            bridge::charge_work(cost);
+            messages.push(message);
+        }
+    }
+    if messages.is_empty() && !lua_pending && !drained_pending {
+        messages = host.core.bridge.poll().messages;
+    }
+    if messages.is_empty() && !lua_pending {
+        return;
+    }
+    if !bridge::has_budget() && !drained_pending {
+        // Native poll spent the epoch on the message itself; keep the polled
+        // batch in FIFO order for the next tick.
+        let mut pending = host.core.bridge_pending.borrow_mut();
+        for message in messages.into_iter().rev() {
+            pending.push_front(message);
+        }
+        return;
+    }
+    let Ok(func) = host.lua.registry_value::<Function>(pump_key.as_ref()) else {
+        let mut pending = host.core.bridge_pending.borrow_mut();
+        for message in messages.into_iter().rev() {
+            pending.push_front(message);
+        }
+        return;
+    };
+    let batch = bridge::BridgePollResult { messages };
+    let Ok(table) = bridge_poll_to_lua(&host.lua, &batch) else {
+        let mut pending = host.core.bridge_pending.borrow_mut();
+        for message in batch.messages.into_iter().rev() {
+            pending.push_front(message);
+        }
+        return;
+    };
+    // Invoke the Lua pump callback even when `messages` is empty: the Lua
+    // router may have deferred handler work from an earlier tick and needs a
+    // quiescent dispatch call.  The callback start is charged to the current
+    // epoch; the first Lua handler start may consume the same positive
+    // allowance atomically so tiny limits still make progress.
+    let result = host.call_lua(func, vec![Value::Table(table)]);
+    bridge::charge_work(1);
+    if let Err(err) = result {
+        host.core.log(format!("PndmBridge pump failed: {err}"));
+    }
+}
+
+/// Set the per-tick bridge work allowance for the calling thread.
+///
+/// Tests inject small limits here; production keeps the default allowance.
+pub fn set_bridge_budget_limit(limit: u64) {
+    bridge::configure_budget_limit(limit);
 }
 
 fn net_bool_ok() -> MultiValue {
@@ -3862,10 +4300,19 @@ fn callable(lua: &Lua, core: Rc<Core>, handle: Handle, name: String) -> mlua::Re
                 core.backend.failed_lookup("function", object, &name);
                 runtime(err)
             })?;
+            // Lua's first result stays the UFunction return value.  Functions with
+            // `CPF_OutParm` parameters (ProjectWorldLocationToScreen,
+            // GetViewportSize, ...) append those values afterwards in declaration
+            // order.  Existing callers that read only the first result keep working.
+            let mut results = Vec::with_capacity(1 + result.out_params.len());
             match result.return_value {
-                Some(value) => bvalue_to_lua(lua, &core, value, None),
-                None => Ok(Value::Nil),
+                Some(value) => results.push(bvalue_to_lua(lua, &core, value, None)?),
+                None => results.push(Value::Nil),
             }
+            for value in result.out_params {
+                results.push(bvalue_to_lua(lua, &core, value, None)?);
+            }
+            Ok(MultiValue::from_vec(results))
         },
     )?))
 }

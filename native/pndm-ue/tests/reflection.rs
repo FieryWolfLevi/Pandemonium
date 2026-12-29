@@ -464,3 +464,106 @@ fn direct_path_lookup_stops_early_and_matches_indexed_lookup() {
         None
     );
 }
+
+struct RawMockNames {
+    names: HashMap<u32, String>,
+    by_name: HashMap<String, (u32, u32)>,
+    calls: RefCell<HashMap<u32, usize>>,
+}
+
+impl RawMockNames {
+    fn new(names: HashMap<u32, String>) -> Self {
+        let by_name = names
+            .iter()
+            .map(|(index, name)| (name.clone(), (*index, 0)))
+            .collect();
+        Self {
+            names,
+            by_name,
+            calls: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn calls(&self, comparison_index: u32) -> usize {
+        self.calls
+            .borrow()
+            .get(&comparison_index)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+impl NameSource for RawMockNames {
+    fn base_name(&self, comparison_index: u32) -> Option<String> {
+        *self.calls.borrow_mut().entry(comparison_index).or_insert(0) += 1;
+        self.names.get(&comparison_index).cloned()
+    }
+
+    fn find_name(&self, name: &str) -> Option<(u32, u32)> {
+        if name.is_empty() || name.eq_ignore_ascii_case("None") {
+            return Some((0, 0));
+        }
+        self.by_name.get(name).copied()
+    }
+}
+
+#[test]
+fn direct_path_lookup_uses_raw_name_keys_without_rendering_unmatched_objects() {
+    let mem = fixture();
+    let array = ObjectArray::new(&mem, GU, LAYOUT);
+    let mut reflection = Reflection::new(array, RawMockNames::new(names()));
+
+    let found = reflection.find_objects_by_paths_direct(&[
+        "/Script/CoreUObject.Object",
+        "/Script/CoreUObject.MyObj",
+    ]);
+    assert_eq!(
+        found,
+        vec![
+            Some(ObjPtr::from_raw(object_addr(1))),
+            Some(ObjPtr::from_raw(object_addr(3))),
+        ]
+    );
+    assert_eq!(
+        reflection.names().source().calls(4),
+        0,
+        "unmatched objects must be compared by raw FName key, not rendered"
+    );
+    // A raw-key candidate with the wrong path fails without rendering unrelated objects.
+    assert_eq!(
+        reflection.find_object_by_path_direct("/Script/Other.MyObj"),
+        None
+    );
+    assert_eq!(
+        reflection.names().source().calls(4),
+        0,
+        "a wrong-path candidate must not render unrelated objects"
+    );
+    assert_eq!(
+        reflection.names().source().calls(6),
+        0,
+        "a wrong-path candidate must not render unrelated objects"
+    );
+    // An unknown leaf name falls back to rendering; the result is still a miss.
+    assert_eq!(
+        reflection.find_object_by_path_direct("/Script/CoreUObject.Missing"),
+        None
+    );
+}
+
+#[test]
+fn path_memo_reuses_a_shared_outer_path_for_siblings() {
+    let mem = fixture();
+    let array = ObjectArray::new(&mem, GU, LAYOUT);
+    let mut reflection = Reflection::new(array, MockNames::new(names()));
+
+    let first = reflection.path_name(ObjPtr::from_raw(object_addr(3))).unwrap();
+    let second = reflection.path_name(ObjPtr::from_raw(object_addr(4))).unwrap();
+    assert_eq!(first, "/Script/CoreUObject.MyObj");
+    assert_eq!(second, "/Script/CoreUObject.Other");
+    assert_eq!(
+        reflection.names().source().calls(2),
+        1,
+        "the shared outer package path must be resolved once for both siblings"
+    );
+}

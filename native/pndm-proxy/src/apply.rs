@@ -984,6 +984,280 @@ mod tests {
         fs::write(pending.join("pending.json"), manifest).unwrap();
     }
 
+    /// The shim/updater transaction state quarantined by the public manual
+    /// recovery steps. Keep this list in sync with
+    /// `docs/MODDING.md#manual-loader-update`: settings, cache, live logs,
+    /// denylist, mods and saves are unrelated state and must stay in place.
+    const TRANSACTION_STATE: &[&str] = &[
+        "pending",
+        ".pending-old",
+        "previous",
+        "applying.json",
+        "boot.json",
+        "boot-ok",
+    ];
+
+    fn is_staging_temp_name(name: &str) -> bool {
+        let Some(rest) = name.strip_prefix(".pending-") else {
+            return false;
+        };
+        let mut parts = rest.split('-');
+        let (Some(pid), Some(nanos), Some(attempt), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        [
+            (pid, u32::MAX as u128),
+            (nanos, u128::MAX),
+            (attempt, u32::MAX as u128),
+        ]
+        .iter()
+        .all(|&(part, max)| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part.parse::<u128>().is_ok_and(|value| value <= max)
+        })
+            && pid.parse::<u32>().is_ok_and(|value| value != 0)
+    }
+
+    fn quarantine_update_transaction_state(root: &Path) -> PathBuf {
+        let update = loader_dir(root).join("update");
+        let quarantine = update.join(format!("manual-recovery-{}", now_unix()));
+        fs::create_dir_all(&quarantine).unwrap();
+        for &name in TRANSACTION_STATE {
+            let source = update.join(name);
+            if source.exists() {
+                fs::rename(&source, quarantine.join(name)).unwrap();
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&update) {
+            for entry in entries.filter_map(|entry| entry.ok()) {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if is_staging_temp_name(name) {
+                    fs::rename(entry.path(), quarantine.join(name)).unwrap();
+                }
+            }
+        }
+        quarantine
+    }
+
+    fn seed_stale_manual_recovery_state(root: &Path) -> (PathBuf, PathBuf) {
+        let dll = root.join("PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader.dll");
+        let loader = loader_dir(root);
+        let script = loader.join("Scripts/main.lua");
+        fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&dll, b"installed old loader").unwrap();
+        fs::write(&script, b"-- installed old script").unwrap();
+
+        let update = loader.join("update");
+        fs::create_dir_all(&update).unwrap();
+        fs::write(update.join("update.json"), b"{\"channel\":\"stable\"}").unwrap();
+        fs::write(update.join("update-cache.json"), b"{\"cached\":true}").unwrap();
+        fs::write(update.join("update-status.json"), b"{\"state\":\"staged\"}").unwrap();
+        fs::write(update.join("update.log"), b"update log").unwrap();
+        fs::write(update.join("shim.log"), b"shim log").unwrap();
+        fs::write(update.join("denylist"), b"1.1.1\n").unwrap();
+        fs::write(update.join("rollback.txt"), b"version: 1.1.0\n").unwrap();
+        fs::create_dir_all(loader.join("config")).unwrap();
+        fs::write(loader.join("config/state.json"), b"{\"enabled\":[]}").unwrap();
+        fs::create_dir_all(loader.join("cache")).unwrap();
+        fs::write(loader.join("cache/offsets.json"), b"{\"offsets\":true}").unwrap();
+        fs::write(loader.join("install.json"), b"{\"version\":\"1.1.1\"}").unwrap();
+        fs::create_dir_all(root.join("Mods/Canary")).unwrap();
+        fs::write(root.join("Mods/Canary/mod.json"), b"{\"id\":\"Canary\"}").unwrap();
+        fs::create_dir_all(root.join("Saves")).unwrap();
+        fs::write(root.join("Saves/slot1.sav"), b"save canary").unwrap();
+
+        let stale_zip = stored_zip("Scripts/main.lua", b"-- stale staged script");
+        write_pending(
+            root,
+            "1.2.0",
+            &[
+                (
+                    "PandemoniumLoader.dll",
+                    "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/",
+                    b"stale staged loader",
+                    false,
+                ),
+                (
+                    "loader-scripts.zip",
+                    "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/",
+                    &stale_zip,
+                    true,
+                ),
+            ],
+        );
+        prepare(root); // installs stale 1.2.0; previous now holds old files
+        assert_eq!(fs::read(&dll).unwrap(), b"stale staged loader");
+        prepare(root); // failed boot: no boot-ok, attempts reaches two
+        assert_eq!(
+            read_state(&update.join("boot.json")).unwrap().attempts,
+            MAX_BOOT_ATTEMPTS
+        );
+        // Leave a new stale pending behind after the failed boot.
+        write_pending(
+            root,
+            "1.2.0",
+            &[
+                (
+                    "PandemoniumLoader.dll",
+                    "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/",
+                    b"stale staged loader",
+                    false,
+                ),
+                (
+                    "loader-scripts.zip",
+                    "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/",
+                    &stale_zip,
+                    true,
+                ),
+            ],
+        );
+        (dll, script)
+    }
+
+    fn assert_manual_recovery_canaries(root: &Path) {
+        let loader = loader_dir(root);
+        let update = loader.join("update");
+        assert_eq!(
+            fs::read(update.join("update.json")).unwrap(),
+            b"{\"channel\":\"stable\"}"
+        );
+        assert_eq!(
+            fs::read(update.join("update-cache.json")).unwrap(),
+            b"{\"cached\":true}"
+        );
+        assert_eq!(
+            fs::read(update.join("update-status.json")).unwrap(),
+            b"{\"state\":\"staged\"}"
+        );
+        assert_eq!(fs::read(update.join("update.log")).unwrap(), b"update log");
+        assert_eq!(fs::read(update.join("shim.log")).unwrap(), b"shim log");
+        assert_eq!(fs::read(update.join("denylist")).unwrap(), b"1.1.1\n");
+        assert_eq!(
+            fs::read(loader.join("config/state.json")).unwrap(),
+            b"{\"enabled\":[]}"
+        );
+        assert_eq!(
+            fs::read(loader.join("cache/offsets.json")).unwrap(),
+            b"{\"offsets\":true}"
+        );
+        assert_eq!(
+            fs::read(loader.join("install.json")).unwrap(),
+            b"{\"version\":\"1.1.1\"}"
+        );
+        assert_eq!(
+            fs::read(root.join("Mods/Canary/mod.json")).unwrap(),
+            b"{\"id\":\"Canary\"}"
+        );
+        assert_eq!(
+            fs::read(root.join("Saves/slot1.sav")).unwrap(),
+            b"save canary"
+        );
+    }
+
+    #[test]
+    fn documented_cold_manual_recovery_preserves_newer_files_and_state() {
+        let temp = TempDir::new("manual-recovery");
+        let root = temp.path();
+        let (dll, script) = seed_stale_manual_recovery_state(root);
+
+        let update = loader_dir(root).join("update");
+        fs::write(
+            update.join("applying.json"),
+            fs::read(update.join("boot.json")).unwrap(),
+        )
+        .unwrap();
+        fs::write(update.join("boot-ok"), b"").unwrap();
+        fs::create_dir(update.join(".pending-old")).unwrap();
+        fs::create_dir(update.join(".pending-4242-123456-0")).unwrap();
+        fs::write(update.join(".pending-4242-123456-0/stale.bin"), b"stale").unwrap();
+
+        let quarantine = quarantine_update_transaction_state(root);
+        assert!(quarantine.join(".pending-old").is_dir());
+        assert!(quarantine.join(".pending-4242-123456-0/stale.bin").is_file());
+        assert!(!update.join(".pending-4242-123456-0").exists());
+        assert!(quarantine.join("pending/pending.json").is_file());
+        assert!(quarantine.join("applying.json").is_file());
+        assert!(quarantine.join("boot-ok").is_file());
+        assert!(quarantine
+            .join("previous/PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader.dll")
+            .is_file());
+        assert_eq!(
+            read_state(&quarantine.join("boot.json")).unwrap().attempts,
+            MAX_BOOT_ATTEMPTS
+        );
+        let pending = fs::read_to_string(quarantine.join("pending/pending.json")).unwrap();
+        assert!(pending.contains("\"version\":\"1.2.0\""), "{pending}");
+
+        fs::write(&dll, b"manual newer loader").unwrap();
+        fs::write(&script, b"-- manual newer script").unwrap();
+        let report = prepare(root);
+        assert!(report.applied.is_none(), "{:?}", report.actions);
+        assert!(!report.rolled_back, "{:?}", report.actions);
+        assert_eq!(fs::read(&dll).unwrap(), b"manual newer loader");
+        assert_eq!(fs::read(&script).unwrap(), b"-- manual newer script");
+        assert!(quarantine.is_dir());
+        assert_manual_recovery_canaries(root);
+        assert!(!update.join("pending").exists());
+        assert!(!update.join("previous").exists());
+        assert!(!update.join("applying.json").exists());
+        assert!(!update.join("boot.json").exists());
+        assert!(!update.join("boot-ok").exists());
+        assert_eq!(fs::read(update.join("rollback.txt")).unwrap(), b"version: 1.1.0\n");
+    }
+
+    #[test]
+    fn unquarantined_failed_boot_overwrites_newer_manual_files() {
+        let temp = TempDir::new("manual-recovery-control");
+        let root = temp.path();
+        let (dll, script) = seed_stale_manual_recovery_state(root);
+
+        fs::write(&dll, b"manual newer loader").unwrap();
+        fs::write(&script, b"-- manual newer script").unwrap();
+
+        let report = prepare(root);
+        assert!(report.rolled_back, "{:?}", report.actions);
+        assert_eq!(fs::read(&dll).unwrap(), b"installed old loader");
+        assert_eq!(fs::read(&script).unwrap(), b"-- installed old script");
+        assert!(!loader_dir(root).join("update/pending").exists());
+        assert!(!loader_dir(root).join("update/boot.json").exists());
+    }
+
+    #[test]
+    fn unquarantined_stale_pending_replaces_newer_manual_files() {
+        let temp = TempDir::new("manual-recovery-pending-control");
+        let root = temp.path();
+        let dll = root.join("PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader.dll");
+        fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        fs::write(&dll, b"installed old loader").unwrap();
+        write_pending(
+            root,
+            "1.2.0",
+            &[(
+                "PandemoniumLoader.dll",
+                "PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/",
+                b"stale staged loader",
+                false,
+            )],
+        );
+        fs::write(&dll, b"manual newer loader").unwrap();
+
+        let report = prepare(root);
+        assert_eq!(
+            report.applied.as_deref(),
+            Some("1.2.0"),
+            "{:?}",
+            report.actions
+        );
+        assert_eq!(fs::read(&dll).unwrap(), b"stale staged loader");
+    }
+
     #[test]
     fn derives_game_root_from_binaries_win64() {
         let root = Path::new("/games/Pandemonium");

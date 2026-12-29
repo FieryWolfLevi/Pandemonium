@@ -599,7 +599,16 @@ end)
 -----------------------------------------------------------------------------------------------
 T.test("modes: stop closes the active isolated session and is idempotent", function()
     local prevFind = rawget(_G, "FindFirstOf")
+    local prevReg = rawget(_G, "RegisterHook")
+    local prevUnreg = rawget(_G, "UnregisterHook")
+    local hooks, nextId = {}, 1
     rawset(_G, "FindFirstOf", nil)
+    rawset(_G, "RegisterHook", function(path, fn)
+        local id = nextId; nextId = nextId + 1
+        hooks[id] = { path = path, fn = fn }
+        return id
+    end)
+    rawset(_G, "UnregisterHook", function(id) hooks[id] = nil; return true end)
     local m, Mod = makeEnv("ModesStop", { storageRoot = T.tmpdir() })
     T.eq(Mod.modes.add({ id = "sprint", name = "Sprint", rounds = 10, level = 2, startCoins = 25, save = "sandbox" }), true)
     local session = assert(Mod.modes.launch("sprint"))
@@ -610,7 +619,10 @@ T.test("modes: stop closes the active isolated session and is idempotent", funct
     T.eq(Mod.modes.active(), nil)
     T.eq(Mod.modes.stop(), true)
     T.eq(Mod.modes.launch("unknown"), nil)
+    T.eq(next(hooks), nil)
     rawset(_G, "FindFirstOf", prevFind)
+    rawset(_G, "RegisterHook", prevReg)
+    rawset(_G, "UnregisterHook", prevUnreg)
     disable(m)
 end)
 

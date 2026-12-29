@@ -1,4 +1,5 @@
 local ownership = require("core.ownership")
+local inputOwnership = require("core.input_ownership")
 local json = require("core.json")
 local settingsMod = require("core.settings")
 -- Public PandemoniumAPI -- semver + deprecation policy apply.
@@ -23,10 +24,21 @@ local titleRegistrations = {}
 local titleCustomizations = {}
 local currentTitleWidget = nil
 
+local function recordAlive(record)
+    if record.alive ~= nil then
+        if type(record.alive) == "function" then
+            local ok, value = pcall(record.alive)
+            return ok and value == true
+        end
+        return record.alive == true
+    end
+    return ownership.alive(record.mod)
+end
+
 local function activeTitleEntries()
     local entries = {}
     for _, record in ipairs(titleRegistrations) do
-        if record.active and record.mod.enabled ~= false then entries[#entries + 1] = record.entry end
+        if record.active and recordAlive(record) then entries[#entries + 1] = record.entry end
     end
     local position = {}
     for i, entry in ipairs(entries) do position[entry] = i end
@@ -51,7 +63,7 @@ end
 local function applyTitleCustomizations(widget)
     if widget == nil then return end
     for _, rec in ipairs(titleCustomizations) do
-        if rec.active and rec.mod.enabled ~= false and type(rec.apply) == "function" then
+        if rec.active and recordAlive(rec) and type(rec.apply) == "function" then
             pcall(rec.apply, widget)
         end
     end
@@ -1026,7 +1038,8 @@ local function registerButton(inst, btn, fn)
     local map = rawget(_G, "__PNDM_UI_WIDGET_BUTTONS")
     if type(map) ~= "table" then map = {}; rawset(_G, "__PNDM_UI_WIDGET_BUTTONS", map) end
     local function wrapped()
-        if inst.mod.enabled == false then return end
+        if type(inst.alive) == "function" and not inst.alive() then return end
+        if type(inst.alive) ~= "function" and inst.mod.enabled == false then return end
         local okc, err = pcall(fn)
         if not okc then inst:warn("callback", "UI callback failed: %s", tostring(err)) end
     end
@@ -1291,140 +1304,7 @@ end
 -- input / pause (best effort)
 ---------------------------------------------------------------------------------------------------
 
-local INPUT = { leases = {} }
 local PAUSE = { count = 0, prev = false, changed = false, world = nil }
-
-local function titleVisible()
-    local f = rawget(_G, "FindAllOf")
-    if type(f) ~= "function" then return false end
-    local ok, list = pcall(f, "WB_Title_C")
-    if not ok or type(list) ~= "table" then return false end
-    for _, w in ipairs(list) do
-        if valid(w) then
-            local oki, inVp = pcall(function() return w:IsInViewport() end)
-            if oki and inVp then return true end
-        end
-    end
-    return false
-end
-
-local function setInputModeGameAndUI(wbl, pc, host)
-    if type(wbl.SetInputMode_GameAndUIEx) == "function" then
-        return wbl:SetInputMode_GameAndUIEx(pc, host, 0, false, false)
-    end
-    return wbl:SetInputModeGameAndUI(pc, host, 0, false)
-end
-
-local function setInputModeGameOnly(wbl, pc)
-    if type(wbl.SetInputMode_GameOnly) == "function" then
-        return wbl:SetInputMode_GameOnly(pc, false)
-    end
-    return wbl:SetInputModeGameOnly(pc)
-end
-
-local function focusWidget(host, pc)
-    if not valid(host) then return end
-    -- UserWidget defaults to non-focusable, which makes SetUserFocus/SetKeyboardFocus no-ops.
-    pcall(function() host.bIsFocusable = true end)
-    if valid(pc) and type(host.SetUserFocus) == "function" then
-        pcall(function() host:SetUserFocus(pc) end)
-    end
-    if type(host.SetKeyboardFocus) == "function" then
-        pcall(function() host:SetKeyboardFocus() end)
-    end
-end
-
-local function setMouseCursor(pc, show)
-    if type(pc.SetShowMouseCursor) == "function" then
-        local ok, res, err = pcall(pc.SetShowMouseCursor, pc, show)
-        if ok and res ~= false then return true end
-        if ok and res == false then return false, err end
-    end
-    local ok, err = pcall(function() pc.bShowMouseCursor = show end)
-    if not ok then return false, tostring(err) end
-    return true
-end
-
-local function acquireInput(host)
-    local pc = firstOf("PlayerController")
-    if not valid(pc) then return nil end
-    local leases = INPUT.leases
-    if #leases == 0 then
-        INPUT.pc = pc
-        local ok, cursor = pcall(function() return pc.bShowMouseCursor end)
-        INPUT.cursor = ok and cursor
-        INPUT.cursorKnown = ok and type(cursor) == "boolean"
-        INPUT.cursorChanged = ownership.run(function() return setMouseCursor(pc, true) end)
-        INPUT.modeSet = false
-    end
-    local lease = { host = host }
-    leases[#leases + 1] = lease
-    if not titleVisible() then
-        local wbl = findObject(PATHS.widgetBlueprintLibrary)
-        if valid(wbl) then
-            local ok = ownership.run(function() return setInputModeGameAndUI(wbl, pc, host) end)
-            INPUT.modeSet = INPUT.modeSet or ok
-        end
-    end
-    focusWidget(host, pc)
-    return lease
-end
-
-local function releaseInput(lease)
-    local leases = INPUT.leases
-    local top = leases[#leases] == lease
-    for i = #leases, 1, -1 do
-        if leases[i] == lease then table.remove(leases, i); break end
-    end
-    if not top then return true end
-    local pc, nextLease = INPUT.pc, leases[#leases]
-    local undo = {}
-    if valid(pc) then
-        if not nextLease and INPUT.cursorChanged then
-            undo[#undo + 1] = function()
-                if not INPUT.cursorKnown then return false, "original mouse cursor visibility is unknown" end
-                return setMouseCursor(pc, INPUT.cursor)
-            end
-        end
-        if INPUT.modeSet then
-            undo[#undo + 1] = function()
-                local wbl = findObject(PATHS.widgetBlueprintLibrary)
-                if not valid(wbl) then return false, "input mode library is unavailable" end
-                if nextLease and valid(nextLease.host) then
-                    local ok, err = setInputModeGameAndUI(wbl, pc, nextLease.host)
-                    focusWidget(nextLease.host, pc)
-                    return ok, err
-                end
-                return setInputModeGameOnly(wbl, pc)
-            end
-        end
-    end
-    local ok, err = ownership.drain(undo)
-    if nextLease and valid(nextLease.host) then focusWidget(nextLease.host, pc) end
-    if not nextLease then INPUT.pc, INPUT.modeSet = nil, false end
-    return ok, err
-end
-
-local function ownUiState(inst, label, release)
-    local active = true
-    local function undo()
-        if not active then return true end
-        active = false
-        return ownership.run(release)
-    end
-    ownership.defer(inst.mod, label, undo)
-    return function()
-        local ok, err = undo()
-        if not ok then ownership.failed(inst.mod, label, err) end
-        return ok, err
-    end
-end
-
-local function holdInput(inst, host)
-    local lease = acquireInput(host)
-    if not lease then return nil end
-    return ownUiState(inst, "UI focus", function() return releaseInput(lease) end)
-end
 
 local function acquirePause()
     local world = firstOf("World")
@@ -1453,6 +1333,58 @@ local function releasePause()
     if not valid(world) then return true end
     if not valid(gs) then return false, "gameplay statics unavailable" end
     return gs:SetGamePaused(world, PAUSE.prev)
+end
+
+local function activateWidget(w)
+    if not valid(w) then return false end
+    local ok, name = pcall(function() return w:GetFullName() end)
+    if not ok or type(name) ~= "string" then return false end
+    local map = rawget(_G, "__PNDM_UI_WIDGET_BUTTONS")
+    local fn = type(map) == "table" and map[name] or nil
+    if type(fn) ~= "function" then return false end
+    local okCall, err = pcall(fn)
+    if not okCall then return false, err end
+    return true
+end
+
+local function ownUiState(inst, label, release)
+    local active = true
+    local function undo()
+        if not active then return true end
+        active = false
+        return ownership.run(release)
+    end
+    ownership.defer(inst.mod, label, undo)
+    return function()
+        local ok, err = undo()
+        if not ok then ownership.failed(inst.mod, label, err) end
+        return ok, err
+    end
+end
+
+local function holdInput(inst, host, context)
+    context = type(context) == "table" and context or {}
+    local lease, err = inputOwnership.shared:acquire({
+        owner = inst,
+        reason = context.reason or ("Mod UI " .. tostring(inst.id)),
+        kind = context.kind or "panel",
+        host = host,
+        getFocusables = context.getFocusables,
+        activate = context.activate or activateWidget,
+        onBack = context.onBack,
+        onLost = context.onLost,
+        focusFirst = context.focusFirst == true,
+        maxSeconds = context.maxSeconds,
+    })
+    if not lease then
+        if err then inst:warn("input", "modal input unavailable: %s", tostring(err)) end
+        return nil, nil
+    end
+    if context.onBack == nil then lease.onBack = nil end
+    local release = ownUiState(inst, context.label or "UI focus", function()
+        return inputOwnership.shared:release(lease)
+    end)
+    return release, lease
 end
 
 local function holdPause(inst)
@@ -1766,6 +1698,12 @@ local function newButton(p, text, w, h, fn, fontSize, style)
     return btn
 end
 
+local function addFocusable(p, w)
+    if w ~= nil and valid(w) and type(p._focusables) == "table" then
+        p._focusables[#p._focusables + 1] = w
+    end
+end
+
 local function rowFailure(p, row, err)
     p._inst:warn("row_" .. tostring(row.kind), "could not build %s row: %s", tostring(row.kind), tostring(err))
     local ok, tb = pcall(makeText, p._tree, tostring(row.label or row.text or row.kind), 20, GREY, { wrap = true })
@@ -1788,6 +1726,7 @@ local function buildButtonRow(p, row)
         -- Structural changes made by the callback already render themselves.
     end, nil, style)
     if btn then
+        addFocusable(p, btn)
         addV(p._rows, btn, 8)
         -- Attaching constructs the Slate element and can reapply the native template style,
         -- so apply the fresh reflected style again after attachment.
@@ -1865,6 +1804,7 @@ local function buildCheckboxRow(p, row)
     end, nil, style)
     ref.button = bg
     if bg then
+        addFocusable(p, bg)
         local slot = ov:AddChildToOverlay(bg)
         if slot then
             slot:SetHorizontalAlignment(HA_FILL)
@@ -1991,8 +1931,8 @@ local function buildSliderRow(p, row)
         applyValue(M.bumpSlider(p._state, row.id, n))
     end
 
-    local minus = newButton(p, "<", 50, 44, function() change(-1) end, 18) or
-        makeText(p._tree, "<", 18, GREY)
+    local minus = newButton(p, "<", 50, 44, function() change(-1) end, 18)
+    if minus then addFocusable(p, minus) else minus = makeText(p._tree, "<", 18, GREY) end
     addH(hb, minus, 6)
     local sl = mk("Slider", p._tree)
     pcall(function()
@@ -2006,8 +1946,8 @@ local function buildSliderRow(p, row)
     if ss then pcall(function() ss:SetSize({ Value = 1, SizeRule = 1 }) end) end
     local valueText = makeText(p._tree, fmtNumber(row.value), 20, WHITE, { center = true, minWidth = 54 })
     addH(hb, valueText, 6)
-    local plus = newButton(p, ">", 50, 44, function() change(1) end, 18) or
-        makeText(p._tree, ">", 18, GREY)
+    local plus = newButton(p, ">", 50, 44, function() change(1) end, 18)
+    if plus then addFocusable(p, plus) else plus = makeText(p._tree, ">", 18, GREY) end
     addH(hb, plus)
     addV(p._rows, hb, 8)
     p._rowRefs[row.id] = { row = row, kind = "slider", hb = hb, slider = sl,
@@ -2038,6 +1978,7 @@ local function renderPanelUnsafe(p)
     clearCheckboxBinds(p)
     clearButtons(p)
     p._rowRefs = {}
+    p._focusables = {}
     pcall(function() p._content:ClearChildren() end)
     local o = st.opts
     if o.title and not p._themeTitleManaged then
@@ -2065,6 +2006,7 @@ renderPanel = function(p)
         p._inst:warn("render", "Mod.ui.panel rendering failed: %s", tostring(built))
         return false
     end
+    if built and p._lease then inputOwnership.shared:refresh(p._lease) end
     return built, err
 end
 
@@ -2074,7 +2016,7 @@ local function createPanel(inst, opts)
     emitWarnings(inst, warnings, "panel" .. tostring(inst.panelSeq))
     local st = { opts = o, rows = {}, nextId = 1, visible = not o.hidden, destroyed = false }
     local p = { _state = st, _inst = inst, _buttonKeys = {}, _sliderBinds = {}, _checkboxBinds = {},
-        _rowRefs = {}, _updatingSliders = {}, _updatingCheckboxes = {} }
+        _rowRefs = {}, _focusables = {}, _updatingSliders = {}, _updatingCheckboxes = {} }
 
     function p:text(s)
         if not st.destroyed then
@@ -2090,6 +2032,16 @@ local function createPanel(inst, opts)
             emitWarnings(inst, rowWarnings, "row" .. tostring(row and row.id or "?"))
             if st.visible then renderPanel(p) end
         end
+        return p
+    end
+
+    function p:clear(title)
+        if st.destroyed then return p end
+        st.rows = {}
+        p._rowRefs = {}
+        clearButtons(p)
+        if title ~= nil then st.opts.title = title end
+        if st.visible then renderPanel(p) end
         return p
     end
 
@@ -2115,7 +2067,22 @@ local function createPanel(inst, opts)
         st.visible = true
         local built = renderPanel(p)
         if built and not p._inputHeld and st.opts.input then
-            p._inputHeld = holdInput(inst, p._host)
+            p._inputHeld, p._lease = holdInput(inst, p._host, {
+                reason = "Mod UI " .. tostring(st.opts.title or "panel"),
+                kind = "panel",
+                focusFirst = true,
+                getFocusables = function() return p._focusables end,
+                activate = activateWidget,
+                onBack = function()
+                    if not st.destroyed and st.visible then p:hide() end
+                end,
+                onLost = function()
+                    if st.destroyed then return end
+                    st.visible = false
+                    p._inputHeld, p._lease = nil, nil
+                    if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
+                end,
+            })
         end
         if built and st.opts.pause and not p._pauseHeld then
             p._pauseHeld = holdPause(inst)
@@ -2130,6 +2097,7 @@ local function createPanel(inst, opts)
         clearSliderBinds(p)
         clearCheckboxBinds(p)
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
+        p._lease = nil
         if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then pcall(function() p._host:SetVisibility(VIS_COLLAPSED) end) end
         return p
@@ -2144,6 +2112,8 @@ local function createPanel(inst, opts)
         clearButtons(p)
         p._rowRefs = {}
         if p._inputHeld then p._inputHeld(); p._inputHeld = false end
+        p._lease = nil
+        p._focusables = {}
         if p._pauseHeld then p._pauseHeld(); p._pauseHeld = false end
         if valid(p._host) then
             pcall(function() p._host:RemoveFromViewport() end)
@@ -2160,7 +2130,7 @@ local function createPanel(inst, opts)
     function p:isDestroyed() return st.destroyed end
 
     inst.owned[p] = true
-    if st.visible and inst.mod.enabled ~= false then p:show() end
+    if st.visible and ((type(inst.alive) == "function" and inst.alive()) or (type(inst.alive) ~= "function" and inst.mod.enabled ~= false)) then p:show() end
     return p
 end
 
@@ -2353,7 +2323,7 @@ end
 
 local function createMessage(inst, title, text, buttons, fn, opts)
     opts = type(opts) == "table" and opts or {}
-    local msg = { _inst = inst, _closed = false, _chosen = false, _buttonKeys = {} }
+    local msg = { _inst = inst, _closed = false, _chosen = false, _buttonKeys = {}, _focusables = {} }
     local list = M.normalizeButtons(buttons)
 
     local function close()
@@ -2362,6 +2332,8 @@ local function createMessage(inst, title, text, buttons, fn, opts)
         for _, key in ipairs(msg._buttonKeys) do unregisterButton(inst, key) end
         msg._buttonKeys = {}
         if msg._inputHeld then msg._inputHeld(); msg._inputHeld = false end
+        msg._lease = nil
+        msg._focusables = {}
         if msg._pauseHeld then msg._pauseHeld(); msg._pauseHeld = false end
         if valid(msg._host) then
             pcall(function() msg._host:RemoveFromViewport() end)
@@ -2416,6 +2388,7 @@ local function createMessage(inst, title, text, buttons, fn, opts)
             end
             local nb, key = makeNavButton(inst, host, b.label, btnW, 48, choose)
             if key then msg._buttonKeys[#msg._buttonKeys + 1] = key end
+            if nb then addFocusable(msg, nb) end
             if opts.vertical then
                 if nb then addV(btnBox, nb, 8, false, HA_CENTER) else addV(btnBox, makeText(tree, "[ " .. b.label .. " ]", 21, WHITE), 8, false, HA_CENTER) end
             else
@@ -2426,7 +2399,16 @@ local function createMessage(inst, title, text, buttons, fn, opts)
 
         if not addToViewport(host, finite(opts.z, 20000)) then error("AddToViewport failed") end
         pcall(function() host:SetVisibility(VIS_SELFHITINVIS) end)
-        if opts.input ~= false then msg._inputHeld = holdInput(inst, host) end
+        if opts.input ~= false then
+            msg._inputHeld, msg._lease = holdInput(inst, host, {
+                reason = "Mod UI message " .. tostring(title or ""),
+                kind = "message",
+                getFocusables = function() return msg._focusables end,
+                activate = activateWidget,
+                onBack = function() close() end,
+                onLost = function() close() end,
+            })
+        end
         if opts.pause ~= false then msg._pauseHeld = holdPause(inst) end
     end)
     if not ok then
@@ -2439,11 +2421,608 @@ local function createMessage(inst, title, text, buttons, fn, opts)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- non-title menu injection (Pause Menu: WB_GameMenu_C, Growth Screen: WB_GameOver_C)
+---------------------------------------------------------------------------------------------------
+
+local MENU_TARGETS = {
+    pause = {
+        label = "Pause Menu",
+        classes = { "WB_GameMenu_C", "BCS_GameMenuWidget" },
+        containerProps = { "ButtonBox", "MenuButtons", "NavBox" },
+        buttonProps = { "SettingButton", "TrickListButton", "QuitButton", "Exit", "BackButton" },
+    },
+    growth = {
+        label = "Growth Screen",
+        classes = { "WB_GameOver_C", "BCS_GrowthScreenWidget" },
+        containerProps = { "VerticalBox_StatusUpRoot", "VerticalBox_67" },
+        buttonProps = { "SkipButton" },
+    },
+}
+
+local menuRegistrations = {}
+local menuSequence = 0
+local function menuAttachedList(record)
+    record.attachments = record.attachments or {}
+    return record.attachments
+end
+
+local function menuWidgetIdentity(w)
+    if not valid(w) then return nil end
+    local addr, name = "?", "?"
+    pcall(function() addr = tostring(w:GetAddress()) end)
+    pcall(function() name = tostring(w:GetFullName()) end)
+    return name .. "@" .. addr
+end
+
+local function menuClassIdentity(w)
+    local names, paths = {}, {}
+    pcall(function()
+        local c = w:GetClass()
+        if valid(c) then
+            local ok1, n = pcall(function() return c:GetFName():ToString() end)
+            if ok1 and type(n) == "string" then names[#names + 1] = n end
+            local ok2, p = pcall(function() return c:GetPathName() end)
+            if ok2 and type(p) == "string" then paths[#paths + 1] = p end
+        end
+    end)
+    -- Object name is only a leaf name fallback; never use GetFullName because nested
+    -- UserWidget children include their parent screen path there and would false-match.
+    pcall(function()
+        local n = w:GetName()
+        if type(n) == "string" then names[#names + 1] = n end
+    end)
+    return names, paths
+end
+
+local function menuClassMatches(names, paths, kind)
+    for _, n in ipairs(names) do
+        if kind == "pause" then
+            if n == "WB_GameMenu_C" or n == "BCS_GameMenuWidget"
+                or n:match("^WB_GameMenu_C_%d+$") or n:match("^Default__WB_GameMenu_C$") then
+                return true
+            end
+        else
+            if n == "WB_GameOver_C" or n == "BCS_GrowthScreenWidget"
+                or n:match("^WB_GameOver_C_%d+$") or n:match("^Default__WB_GameOver_C$") then
+                return true
+            end
+        end
+    end
+    for _, p in ipairs(paths) do
+        if kind == "pause" then
+            if p:match("%.WB_GameMenu_C$") or p:match("%.BCS_GameMenuWidget$")
+                or p:find("/Game/Bacchus/Art/UI/GameMenu/WB_GameMenu.", 1, true) then
+                return true
+            end
+        else
+            if p:match("%.WB_GameOver_C$") or p:match("%.BCS_GrowthScreenWidget$")
+                or p:find("/Game/Bacchus/Art/UI/GameOver/WB_GameOver.", 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function classifyMenuWidget(w)
+    if not valid(w) then return nil end
+    local okn, name = pcall(function() return w:GetName() end)
+    if okn and (name == "Default__WB_GameMenu_C" or name == "Default__WB_GameOver_C") then return nil end
+    local names, paths = menuClassIdentity(w)
+    if menuClassMatches(names, paths, "pause") then return "pause" end
+    if menuClassMatches(names, paths, "growth") then return "growth" end
+    return nil
+end
+
+local function isPanel(w)
+    if not valid(w) then return false end
+    for _, method in ipairs({ "AddChildToCanvas", "AddChildToVerticalBox", "AddChildToHorizontalBox" }) do
+        local ok, fn = pcall(function() return w[method] end)
+        if ok and type(fn) == "function" then return true end
+    end
+    return false
+end
+
+local function findMenuContainer(widget, menuName)
+    local def = MENU_TARGETS[menuName]
+    for _, prop in ipairs(def.containerProps or {}) do
+        local ok, candidate = pcall(function() return widget[prop] end)
+        if ok and isPanel(candidate) then return candidate end
+    end
+    for _, prop in ipairs(def.buttonProps or {}) do
+        local ok, button = pcall(function() return widget[prop] end)
+        if ok and valid(button) then
+            local okp, parent = pcall(function() return button:GetParent() end)
+            if okp and isPanel(parent) then return parent end
+        end
+    end
+    local okT, tree = pcall(function() return widget.WidgetTree end)
+    if okT and valid(tree) then
+        local okR, root = pcall(function() return tree.RootWidget end)
+        if okR and isPanel(root) then return root end
+        local found
+        walkWidgets(root, function(w)
+            if isPanel(w) and widgetClassName(w) ~= "UINavButtonBase" then found = w; return true end
+            return false
+        end, 0)
+        if isPanel(found) then return found end
+    end
+    return nil
+end
+
+local function addInjectedChild(container, child)
+    local cls = widgetClassName(container)
+    local attempts = {}
+    if cls == "CanvasPanel" then attempts[#attempts + 1] = "AddChildToCanvas" end
+    if cls == "VerticalBox" then attempts[#attempts + 1] = "AddChildToVerticalBox" end
+    if cls == "HorizontalBox" then attempts[#attempts + 1] = "AddChildToHorizontalBox" end
+    attempts[#attempts + 1] = "AddChildToVerticalBox"
+    attempts[#attempts + 1] = "AddChildToHorizontalBox"
+    attempts[#attempts + 1] = "AddChildToCanvas"
+    attempts[#attempts + 1] = "AddChild"
+    local lastError
+    for _, method in ipairs(attempts) do
+        local ok, slot = pcall(function() return container[method](container, child) end)
+        if ok and slot ~= nil and slot ~= false then
+            return slot
+        end
+        if not ok then lastError = method .. ": " .. tostring(slot) end
+    end
+    return nil, lastError or "no child-add method succeeded"
+end
+
+local function registerMenuButton(inst, targetWidget, label, text, fontSize, handler)
+    local btn, key = makeNavButton(inst, targetWidget, text, 280, 44, function()
+        if inst.mod.enabled == false then return end
+        local ok, err = pcall(handler)
+        if not ok then inst:warn("menu_callback", "menu button '%s' handler failed: %s", tostring(label), tostring(err)) end
+    end, fontSize or 18)
+    return btn, key
+end
+
+local function cleanupMenuAttachment(inst, att)
+    for _, key in ipairs(att.keys or {}) do
+        unregisterButton(inst, key)
+    end
+    att.keys = {}
+    if valid(att.root) then
+        local ok, err = pcall(function() att.root:RemoveFromParent() end)
+        if not ok then return false, tostring(err) end
+    end
+    att.removed = true
+    return true
+end
+
+local function cleanupMenuRecord(record)
+    local failure
+    local list = menuAttachedList(record)
+    for i = #list, 1, -1 do
+        local att = list[i]
+        local ok, err = cleanupMenuAttachment(record.inst, att)
+        if ok then
+            table.remove(list, i)
+        else
+            failure = failure or tostring(err)
+        end
+    end
+    if failure then return false, failure end
+    return true
+end
+
+local function removeMenuRegistration(record)
+    if not record.active and #menuAttachedList(record) == 0 then return true end
+    record.pendingRemoval = true
+    local ok, err = cleanupMenuRecord(record)
+    if not ok then return false, err end
+    record.pendingRemoval = false
+    record.removed = true
+    if record.active then
+        record.active = false
+        if record.handle then record.handle.active = false end
+        for i = #menuRegistrations, 1, -1 do
+            if menuRegistrations[i] == record then table.remove(menuRegistrations, i) end
+        end
+    end
+    return true
+end
+
+local function menuText(inst, value)
+    if value == nil then return nil end
+    local lang = inst and inst.Mod and inst.Mod.lang
+    if lang and type(lang.t) == "function" then
+        local ok, result = pcall(lang.t, value)
+        if ok and result ~= nil then return tostring(result) end
+    end
+    return tostring(value)
+end
+
+local function buildMenuControlSpecs(record)
+    local entry = record.entry
+    local specs = {}
+    if entry.kind == "button" then
+        specs[#specs + 1] = { label = entry.text, onClick = function()
+            local fn = record.entry.onClick
+            if type(fn) == "function" then return fn() end
+        end }
+        return specs
+    end
+    if type(entry.buttons) == "table" then
+        for _, b in ipairs(entry.buttons) do
+            specs[#specs + 1] = { label = b.text or b.label, onClick = b.onClick }
+        end
+    end
+    if type(entry.build) == "function" then
+        local texts = {}
+        local builder = {}
+        function builder:button(label, fn)
+            specs[#specs + 1] = { label = menuText(record.inst, label), onClick = fn }
+            return self
+        end
+        function builder:text(str)
+            texts[#texts + 1] = tostring(str or "")
+            return self
+        end
+        local ok, err = pcall(entry.build, builder)
+        if not ok then record.inst:warn("menu_section_build", "menu section '%s' build failed: %s", tostring(entry.title or record.menu), tostring(err)) end
+        for _, text in ipairs(texts) do
+            specs[#specs + 1] = { text = text }
+        end
+    end
+    return specs
+end
+
+local function createMenuAttachment(inst, record, targetWidget)
+    local okT, tree = pcall(function() return targetWidget.WidgetTree end)
+    if not okT or not valid(tree) then return nil, "widget tree unavailable" end
+    local container = findMenuContainer(targetWidget, record.menu)
+    if not container then return nil, "no attachable menu container found" end
+    local okRoot, root = pcall(function() return mk("Border", tree) end)
+    if not okRoot or not valid(root) then return nil, "section root creation failed: " .. tostring(root) end
+    pcall(function() root:SetBrushColor({ R = 0.02, G = 0.006, B = 0.03, A = 0.82 }) end)
+    pcall(function() root:SetPadding(margin(12, 8, 12, 8)) end)
+    local okV, box = pcall(function() return mk("VerticalBox", tree) end)
+    if not okV or not valid(box) then return nil, "section box creation failed" end
+    pcall(function() root:SetContent(box) end)
+    local title = record.entry.title
+    if title ~= nil and tostring(title) ~= "" then
+        local okText, label = pcall(makeText, tree, tostring(title), 20, PINK)
+        if okText and valid(label) then addV(box, label, 4) end
+    end
+    local attachment = { widget = targetWidget, root = root, keys = {} }
+    for _, spec in ipairs(buildMenuControlSpecs(record)) do
+        if spec.text ~= nil then
+            local okText, label = pcall(makeText, tree, tostring(spec.text), 18, LIGHT, { wrap = true })
+            if okText and valid(label) then addV(box, label, 4) end
+        elseif spec.label ~= nil and spec.label ~= "" then
+            local onClick = spec.onClick
+            local function run()
+                if inst.mod.enabled == false then return end
+                if type(onClick) == "function" then onClick() end
+            end
+            local btn, key = registerMenuButton(inst, targetWidget, (record.menu or "menu") .. ":" .. spec.label, spec.label, 18, run)
+            if btn then
+                addV(box, btn, 4)
+                if key then attachment.keys[#attachment.keys + 1] = key end
+            else
+                local okAlt, alt = pcall(makeText, tree, "[ " .. tostring(spec.label) .. " ]", 18, LIGHT)
+                if okAlt and valid(alt) then addV(box, alt, 4) end
+            end
+        end
+    end
+    local slot, addErr = addInjectedChild(container, root)
+    if not slot then
+        cleanupMenuAttachment(inst, attachment)
+        local cname = widgetClassName(container)
+        local okCN, cfull = pcall(function() return container:GetFullName() end)
+        return nil, "menu container refused child (" .. tostring(cname) .. " " .. tostring(okCN and cfull or "?") .. "): " .. tostring(addErr)
+    end
+    if widgetClassName(container) == "CanvasPanel" then
+        pcall(function()
+            slot:SetAnchors({ Minimum = { X = 1, Y = 1 }, Maximum = { X = 1, Y = 1 } })
+            slot:SetAlignment({ X = 1, Y = 1 })
+            slot:SetPosition({ X = -24, Y = -24 })
+            slot:SetAutoSize(true)
+        end)
+    end
+    return attachment
+end
+
+local function injectMenuWidget(targetWidget, menuName)
+    if not valid(targetWidget) then return true end
+    local active = {}
+    local failed = false
+    for _, record in ipairs(menuRegistrations) do
+        if record.active and not record.pendingRemoval and record.menu == menuName
+            and record.mod.enabled ~= false then
+            active[#active + 1] = record
+        end
+    end
+    table.sort(active, function(a, b)
+        if a.entry.order ~= b.entry.order then return a.entry.order < b.entry.order end
+        return a.seq < b.seq
+    end)
+    local targetIdentity = menuWidgetIdentity(targetWidget)
+    local targetContainer = findMenuContainer(targetWidget, menuName)
+    if not targetContainer then return false end
+    local containerIdentity = menuWidgetIdentity(targetContainer)
+    local function removeAttachment(list, att)
+        for i = #list, 1, -1 do
+            if list[i] == att then table.remove(list, i) end
+        end
+    end
+    for _, record in ipairs(active) do
+        local list = menuAttachedList(record)
+        local existing
+        for _, att in ipairs(list) do
+            -- FindAllOf/NotifyOnNewObject can hand back a fresh Lua wrapper for the same
+            -- underlying UObject on each scan; compare the stable object identity instead
+            -- of the wrapper table so the periodic refresh never injects duplicates.
+            local attIdentity = menuWidgetIdentity(att.widget)
+            if attIdentity ~= nil and attIdentity == targetIdentity then existing = att; break end
+        end
+        local attached = false
+        if existing and not existing.removed and valid(existing.root) then
+            local okp, parent = pcall(function() return existing.root:GetParent() end)
+            attached = okp and valid(parent) and containerIdentity ~= nil
+                and menuWidgetIdentity(parent) == containerIdentity
+        end
+        local skipCreate = false
+        if existing and not attached then
+            local okClean, cleanErr = cleanupMenuAttachment(record.inst, existing)
+            if okClean then
+                -- Retire the stale attachment entry immediately; otherwise it stays first in
+                -- record.attachments and every later refresh retires it again and appends yet
+                -- another fresh control.
+                removeAttachment(list, existing)
+            else
+                failed = true
+                skipCreate = true
+                record.inst:warn("menu_cleanup", "menu cleanup failed for %s: %s", tostring(record.entry and record.entry.title or record.entry.text), tostring(cleanErr))
+            end
+        end
+        if record.pendingReplace and not skipCreate then
+            local okClean, cleanErr = cleanupMenuRecord(record)
+            if okClean then
+                record.pendingReplace = false
+            else
+                failed = true
+                skipCreate = true
+                record.inst:warn("menu_cleanup", "menu replacement cleanup failed for %s: %s", tostring(record.entry and record.entry.title or record.entry.text), tostring(cleanErr))
+            end
+        end
+        if not skipCreate and (not existing or existing.removed) then
+            local ok, att, err = pcall(createMenuAttachment, record.inst, record, targetWidget)
+            if ok and att then
+                list[#list + 1] = att
+            elseif not ok then
+                failed = true
+                record.inst:warn("menu_inject", "menu injection failed for %s: %s", tostring(record.entry and record.entry.title or record.entry.text), tostring(att))
+            else
+                failed = true
+                record.inst:warn("menu_inject", "menu injection failed for %s: %s", tostring(record.entry and record.entry.title or record.entry.text), tostring(err))
+            end
+        end
+    end
+    return not failed
+end
+
+local menuRetryState = setmetatable({}, { __mode = "k" })
+
+local function scheduleMenuRetry(widget, menuName, attempts)
+    if not valid(widget) then return end
+    local state = menuRetryState[widget]
+    if not state then state = {}; menuRetryState[widget] = state end
+    if state[menuName] then return end
+    local delay = rawget(_G, "ExecuteWithDelay")
+    if type(delay) ~= "function" then return end
+    local thread = rawget(_G, "ExecuteInGameThread")
+    local function schedule(remaining)
+        state[menuName] = true
+        delay(120, function()
+            local function run()
+                if not valid(widget) then state[menuName] = nil; return end
+                local okV, inVp = pcall(function() return widget:IsInViewport() end)
+                if not okV or inVp ~= true then state[menuName] = nil; return end
+                local ok = injectMenuWidget(widget, menuName)
+                if ok then
+                    state[menuName] = nil
+                elseif remaining > 1 then
+                    state[menuName] = nil
+                    schedule(remaining - 1)
+                else
+                    state[menuName] = nil
+                end
+            end
+            if type(thread) == "function" then thread(run) else run() end
+        end)
+    end
+    schedule(attempts or 40)
+end
+
+local function pruneMenuAttachments()
+    for i = #menuRegistrations, 1, -1 do
+        local record = menuRegistrations[i]
+        if record.pendingRemoval then
+            local ok = cleanupMenuRecord(record)
+            if ok then
+                record.pendingRemoval = false
+                record.active = false
+                if record.handle then record.handle.active = false end
+                table.remove(menuRegistrations, i)
+            end
+        else
+            local list = menuAttachedList(record)
+            for j = #list, 1, -1 do
+                local att = list[j]
+                if not valid(att.widget) or not valid(att.root) then
+                    local ok = cleanupMenuAttachment(record.inst, att)
+                    if ok then table.remove(list, j) end
+                end
+            end
+        end
+    end
+end
+
+-- Known menu screens are remembered by stable object identity so periodic refreshes only
+-- touch live target widgets. The session is scanned on registration and UserWidget
+-- notifications announce later screens; it is not rescanned for the whole session.
+local menuTargets = setmetatable({}, { __mode = "v" })
+
+local function refreshMenuTargets(scanAll)
+    pruneMenuAttachments()
+    local seen = {}
+    local function consider(w, kind)
+        if not valid(w) then return end
+        local identity = menuWidgetIdentity(w)
+        local key = identity or w
+        if seen[key] then return end
+        -- Classify by class name before asking whether this instance is in viewport;
+        -- unrelated widgets never receive per-widget viewport reflection.
+        kind = kind or classifyMenuWidget(w)
+        if not kind then return end
+        if identity ~= nil then menuTargets[identity] = w end
+        seen[key] = true
+        -- A widget is classifiable as soon as the object exists, before Construct has built
+        -- its tree and before the game adds it to the viewport. Attaching then produces a
+        -- control on a hidden/stale instance that Construct may immediately discard, so wait
+        -- for the live screen instead. The remembered target is re-checked on later ticks
+        -- and is also caught by the UserWidget notification if it appears later.
+        local okV, inViewport = pcall(function() return w:IsInViewport() end)
+        if not okV or inViewport ~= true then return end
+        if not injectMenuWidget(w, kind) then scheduleMenuRetry(w, kind, 40) end
+    end
+    local stale = {}
+    for identity, w in pairs(menuTargets) do
+        if valid(w) then
+            consider(w)
+        else
+            stale[#stale + 1] = identity
+        end
+    end
+    for _, identity in ipairs(stale) do menuTargets[identity] = nil end
+    if not scanAll then return end
+    local find = rawget(_G, "FindAllOf")
+    if type(find) == "function" then
+        for _, def in pairs(MENU_TARGETS) do
+            for _, className in ipairs(def.classes) do
+                local ok, list = pcall(find, className)
+                if ok and type(list) == "table" then
+                    for _, w in ipairs(list) do consider(w) end
+                end
+            end
+        end
+    end
+end
+
+-- Re-check known live menu screens while at least one registration exists. This re-attaches
+-- a control after the game rebuilds a container (e.g. Construct on reopen) and catches a
+-- remembered screen once it enters the viewport, without a full-session widget scan.
+local menuTickScheduled = false
+local menuTickCount = 0
+local MENU_DISCOVERY_EVERY = 4
+local function scheduleMenuTick()
+    if menuTickScheduled then return end
+    local delay = rawget(_G, "ExecuteWithDelay")
+    if type(delay) ~= "function" then return end
+    menuTickScheduled = true
+    delay(500, function()
+        menuTickScheduled = false
+        if #menuRegistrations == 0 then return end
+        menuTickCount = menuTickCount + 1
+        local discover = menuTickCount % MENU_DISCOVERY_EVERY == 0
+        local thread = rawget(_G, "ExecuteInGameThread")
+        local function run()
+            refreshMenuTargets(discover)
+            scheduleMenuTick()
+        end
+        if type(thread) == "function" then thread(run) else run() end
+    end)
+end
+
+local function ensureMenuWatcher()
+    if rawget(_G, "__PNDM_UI_MENU_WATCH") == true then return true end
+    local reg = rawget(_G, "NotifyOnNewObject")
+    if type(reg) ~= "function" then return false end
+    local ok, id = pcall(reg, "/Script/UMG.UserWidget", function(obj)
+        -- Construction announces the object before its tree exists and before the game adds it
+        -- to the screen. Classify by class name before asking IsInViewport so unrelated
+        -- UserWidgets never receive per-widget viewport reflection. Remember target screens
+        -- even while hidden so periodic refreshes inject them once they are live.
+        local kind = classifyMenuWidget(obj)
+        if not kind then return end
+        local identity = menuWidgetIdentity(obj)
+        if identity ~= nil then menuTargets[identity] = obj end
+        local okV, inViewport = pcall(function() return obj:IsInViewport() end)
+        if not okV or inViewport ~= true then return end
+        pruneMenuAttachments()
+        if not injectMenuWidget(obj, kind) then scheduleMenuRetry(obj, kind, 40) end
+    end)
+    if ok then rawset(_G, "__PNDM_UI_MENU_WATCH", true) end
+    return ok, id
+end
+
+function M.normalizeMenuEntry(kind, opts)
+    if kind ~= "button" and kind ~= "section" then return nil, "unsupported menu entry" end
+    if type(opts) ~= "table" then return nil, "options must be a table" end
+    local label = opts.text or opts.title
+    if kind == "button" then
+        if type(label) ~= "string" or label == "" then return nil, "text/title must be a non-empty string" end
+        if type(opts.onClick) ~= "function" then return nil, "onClick must be a function" end
+    else
+        if label ~= nil and (type(label) ~= "string" or label == "") then return nil, "text/title must be a non-empty string" end
+        if opts.buttons ~= nil and type(opts.buttons) ~= "table" then return nil, "buttons must be an array" end
+        if opts.build ~= nil and type(opts.build) ~= "function" then return nil, "build must be a function" end
+        if label == nil and opts.buttons == nil and opts.build == nil then
+            return nil, "section needs a title, buttons or build"
+        end
+    end
+    local order = tonumber(opts.order) or 0
+    if order ~= order or order == math.huge or order == -math.huge then order = 0 end
+    local entry = { kind = kind, order = order }
+    if label ~= nil then entry.text = tostring(label); entry.title = tostring(label) end
+    if kind == "button" then
+        entry.onClick = opts.onClick
+    else
+        entry.buttons = opts.buttons
+        entry.build = opts.build
+    end
+    return entry
+end
+
+-- @private Test-only teardown for menu injection state (used by tests/test_menu_hooks.lua).
+-- It forcibly cleans all registrations and resets module caches; not a public API contract.
+function M._resetMenuInjection()
+    local failure
+    for i = #menuRegistrations, 1, -1 do
+        local rec = menuRegistrations[i]
+        rec.pendingRemoval = true
+        local ok, err = cleanupMenuRecord(rec)
+        if ok then
+            rec.pendingRemoval = false
+            rec.active = false
+            if rec.handle then rec.handle.active = false end
+            table.remove(menuRegistrations, i)
+        else
+            failure = failure or tostring(err)
+        end
+    end
+    if #menuRegistrations > 0 then
+        return false, failure or "menu cleanup failed"
+    end
+    menuRegistrations = {}
+    menuTargets = setmetatable({}, { __mode = "v" })
+    menuRetryState = setmetatable({}, { __mode = "k" })
+    menuTickCount = 0
+    rawset(_G, "__PNDM_UI_MENU_WATCH", nil)
+    return true
+end
+
+---------------------------------------------------------------------------------------------------
 -- per-mod facade
 ---------------------------------------------------------------------------------------------------
 
 function M.forMod(m, api, Mod)
-    local inst = { mod = m, id = m.id, api = api, Mod = Mod, warned = {}, buttons = {}, owned = {}, sub = nil }
+    local inst = { mod = m, id = m.id, api = api, Mod = Mod, alive = ownership.aliveFn(m), warned = {}, buttons = {}, owned = {}, sub = nil }
 
     function inst:warn(key, fmt, ...)
         if self.warned[key] then return end
@@ -2458,7 +3037,7 @@ function M.forMod(m, api, Mod)
     end
 
     local U = {}
-    local function enabled() return inst.mod.enabled ~= false end
+    local function enabled() return inst.alive() end
 
     -- Mod.ui.panel{ title=, x=, y=, width=, height=, hidden=, pause=, input=, z= } -> panel object
     function U.panel(opts)
@@ -2516,7 +3095,7 @@ function M.forMod(m, api, Mod)
             end
         end
         inst.titleEntries = inst.titleEntries or {}
-        local record = { entry = entry, mod = inst.mod, active = true }
+        local record = { entry = entry, mod = inst.mod, alive = inst.alive, active = true }
         local handle = { active = true }
         function handle:off()
             if not self.active then return false end
@@ -2559,7 +3138,7 @@ function M.forMod(m, api, Mod)
             return false, "hideButtons must be an array of button property names"
         end
 
-        local rec = { active = true, mod = m, opts = opts, undo = {} }
+        local rec = { active = true, mod = m, alive = inst.alive, opts = opts, undo = {} }
         local handle = { active = true }
 
         local function cleanupCustom()
@@ -2727,6 +3306,110 @@ function M.forMod(m, api, Mod)
         end
         return true, count
     end
+
+    -- Non-title menus: Mod.ui.pause / Mod.ui.growth addButton/addSection.
+    -- Registrations are owned by the mod (core.ownership reverse cleanup) and injected into
+    -- live WB_GameMenu_C / WB_GameOver_C widget trees through the shared menu watcher.
+    local function addMenuEntry(menuName, kind, opts)
+        if not enabled() then return false, "mod disabled" end
+        local entry, err = M.normalizeMenuEntry(kind, opts)
+        if not entry then
+            inst:warn("menu_entry:" .. tostring(menuName), "%s %s registration rejected: %s", tostring(menuName), tostring(kind), tostring(err))
+            return false, err
+        end
+        entry.modId = inst.id
+        entry.menu = menuName
+        if entry.text ~= nil then entry.text = menuText(inst, entry.text) end
+        if entry.title ~= nil then entry.title = menuText(inst, entry.title) end
+        if kind == "section" and type(entry.buttons) == "table" then
+            local list = {}
+            for i, b in ipairs(entry.buttons) do
+                if type(b) ~= "table" then return false, "buttons[" .. i .. "] must be a table" end
+                local label = b.text or b.title
+                if type(label) ~= "string" or label == "" then return false, "buttons[" .. i .. "] needs text" end
+                if type(b.onClick) ~= "function" then return false, "buttons[" .. i .. "] needs onClick" end
+                list[i] = { text = menuText(inst, label), onClick = b.onClick }
+            end
+            entry.buttons = list
+        end
+        inst.menuEntries = inst.menuEntries or {}
+        for _, record in ipairs(inst.menuEntries) do
+            local sameKind = record.entry.kind == entry.kind and record.entry.order == entry.order
+            local sameLabel = (kind == "button" and record.entry.text == entry.text)
+                or (kind == "section" and record.entry.title == entry.title)
+            if record.active and not record.pendingRemoval and record.menu == menuName and sameKind and sameLabel then
+                record.entry.onClick = entry.onClick
+                if kind == "button" then
+                    return true, record.handle
+                end
+                record.entry.buttons = entry.buttons
+                record.entry.build = entry.build
+                local okClean, cleanErr = cleanupMenuRecord(record)
+                if not okClean then
+                    record.pendingReplace = true
+                    ownership.failed(m, "menu registration", cleanErr)
+                else
+                    record.pendingReplace = false
+                end
+                ensureMenuWatcher()
+                refreshMenuTargets(true)
+                scheduleMenuTick()
+                return true, record.handle
+            end
+        end
+        menuSequence = menuSequence + 1
+        local record = {
+            active = true, menu = menuName, entry = entry, mod = m, inst = inst,
+            seq = menuSequence, attachments = {},
+        }
+        local handle = { active = true, menu = menuName, kind = kind }
+        function handle:off()
+            if not self.active then return false end
+            local ok, removeErr = removeMenuRegistration(record)
+            if not ok then ownership.failed(inst.mod, "menu registration", removeErr); return false, removeErr end
+            return true
+        end
+        function handle:isActive() return self.active end
+        record.handle = handle
+        inst.menuEntries[#inst.menuEntries + 1] = record
+        menuRegistrations[#menuRegistrations + 1] = record
+        ownership.defer(m, "menu registration", function()
+            if not record.active then return end
+            local ok, removeErr = removeMenuRegistration(record)
+            if not ok then return false, removeErr end
+        end)
+        ensureMenuWatcher()
+        refreshMenuTargets(true)
+        scheduleMenuTick()
+        return true, handle
+    end
+
+    local function makeMenuNamespace(menuName)
+        local ns = {}
+        function ns.addButton(opts) return addMenuEntry(menuName, "button", opts) end
+        function ns.addSection(opts) return addMenuEntry(menuName, "section", opts) end
+        function ns.getWidget()
+            if not enabled() then return nil end
+            local find = rawget(_G, "FindAllOf")
+            if type(find) == "function" then
+                for _, className in ipairs(MENU_TARGETS[menuName].classes) do
+                    local ok, list = pcall(find, className)
+                    if ok and type(list) == "table" then
+                        for _, w in ipairs(list) do
+                            if classifyMenuWidget(w) == menuName and valid(w) then
+                                local okV, inVp = pcall(function() return w:IsInViewport() end)
+                                if okV and inVp == true then return w end
+                            end
+                        end
+                    end
+                end
+            end
+            return nil
+        end
+        return ns
+    end
+    U.pause = makeMenuNamespace("pause")
+    U.growth = makeMenuNamespace("growth")
 
     -- Mod.ui.subtitle(text, seconds=4): bottom-centre subtitle, replaced by the next call.
     function U.subtitle(text, seconds)
@@ -3043,6 +3726,11 @@ function M.forMod(m, api, Mod)
             if handle.active then handle:off() end
         end
         inst.titleEntries = {}
+        for i = #(inst.menuEntries or {}), 1, -1 do
+            local handle = inst.menuEntries[i].handle
+            if handle and handle.active then handle:off() end
+        end
+        inst.menuEntries = {}
         for obj in pairs(inst.owned) do
             if obj and type(obj.destroy) == "function" then pcall(obj.destroy, obj) end
             if obj and not obj.destroy and type(obj.close) == "function" then pcall(obj.close, obj) end

@@ -44,7 +44,10 @@ function modenv.create(m, api)
         loadStage = m.loadStage or "ready",
     }
 
-    local function alive() return m.enabled ~= false end
+    local activation = ownership.activate(m)
+    if type(api) == "table" then api.activation = activation end
+    local function alive() return m.enabled ~= false and ownership.isLive(m, activation) end
+    local function inactiveReason() return ownership.inactiveReason(m, activation) end
     m.cleanups = m.cleanups or {}
     local shared = api.shared or {}
     Mod.apiVersion = version
@@ -58,9 +61,16 @@ function modenv.create(m, api)
     }, { __call = function(_, fmt, ...) return log.mod(m.id, fmt, ...) end })
 
     Mod.config = {
+        -- Read-only: retained facades keep reading their captured record's values.
         get = function(key) return api.getSetting(m, key) end,
         -- Persists the value. Does NOT call this mod's own onConfigChanged handlers.
-        set = function(key, value) return api.setSetting(m, key, value, { silent = true }) end,
+        set = function(key, value)
+            local why = inactiveReason()
+            if why and not (type(api.isConfigBlocked) == "function" and api.isConfigBlocked()) then
+                return false, why
+            end
+            return api.setSetting(m, key, value, { silent = true })
+        end,
     }
 
     function Mod.onConfigChanged(fn)
@@ -102,7 +112,14 @@ function modenv.create(m, api)
     local objectApi = objects.forMod(m, timer)
     Mod.findWhenReady, Mod.reflect = objectApi.findWhenReady, objectApi.reflect
     attach(Mod, m, "api.safe", api, function(f) Mod.safe = f end)
-    Mod.data = dataMod.new({ fs = api.fs, path = m.dir .. "data.json", id = m.id })
+    local dataStore, dataRetire = dataMod.new({
+        fs = api.fs, path = m.dir .. "data.json", id = m.id,
+        alive = alive, inactiveReason = inactiveReason,
+    })
+    Mod.data = dataStore
+    if type(dataRetire) == "function" then
+        ownership.defer(m, "Mod.data flush", dataRetire, { retryable = true })
+    end
     attach(Mod, m, "api.storage", api, function(f) Mod.storage = f end)
     do
         local ev, ex = eventsMod.forMod(m, alive, shared.events or eventsMod.newBus())
@@ -138,6 +155,9 @@ function modenv.create(m, api)
     end
 
     if Mod.game and type(game) == "table" and game.bus then api.gameBus = game.bus end
+    if Mod.game then
+        attach(Mod, m, "api.game_settings", api, function(f) Mod.game.settings = f end)
+    end
 
     -- Game API extensions (1.2.0). Each one is optional and merges into Mod.game; they need Mod.game and Mod.text.
     if Mod.game then
@@ -189,8 +209,12 @@ function modenv.create(m, api)
             w.panel, w.subtitle, w.message, w.confirmSpend, w.title
         Mod.ui.banner, Mod.ui.confirm, Mod.ui.spendPrompt, Mod.ui.choiceModal, Mod.ui.settingsPanel =
             w.banner, w.confirm, w.spendPrompt, w.choiceModal, w.settingsPanel
+        Mod.ui.pause, Mod.ui.growth = w.pause, w.growth
     end)
     attach(Mod, m, "api.ui_overlay", api, function(o) Mod.ui.overlay = o.overlay end)
+    attach(Mod, m, "api.ui_focus", api, function(f)
+        Mod.ui.focus, Mod.ui.buttonGuide = f.focus, f.buttonGuide
+    end)
 
     -- Mod.trophies / Mod.route / Mod.endings / Mod.modes / Mod.run (need Mod.data, Mod.ui, Mod.onObject, Mod.timer)
     attach(Mod, m, "api.trophies", api, function(f) Mod.trophies = f end)
@@ -205,6 +229,7 @@ function modenv.create(m, api)
     attach(Mod, m, "api.effects", api, function(f) Mod.effects = f end)
     attach(Mod, m, "api.loader", api, function(f) Mod.loader = f end)
     attach(Mod, m, "api.input", api, function(f) Mod.input = f end)
+    attach(Mod, m, "api.achievements", api, function(f) Mod.achievements = f end)
     -- Mod.dialogue (needs Mod.text, Mod.game; sets Mod.ui.subtitle only when widgets did not), Mod.audio/Mod.media, world/fx/console
     attach(Mod, m, "api.dialogue", api, function(f) Mod.dialogue = f end)
     attach(Mod, m, "api.media", api, function(f) Mod.audio, Mod.media = f.audio, f.media end)
@@ -213,9 +238,18 @@ function modenv.create(m, api)
     attach(Mod, m, "api.assets", api, function(f) Mod.assets = f end)
     attach(Mod, m, "api.world", api, function(f) Mod.world, Mod.fx, Mod.console = f.world, f.fx, f.console end)
     attach(Mod, m, "api.cutscene", api, function(f) Mod.cutscene = f end)
+    -- Story/CG layers, cut-ins, credits, lip-sync and voice effects extend the modules above.
+    attach(Mod, m, "api.chobi_story", api, function(_) end)
     attach(Mod, m, "api.anim", api, function(f) Mod.anim = f end)
     attach(Mod, m, "api.battle", api, function(f) Mod.battle = f end)
     attach(Mod, m, "api.net", api, function(f) Mod.net = f end)
+    attach(Mod, m, "api.bridge", api, function(f) Mod.bridge = f end)
+    -- Runtime feature checks (1.5.0): attached last so hasFeature sees every public module.
+    attach(Mod, m, "api.features", api, function(f)
+        Mod.features = f
+        Mod.hasFeature = f.has
+        Mod.requireFeature = f.require
+    end)
 
     ownership.trackDelegates(m)
 
@@ -241,6 +275,10 @@ function modenv.create(m, api)
         if res == nil then res = true end
         cache[name] = res
         return res
+    end
+
+    if m.luaCompat ~= nil then
+        require("core.lua_compat").install(env, m, api, alive)
     end
 
     return env, Mod

@@ -548,7 +548,9 @@ test("player: read and write alcohol, max and lives", function()
     local drinker = mkObj("/Script/Bacchus.BCS_Drinker_Player", { DrinkerStatus = status })
     local pp
     pp = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
-        GetLP = function() return 2 end,
+        lp = 2,
+        GetMaxLP = function() return 5 end,
+        GetLP = function(self) return self.lp end,
         SetLP = function(_, n) pp.lp = n end,
         GetAlcoholMax = function() return 15 end,
         SetAlcoholMax = function(_, n) pp.max = n end,
@@ -574,26 +576,152 @@ test("player: read and write alcohol, max and lives", function()
     end)
 end)
 
-test("player: lives fallback uses DecreaseLP and fails soft", function()
+test("player: lives fallback uses zero-argument DecreaseLP and verifies read-back", function()
     soulsMod._clear()
+    local calls = 0
     local pp = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
         lp = 3,
+        GetMaxLP = function() return 5 end,
         GetLP = function(self) return self.lp end,
-        DecreaseLP = function(self, n) self.lp = self.lp - (n or 1) end,
+        DecreaseLP = function(self, ...)
+            eq(select("#", ...), 0, "native DecreaseLP takes no arguments")
+            calls = calls + 1
+            self.lp = self.lp - 1
+        end,
     })
     local bare = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
         lp = 2,
+        GetMaxLP = function() return 5 end,
         GetLP = function(self) return self.lp end,
     })
     local current = pp
     withGlobals({ FindFirstOf = function() return current end }, function()
         local g = soulsMod.forMod({ id = "P", dir = "Mods/P/", enabled = true }, {}, {})
-        T.truthy(g.player.setLives(1)); eq(pp.lp, 1)
-        T.truthy(g.player.setLives(0)); eq(pp.lp, 0)
+        T.truthy(g.player.setLives(1)); eq(pp.lp, 1); eq(calls, 2)
+        T.truthy(g.player.setLives(0)); eq(pp.lp, 0); eq(calls, 3)
+        T.truthy(g.player.setLives(0)); eq(pp.lp, 0); eq(calls, 3) -- same target: no call
         current = bare
         local g2 = soulsMod.forMod({ id = "P2", dir = "Mods/P2/", enabled = true }, {}, {})
         local ok, err = g2.player.setLives(0); eq(ok, false); T.contains(err, "lives")
         local ok2, err2 = g2.player.setAlcohol(3); eq(ok2, false); T.contains(err2, "alcohol")
+    end)
+end)
+
+test("player: lives fallback never claims full success on one-step or unchanged adapters", function()
+    soulsMod._clear()
+    -- Permissive adapter accepts surplus arguments, ignores them and steps by one.
+    -- Old fallback called DecreaseLP(-diff) once and returned true with actual 2 (target 0).
+    local pp = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+        lp = 3,
+        GetMaxLP = function() return 5 end,
+        GetLP = function(self) return self.lp end,
+        DecreaseLP = function(self, ...)
+            local n = select("#", ...)
+            self.calls = (self.calls or 0) + 1
+            self.last_argc = n
+            self.lp = math.max(0, self.lp - 1)
+        end,
+    })
+    local current = pp
+    withGlobals({ FindFirstOf = function() return current end }, function()
+        local g = soulsMod.forMod({ id = "P", dir = "Mods/P/", enabled = true }, {}, {})
+        T.truthy(g.player.setLives(0)); eq(pp.lp, 0); eq(pp.calls, 3); eq(pp.last_argc, 0)
+        pp.lp, pp.calls = 5, 0
+        T.truthy(g.player.addLives(-3)); eq(pp.lp, 2); eq(pp.calls, 3); eq(pp.last_argc, 0)
+        -- Unchanged read-back must be a truthful failure, not success.
+        local stuck = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 3,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            DecreaseLP = function(self) self.calls = (self.calls or 0) + 1 end,
+        })
+        current = stuck
+        local g3 = soulsMod.forMod({ id = "P3", dir = "Mods/P3/", enabled = true }, {}, {})
+        local ok, err = g3.player.setLives(0)
+        eq(ok, false); T.contains(err, "read-back mismatch"); eq(stuck.lp, 3); eq(stuck.calls, 1)
+        -- A throwing call is an invocation failure with no side effect.
+        local bad = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 3,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            DecreaseLP = function() error("boom") end,
+        })
+        current = bad
+        local g4 = soulsMod.forMod({ id = "P4", dir = "Mods/P4/", enabled = true }, {}, {})
+        local ok2, err2 = g4.player.setLives(0)
+        eq(ok2, false); T.contains(err2, "lives"); eq(bad.lp, 3)
+        -- Partial progress reported by a false return is truthful failure, not clamp/success.
+        local partial = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 3,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            DecreaseLP = function(self)
+                self.calls = (self.calls or 0) + 1
+                self.lp = self.lp - 1
+                return false
+            end,
+        })
+        current = partial
+        local g5 = soulsMod.forMod({ id = "P5", dir = "Mods/P5/", enabled = true }, {}, {})
+        local ok3, err3 = g5.player.setLives(0)
+        eq(ok3, false); T.contains(err3, "read-back mismatch"); eq(partial.lp, 2)
+        -- DecreaseLP is not used to increase lives; zero diff makes no call.
+        pp.lp, pp.calls = 3, 0
+        current = pp
+        local g6 = soulsMod.forMod({ id = "P6", dir = "Mods/P6/", enabled = true }, {}, {})
+        local ok4 = g6.player.setLives(5)
+        eq(ok4, false); eq(pp.lp, 3); eq(pp.calls, 0)
+        T.truthy(g6.player.setLives(3)); eq(pp.calls, 0)
+    end)
+end)
+
+test("player: lives set/add prefer SetLP/AddLP and verify read-back", function()
+    soulsMod._clear()
+    local pp = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+        lp = 2,
+        GetMaxLP = function() return 5 end,
+        GetLP = function(self) return self.lp end,
+        SetLP = function(self, n) self.calls = (self.calls or 0) + 1; self.lp = math.max(0, math.min(n, 5)) end,
+    })
+    local current = pp
+    withGlobals({ FindFirstOf = function() return current end }, function()
+        local g = soulsMod.forMod({ id = "P", dir = "Mods/P/", enabled = true }, {}, {})
+        T.truthy(g.player.setLives(6)); eq(pp.lp, 5) -- intentional max clamp
+        T.truthy(g.player.setLives(-3)); eq(pp.lp, 0)
+        T.truthy(g.player.addLives(-2)); eq(pp.lp, 0) -- clamped at lower bound
+        pp.lp = 4
+        T.truthy(g.player.addLives(-3)); eq(pp.lp, 1)
+        -- An accepted setter that leaves the readable field wrong is not full success.
+        local lying = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 4,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            SetLP = function() end,
+        })
+        current = lying
+        local g2 = soulsMod.forMod({ id = "P2", dir = "Mods/P2/", enabled = true }, {}, {})
+        local ok, err = g2.player.setLives(1)
+        eq(ok, false); T.contains(err, "read-back mismatch"); eq(lying.lp, 4)
+        -- AddLP route also verifies read-back.
+        local lyingAdd = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 4,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            AddLP = function(self, d) self.calls = (self.calls or 0) + 1; self.lp = self.lp + d end,
+        })
+        current = lyingAdd
+        local g3 = soulsMod.forMod({ id = "P3", dir = "Mods/P3/", enabled = true }, {}, {})
+        T.truthy(g3.player.setLives(2)); eq(lyingAdd.lp, 2); eq(lyingAdd.calls, 1)
+        local stuckAdd = mkObj("/Script/Bacchus.BCS_PlayerProgressSubsystem", {
+            lp = 4,
+            GetMaxLP = function() return 5 end,
+            GetLP = function(self) return self.lp end,
+            AddLP = function() end,
+        })
+        current = stuckAdd
+        local g4 = soulsMod.forMod({ id = "P4", dir = "Mods/P4/", enabled = true }, {}, {})
+        local ok2, err2 = g4.player.setLives(2)
+        eq(ok2, false); T.contains(err2, "read-back mismatch")
     end)
 end)
 
@@ -731,6 +859,12 @@ test("run: get/set/persist and JSON validation", function()
     eq(again.id(), "1000#1"); eq(again.get("a"), 1); eq(again.get("b").x, 1)
     eq(st.all().a, 1)
     st.delete("a"); eq(st.get("a", "gone"), "gone")
+    eq(type(st.started()), "number")
+    T.truthy(type(st.handlers) == "table")
+    local rec = st.load(); eq(rec.id, st.id())
+    eq(st.track({ level = 2, round = 3 }), true)
+    eq(st.track("bad"), false)
+    st.close(); eq(#st.handlers, 0)
 end)
 
 test("run: manual reset starts a new id and notifies", function()
@@ -799,6 +933,10 @@ test("run: forMod wires gameStart/ending and cleanup", function()
     local m = { id = "R", enabled = true, cleanups = {} }
     local st = runMod.forMod(m, {}, Mod, { lifecycle = false })
     T.truthy(subs.gameStart and subs.ending)
+    T.truthy(type(st.handlers) == "table")
+    T.truthy(st.load())
+    eq(st.started(), st.load().started)
+    eq(st.track({ level = 2, round = 1 }), true)
     st.set("x", 1)
     subs.ending({ id = "END_000" })
     eq(st.get("x"), nil)
@@ -845,7 +983,18 @@ local function makeUi(pp)
     local Mod = { game = { player = ext.player }, log = function() end }
     local ui = widgets.forMod(m, {}, Mod)
     local shown
-    ui.message = function(title, text, buttons, fn) shown = { title = title, text = text, buttons = buttons, fn = fn } end
+    ui.message = function(title, text, buttons, fn)
+        local msg = { closed = false }
+        function msg:close() self.closed = true end
+        function msg:isOpen() return not self.closed end
+        local function choose(label, index, value)
+            if msg.closed then return end
+            if type(fn) == "function" then fn(label, index, value) end
+            msg:close()
+        end
+        shown = { title = title, text = text, buttons = buttons, fn = choose, handle = msg }
+        return msg
+    end
     return ui, ext.player, function() return shown end
 end
 
@@ -886,11 +1035,29 @@ test("coins: confirmSpend rejects bad cost and short balance up front", function
     local pp = fakeEngine(5)
     withEngine(pp, function()
         local ui = makeUi(pp)
-        local ok, err = ui.confirmSpend{ cost = -1 }; eq(ok, false); T.truthy(err)
-        ok = ui.confirmSpend{ cost = 1.5 }; eq(ok, false)
+        local ok, err = ui.confirmSpend{ cost = -1 }; eq(ok, false); T.truthy(err); eq(type(err), "string")
+        ok, err = ui.confirmSpend{ cost = 1.5 }; eq(ok, false); eq(type(err), "string")
+        ok, err = ui.confirmSpend{ cost = "x" }; eq(ok, false); eq(type(err), "string")
+        ok, err = ui.confirmSpend(nil); eq(ok, false); eq(type(err), "string")
         local reason
-        ok = ui.confirmSpend{ cost = 99, onCancel = function(r) reason = r end }
-        eq(ok, false); eq(reason, "not enough coins")
+        ok, err = ui.confirmSpend{ cost = 99, onCancel = function(r) reason = r end }
+        eq(ok, false); eq(reason, "not enough coins"); eq(type(err), "string")
+        ok, err = ui.spendPrompt{ cost = 99 }; eq(ok, false); eq(type(err), "string")
+    end)
+end)
+
+test("coins: confirmSpend and spendPrompt return the modal handle when shown, and fail soft otherwise", function()
+    local pp = fakeEngine(50)
+    withEngine(pp, function()
+        local ui, _, shown = makeUi(pp)
+        local ok, handle = ui.confirmSpend{ cost = 30 }
+        eq(ok, true); eq(type(handle), "table"); eq(type(handle.close), "function"); eq(type(handle.isOpen), "function")
+        T.truthy(handle:isOpen()); handle:close(); T.falsy(handle:isOpen())
+        local ok2, handle2 = ui.spendPrompt{ cost = 20 }
+        eq(ok2, true); eq(type(handle2), "table"); T.truthy(handle2:isOpen())
+        shown().fn("Cancel", 2); T.falsy(handle2:isOpen()); eq(pp.coins, 50)
+        local ok3, err3 = ui.spendPrompt("bad")
+        eq(ok3, false); eq(type(err3), "string")
     end)
 end)
 end
@@ -1218,6 +1385,7 @@ do
             eq(#swallowed, 1); eq(swallowed[1], 2102)
             eq(#unlocks, 1); eq(unlocks[1], 3101)
             eq(ext.souls.isOwned(2102), true)
+            eq(ext.souls.isActive(2102), true)
 
             -- Grant temporary nextRound soul
             T.truthy(ext.souls.grant(2103, "nextRound"))
@@ -1248,6 +1416,10 @@ do
             acquiredCounts._store = {}
             resetHook.post(ss)
             eq(ext.souls.isOwned(2102), false)
+            T.truthy(ext.souls.acquire(2102, { duration = "permanent" }))
+            eq(ext.souls.isActive(2102), true)
+            local okBad, errBad = ext.souls.acquire("Missing")
+            eq(okBad, false); T.contains(errBad, "not found")
         end)
     end)
 end

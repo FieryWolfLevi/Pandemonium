@@ -1,4 +1,5 @@
 local ownership = require("core.ownership")
+local battleSpeed = require("api.battle_speed")
 -- Mod.anim: narrow wrappers for Unreal's UAnimInstance montage functions.
 -- Paths resolve already-loaded objects only; this module does not load assets.
 local M = {}
@@ -44,26 +45,45 @@ local function isActive(record)
     return ok and value == true
 end
 
+local function untrackMontage(record)
+    if record and record.untrackMontage then
+        local untrack = record.untrackMontage
+        record.untrackMontage = nil
+        local ok, result, detail = pcall(untrack)
+        if not ok then return false, tostring(result) end
+        if result == false and detail ~= nil then return false, tostring(detail) end
+        return true
+    end
+    return true
+end
+
 local function stop(record, blendOut)
     if record.stopped then return false end
     if not valid(record.instance) or not valid(record.montage) then
         record.stopped = true
+        untrackMontage(record)
         return true
     end
     local ok, err = ownership.run(function() return record.instance:Montage_Stop(blendOut, record.montage) end)
-    if ok then record.stopped = true end
+    if ok then
+        record.stopped = true
+        local untrackOk, untrackErr = untrackMontage(record)
+        if not untrackOk then return false, untrackErr end
+    end
     return ok, err
 end
 
 function M.forMod(m, _api, _Mod)
     local active = {}
     local api = { apiVersion = require("core.version") }
-    local function enabled() return m.enabled ~= false end
+    local speedFacade = battleSpeed.forMod(m, _api, _Mod)
+    local enabled = ownership.aliveFn(m)
     local function prune()
         for i = #active, 1, -1 do
             local record = active[i]
             if record.stopped or not valid(record.instance) or not valid(record.montage) or not isActive(record) then
                 record.stopped = true
+                untrackMontage(record)
                 table.remove(active, i)
             end
         end
@@ -102,6 +122,7 @@ function M.forMod(m, _api, _Mod)
         for _, record in ipairs(active) do
             if record.instanceAddress == instanceAddress and record.montageAddress == montageAddress then
                 record.stopped = true
+                untrackMontage(record)
                 break
             end
         end
@@ -122,9 +143,16 @@ function M.forMod(m, _api, _Mod)
             instance = instance, montage = montage, blendOut = blendOut,
             instanceAddress = instanceAddress, montageAddress = montageAddress,
         }
+        record.untrackMontage = battleSpeed.shared().trackMontage(instance, montage, rate)
         active[#active + 1] = record
         ownership.defer(m, "animation montage", function()
-            if not record.stopped then return stop(record, record.blendOut) end
+            if not record.stopped then
+                local ok, err = stop(record, record.blendOut)
+                if not ok then return false, err end
+            end
+            local ok, err = untrackMontage(record)
+            if not ok then return false, err end
+            return true
         end)
         local handle = { duration = duration }
         function handle:stop(blendOut)
@@ -381,6 +409,10 @@ function M.forMod(m, _api, _Mod)
             if type(opts.onTransition) == "function" then pcall(opts.onTransition, info) end
         end)
         return off
+    end
+
+    function api.setPlayRate(multiplier, opts)
+        return speedFacade.setPlayRate(multiplier, opts)
     end
 
     function api.stopAll()

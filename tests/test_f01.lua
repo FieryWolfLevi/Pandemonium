@@ -78,6 +78,10 @@ test("random: int bounds, pick, shuffle, weighted, chance", function()
     local m, Mod = newMod(T.tmpdir())
     local r = random.forMod(m, {}, Mod)
     r.seed(1)
+    T.truthy(type(r.getSeed()) ~= "nil")
+    local rf = r.float(); T.truthy(rf >= 0 and rf < 1)
+    local rr = r.range(2, 4); T.truthy(rr >= 2 and rr <= 4)
+    T.truthy(not pcall(r.range, 4, 2))
     local seen = {}
     for _ = 1, 400 do
         local v = r.int(-2, 2)
@@ -126,6 +130,11 @@ test("random: save and restore resume mid-stream through Mod.data", function()
     eq(ok, false); eq(why, "nothing saved")
     local info = r2.info()
     eq(info.seeded, true); eq(#info.streams, 2)
+    Mod2.run = { id = function() return "run-42" end }
+    eq(r2.seedFromRun("salt"), r2.seed("run-42|salt"))
+    Mod2.run = nil
+    local sr, sre = r2.seedFromRun("salt")
+    eq(sr, nil); T.contains(sre, "Mod.run")
 end)
 
 ------------------------------------------------------------------------ Mod.counters
@@ -142,9 +151,12 @@ test("counters: define, add, clamp, persist", function()
     T.truthy(c.define("", {}) == nil)
     T.truthy(c.define("x", { scope = "nope" }) == nil)
     eq(c.get("kills"), 0); eq(c.get("hp"), 5)
+    T.truthy(c.has("kills")); T.falsy(c.has("missing"))
     eq(c.add("kills"), 1); eq(c.add("kills", 4), 5)
     eq(c.add("hp", 100), 10); eq(c.add("hp", -100), 0)
     eq(c.max("kills", 3), 5); eq(c.max("kills", 9), 9)
+    eq(c.set("hp", 7), 7); eq(c.set("hp", 99), 10); eq(c.set("hp", -1), 0)
+    T.truthy(not pcall(c.set, "hp", 0 / 0))
     T.truthy(not pcall(c.get, "unknown"))
     T.truthy(not pcall(c.add, "kills", "x"))
     Mod.data.flush()
@@ -181,6 +193,8 @@ test("counters: thresholds fire once, reset re-arms, run scope resets with Mod.r
     eq(#resetHandlers, 1)
     resetHandlers[1]({ reason = "perdition" })
     eq(c.get("floor"), 0); eq(c.get("wins"), 4, "forever counters survive a new run")
+    c.add("floor", 3); eq(c.resetRun(), 1); eq(c.get("floor"), 0)
+    eq(c.resetRun(), 1) -- resetting again reports the run-scoped counter
     -- handler errors are isolated
     c.onReach("wins", 100, function() error("boom") end)
     T.truthy(pcall(c.add, "wins", 100))
@@ -265,6 +279,7 @@ test("effects: define/apply/remove with callbacks and targets", function()
     T.contains(select(2, E.define("bad name", { apply = function() end })), "letters")
     T.contains(select(2, E.define("noapply", {})), "apply must be a function")
     local target = {}
+    eq(E.describe(target), tostring(target)); eq(E.describe("player"), "player")
     local h = E.apply("burn", target)
     eq(h.id, "Fx:burn"); eq(h.stacks, 1); eq(h.isActive(), true)
     eq(E.has("burn", target), true); eq(E.has("burn", {}), false)
@@ -1050,6 +1065,10 @@ test("registry: Mod.loader sees mods, conflicts and applies profiles; shared eff
     ]])
     env.R.boot()
     eq(env.R.get("Alpha").state, "loaded", "Alpha: " .. tostring(env.R.get("Alpha").error))
+    local L = require("api.loader").forMod({ id = "LoaderTool", enabled = true }, { shared = { registry = env.R } }, {})
+    T.truthy(L.get("Alpha")); eq(L.get("Missing"), nil)
+    T.truthy(type(L.conflicts()) == "table")
+    T.truthy(L.inspectConflict("drink", 3001) ~= nil)
     eq(env.R.get("Beta").state, "loaded", "Beta: " .. tostring(env.R.get("Beta").error))
     -- both mods claim the same drink id through the shared registry
     local c = env.R.conflicts()
@@ -1121,6 +1140,7 @@ test("input: type mapping, gamepad name and Steam Deck detection", function()
     eq(I.type(), "keyboard"); eq(I.isGamepad(), false); eq(I.gamepadName(), "XInput")
     kind = 1
     eq(I.type(), "gamepad"); eq(I.isGamepad(), true)
+    eq(I.isSteamDeck(), false)
     local info = I.info(); eq(info.type, "gamepad"); eq(info.steamDeck, false)
     padName = "None"; eq(I.gamepadName(), nil)
     -- change notifications (polling only while subscribed)
@@ -1329,4 +1349,945 @@ test("inspector: show renders native InspectObject property lines, replaces pane
     local missing, missingErr = insp.show("/Does/Not/Exist")
     eq(missing, nil); T.contains(missingErr, "no matching")
     require("core.ownership").drain(m.cleanups)
+end)
+
+------------------------------------------------------------------------ H62 profile apply results
+
+local function h62Saves(target, failCalls, message)
+    local count = 0
+    local fail = faults.open(target, "wb", "close-error", { message = message or "injected state save failure" })
+    return function(original)
+        local wrapped = fail(original)
+        return function(path, mode, ...)
+            if path == target and mode == "wb" then
+                count = count + 1
+                if failCalls == true or (type(failCalls) == "table" and failCalls[count]) then
+                    return wrapped(path, mode, ...)
+                end
+            end
+            return original(path, mode, ...)
+        end
+    end
+end
+
+local function h62Boot(ids, stateData, luaMap, manifestMap)
+    local base = T.tmpdir()
+    local env = { base = base, root = base .. "Mods/", paths = loaderPaths(base) }
+    env.statePath = env.paths.state
+    env.sibling = base .. "unrelated.txt"
+    T.write(env.sibling, "unrelated-data")
+    T.write(env.statePath, json.encode(stateData or { enabled = {}, order = {} }))
+    env.R = Registry.new({ modsRoot = env.root, pakDir = base .. "Paks/~mods/", paths = env.paths })
+    for _, id in ipairs(ids or {}) do
+        local lua = (luaMap and luaMap[id]) or "package.loaded.__H62_LOADS=(package.loaded.__H62_LOADS or 0)+1\nreturn true"
+        addMod(env, id, lua)
+        local extra = manifestMap and manifestMap[id]
+        if extra then
+            local doc = { format = 1, id = id, name = id, version = "1.0", api = "^1.4.0", lua = "main.lua" }
+            for k, v in pairs(extra) do doc[k] = v end
+            T.write(env.root .. id .. "/mod.json", assert(json.encode(doc)))
+        end
+    end
+    package.loaded.__H62_LOADS = 0
+    env.R.boot()
+    env.P = env.R.profiles()
+    return env
+end
+
+local function h62ById(list, id)
+    for _, item in ipairs(list or {}) do if item.id == id then return item end end
+end
+
+local function h62Ids(list)
+    local out = {}
+    for _, item in ipairs(list or {}) do out[#out + 1] = item.id end
+    return table.concat(out, ",")
+end
+
+local function h62Check(change, action, status, saved, pending, rejected)
+    T.truthy(change, "missing change record")
+    eq(change.action, action); eq(change.status, status)
+    eq(change.saved, saved); eq(change.pending, pending)
+    eq(change.rejected, rejected)
+    return change
+end
+
+test("profiles: H62 F1 per-mod save failure is reconciled by later whole-state save", function()
+    local env = h62Boot({ "A", "B" }, {
+        enabled = { A = false, B = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false, B = false }, created = 1 },
+            Target = { mods = { A = true, B = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local calls = 0
+    env.R.onChange(function() calls = calls + 1 end)
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", { [1] = true }, "injected first mod save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, true); eq(res.dryRun, false)
+    eq(table.concat(res.enabled, ","), "A,B"); eq(#res.disabled, 0)
+    eq(#res.failed, 0); eq(#res.pending, 0)
+    eq(res.profile.name, "Target"); eq(res.profile.previous, "Base")
+    eq(res.profile.changed, true); eq(res.profile.saved, true)
+    eq(res.pendingBefore, false); eq(res.savedPending, false)
+    local a = h62Check(h62ById(res.changes, "A"), "enable", "saved", true, false, false)
+    local b = h62Check(h62ById(res.changes, "B"), "enable", "saved", true, false, false)
+    eq(a.error, nil); eq(b.error, nil)
+    eq(env.R.get("A").enabled, true); eq(env.R.get("A").state, "loaded")
+    eq(env.R.get("B").enabled, true); eq(env.R.get("B").state, "loaded")
+    eq(package.loaded.__H62_LOADS, loads + 2, "each mod loads once")
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Target")
+    eq(disk.profiles.Target.mods.A, true); eq(disk.profiles.Target.mods.B, true)
+    eq(disk.enabled.A, true); eq(disk.enabled.B, true)
+    eq(T.read(env.sibling), "unrelated-data")
+
+    local before = T.read(env.statePath)
+    local callsBefore = calls
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true); eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(retry.plan.unchanged, 2)
+    eq(retry.pendingBefore, false); eq(retry.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 2, "retry must not reload callbacks")
+    eq(calls, callsBefore, "retry must not notify registry listeners")
+    eq(T.read(env.statePath), before, "clean retry leaves disk bytes unchanged")
+end)
+
+test("profiles: H62 F1b single-mod save failure is promoted by the final save in the same apply", function()
+    local env = h62Boot({ "A" }, {
+        enabled = { A = false, UnrelatedFlag = true }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Other = { mods = { A = false }, created = 2 },
+            Target = { mods = { A = true }, created = 3 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    -- Calls: A's per-mod save fails, then the final profile/state save succeeds and commits A.
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", { [1] = true }, "injected single mod save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, true)
+    eq(table.concat(res.enabled, ","), "A"); eq(#res.disabled, 0)
+    eq(#res.failed, 0); eq(#res.pending, 0)
+    h62Check(h62ById(res.changes, "A"), "enable", "saved", true, false, false)
+    eq(res.profile.name, "Target"); eq(res.profile.previous, "Base")
+    eq(res.profile.changed, true); eq(res.profile.saved, true)
+    eq(res.pendingBefore, false); eq(res.savedPending, false)
+    eq(env.R.get("A").enabled, true); eq(env.R.get("A").state, "loaded")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Target"); eq(disk.enabled.A, true)
+    eq(disk.enabled.UnrelatedFlag, true)
+    eq(disk.profiles.Other.mods.A, false)
+    eq(T.read(env.sibling), "unrelated-data")
+
+    local before = T.read(env.statePath)
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true); eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(retry.plan.unchanged, 1)
+    eq(retry.pendingBefore, false); eq(retry.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1, "retry must not repeat A's load callback")
+    eq(T.read(env.statePath), before, "clean retry leaves unrelated profiles/flags intact")
+end)
+
+test("profiles: H62 F2 pending mod and profile saves survive a clean retry", function()
+    local env = h62Boot({ "A" }, {
+        enabled = { A = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Target = { mods = { A = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local before = T.read(env.statePath)
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected all saves failed"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, false)
+    eq(table.concat(res.enabled, ","), ""); eq(#res.disabled, 0)
+    eq(h62Ids(res.failed), "A,(state)")
+    eq(h62Ids(res.pending), "A,(state)")
+    local a = h62Check(h62ById(res.changes, "A"), "enable", "pending", false, true, false)
+    T.contains(a.error, "injected all saves failed")
+    T.contains(h62ById(res.failed, "A").error, "injected all saves failed")
+    T.contains(h62ById(res.pending, "A").error, "injected all saves failed")
+    eq(h62ById(res.pending, "A").action, "enable")
+    local stateFailure = h62ById(res.pending, "(state)")
+    T.contains(stateFailure.error, "injected all saves failed")
+    eq(res.profile.changed, true); eq(res.profile.saved, false)
+    eq(res.pendingBefore, false); eq(res.savedPending, false)
+    eq(env.R.get("A").enabled, true); eq(env.R.get("A").state, "loaded")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    eq(T.read(env.statePath), before, "failed saves preserve old disk bytes")
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Base"); eq(disk.isEnabled("A"), false)
+
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true)
+    eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(retry.plan.unchanged, 1)
+    eq(table.concat(retry.enabled, ","), "A")
+    local promoted = h62Check(h62ById(retry.changes, "A"), "enable", "saved", true, false, false)
+    eq(promoted.error, nil)
+    eq(retry.profile.previous, "Target"); eq(retry.profile.changed, false)
+    eq(retry.profile.saved, true)
+    eq(retry.pendingBefore, true); eq(retry.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 1, "retry must not repeat mod load callbacks")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Target"); eq(fresh.enabled.A, true)
+    local R2 = Registry.new({ modsRoot = env.root, pakDir = env.base .. "Paks/~mods/", paths = env.paths })
+    R2.boot()
+    eq(R2.profiles().active(), "Target")
+    eq(R2.get("A").enabled, true); eq(R2.get("A").state, "loaded")
+end)
+
+test("profiles: H62 F3 saved mod flags stay durable when the final selection save fails", function()
+    local env = h62Boot({ "A", "B" }, {
+        enabled = { A = true, B = false }, order = {},
+        profiles = {
+            Base = { mods = { A = true, B = false }, created = 1 },
+            Target = { mods = { A = false, B = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", { [3] = true }, "injected final selection failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, false)
+    eq(h62Ids(res.failed), "(state)"); eq(h62Ids(res.pending), "(state)")
+    T.contains(h62ById(res.pending, "(state)").error, "injected final selection failure")
+    eq(table.concat(res.enabled, ","), "B"); eq(table.concat(res.disabled, ","), "A")
+    h62Check(h62ById(res.changes, "A"), "disable", "saved", true, false, false)
+    h62Check(h62ById(res.changes, "B"), "enable", "saved", true, false, false)
+    eq(res.profile.name, "Target"); eq(res.profile.previous, "Base")
+    eq(res.profile.changed, true); eq(res.profile.saved, false)
+    eq(res.pendingBefore, false); eq(res.savedPending, false)
+    eq(env.R.get("A").enabled, false); eq(env.R.get("B").enabled, true)
+    eq(package.loaded.__H62_LOADS, loads + 1, "only B is loaded when A is disabled")
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Base", "old active selection stays on disk")
+    eq(disk.enabled.A, false); eq(disk.enabled.B, true)
+
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true)
+    eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(#retry.enabled, 0); eq(#retry.disabled, 0)
+    eq(retry.plan.unchanged, 2)
+    eq(retry.profile.previous, "Target"); eq(retry.profile.changed, false)
+    eq(retry.profile.saved, true)
+    eq(retry.pendingBefore, true); eq(retry.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 1, "retry must not reload callbacks")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Target")
+    eq(fresh.enabled.A, false); eq(fresh.enabled.B, true)
+    local R2 = Registry.new({ modsRoot = env.root, pakDir = env.base .. "Paks/~mods/", paths = env.paths })
+    R2.boot()
+    eq(R2.profiles().active(), "Target")
+    eq(R2.get("A").enabled, false); eq(R2.get("B").enabled, true)
+end)
+
+test("profiles: H62 F4 empty-diff retry persists unrelated dirty state without profile callbacks", function()
+    local env = h62Boot({ "A" }, {
+        enabled = { A = true }, order = {},
+        profiles = {
+            Target = { mods = { A = true }, created = 1 },
+        },
+        activeProfile = "Target",
+    })
+    local loads = package.loaded.__H62_LOADS
+    -- Leave an unrelated pending state change (the game version) without changing the profile.
+    faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected version save failure"),
+    }, function()
+        eq(env.R.setGameVersion("9.9.9", "title"), true)
+    end)
+    eq(env.R.gameInfo().version, "9.9.9")
+    local before = T.read(env.statePath)
+    eq(stateMod.load(fs, env.statePath).game.version, nil)
+
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected final save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, false)
+    eq(h62Ids(res.failed), "(state)"); eq(h62Ids(res.pending), "(state)")
+    T.contains(h62ById(res.pending, "(state)").error, "injected final save failure")
+    eq(res.plan.unchanged, 1)
+    h62Check(h62ById(res.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(#res.enabled, 0); eq(#res.disabled, 0)
+    eq(res.profile.name, "Target"); eq(res.profile.previous, "Target")
+    eq(res.profile.changed, false); eq(res.profile.saved, false)
+    eq(res.pendingBefore, true); eq(res.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads)
+    eq(T.read(env.statePath), before, "failed final save preserves old disk bytes including U")
+
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true)
+    eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(retry.pendingBefore, true); eq(retry.savedPending, true)
+    eq(retry.profile.changed, false); eq(retry.profile.saved, true)
+    eq(#retry.enabled, 0); eq(#retry.disabled, 0)
+    eq(package.loaded.__H62_LOADS, loads, "no mod callbacks on empty-diff retry")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.game.version, "9.9.9", "unrelated U is persisted by the retry")
+    eq(fresh.activeProfile, "Target")
+end)
+
+test("profiles: H62 F5 mixed changes, missing profile entry and sticky cleanup failure", function()
+    local oldDelay = rawget(_G, "ExecuteWithDelay")
+    _G.ExecuteWithDelay = function() end
+    local okRun, runErr = pcall(function()
+        local env = h62Boot({ "A", "B", "C", "E" }, {
+            enabled = { A = false, B = true, C = true, E = true }, order = {},
+            profiles = {
+                Base = { mods = { A = false, B = true, C = true, E = true }, created = 1 },
+                Target = { mods = { A = true, B = true, C = false, M = true }, created = 2 },
+            },
+            activeProfile = "Base",
+        }, { C = 'Mod.data.set("pending", 1)' })
+        local loads = package.loaded.__H62_LOADS
+        -- E is an unrelated mod whose disabled flag is in memory but not yet on disk.
+        faults.with({
+            open = h62Saves(env.statePath .. ".tmp", true, "injected unrelated E save failure"),
+        }, function()
+            local er = env.R.setEnabled("E", false)
+            eq(type(er), "table")
+        end)
+        eq(env.R.get("E").enabled, false)
+        eq(stateMod.load(fs, env.statePath).isEnabled("E"), true)
+        eq(T.read(env.sibling), "unrelated-data")
+
+        local dataTmp = env.root .. "C/data.json.tmp"
+        local res = faults.with({
+            open = faults.open(dataTmp, "wb", "close-error", { message = "injected C cleanup failure" }),
+        }, function() return env.P.apply("Target") end)
+        eq(res.ok, false)
+        eq(table.concat(res.enabled, ","), "A"); eq(#res.disabled, 0)
+        eq(h62Ids(res.failed), "C"); eq(#res.pending, 0)
+        local c = h62Check(h62ById(res.changes, "C"), "disable", "failed", true, false, false)
+        T.contains(c.error, "injected C cleanup failure"); eq(c.restartRequired, true)
+        T.contains(h62ById(res.failed, "C").error, "injected C cleanup failure")
+        local a = h62Check(h62ById(res.changes, "A"), "enable", "saved", true, false, false)
+        eq(a.error, nil)
+        local b = h62Check(h62ById(res.changes, "B"), "unchanged", "unchanged", false, false, false)
+        eq(b.error, nil); eq(b.restartRequired, false)
+        local m = h62Check(h62ById(res.changes, "M"), "missing", "missing", false, false, false)
+        eq(m.error, nil)
+        eq(h62ById(res.changes, "E"), nil, "unrelated E is not a profile transition")
+        eq(res.restartRequired, true)
+        eq(res.profile.name, "Target"); eq(res.profile.changed, true)
+        eq(res.profile.saved, true)
+        eq(res.pendingBefore, true); eq(res.savedPending, true)
+        eq(res.plan.missing[1], "M")
+        eq(package.loaded.__H62_LOADS, loads + 1, "A loads; E and C unload without reload callbacks")
+        eq(env.R.get("C").enabled, false)
+        eq(env.R.get("C").state, "pending_restart")
+        T.contains(env.R.get("C").error, "injected C cleanup failure")
+        eq(env.R.get("E").enabled, false)
+        local disk = stateMod.load(fs, env.statePath)
+        eq(disk.activeProfile, "Target")
+        eq(disk.enabled.A, true); eq(disk.enabled.C, false); eq(disk.enabled.E, false)
+        eq(disk.profiles.Target.mods.M, true)
+        eq(T.read(env.sibling), "unrelated-data")
+
+        -- Empty-diff retry must not claim success while C cleanup failure remains.
+        local retry = env.P.apply("Target")
+        eq(retry.ok, false)
+        eq(h62Ids(retry.failed), "C"); eq(#retry.pending, 0)
+        eq(retry.plan.unchanged, 3)
+        eq(#retry.enabled, 0); eq(#retry.disabled, 0)
+        local rc = h62Check(h62ById(retry.changes, "C"), "unchanged", "failed", true, false, false)
+        T.contains(rc.error, "injected C cleanup failure"); eq(rc.restartRequired, true)
+        h62Check(h62ById(retry.changes, "B"), "unchanged", "unchanged", false, false, false)
+        h62Check(h62ById(retry.changes, "A"), "unchanged", "unchanged", false, false, false)
+        h62Check(h62ById(retry.changes, "M"), "missing", "missing", false, false, false)
+        eq(retry.profile.changed, false); eq(retry.profile.saved, true)
+        eq(retry.pendingBefore, false); eq(retry.savedPending, false)
+        eq(package.loaded.__H62_LOADS, loads + 1)
+
+        -- Let the public H50 retry complete cleanup, then apply succeeds with C unchanged.
+        local recovered = env.R.setEnabled("C", false)
+        eq(type(recovered), "table")
+        eq(env.R.get("C").error, nil)
+        eq(env.R.get("C").state, "disabled")
+        local final = env.P.apply("Target")
+        eq(final.ok, true)
+        eq(#final.failed, 0); eq(#final.pending, 0)
+        h62Check(h62ById(final.changes, "C"), "unchanged", "unchanged", false, false, false)
+        eq(final.profile.saved, true)
+        eq(T.read(env.sibling), "unrelated-data")
+    end)
+    _G.ExecuteWithDelay = oldDelay
+    if not okRun then error(runErr, 0) end
+end)
+
+test("profiles: H62 F6 identical error text is classified by observed state, not strings", function()
+    local env = h62Boot({ "A" }, {
+        enabled = { A = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Target = { mods = { A = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    -- Hold a real sliced reload at its first yield while A is still disabled.
+    local job = env.R.startReload()
+    T.truthy(job)
+    eq(env.R.isReloading(), true)
+    local _, done = job.step()
+    eq(done, false); eq(env.R.isReloading(), true)
+
+    local rejected = env.P.apply("Target")
+    eq(rejected.ok, false)
+    eq(h62Ids(rejected.failed), "A"); eq(#rejected.pending, 0)
+    local r = h62Check(h62ById(rejected.changes, "A"), "enable", "rejected", false, false, true)
+    T.contains(r.error, "reload in progress")
+    T.contains(h62ById(rejected.failed, "A").error, "reload in progress")
+    eq(rejected.plan.enable[1], "A")
+    eq(env.R.get("A").enabled, false)
+    eq(package.loaded.__H62_LOADS, loads, "rejected reload must not load the mod")
+    eq(rejected.profile.saved, true, "profile selection still saves")
+
+    local reloadResult, finished = nil, false
+    while not finished do reloadResult, finished = job.step() end
+    eq(env.R.isReloading(), false)
+    eq(type(reloadResult), "table")
+
+    -- The same diagnostic text now comes from a per-mod state save failure after mutation.
+    local pending = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "reload in progress"),
+    }, function() return env.P.apply("Target") end)
+    eq(pending.ok, false)
+    eq(h62Ids(pending.failed), "A,(state)")
+    eq(h62Ids(pending.pending), "A,(state)")
+    local p = h62Check(h62ById(pending.changes, "A"), "enable", "pending", false, true, false)
+    T.contains(p.error, "reload in progress")
+    eq(p.rejected, false)
+    T.contains(h62ById(pending.failed, "A").error, "reload in progress")
+    eq(env.R.get("A").enabled, true); eq(env.R.get("A").state, "loaded")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    eq(pending.profile.saved, false)
+
+    local clean = env.P.apply("Target")
+    eq(clean.ok, true)
+    eq(#clean.failed, 0); eq(#clean.pending, 0)
+    eq(clean.plan.unchanged, 1)
+    h62Check(h62ById(clean.changes, "A"), "enable", "saved", true, false, false)
+    eq(clean.profile.saved, true)
+    eq(clean.pendingBefore, true); eq(clean.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 1, "clean retry must not repeat load callbacks")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Target"); eq(fresh.enabled.A, true)
+end)
+
+test("profiles: H62 F7 a later mod save commits earlier pending changes and unrelated dirty flags", function()
+    local env = h62Boot({ "A", "B", "C", "E" }, {
+        enabled = { A = false, B = false, C = true, E = true }, order = {},
+        profiles = {
+            Base = { mods = { A = false, B = false, C = true }, created = 1 },
+            Target = { mods = { A = true, B = true, C = true, M = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected E save failure"),
+    }, function()
+        local er = env.R.setEnabled("E", false)
+        eq(type(er), "table")
+    end)
+    local pendingBefore = T.read(env.statePath)
+    -- Calls: A per-mod save fails, B per-mod save succeeds (committing A/E), final selection save fails.
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", { [1] = true, [3] = true }, "injected F7 save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, false)
+    eq(table.concat(res.enabled, ","), "A,B"); eq(#res.disabled, 0)
+    eq(h62Ids(res.failed), "(state)"); eq(h62Ids(res.pending), "(state)")
+    h62Check(h62ById(res.changes, "A"), "enable", "saved", true, false, false)
+    h62Check(h62ById(res.changes, "B"), "enable", "saved", true, false, false)
+    h62Check(h62ById(res.changes, "C"), "unchanged", "unchanged", false, false, false)
+    h62Check(h62ById(res.changes, "M"), "missing", "missing", false, false, false)
+    eq(h62ById(res.changes, "E"), nil)
+    eq(res.profile.name, "Target"); eq(res.profile.changed, true)
+    eq(res.profile.saved, false)
+    eq(res.pendingBefore, true); eq(res.savedPending, true)
+    eq(res.restartRequired, false)
+    eq(package.loaded.__H62_LOADS, loads + 2, "A and B each load once")
+    eq(env.R.get("A").enabled, true); eq(env.R.get("B").enabled, true)
+    eq(env.R.get("E").enabled, false)
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Base", "final selection save failed, old disk activation remains")
+    eq(disk.enabled.A, true); eq(disk.enabled.B, true); eq(disk.enabled.E, false)
+    eq(T.read(env.sibling), "unrelated-data")
+
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true)
+    eq(#retry.failed, 0); eq(#retry.pending, 0)
+    eq(retry.plan.unchanged, 3)
+    eq(#retry.enabled, 0); eq(#retry.disabled, 0)
+    eq(retry.profile.previous, "Target"); eq(retry.profile.changed, false)
+    eq(retry.profile.saved, true)
+    eq(retry.pendingBefore, true); eq(retry.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 2, "retry must not repeat A/B load callbacks")
+    eq(T.read(env.sibling), "unrelated-data")
+    local R2 = Registry.new({ modsRoot = env.root, pakDir = env.base .. "Paks/~mods/", paths = env.paths })
+    R2.boot()
+    eq(R2.profiles().active(), "Target")
+    eq(R2.get("A").enabled, true); eq(R2.get("B").enabled, true)
+    eq(R2.get("C").enabled, true); eq(R2.get("E").enabled, false)
+end)
+
+test("profiles: H62 F8 H53 rename/delete rollback preserves pending H62 saves", function()
+    local function fixture()
+        return h62Boot({ "A", "B" }, {
+            enabled = { A = false, B = true }, order = {},
+            profiles = {
+                Base = { mods = { A = false, B = true }, created = 1 },
+                Doomed = { mods = { A = true, B = true }, created = 2 },
+                Swap = { mods = { A = true, B = true }, created = 3 },
+            },
+            activeProfile = "Base",
+        })
+    end
+    local function failedApply(env)
+        local before = T.read(env.statePath)
+        local res = faults.with({
+            open = h62Saves(env.statePath .. ".tmp", true, "injected F8 apply save failure"),
+        }, function() return env.P.apply("Swap") end)
+        eq(res.ok, false)
+        eq(h62Ids(res.failed), "A,(state)"); eq(h62Ids(res.pending), "A,(state)")
+        eq(res.profile.changed, true); eq(res.profile.saved, false)
+        eq(env.R.get("A").enabled, true)
+        eq(env.P.active(), "Swap")
+        eq(T.read(env.statePath), before)
+        return before
+    end
+
+    -- Faulted rename: H53 restores only its map/activation/dirty rollback.
+    local env = fixture()
+    local loads = package.loaded.__H62_LOADS
+    local before = failedApply(env)
+    local rok, rerr
+    faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected F8 rename failure"),
+    }, function() rok, rerr = env.P.rename("Base", "BaseRenamed") end)
+    eq(rok, false); T.contains(tostring(rerr), "injected F8 rename failure")
+    eq(env.P.get("Base") ~= nil, true); eq(env.P.get("BaseRenamed"), nil)
+    eq(env.P.active(), "Swap")
+    eq(env.R.get("A").enabled, true)
+    eq(T.read(env.statePath), before, "failed rename preserves old H50 flag on disk")
+    local afterRename = env.P.apply("Swap")
+    eq(afterRename.ok, true); eq(#afterRename.failed, 0); eq(#afterRename.pending, 0)
+    eq(afterRename.plan.unchanged, 2)
+    h62Check(h62ById(afterRename.changes, "A"), "enable", "saved", true, false, false)
+    eq(afterRename.profile.previous, "Swap"); eq(afterRename.profile.saved, true)
+    eq(afterRename.pendingBefore, true); eq(afterRename.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 1, "pending A is not reloaded by apply retry")
+    eq(env.P.get("BaseRenamed"), nil, "failed rename must remain absent")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Swap"); eq(fresh.enabled.A, true)
+    eq(fresh.profiles.Base ~= nil, true); eq(fresh.profiles.BaseRenamed, nil)
+
+    -- Faulted delete: H53 restores its map/activation/dirty rollback.
+    env = fixture()
+    loads = package.loaded.__H62_LOADS
+    before = failedApply(env)
+    local dok, derr
+    faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected F8 delete failure"),
+    }, function() dok, derr = env.P.delete("Doomed") end)
+    eq(dok, false); T.contains(tostring(derr), "injected F8 delete failure")
+    eq(env.P.get("Doomed") ~= nil, true)
+    eq(env.P.active(), "Swap")
+    eq(env.R.get("A").enabled, true)
+    eq(T.read(env.statePath), before, "failed delete preserves old H50 flag on disk")
+    local afterDelete = env.P.apply("Swap")
+    eq(afterDelete.ok, true); eq(#afterDelete.failed, 0); eq(#afterDelete.pending, 0)
+    h62Check(h62ById(afterDelete.changes, "A"), "enable", "saved", true, false, false)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    eq(env.P.get("Doomed") ~= nil, true, "failed delete must not commit deletion")
+    fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Swap"); eq(fresh.enabled.A, true)
+    eq(fresh.profiles.Doomed ~= nil, true)
+
+    -- Successful unrelated H53 save commits H62 pending; a later final-save fault must not
+    -- resurrect committed A as pending/failed, and clean apply retry must not roll it back.
+    env = fixture()
+    loads = package.loaded.__H62_LOADS
+    failedApply(env)
+    T.truthy(env.P.rename("Base", "Renamed"))
+    local committed = stateMod.load(fs, env.statePath)
+    eq(committed.enabled.A, true, "unrelated H53 save commits pending H50 flag")
+    eq(committed.activeProfile, "Swap")
+    eq(committed.profiles.Renamed ~= nil, true); eq(committed.profiles.Base, nil)
+    eq(env.P.active(), "Swap")
+    local afterCommit = T.read(env.statePath)
+    local later = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected post-H53 final failure"),
+    }, function() return env.P.apply("Swap") end)
+    eq(later.ok, false)
+    eq(later.pendingBefore, false)
+    eq(h62Ids(later.failed), "(state)"); eq(h62Ids(later.pending), "(state)")
+    T.contains(h62ById(later.pending, "(state)").error, "injected post-H53 final failure")
+    local committedA = h62Check(h62ById(later.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(committedA.error, nil)
+    eq(later.plan.unchanged, 2)
+    eq(later.profile.saved, false); eq(later.savedPending, false)
+    eq(T.read(env.statePath), afterCommit, "failed later save preserves committed H53/H50 bytes")
+    local clean = env.P.apply("Swap")
+    eq(clean.ok, true); eq(#clean.failed, 0); eq(#clean.pending, 0)
+    h62Check(h62ById(clean.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(clean.plan.unchanged, 2)
+    eq(clean.profile.saved, true)
+    eq(clean.pendingBefore, false); eq(clean.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1, "clean apply retry must not repeat A's load callback")
+    local final = stateMod.load(fs, env.statePath)
+    eq(final.enabled.A, true); eq(final.activeProfile, "Swap")
+    eq(final.profiles.Renamed ~= nil, true); eq(final.profiles.Base, nil)
+    eq(T.read(env.sibling), "unrelated-data")
+end)
+
+test("profiles: H62 carried pending entry surfaces newly broken error and pending_restart", function()
+    -- A newly failing onConfigChanged handler turns a pending save-only record into a durable failure.
+    local env = h62Boot({ "A" }, {
+        enabled = { A = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Target = { mods = { A = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    }, {
+        A = 'package.loaded.__H62_LOADS=(package.loaded.__H62_LOADS or 0)+1\n'
+            .. 'Mod.onConfigChanged(function() error("carried callback failure") end)\nreturn true',
+    }, {
+        A = { settings = { { key = "speed", type = "number", default = 1, min = 0, max = 10, step = 1 } } },
+    })
+    local loads = package.loaded.__H62_LOADS
+    local first = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected carried save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(first.ok, false)
+    eq(h62Ids(first.pending), "A,(state)")
+    local pending = h62Check(h62ById(first.changes, "A"), "enable", "pending", false, true, false)
+    eq(pending.restartRequired, false)
+    eq(env.R.get("A").state, "loaded")
+    local setOk, setErr = env.R.setSetting("A", "speed", 2)
+    T.truthy(setOk, setErr)
+    eq(env.R.get("A").state, "error")
+    T.contains(env.R.get("A").error, "onConfigChanged")
+    T.contains(env.R.get("A").error, "carried callback failure")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+
+    local retry = env.P.apply("Target")
+    eq(retry.ok, false, "newly broken carried pending entry must not clear to ok=true")
+    eq(h62Ids(retry.failed), "A"); eq(#retry.pending, 0)
+    local failedA = h62Check(h62ById(retry.changes, "A"), "enable", "failed", true, false, false)
+    T.contains(failedA.error, "carried callback failure")
+    T.contains(h62ById(retry.failed, "A").error, "carried callback failure")
+    eq(retry.profile.saved, true); eq(retry.pendingBefore, true)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    local disk = stateMod.load(fs, env.statePath)
+    eq(disk.activeProfile, "Target"); eq(disk.enabled.A, true)
+
+    -- Newly present pending_restart/restartRequired on a carried pending entry is also surfaced.
+    env = h62Boot({ "Early" }, {
+        enabled = { Early = false }, order = {},
+        profiles = {
+            Base = { mods = { Early = false }, created = 1 },
+            Target = { mods = { Early = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    }, nil, { Early = { loadStage = "early" } })
+    loads = package.loaded.__H62_LOADS
+    local early = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected early save failure"),
+    }, function() return env.P.apply("Target") end)
+    eq(early.ok, false)
+    eq(h62Ids(early.pending), "Early,(state)")
+    local earlyRec = h62Check(h62ById(early.changes, "Early"), "enable", "pending", false, true, false)
+    eq(earlyRec.restartRequired, true)
+    eq(env.R.get("Early").state, "pending_restart")
+    eq(env.R.get("Early").error, nil)
+    local earlyRetry = env.P.apply("Target")
+    eq(earlyRetry.ok, false, "carried pending_restart must not clear to ok=true")
+    eq(h62Ids(earlyRetry.failed), "Early"); eq(#earlyRetry.pending, 0)
+    local earlyFailed = h62Check(h62ById(earlyRetry.changes, "Early"),
+        "enable", "failed", true, false, false)
+    T.contains(earlyFailed.error, "pending_restart"); eq(earlyFailed.restartRequired, true)
+    eq(earlyRetry.restartRequired, true)
+    T.contains(h62ById(earlyRetry.failed, "Early").error, "pending_restart")
+    eq(earlyRetry.profile.saved, true); eq(earlyRetry.pendingBefore, true)
+end)
+
+test("profiles: H62 stale pending clears after external H50/H53 saves without resurrection", function()
+    -- F2-style failed apply, then H50 same-value retry commits A and clears dirty state.
+    local h50 = h62Boot({ "A" }, {
+        enabled = { A = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Target = { mods = { A = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local first = faults.with({
+        open = h62Saves(h50.statePath .. ".tmp", true, "injected H50 pending saves"),
+    }, function() return h50.P.apply("Target") end)
+    eq(first.ok, false); eq(h62Ids(first.pending), "A,(state)")
+    local retryOk, retryErr = h50.R.setEnabled("A", true)
+    eq(type(retryOk), "table"); eq(retryErr, nil)
+    local committed = stateMod.load(fs, h50.statePath)
+    eq(committed.enabled.A, true); eq(committed.activeProfile, "Target")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+
+    local beforeLater = T.read(h50.statePath)
+    local later = faults.with({
+        open = h62Saves(h50.statePath .. ".tmp", true, "injected post-H50 final failure"),
+    }, function() return h50.P.apply("Target") end)
+    eq(later.ok, false)
+    eq(later.pendingBefore, false)
+    eq(h62Ids(later.failed), "(state)"); eq(h62Ids(later.pending), "(state)")
+    T.contains(h62ById(later.pending, "(state)").error, "injected post-H50 final failure")
+    local committedA = h62Check(h62ById(later.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(committedA.error, nil)
+    eq(later.plan.unchanged, 1)
+    eq(later.profile.saved, false); eq(later.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    eq(T.read(h50.statePath), beforeLater, "failed later save preserves committed H50 bytes")
+    local clean = h50.P.apply("Target")
+    eq(clean.ok, true); eq(#clean.failed, 0); eq(#clean.pending, 0)
+    h62Check(h62ById(clean.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(clean.pendingBefore, false); eq(clean.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1, "reconciled retry must not repeat A's load callback")
+    local fresh = stateMod.load(fs, h50.statePath)
+    eq(fresh.enabled.A, true); eq(fresh.activeProfile, "Target")
+
+    -- F2-style failed apply, then successful H53 rename commits A and clears dirty state.
+    local h53 = h62Boot({ "A" }, {
+        enabled = { A = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false }, created = 1 },
+            Swap = { mods = { A = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    loads = package.loaded.__H62_LOADS
+    local first53 = faults.with({
+        open = h62Saves(h53.statePath .. ".tmp", true, "injected H53 pending saves"),
+    }, function() return h53.P.apply("Swap") end)
+    eq(first53.ok, false); eq(h62Ids(first53.pending), "A,(state)")
+    T.truthy(h53.P.rename("Base", "Renamed"))
+    local committed53 = stateMod.load(fs, h53.statePath)
+    eq(committed53.enabled.A, true); eq(committed53.activeProfile, "Swap")
+    eq(committed53.profiles.Renamed ~= nil, true); eq(committed53.profiles.Base, nil)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+
+    local before53 = T.read(h53.statePath)
+    local later53 = faults.with({
+        open = h62Saves(h53.statePath .. ".tmp", true, "injected post-H53 final failure 2"),
+    }, function() return h53.P.apply("Swap") end)
+    eq(later53.ok, false)
+    eq(later53.pendingBefore, false)
+    eq(h62Ids(later53.failed), "(state)"); eq(h62Ids(later53.pending), "(state)")
+    local committed53A = h62Check(h62ById(later53.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(committed53A.error, nil)
+    eq(later53.plan.unchanged, 1)
+    eq(later53.profile.saved, false); eq(later53.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    eq(T.read(h53.statePath), before53, "failed later save preserves committed H53 bytes")
+    local clean53 = h53.P.apply("Swap")
+    eq(clean53.ok, true); eq(#clean53.failed, 0); eq(#clean53.pending, 0)
+    h62Check(h62ById(clean53.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(clean53.pendingBefore, false); eq(clean53.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 1)
+    local fresh53 = stateMod.load(fs, h53.statePath)
+    eq(fresh53.enabled.A, true); eq(fresh53.activeProfile, "Swap")
+    eq(fresh53.profiles.Renamed ~= nil, true); eq(fresh53.profiles.Base, nil)
+end)
+
+test("profiles: H62 stale pending clears after external save then unrelated failed save", function()
+    local env = h62Boot({ "A", "B" }, {
+        enabled = { A = false, B = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false, B = false }, created = 1 },
+            Target = { mods = { A = true, B = false }, created = 2 },
+            Target2 = { mods = { A = true, B = true }, created = 3 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    -- Step 1: apply Target; per-mod and final saves fail, leaving A and state pending/dirty.
+    local first = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected Target pending saves"),
+    }, function() return env.P.apply("Target") end)
+    eq(first.ok, false); eq(h62Ids(first.pending), "A,(state)")
+    eq(env.R.get("A").enabled, true); eq(env.R.get("A").state, "loaded")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+
+    -- Step 2: external H50 same-value retry commits A + active profile and clears dirty.
+    local retryOk, retryErr = env.R.setEnabled("A", true)
+    eq(type(retryOk), "table"); eq(retryErr, nil)
+    local committed = stateMod.load(fs, env.statePath)
+    eq(committed.enabled.A, true); eq(committed.activeProfile, "Target")
+    eq(package.loaded.__H62_LOADS, loads + 1)
+
+    -- Step 3: unrelated B mutates in memory but its state save fails, leaving dirty=true again.
+    local bOk, bErr
+    faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected unrelated B save failure"),
+    }, function() bOk, bErr = env.R.setEnabled("B", true) end)
+    eq(type(bOk), "table"); T.contains(tostring(bErr), "injected unrelated B save failure")
+    eq(env.R.get("B").enabled, true)
+    local afterB = stateMod.load(fs, env.statePath)
+    eq(afterB.enabled.A, true, "A stays committed on disk")
+    eq(afterB.activeProfile, "Target", "profile stays committed on disk")
+    eq(afterB.isEnabled("B"), false, "failed B save preserves old disk flag")
+    local beforeApply = T.read(env.statePath)
+    eq(package.loaded.__H62_LOADS, loads + 2)
+
+    -- Step 4: apply Target2 with a final-save fault; committed A must not be resurrected as pending.
+    local later = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected post-redirty final failure"),
+    }, function() return env.P.apply("Target2") end)
+    eq(later.ok, false)
+    eq(later.pendingBefore, true, "B's failed save left state dirty")
+    eq(h62Ids(later.failed), "(state)"); eq(h62Ids(later.pending), "(state)")
+    T.contains(h62ById(later.pending, "(state)").error, "injected post-redirty final failure")
+    local committedA = h62Check(h62ById(later.changes, "A"), "unchanged", "unchanged", false, false, false)
+    eq(committedA.error, nil)
+    h62Check(h62ById(later.changes, "B"), "unchanged", "unchanged", false, false, false)
+    eq(later.plan.unchanged, 2)
+    eq(later.profile.saved, false); eq(later.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads + 2)
+    eq(T.read(env.statePath), beforeApply, "failed later save preserves committed A/profile bytes")
+
+    local clean = env.P.apply("Target2")
+    eq(clean.ok, true); eq(#clean.failed, 0); eq(#clean.pending, 0)
+    h62Check(h62ById(clean.changes, "A"), "unchanged", "unchanged", false, false, false)
+    h62Check(h62ById(clean.changes, "B"), "unchanged", "unchanged", false, false, false)
+    eq(clean.profile.saved, true)
+    eq(package.loaded.__H62_LOADS, loads + 2, "clean retry must not reload A or B")
+    local final = stateMod.load(fs, env.statePath)
+    eq(final.enabled.A, true); eq(final.enabled.B, true)
+    eq(final.activeProfile, "Target2")
+end)
+
+test("profiles: H62 reconciles three or more pending saves and sticky cleanup plus save failure", function()
+    -- Four pending mod flags are all promoted by one clean final save.
+    local env = h62Boot({ "A", "B", "C", "D" }, {
+        enabled = { A = false, B = false, C = false, D = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false, B = false, C = false, D = false }, created = 1 },
+            Target = { mods = { A = true, B = true, C = true, D = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local res = faults.with({
+        open = h62Saves(env.statePath .. ".tmp", true, "injected four pending saves"),
+    }, function() return env.P.apply("Target") end)
+    eq(res.ok, false)
+    eq(h62Ids(res.pending), "A,B,C,D,(state)")
+    eq(h62Ids(res.failed), "A,B,C,D,(state)")
+    for _, id in ipairs({ "A", "B", "C", "D" }) do
+        local c = h62Check(h62ById(res.changes, id), "enable", "pending", false, true, false)
+        T.contains(c.error, "injected four pending saves")
+        eq(env.R.get(id).enabled, true)
+    end
+    eq(package.loaded.__H62_LOADS, loads + 4)
+    local retry = env.P.apply("Target")
+    eq(retry.ok, true); eq(#retry.pending, 0); eq(#retry.failed, 0)
+    eq(table.concat(retry.enabled, ","), "A,B,C,D")
+    for _, id in ipairs({ "A", "B", "C", "D" }) do
+        h62Check(h62ById(retry.changes, id), "enable", "saved", true, false, false)
+    end
+    eq(retry.pendingBefore, true); eq(retry.savedPending, true)
+    eq(package.loaded.__H62_LOADS, loads + 4, "clean retry must not reload any mod")
+    local fresh = stateMod.load(fs, env.statePath)
+    eq(fresh.activeProfile, "Target")
+    for _, id in ipairs({ "A", "B", "C", "D" }) do eq(fresh.enabled[id], true) end
+
+    -- A cleanup failure that also has a pending save stays failed with saved=true after promotion.
+    local oldDelay = rawget(_G, "ExecuteWithDelay")
+    _G.ExecuteWithDelay = function() end
+    local okRun, runErr = pcall(function()
+        local env2 = h62Boot({ "A", "C" }, {
+            enabled = { A = false, C = true }, order = {},
+            profiles = {
+                Base = { mods = { A = false, C = true }, created = 1 },
+                Target = { mods = { A = true, C = false }, created = 2 },
+            },
+            activeProfile = "Base",
+        }, { C = 'Mod.data.set("pending", 1)' })
+        local loads2 = package.loaded.__H62_LOADS
+        local dataTmp = env2.root .. "C/data.json.tmp"
+        local r2 = faults.with({
+            open = h62Saves(env2.statePath .. ".tmp", { [1] = true }, "injected C save failure"),
+        }, function()
+            return faults.with({
+                open = faults.open(dataTmp, "wb", "close-error", { message = "injected C cleanup failure" }),
+            }, function() return env2.P.apply("Target") end)
+        end)
+        eq(r2.ok, false)
+        -- C failed per-mod save (pending) and cleanup; later A save promotes the flag but keeps cleanup failure.
+        eq(h62Ids(r2.failed), "C"); eq(#r2.pending, 0)
+        eq(table.concat(r2.enabled, ","), "A")
+        local c = h62Check(h62ById(r2.changes, "C"), "disable", "failed", true, false, false)
+        T.contains(c.error, "injected C cleanup failure"); eq(c.restartRequired, true)
+        eq(r2.restartRequired, true); eq(r2.profile.saved, true)
+        eq(env2.R.get("C").enabled, false)
+        eq(env2.R.get("C").state, "pending_restart")
+        local disk = stateMod.load(fs, env2.statePath)
+        eq(disk.enabled.A, true); eq(disk.enabled.C, false)
+        eq(package.loaded.__H62_LOADS, loads2 + 1)
+
+        local again = env2.P.apply("Target")
+        eq(again.ok, false); eq(h62Ids(again.failed), "C"); eq(#again.pending, 0)
+        T.contains(h62ById(again.changes, "C").error, "injected C cleanup failure")
+        eq(again.profile.saved, true)
+
+        local recovered = env2.R.setEnabled("C", false)
+        eq(type(recovered), "table")
+        eq(env2.R.get("C").error, nil)
+        local done = env2.P.apply("Target")
+        eq(done.ok, true); eq(#done.failed, 0); eq(#done.pending, 0)
+        eq(done.profile.saved, true)
+    end)
+    _G.ExecuteWithDelay = oldDelay
+    if not okRun then error(runErr, 0) end
+end)
+
+test("profiles: H62 dryRun is plan-only and does not mutate state or classify pending saves", function()
+    local env = h62Boot({ "A", "B" }, {
+        enabled = { A = false, B = false }, order = {},
+        profiles = {
+            Base = { mods = { A = false, B = false }, created = 1 },
+            Target = { mods = { A = true, B = true }, created = 2 },
+        },
+        activeProfile = "Base",
+    })
+    local loads = package.loaded.__H62_LOADS
+    local before = T.read(env.statePath)
+    local res = env.P.apply("Target", { dryRun = true })
+    eq(res.ok, true); eq(res.dryRun, true)
+    eq(table.concat(res.plan.enable, ","), "A,B")
+    eq(#res.enabled, 0); eq(#res.disabled, 0)
+    eq(#res.failed, 0); eq(#res.pending, 0); eq(#res.changes, 0)
+    eq(res.profile.name, "Target"); eq(res.profile.previous, "Base")
+    eq(res.profile.changed, true); eq(res.profile.saved, false)
+    eq(res.pendingBefore, false); eq(res.savedPending, false)
+    eq(package.loaded.__H62_LOADS, loads)
+    eq(env.R.get("A").enabled, false); eq(env.R.get("B").enabled, false)
+    eq(T.read(env.statePath), before)
+    eq(stateMod.load(fs, env.statePath).activeProfile, "Base")
+    local missing, err = env.P.apply("Missing", { dryRun = true })
+    eq(missing, nil); T.contains(tostring(err), "unknown profile")
 end)

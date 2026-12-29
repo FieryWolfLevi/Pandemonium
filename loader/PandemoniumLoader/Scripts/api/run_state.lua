@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.run_state: Mod.run, a small per-run key/value store persisted in Mod.data.
 -- A new run starts when the game begins at level 1 / round 0 (best effort) or when the mod calls reset().
@@ -238,7 +239,7 @@ end
 -- a fake detector; `opts.lifecycleAvailable` overrides the auto-detection.
 function M.forMod(m, api, Mod, opts)
     opts = opts or {}
-    local alive = function() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
     local store = M.create({
         data = Mod.data,
         id = m.id,

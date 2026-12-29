@@ -338,6 +338,7 @@ Created by `modders-tools/setup-workspace.sh` / `setup-workspace.bat`.
 
 - `AGENTS.md` - a guide for modders and coding assistants.
 - `create-mod.sh` (Linux/macOS) or `create-mod.bat` (Windows) - make a new mod in `mods/`.
+- `check-mod.sh` / `build-zip.sh` (or `.bat`) - static Check mod and Build ZIP (no game launch needed).
 - `.luarc.json`, `.vscode/settings.json` - LuaLS autocomplete for `Mod` and the API.
 - `api/types/` - the bundled PandemoniumAPI annotations.
 - `.sdk/` - optional local reflection stubs, generated if you supplied a snapshot.
@@ -356,15 +357,87 @@ Or non-interactively:
 ./create-mod.sh --yes --name "My Mod" --id MyMod --author "You" --template basic
 ```
 
+## Make a drink without writing Lua
+
+Choose **drink** as the starter template (in the wizard or with `--template drink`). The generator asks for:
+
+- **Drink name** - shown in the bar and on the bottle (1-64 characters).
+- **Alcohol value** - how much the glass raises intoxication (-99 to 99; 0 is non-alcoholic, negative lowers it; default 5).
+- **Original artwork** - optional PNG copied to `art/` for the bottle icon (leave it out for the default icon).
+- **Consume effect** - optional next lesson that shows a toast on the supported `drink` game event; the loader cleans it up automatically when the mod is disabled.
+
+```sh
+./create-mod.sh --yes --template drink --mod-name "My Drink" --drink-name "My Drink" --drink-alcohol 5
+# optional: --drink-id 2001 --drink-art my_bottle.png --drink-effect
+```
+
+The generator offers an unused drink ID by scanning local `mods/*/drinks.json` files (custom IDs are
+1000-99999; override with `--drink-id`). IDs are not globally unique: two enabled mods that use the same
+ID conflict and the first loaded wins. It writes `mod.json`, `drinks.json`, `main.lua` and a `README.md`
+with the exact destination, minimum **Mod API ^1.4** (PandemoniumLoader 1.3.0+), enable steps, the shortest
+route to the drink (placed on all three board glasses, so no lucky random draw), edit/reload guidance and the
+optional recipe: https://fierywolflevi.github.io/Pandemonium/modding.html#drink-consume-lesson
+
 Already created a template during setup? Open `mods/<id>/main.lua` to edit it.
 Open this workspace in VS Code and install the recommended Lua extension to get autocomplete.
+
+## Check mod and build a shareable ZIP
+
+Run these from the workspace after creating or editing a mod:
+
+```sh
+./check-mod.sh mods/<id>          # static checks only; never launches the game or runs mod Lua
+./build-zip.sh mods/<id>           # preview the archive, block errors, then write the ZIP
+./build-zip.sh mods/<id> --preview # preview without writing anything
+# Windows: check-mod.bat mods/<id> and build-zip.bat mods/<id>
+```
+
+`check-mod.sh` checks the folder ID, `mod.json` and `drinks.json`/`cards.json` against the bundled
+schemas and loader rules, required files (including complete matching regular-file
+`paks/X.pak`+`X.utoc`+`X.ucas` triples), case-sensitive art paths, duplicate content IDs, malformed
+JSON with line/column and known compatibility requirements (for example a mod API range that does not
+include API 1.5.0). It rejects non-strict JSON (`NaN`/`Infinity`/overflowing numbers), mirrors the real
+loader's setting defaults (implicit 256-byte / explicit `maxLength` UTF-8 limits, choice/key defaults,
+number limits) and normalizes integral numeric IDs written as decimals/exponents (booleans are not IDs).
+Each error names the mod, file, field or line, observed value and a specific fix. Exit status is `0` for
+no errors, `1` for errors and `2` for usage problems. Static checks **cannot prove live behaviour**;
+launch the game to test the mod.
+
+Optional checks that need an installed game or enabled mods are shown separately and never block
+packaging. Project, workspace and current-folder installer binaries are never run automatically: use a
+trusted `pndm` / `PandemoniumInstaller` in an absolute trusted `PATH` directory outside current-folder,
+workspace and project folders (relative/empty `PATH` entries and aliases into those folders are ignored), a
+trusted `PANDEMONIUM_PNDM`/`PNDM_BIN` environment variable, or opt in with
+`--pndm /path/to/PandemoniumInstaller` (explicit opt-ins are preserved even inside the workspace). When available, `pndm validate`
+and `pndm pack` are used; when unavailable the bundled checker/packer follows the same schemas and
+flat `pndm pack` ZIP/SHA256SUMS conventions.
+
+`build-zip.sh` shows the archive preview and **blocks packaging on errors** (no ZIP or `SHA256SUMS` is
+written). The ZIP is `<id>-<version>.zip` with `SHA256SUMS`; both the installer and bundled backends
+produce flat entries, which Build ZIP adapts at the share boundary into one `<ModId>/` archive root and
+recomputes `SHA256SUMS`. Extract the ZIP **directly into `<game>/Mods/`** (do not create a subfolder
+first): it yields exactly `<game>/Mods/<Id>/mod.json`. Build ZIP verifies actual member bytes against
+the staged preview and temporary artifacts before publication; failures preserve prior good outputs.
+Unsafe/nonportable entry paths and file-count/4 GiB limits are rejected before either backend.
+
+Filtering ownership: Build ZIP excludes local state (`config.json`, `data.json`), saves, logs, workspace
+references, SDK/reference exports and linked files outside the mod folder, and checks archive coverage
+after exclusions. Shared `pndm pack`/schema rules exclude dotfiles/dot-directories, existing
+`*.zip`/`SHA256SUMS` and honour `.pndmignore`. Author defaults in `mod.json` are kept. The output shows
+the finished ZIP path, direct-extraction installation steps and a short release description.
 
 ## Test your mod
 
 1. Copy the folder `mods/<id>/` into the game's `Mods/` folder. Check for `<game>/Mods/<id>/mod.json`.
 2. Restart the game, check your mod is enabled in **Mods**, close the menu and press **F6** for a greeting.
-3. Edit `main.lua`, copy the changed file to the installed folder and restart. Changes aren't synced automatically.
-4. To share, zip just the mod folder. Exclude player data, local configuration and reference exports.
+   For a drink, start a battle; the generated `main.lua` puts it on all three board glasses.
+3. Edit `main.lua` (or `drinks.json`), copy the changed file to the installed folder and restart
+   (or press **Ctrl+R** when debug hot reload is enabled). Changes aren't synced automatically; start a
+   new battle to see a changed board or value.
+4. To share, run `./check-mod.sh mods/<id>` then `./build-zip.sh mods/<id>` and extract the resulting
+   `<id>-<version>.zip` directly into `<game>/Mods/` (no precreated subfolder); it yields
+   `<game>/Mods/<id>/mod.json`. Never include player data, local configuration, logs, workspace
+   references or reference/SDK exports.
 
 ## Documentation
 
@@ -400,10 +473,11 @@ export still runs. Install them later with
 
 
 def _copied_wrappers(workspace: Path, *, force: bool) -> None:
-    # The generator uses only the standard library. Let the workspace travel
-    # independently of the original download, including on another machine.
-    _copy_file(TOOLS_ROOT / "workspace/create_mod.py", workspace / ".pandemonium/create_mod.py", force=force)
-    for name in ("create-mod.sh", "create-mod.bat"):
+    # The generator, checker and packer use only the standard library. Let the
+    # workspace travel independently of the original download, including on another machine.
+    for name in ("create_mod.py", "check_mod.py", "modpack.py"):
+        _copy_file(TOOLS_ROOT / "workspace" / name, workspace / ".pandemonium" / name, force=force)
+    for name in ("create-mod.sh", "create-mod.bat", "check-mod.sh", "check-mod.bat", "build-zip.sh", "build-zip.bat"):
         source = TOOLS_ROOT / name
         if source.is_file():
             destination = workspace / name
@@ -895,7 +969,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mod-name", help="template mod name used with --create-mod")
     parser.add_argument("--mod-id", help="template mod id used with --create-mod")
     parser.add_argument("--author", help="mod author used with --create-mod")
-    parser.add_argument("--template", default="basic", help="template mod starter: basic or language")
+    parser.add_argument(
+        "--template",
+        default="basic",
+        help="template mod starter: basic (Lua hotkey), language (lang/en.json) or drink (custom drink without writing Lua)",
+    )
+    parser.add_argument("--drink-name", help="drink display name for --template drink (default: --mod-name)")
+    parser.add_argument(
+        "--drink-alcohol",
+        help="drink alcohol value for --template drink: integer -99..99 (0 non-alcoholic, default 5)",
+    )
+    parser.add_argument(
+        "--drink-id",
+        help="custom drink id 1000..99999 for --template drink (default: unused local id; explicit ids override collisions)",
+    )
+    parser.add_argument(
+        "--drink-art",
+        type=Path,
+        help="optional original PNG artwork for the drink's bottle icon (copied into the mod's art/ folder)",
+    )
+    parser.add_argument(
+        "--drink-effect",
+        action="store_true",
+        help="include the optional visible on-consume toast lesson for --template drink",
+    )
     parser.add_argument("--timeout", type=float, default=1800.0, help="timeout in seconds for each exporter (default: 1800)")
     parser.add_argument("--force", "--overwrite", dest="force", action="store_true", help="overwrite existing generated files")
     parser.add_argument(
@@ -1011,8 +1108,17 @@ def main(argv: list[str] | None = None) -> int:
                 author=args.author or create_mod._default_author(),
                 template=args.template,
                 force=args.force,
+                drink_name=args.drink_name,
+                drink_alcohol=args.drink_alcohol,
+                drink_id=args.drink_id,
+                drink_art=args.drink_art,
+                drink_effect=args.drink_effect,
             )
-            print(f"Created {mod_dir}")
+            create_mod.print_created(
+                mod_dir,
+                template=create_mod.normalize_template(args.template),
+                effect=bool(args.drink_effect),
+            )
         else:
             mod_dir = create_mod.run_interactive(workspace, force=args.force)
 

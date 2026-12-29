@@ -14,6 +14,9 @@
 
 local DEV = false -- dev-only keybinds (Ctrl+F8 panel, Ctrl+F9 toggle first mod); set false for release
 
+local inputOwnership = require("core.input_ownership")
+local externalMods = require("core.external_mods")
+local nativePlugins = require("core.native_plugins")
 local M = {}
 local LOG = "[Pandemonium:UI] "
 local function log(fmt, ...)
@@ -53,6 +56,7 @@ local S = nil            -- state of the currently injected title screen
 local static = {}        -- handlers that live as long as the panel (Mods button, Back)
 local dyn = {}           -- handlers of rebuilt list/detail widgets
 local seenTitles = {}
+local pendingTitles = {}
 -- A new title after leaving a run can reuse a previous widget's object path.
 -- Match the registry's name + address identity when deduplicating notifications.
 local function titleKey(title)
@@ -60,6 +64,102 @@ local function titleKey(title)
     return title:GetFullName() .. "@" .. tostring(ok and address or "?")
 end
 local curOwner = nil     -- owner key of the build in progress ("row:<id>" / "detail"), for handler bookkeeping
+
+-- Panel reload state lives outside the title state so a title rebuild while a reload is running
+-- keeps the job and its result visible in the fresh panel.
+local reloadState = { busy = false, job = nil, result = nil, display = nil, color = nil, stepScheduled = false }
+local requestReload
+
+-- H46 external installed-mod inventory: one read-only model outside Registry.
+-- It is never registered as a mod, never owns callbacks/settings/profiles and
+-- never writes files or markers.  Scans are scheduled off the click/open path.
+local externalModel = nil
+local externalScanQueued = false
+local externalScanCount = 0
+local externalScanLastMs = nil
+local function ensureExternalModel()
+    if not externalModel then
+        externalModel = externalMods.new({})
+    end
+    return externalModel
+end
+local function rowKey(m)
+    if m == nil then return nil end
+    if m.key ~= nil then return tostring(m.key) end
+    return tostring(m.id)
+end
+local function isExternalRow(m) return m ~= nil and m.row_kind == "external" end
+local function wrapExternal(r)
+    return setmetatable({
+        row_kind = "external", key = r.key, id = r.key, external = r,
+        name = r.name, kind = r.kind, source = r.source, root_kind = r.root_kind,
+        owner = r.owner, startup_owner = r.startup_owner,
+        configuration = r.configuration, runtime = r.runtime,
+        decision = r.decision, state = r.runtime,
+    }, { __index = r })
+end
+local function wrapNative(m)
+    return setmetatable({
+        row_kind = "native", key = tostring(m.id), id = m.id, mod = m,
+        name = m.name, state = m.state,
+    }, { __index = m })
+end
+local function resolveRow(key)
+    if key == nil then return nil end
+    if externalModel then
+        local r = externalModel:get(key)
+        if r then return wrapExternal(r) end
+    end
+    if Registry then
+        local m = Registry.get(key)
+        if m then return wrapNative(m) end
+    end
+    return nil
+end
+local function allViewRows()
+    local all = {}
+    for _, m in ipairs(Registry.list() or {}) do all[#all + 1] = wrapNative(m) end
+    if externalModel then
+        for _, r in ipairs(externalModel:rows()) do all[#all + 1] = wrapExternal(r) end
+    end
+    return all
+end
+local function filteredViewRows(all)
+    local filter = (S and S.filter) or "all"
+    local q = ((S and S.query) or ""):lower()
+    local out = {}
+    for _, m in ipairs(all) do
+        local isExt = isExternalRow(m)
+        local filterOk = filter == "all"
+            or (filter == "external" and isExt)
+            or (filter == "native" and not isExt)
+        if filterOk then
+            if q == "" then
+                out[#out + 1] = m
+            else
+                local fields = { m.name or "", m.id or "", m.author or "", m.state or "", m.source or "",
+                    m.owner or "", m.kind or "", m.root_kind or "", m.configuration or "",
+                    m.runtime or "", m.decision or "" }
+                local hit = false
+                for _, v in ipairs(fields) do
+                    if tostring(v or ""):lower():find(q, 1, true) then hit = true; break end
+                end
+                if hit then out[#out + 1] = m end
+            end
+        end
+    end
+    return out
+end
+local updateListControls, cycleFilter, openSearch, requestExternalRefresh, scheduleExternalScan
+
+local function reloadBusy()
+    if reloadState.busy then return true end
+    if type(Registry.isReloading) == "function" then
+        local ok, busy = pcall(Registry.isReloading)
+        if ok and busy == true then return true end
+    end
+    return false
+end
 
 -- PNDM.version is the loader release (repo VERSION file); core.version is the mod API version.
 local function loaderVersion()
@@ -308,10 +408,14 @@ local function makeBtn(text, w, h, opts)
     if not opts.keepText then pcall(function() nb:SwitchTextColorToDefault() end) end
     local entry = { nb, opts.keepText == true }
     if opts.static then
-        if opts.handler then static[nb:GetFullName()] = opts.handler end
+        if opts.handler then
+            static[nb:GetFullName()] = { fn = opts.handler, state = S, widget = nb }
+        end
         S.staticBtns[#S.staticBtns + 1] = entry
     else
-        if opts.handler then dyn[nb:GetFullName()] = { fn = opts.handler, owner = curOwner } end
+        if opts.handler then
+            dyn[nb:GetFullName()] = { fn = opts.handler, owner = curOwner, state = S, widget = nb }
+        end
         local list = S.btns[curOwner or "?"]
         if not list then list = {}; S.btns[curOwner or "?"] = list end
         list[#list + 1] = entry
@@ -523,21 +627,65 @@ local function stateLabel(m)
     return tostring(m.state or "?"), GREY
 end
 
+local CONFIG_LABELS = {
+    enabled = "configured enabled", disabled = "configured disabled",
+    conflicting = "conflicting markers (unknown)", override_unconfirmed = "override unconfirmed",
+    unknown = "configuration unknown", not_applicable = "not applicable",
+}
+local RUNTIME_LABELS = {
+    missing = "runtime missing", unconfirmed = "runtime unconfirmed",
+    unknown = "runtime unknown", loaded = "loaded",
+}
+local function configLabel(m)
+    return CONFIG_LABELS[tostring(m and m.configuration)] or tostring(m and m.configuration or "?")
+end
+local function runtimeLabel(m)
+    return RUNTIME_LABELS[tostring(m and m.runtime)] or tostring(m and m.runtime or "?")
+end
+local function externalStateLine(m)
+    return configLabel(m) .. "  ·  " .. runtimeLabel(m)
+end
+
 local function fmtNum(v)
     if type(v) ~= "number" then return tostring(v) end
     return string.format("%.6g", v)
 end
 
 local function applyEnabled(m, b)
+    if reloadBusy() then
+        log("setEnabled %s blocked: reload in progress", tostring(m and m.id))
+        return
+    end
     local ok, r = pcall(Registry.setEnabled, m.id, b)
     if not ok then log("setEnabled failed: %s", tostring(r)) end
     refresh()
 end
 
-local function applySetting(m, key, val)
+local function applyNativeEnabled(m, b)
+    if reloadBusy() then
+        log("setNativeEnabled %s blocked: reload in progress", tostring(m and m.id))
+        return
+    end
+    local ok, r, err = pcall(Registry.setNativeEnabled, m.id, b)
+    if not ok then log("setNativeEnabled failed: %s", tostring(r))
+    elseif type(r) == "table" and r.ok == false then log("setNativeEnabled %s failed: %s", tostring(m.id), tostring(err)) end
+    refresh()
+end
+
+local function nativeDetail(m)
+    if not m or isExternalRow(m) or type(m.native) ~= "table" then return nil end
+    return nativePlugins.describe(m.id, m.native, m.nativeEnabled == true, m.enabled == true)
+end
+
+local function applySetting(m, key, val, skipRefresh)
+    if reloadBusy() then
+        log("setSetting %s.%s blocked: reload in progress", tostring(m and m.id), tostring(key))
+        return false
+    end
     local ok, a, b = pcall(Registry.setSetting, m.id, key, val)
     if not ok or a == false then log("setSetting %s.%s failed: %s", m.id, key, tostring(ok and b or a)) end
-    refresh()
+    if not skipRefresh then refresh() end
+    return ok and a ~= false
 end
 
 -- key capture -----------------------------------------------------------------------------------
@@ -605,6 +753,14 @@ local function endEdit(commit)
     textEdit = nil
     _G.__PNDM_UI_TEXT = nil
     setMenuInput(true)
+    if ed and ed.kind == "search" then
+        if commit and S then
+            S.query = tostring(ed.text or "")
+            S.footerSig = nil
+        end
+        refresh()
+        return
+    end
     if ed and commit then applySetting(ed.mod, ed.key, ed.text) else refresh() end
 end
 
@@ -680,7 +836,7 @@ local function settingRow(parent, m, s)
         end
         control = stepper(tostring(cur), function() move(-1) end, function() move(1) end)
     elseif t == "key" then
-        local capturing = capture and capture.mod == m and capture.key == s.key
+        local capturing = capture and capture.mod and capture.mod.id == m.id and capture.key == s.key
         control = makeBtn(capturing and "Press a key..." or tostring(cur), 230, 52, { handler = function()
             ensureKeyCaptureBinds()
             capture = { mod = m, key = s.key }
@@ -689,7 +845,7 @@ local function settingRow(parent, m, s)
             refresh()
         end })
     elseif t == "string" then
-        local editing = textEdit and textEdit.mod == m and textEdit.key == s.key
+        local editing = textEdit and textEdit.mod and textEdit.mod.id == m.id and textEdit.key == s.key
         local shown = editing and (textEdit.text .. "_") or tostring(cur or "")
         local b = makeBtn(shown, 340, 52, { color = WHITE, handler = function()
             if textEdit then return end
@@ -716,9 +872,44 @@ end
 
 local function detailSig(m)
     if not m then return "none" end
+    if isExternalRow(m) then
+        local p = { "ext", tostring(m.key), tostring(m.name), tostring(m.kind), tostring(m.root_kind),
+            tostring(m.source), tostring(m.location), tostring(m.owner), tostring(m.startup_owner),
+            tostring(m.decision), tostring(m.configuration), tostring(m.configuration_detail),
+            tostring(m.runtime), tostring(m.runtime_detail), tostring(m.priority), tostring(m.winner),
+            tostring(m.priority_note), tostring(m.next_action), tostring(m.unavailable_reason),
+            tostring(m.restart), tostring(m.qualified_managed_plugin) }
+        for _, v in ipairs(m.dependencies or {}) do p[#p + 1] = "dep:" .. tostring(v) end
+        for _, v in ipairs(m.load_after or {}) do p[#p + 1] = "after:" .. tostring(v) end
+        for _, c in ipairs(m.conflicts or {}) do
+            p[#p + 1] = "conflict:" .. tostring(c.target) .. ":" .. table.concat(c.peers or {}, ",")
+        end
+        for _, v in ipairs(m.uncertainty or {}) do p[#p + 1] = "u:" .. tostring(v) end
+        for _, v in ipairs(m.requirements or {}) do p[#p + 1] = "r:" .. tostring(v) end
+        for _, v in ipairs(m.targets or {}) do p[#p + 1] = "t:" .. tostring(v) end
+        for _, a in ipairs(m.allowed_actions or {}) do
+            p[#p + 1] = "a:" .. tostring(a.id) .. ":" .. tostring(a.available) .. ":" .. tostring(a.reason)
+        end
+        local model = S and S.externalModel
+        if model then
+            p[#p + 1] = "trunc:" .. tostring(model.truncated == true)
+            for _, n in ipairs(model.notices or {}) do p[#p + 1] = "mn:" .. tostring(n) end
+            for _, t in ipairs(model.truncation_reasons or {}) do p[#p + 1] = "mt:" .. tostring(t) end
+            for _, rt in ipairs(model:roots()) do
+                p[#p + 1] = "root:" .. tostring(rt.id) .. ":" .. tostring(rt.scope) .. ":" .. tostring(rt.explicit)
+            end
+        end
+        return table.concat(p, "\1")
+    end
     local p = { tostring(m.id), tostring(m.name), tostring(m.version), tostring(m.author), tostring(m.state),
         tostring(m.enabled), tostring(m.error), tostring(m.api), tostring(m.gameTested), tostring(m.description),
-        tostring(m.hasLua), tostring(m.hasPaks), tostring(m.compat) }
+        tostring(m.hasLua), tostring(m.hasPaks), tostring(m.compat), tostring(m.luaCompat) }
+    local nd = nativeDetail(m)
+    if nd then
+        p[#p + 1] = "native:" .. tostring(nd.path) .. ":" .. tostring(nd.sha256) .. ":" .. tostring(nd.enabled)
+            .. ":" .. tostring(nd.restartRequired) .. ":" .. tostring(nd.lastPhase) .. ":" .. tostring(nd.lastReason)
+            .. ":" .. tostring(nd.path)
+    end
     for _, w in ipairs(m.warnings or {}) do p[#p + 1] = "w:" .. tostring(w) end
     for _, st in ipairs(m.settings or {}) do
         local cur = Registry.getSetting(m.id, st.key)
@@ -731,24 +922,97 @@ local function detailSig(m)
 end
 
 -- Every mod gets its own detail box inside S.detail; they are built ahead of time (prebuild) and switching mods
--- only collapses/shows them, so the right-hand pane changes instantly.
+-- only collapses/shows them, so the right-hand pane changes instantly.  External rows get
+-- their own read-only detail boxes keyed by the namespaced external key (never a native id).
+local function buildExternalDetail(m, box, key)
+    local head = mk("HorizontalBox", S.tree)
+    addH(head, makeIcon(m, 96), 20)
+    local hv = mk("VerticalBox", S.tree)
+    addV(hv, makeText(m.name or key, 40, WHITE), 2)
+    addV(hv, makeText("External entry  ·  " .. tostring(m.kind) .. "  ·  read-only", 21, GREY), 2)
+    addV(hv, makeText(externalStateLine(m), 21, AMBER), 0)
+    addH(head, hv, 0, true)
+    addV(box, head, 14)
+    addV(box, makeText("EXTERNAL (READ-ONLY) — no toggle, settings, callbacks, dependencies or profiles in Registry.", 18, HEAD_GREEN, { wrap = true }), 8)
+    addV(box, makeText("Source: " .. tostring(m.root_kind) .. "  ·  " .. tostring(m.location), 20, LIGHT, { wrap = true }), 6)
+    addV(box, makeText("Owner: " .. tostring(m.owner) .. "   |   Startup owner: " .. tostring(m.startup_owner), 19, LIGHT, { wrap = true }), 6)
+    addV(box, makeText("Configuration: " .. configLabel(m) .. " — " .. tostring(m.configuration_detail or ""), 19, LIGHT, { wrap = true }), 4)
+    addV(box, makeText("Runtime: " .. runtimeLabel(m) .. " — " .. tostring(m.runtime_detail or ""), 19, LIGHT, { wrap = true }), 4)
+    addV(box, makeText("Priority: unknown   Winner: unknown   (" .. tostring(m.priority_note or "display order is not priority") .. ")", 18, AMBER, { wrap = true }), 6)
+    addV(box, makeText("Next action: " .. tostring(m.next_action or ""), 20, WHITE, { wrap = true }), 6)
+    addV(box, makeText("Unavailable: " .. tostring(m.unavailable_reason or ""), 18, GREY, { wrap = true }), 6)
+    local model = S and S.externalModel
+    local rootInfo = nil
+    if model then
+        for _, rt in ipairs(model:roots()) do if rt.id == m.root_id then rootInfo = rt break end end
+    end
+    if rootInfo then
+        addV(box, makeText("Root scope: " .. tostring(rootInfo.scope) .. " (root=" .. tostring(rootInfo.id)
+            .. ", kind=" .. tostring(rootInfo.kind) .. ", explicit=" .. tostring(rootInfo.explicit == true)
+            .. ", location=" .. tostring(rootInfo.location) .. ")", 18, LIGHT, { wrap = true }), 6)
+    else
+        addV(box, makeText("Root scope: root record unavailable; scope limits unconfirmed.", 18, AMBER, { wrap = true }), 6)
+    end
+    if model then
+        local truncText = model.truncated and ("truncated=yes (" .. table.concat(model.truncation_reasons or {}, "; ") .. ")")
+            or "truncated=no (bounded scan)"
+        addV(box, makeText("External scan: " .. tostring(#(model:roots() or {})) .. " roots, "
+            .. tostring(#(model:rows() or {})) .. " rows, " .. truncText, 17, GREY, { wrap = true }), 4)
+        for _, n in ipairs(model.notices or {}) do
+            addV(box, makeText("Notice: " .. tostring(n), 17, AMBER, { wrap = true }), 3)
+        end
+        for _, t in ipairs(model.truncation_reasons or {}) do
+            addV(box, makeText("Truncated: " .. tostring(t), 17, AMBER, { wrap = true }), 3)
+        end
+    else
+        addV(box, makeText("External scan summary unavailable until the read-only scan completes.", 17, AMBER, { wrap = true }), 4)
+    end
+    addV(box, makeText("Explicit additional roots: add one path per line to PandemoniumLoader/config/external-roots.txt (or pass explicit roots); settings paths are not followed automatically.", 17, GREY, { wrap = true }), 4)
+    for _, a in ipairs(m.allowed_actions or {}) do
+        addV(box, makeText(string.format("Action: %s  %s — %s", tostring(a.id),
+            a.available and "available" or "unavailable", tostring(a.reason or "")), 17, a.available and LIGHT or GREY, { wrap = true }), 2)
+    end
+    if #(m.dependencies or {}) > 0 then
+        addV(box, makeText("Dependencies: " .. table.concat(m.dependencies, ", "), 18, GREY, { wrap = true }), 4)
+    end
+    if #(m.load_after or {}) > 0 then
+        addV(box, makeText("Load after: " .. table.concat(m.load_after, ", "), 18, GREY, { wrap = true }), 4)
+    end
+    for _, c in ipairs(m.conflicts or {}) do
+        addV(box, makeText("Conflict: " .. tostring(c.target) .. " — " .. tostring(c.detail or ""), 18, AMBER, { wrap = true }), 4)
+    end
+    for _, note in ipairs(m.uncertainty or {}) do
+        addV(box, makeText("! " .. tostring(note), 18, AMBER, { wrap = true }), 3)
+    end
+    for _, req in ipairs(m.requirements or {}) do
+        addV(box, makeText("Requires: " .. tostring(req), 18, GREY, { wrap = true }), 3)
+    end
+    addV(box, makeText("Restart: " .. tostring(m.restart or "unknown"), 17, GREY, { wrap = true }), 4)
+end
+
 local function buildDetail(m)
     if not m then return end
     S.detailCache = S.detailCache or {}
     S.detailSigs = S.detailSigs or {}
-    local owner = "detail:" .. tostring(m.id)
+    local key = rowKey(m)
+    local owner = "detail:" .. tostring(key)
     dropOwner(owner)
     curOwner = owner
-    local box = S.detailCache[m.id]
+    local box = S.detailCache[key]
     if box and valid(box) then
         box:ClearChildren()
     else
         box = mk("VerticalBox", S.tree)
         box:SetVisibility(VIS_COLLAPSED)
         S.detail:AddChildToVerticalBox(box)
-        S.detailCache[m.id] = box
+        S.detailCache[key] = box
     end
-    S.detailSigs[m.id] = detailSig(m)
+    S.detailSigs[key] = detailSig(m)
+    if isExternalRow(m) then
+        buildExternalDetail(m, box, key)
+        curOwner = nil
+        return
+    end
     -- header: icon, name, version/author
     local head = mk("HorizontalBox", S.tree)
     addH(head, makeIcon(m, 96), 20)
@@ -761,6 +1025,7 @@ local function buildDetail(m)
     local kinds = {}
     if m.hasLua then kinds[#kinds + 1] = "Lua" end
     if m.hasPaks then kinds[#kinds + 1] = "Paks" end
+    if m.native then kinds[#kinds + 1] = "Native" end
     addV(hv, makeText(sl .. (#kinds > 0 and ("   [" .. table.concat(kinds, " + ") .. "]") or ""), 21, sc), 0)
     addH(head, hv, 0, true)
     addV(box, head, 14)
@@ -772,6 +1037,10 @@ local function buildDetail(m)
     ver[#ver + 1] = "API " .. tostring(m.api or "not declared")
     if m.gameTested then ver[#ver + 1] = "Game " .. tostring(m.gameTested) end
     addV(box, makeText(table.concat(ver, "   "), 18, GREY), 6)
+    if m.luaCompat then
+        addV(box, makeText("Lua compatibility: " .. tostring(m.luaCompat)
+            .. " (isolated external 4.0-style subset; unsupported APIs report a diagnostic)", 18, LIGHT, { wrap = true }), 4)
+    end
     for _, w in ipairs(m.warnings or {}) do
         addV(box, makeText("! " .. tostring(w), 19, AMBER, { wrap = true }), 4)
     end
@@ -779,6 +1048,30 @@ local function buildDetail(m)
     addV(box, makeText(desc, 23, LIGHT, { wrap = true }), 16)
 
     addV(box, bar("Enabled", toggleBtn(m.enabled == true, function() applyEnabled(m, not m.enabled) end)), 16)
+
+    local nd = nativeDetail(m)
+    if nd then
+        addV(box, makeText("NATIVE PLUGIN / DLL TRUST BOUNDARY", 26, HEAD_GREEN), 8)
+        addV(box, makeText("Owner: " .. tostring(nd.owner), 19, LIGHT, { wrap = true }), 4)
+        addV(box, makeText("Entry: " .. tostring(nd.path) .. "  ·  " .. tostring(nd.architecture)
+            .. "  ·  role " .. tostring(nd.role) .. "  ·  sha256 " .. tostring(nd.sha256):sub(1, 16) .. "…", 18, LIGHT, { wrap = true }), 4)
+        addV(box, makeText("User enablement: " .. (nd.enabled and "ON (explicit)" or "OFF (default; native entries stay inert until enabled)")
+            .. "  ·  Restart required: " .. (nd.restartRequired and "yes" or "no"), 19, nd.restartRequired and AMBER or LIGHT, { wrap = true }), 4)
+        addV(box, makeText("Last startup result: " .. tostring(nd.lastPhase) .. " — " .. tostring(nd.lastReason), 19,
+            nd.blocked and AMBER or LIGHT, { wrap = true }), 4)
+        if nd.blocked then
+            addV(box, makeText("Blocked: " .. tostring(nd.blockedReason), 19, AMBER, { wrap = true }), 4)
+        end
+        if #(nd.settings or {}) > 0 then
+            addV(box, makeText("Companion settings: " .. table.concat(nd.settings, ", ") .. " (validated adjacent files; loader never rewrites them)", 18, GREY, { wrap = true }), 4)
+        end
+        if nd.bypassed then
+            addV(box, makeText("Safe boot bypass: " .. tostring(nd.bypassReason or "plugins bypassed before activation"), 18, AMBER, { wrap = true }), 4)
+        end
+        addV(box, makeText(nd.trust, 18, GREY, { wrap = true }), 6)
+        addV(box, bar("Native plugin (restart)", toggleBtn(nd.enabled, function() applyNativeEnabled(m, not nd.enabled) end)), 14)
+        addV(box, makeText("No live unload, reload or hot swap: enabling/disabling or changing the entry applies after a full game restart.", 17, GREY, { wrap = true }), 4)
+    end
 
     local settings = m.settings or {}
     if #settings > 0 then
@@ -793,21 +1086,35 @@ local function buildDetail(m)
     curOwner = nil
 end
 
--- Show the detail box of `id` (collapsing the others). Returns true when it had to be built first.
-local function showDetail(id)
-    local m = id and Registry.get(id)
-    if not m then return false end
+-- Show the detail box of `key` (collapsing the others). Returns true when it had to be built first.
+local function showDetail(key)
+    if key == nil then
+        for _, box in pairs(S.detailCache or {}) do
+            if valid(box) then box:SetVisibility(VIS_COLLAPSED) end
+        end
+        if S.shownDetail ~= nil then S.shownDetail = nil end
+        return false
+    end
+    local m = resolveRow(key)
+    if not m then
+        for _, box in pairs(S.detailCache or {}) do
+            if valid(box) then box:SetVisibility(VIS_COLLAPSED) end
+        end
+        S.shownDetail = nil
+        return false
+    end
+    key = rowKey(m)
     local built = false
-    if not (S.detailCache and S.detailCache[m.id] and valid(S.detailCache[m.id]))
-        or S.detailSigs[m.id] ~= detailSig(m) then
+    if not (S.detailCache and S.detailCache[key] and valid(S.detailCache[key]))
+        or S.detailSigs[key] ~= detailSig(m) then
         buildDetail(m)
         built = true
     end
     for mid, box in pairs(S.detailCache) do
-        if valid(box) then box:SetVisibility(mid == m.id and VIS_VISIBLE or VIS_COLLAPSED) end
+        if valid(box) then box:SetVisibility(mid == key and VIS_VISIBLE or VIS_COLLAPSED) end
     end
-    if S.shownDetail ~= m.id then
-        S.shownDetail = m.id
+    if S.shownDetail ~= key then
+        S.shownDetail = key
         pcall(function() S.detailScroll:ScrollToStart() end)
     end
     return built
@@ -822,13 +1129,15 @@ local function nextUnbuiltDetail()
 end
 
 local function modRow(m)
-    local sel = (m.id == S.selected)
+    local key = rowKey(m)
+    local sel = (key == S.selected)
     local hb = mk("HorizontalBox", S.tree)
+    local external = isExternalRow(m)
 
     local ov = mk("Overlay", S.tree)
     local btn = makeBtn("", 470, 112, { pink = sel, handler = function()
-        if S.selected == m.id then return end
-        S.selected = m.id
+        if S.selected == key then return end
+        S.selected = key
         refresh()
     end })
     ov:AddChildToOverlay(btn)
@@ -836,42 +1145,61 @@ local function modRow(m)
     content:SetVisibility(VIS_HITINVIS)
     addH(content, makeIcon(m, 58), 16)
     local tv = mk("VerticalBox", S.tree)
-    local title = tostring(m.name or m.id)
-    if m.state == "error" then title = title .. "  (!)" end
+    local title = tostring(m.name or key)
+    if not external and m.state == "error" then title = title .. "  (!)" end
+    if external then title = title .. "  [External]" end
     addV(tv, makeText(title, 24, WHITE), 0)
-    local meta = "v" .. tostring(m.version or "?")
-    if m.author and m.author ~= "" then meta = meta .. "  -  " .. tostring(m.author) end
+    local meta
+    if external then
+        meta = tostring(m.root_kind) .. "  -  " .. tostring(m.kind)
+    else
+        meta = "v" .. tostring(m.version or "?")
+        if m.author and m.author ~= "" then meta = meta .. "  -  " .. tostring(m.author) end
+    end
     addV(tv, makeText(meta, 16, sel and WHITE or LIGHT), 0)
     addH(content, tv, 0, true)
-    if m.state ~= "error" and m.compat == "warn" then addH(content, makeText("!", 32, AMBER), 6) end
+    if not external and m.state ~= "error" and m.compat == "warn" then addH(content, makeText("!", 32, AMBER), 6) end
     local cs = ov:AddChildToOverlay(content)
     cs:SetPadding(margin(44, 17, 18, 29))
     cs:SetHorizontalAlignment(HA_FILL)
     cs:SetVerticalAlignment(VA_CENTER)
     addH(hb, ov, 8, true)
 
-    local on = m.enabled == true
-    local tog = m.state == "pending_restart" and (on and "ON*" or "OFF*") or (on and "ON" or "OFF")
-    addH(hb, makeBtn(tog, 104, 112, { pink = on, handler = function() applyEnabled(m, not m.enabled) end }), 0)
+    if external then
+        local status = makeText(externalStateLine(m), 15, LIGHT, { center = true, wrap = true })
+        addH(hb, sized(status, 180, nil), 0)
+    else
+        local on = m.enabled == true
+        local tog = m.state == "pending_restart" and (on and "ON*" or "OFF*") or (on and "ON" or "OFF")
+        addH(hb, makeBtn(tog, 104, 112, { pink = on, handler = function() applyEnabled(m, not m.enabled) end }), 0)
+    end
     return hb
 end
 
 local function rowSig(m)
-    return table.concat({ tostring(m.id), tostring(m.name), tostring(m.version), tostring(m.author),
-        tostring(m.state), tostring(m.enabled), tostring(m.compat), tostring(m.id == S.selected) }, "\1")
+    local key = rowKey(m)
+    if isExternalRow(m) then
+        local c = #(m.conflicts or {})
+        return table.concat({ "ext", key, tostring(m.name), tostring(m.kind), tostring(m.root_kind),
+            tostring(m.source), tostring(m.owner), tostring(m.configuration), tostring(m.runtime),
+            tostring(m.decision), tostring(m.next_action), tostring(c), tostring(key == S.selected) }, "\1")
+    end
+    return table.concat({ "native", key, tostring(m.name), tostring(m.version), tostring(m.author),
+        tostring(m.state), tostring(m.enabled), tostring(m.compat), tostring(key == S.selected) }, "\1")
 end
 
 -- (Re)build the content of one mod's row.  The row's SizeBox wrapper stays in the list, so only this row changes.
 local function fillRow(m)
-    local wrap = S.rows[m.id]
+    local key = rowKey(m)
+    local wrap = S.rows[key]
     if not wrap then return end
-    local owner = "row:" .. tostring(m.id)
+    local owner = "row:" .. tostring(key)
     dropOwner(owner)
     curOwner = owner
     local ok, e = pcall(function() wrap:SetContent(modRow(m)) end)
     curOwner = nil
-    if not ok then logError("row %s failed: %s", tostring(m.id), tostring(e)) end
-    S.rowSig[m.id] = rowSig(m)
+    if not ok then logError("row %s failed: %s", tostring(key), tostring(e)) end
+    S.rowSig[key] = rowSig(m)
 end
 
 -- Rebuild the list skeleton: one empty SizeBox per mod (rows are filled by fillRow, possibly over several ticks).
@@ -884,22 +1212,44 @@ local function buildList(mods)
     S.rows, S.rowSig = {}, {}
     if #mods == 0 then
         curOwner = "list"
-        addV(box, makeText("No mods installed.", 26, GREY), 8)
-        addV(box, makeText("Put mod folders into the Mods folder next to the game.", 20, GREY, { wrap = true }), 0)
+        local filtering = (S and S.filter ~= "all") or (S and type(S.query) == "string" and S.query ~= "")
+        if filtering then
+            local message = S.filter == "external" and "No external entries match."
+                or (S.filter == "native" and "No installed mods match."
+                    or "No mods match the current search.")
+            addV(box, makeText(message, 26, GREY), 8)
+            addV(box, makeText("Change the filter or search, or refresh the external read-only list.", 20, GREY, { wrap = true }), 0)
+        else
+            addV(box, makeText("No mods installed.", 26, GREY), 8)
+            addV(box, makeText("Put mod folders into the Mods folder next to the game.", 20, GREY, { wrap = true }), 0)
+        end
         curOwner = nil
         return
     end
     for _, m in ipairs(mods) do
         local wrap = mk("SizeBox", S.tree)
-        S.rows[m.id] = wrap
+        S.rows[rowKey(m)] = wrap
         addV(box, wrap, 10)
     end
+end
+
+-- The footer is only usable once every footer widget exists and the title shell has completed.
+-- A panel created by shell1 has no notice/count/buttons yet; writing its footer must wait.
+local function footerReady(state)
+    state = state or S
+    if not state or state.shellReady ~= true or not valid(state.panel) then return false end
+    for _, key in ipairs({ "notice", "reloadNotice", "count", "updateNotice",
+        "installUpdateBtn", "openFolderBtn", "reloadBtn", "back" }) do
+        if not valid(state[key]) then return false end
+    end
+    return true
 end
 
 local function updateFooter()
     local need = false
     pcall(function() need = Registry.restartRequired() == true end)
     local n = #(Registry.list() or {})
+    local extN = externalModel and #externalModel:rows() or 0
     local upd = readUpdateBanner()
     local pndm = rawget(_G, "PNDM")
     local hasInstaller = type(pndm) == "table" and type(pndm.installUpdate) == "function"
@@ -964,13 +1314,19 @@ local function updateFooter()
     local sig = table.concat({
         tostring(need),
         tostring(n),
+        tostring(extN),
         tostring(S.folderStatus and S.folderStatus.text or ""),
         tostring(noticeBanner and noticeBanner.text or ""),
         tostring(noticeBanner and noticeBanner.state or ""),
         tostring(showInstallBtn),
         tostring(btnVersion or ""),
+        tostring(reloadState.busy),
+        tostring(reloadState.display or ""),
     }, "\1")
-    if sig == S.footerSig then return end
+    if sig == S.footerSig then return true end
+    -- Never record footerSig for a partial footer: that would suppress the prebuild's later
+    -- footer refresh and leave the notice/count/buttons empty.  Retry when the footer exists.
+    if not footerReady(S) then return false end
     S.footerSig = sig
     if S.folderStatus then
         setText(S.notice, S.folderStatus.text)
@@ -983,8 +1339,24 @@ local function updateFooter()
     else
         S.notice:SetVisibility(VIS_COLLAPSED)
     end
-    setText(S.count, string.format("%d mod%s   |   PandemoniumLoader v%s \194\183 API %s",
-        n, n == 1 and "" or "s", loaderVersion(), apiVersion()))
+    if valid(S.reloadNotice) then
+        if type(reloadState.display) == "string" and reloadState.display ~= "" then
+            setText(S.reloadNotice, reloadState.display)
+            pcall(function()
+                S.reloadNotice:SetColorAndOpacity({ SpecifiedColor = reloadState.color or LIGHT, ColorUseRule = 0 })
+            end)
+            S.reloadNotice:SetVisibility(VIS_HITINVIS)
+        else
+            S.reloadNotice:SetVisibility(VIS_COLLAPSED)
+        end
+    end
+    if valid(S.reloadBtn) then
+        pcall(function() S.reloadBtn:SetText(FText(reloadState.busy and "Reloading..." or "Reload")) end)
+        pcall(function() S.reloadBtn:SetIsEnabled(not reloadState.busy) end)
+    end
+    local extText = extN > 0 and string.format("  ·  %d external", extN) or ""
+    setText(S.count, string.format("%d mod%s%s   |   PandemoniumLoader v%s \194\183 API %s",
+        n, n == 1 and "" or "s", extText, loaderVersion(), apiVersion()))
     if valid(S.updateNotice) then
         if noticeBanner then
             setText(S.updateNotice, noticeBanner.text)
@@ -1004,6 +1376,7 @@ local function updateFooter()
             S.installUpdateBtn:SetVisibility(VIS_COLLAPSED)
         end
     end
+    return true
 end
 
 local function installUpdate()
@@ -1119,13 +1492,24 @@ refresh = function(o)
     local all = o == nil
     o = o or {}
     local ok, e = pcall(function()
-        local mods = Registry.list() or {}
-        local found, ids = false, {}
-        for _, m in ipairs(mods) do
-            ids[#ids + 1] = tostring(m.id)
-            if m.id == S.selected then found = true end
+        S.externalModel = externalModel
+        local allRows = allViewRows()
+        local byKey = {}
+        for _, m in ipairs(allRows) do byKey[rowKey(m)] = m end
+        local found = S.selected ~= nil and byKey[S.selected] ~= nil
+        if S.selected == nil and not S.selectionInitialized and #allRows > 0 then
+            -- Initial selection only (native rows are listed first); never a
+            -- fallback after a selected component disappears.
+            S.selected = rowKey(allRows[1])
+            S.selectionInitialized = true
+            found = true
+        elseif not found then
+            S.selected = nil
+            S.selectionInitialized = true
         end
-        if not found then S.selected = mods[1] and mods[1].id or nil end
+        local mods = filteredViewRows(allRows)
+        local ids = {}
+        for _, m in ipairs(mods) do ids[#ids + 1] = rowKey(m) end
         S.fresh = {}
         if all or o.list then
             local idsSig = table.concat(ids, "\1")
@@ -1138,7 +1522,8 @@ refresh = function(o)
             local budget = o.maxRows or math.huge
             for _, m in ipairs(mods) do
                 if budget <= 0 then break end
-                if S.rowSig[m.id] ~= rowSig(m) then
+                local key = rowKey(m)
+                if S.rowSig[key] ~= rowSig(m) then
                     fillRow(m)
                     budget = budget - 1
                 end
@@ -1146,14 +1531,15 @@ refresh = function(o)
             restoreScroll(S.listScroll, lo)
         end
         if all or o.detail then
-            local sel = S.selected and Registry.get(S.selected)
+            local sel = S.selected and (byKey[S.selected] or resolveRow(S.selected))
             local sig = detailSig(sel)
-            if sig ~= S.detailSig or (sel and S.shownDetail ~= sel.id) then
+            if sig ~= S.detailSig or (sel and S.shownDetail ~= rowKey(sel))
+                or (not sel and S.shownDetail ~= nil) then
                 local off = 0
-                if S.detailSig ~= nil and S.shownDetail == (sel and sel.id) then
+                if S.detailSig ~= nil and S.shownDetail == (sel and rowKey(sel)) then
                     pcall(function() off = S.detailScroll:GetScrollOffset() end)
                 end
-                if sel then showDetail(sel.id) else buildDetail(nil) end
+                if sel then showDetail(rowKey(sel)) else showDetail(nil) end
                 S.detailSig = sig
                 restoreScroll(S.detailScroll, off)
             end
@@ -1162,11 +1548,13 @@ refresh = function(o)
             local m = nextUnbuiltDetail()
             if m then buildDetail(m); if S.shownDetail ~= m.id and S.detailCache[m.id] then S.detailCache[m.id]:SetVisibility(VIS_COLLAPSED) end end
         end
+        if updateListControls then updateListControls() end
         if all or o.footer then updateFooter() end
         local fresh = S.fresh
         S.fresh = nil
         if S.open then resetButtons(fresh) end
     end)
+    if S and S.open and S.lease then inputOwnership.shared:refresh(S.lease) end
     if S then S.fresh = nil end
     curOwner = nil
     if not ok then logError("refresh failed: %s", tostring(e)) end
@@ -1336,6 +1724,287 @@ local function playWelcome()
     ExecuteInGameThread(pickVoice) -- decode the next line right after this one has started
 end
 
+-- Run a callback on a later game-thread tick without blocking the current one.  A deferred job queued
+-- while Lua is active runs in the same tick's drain loop, so a real delay is what yields the tick.
+local function nextTick(fn)
+    ExecuteWithDelay(0, function()
+        if type(ExecuteInGameThread) == "function" then ExecuteInGameThread(fn) else fn() end
+    end)
+end
+
+-- H46 external read-only controls and deferred bounded scan ---------------------
+scheduleExternalScan = function()
+    if externalScanQueued then return false end
+    externalScanQueued = true
+    nextTick(function()
+        externalScanQueued = false
+        local model = ensureExternalModel()
+        local started = os.clock()
+        local ok, snap, cleared = pcall(function() return model:refresh() end)
+        externalScanLastMs = (os.clock() - started) * 1000
+        if not ok then
+            logError("external scan failed: %s", tostring(snap))
+            return
+        end
+        externalScanCount = externalScanCount + 1
+        log("external scan #%d rows=%d roots=%d truncated=%s ms=%.2f cleared=%s",
+            externalScanCount, #model:rows(), #model:roots(), tostring(model.truncated == true),
+            externalScanLastMs or 0, tostring(cleared == true))
+        if S and valid(S.panel) and (S.built or S.open) then refresh() end
+    end)
+    return true
+end
+
+updateListControls = function()
+    if not S then return end
+    if valid(S.filterBtn) then
+        local label = S.filter == "external" and "Filter: External"
+            or (S.filter == "native" and "Filter: Installed" or "Filter: All")
+        pcall(function() S.filterBtn:SetText(FText(label)) end)
+    end
+    if valid(S.searchBtn) then
+        local label = "Search"
+        if textEdit and textEdit.kind == "search" then
+            label = "Search: " .. tostring(textEdit.text or "") .. "_"
+        elseif S.query and S.query ~= "" then
+            label = "Search: " .. tostring(S.query)
+        end
+        pcall(function() S.searchBtn:SetText(FText(label)) end)
+    end
+    if valid(S.refreshListBtn) then
+        local label = externalScanQueued and "Refreshing external..." or "Refresh list"
+        pcall(function() S.refreshListBtn:SetText(FText(label)) end)
+    end
+    if valid(S.externalSummary) then
+        local model = S.externalModel
+        local text
+        if not model then
+            text = "External read-only entries: not scanned yet (open the panel or Refresh list)."
+        else
+            local parts = {
+                string.format("External read-only: %d rows / %d roots", #(model:rows() or {}), #(model:roots() or {})),
+                model.truncated and ("truncated: " .. table.concat(model.truncation_reasons or {}, "; "))
+                    or "scan bounded, truncated=false",
+            }
+            if #(model.notices or {}) > 0 then
+                parts[#parts + 1] = "Notices: " .. table.concat(model.notices, " | ")
+            end
+            text = table.concat(parts, "  ·  ")
+        end
+        pcall(function() S.externalSummary:SetText(FText(text)) end)
+    end
+end
+
+cycleFilter = function()
+    if not S then return end
+    S.filter = S.filter == "all" and "native" or (S.filter == "native" and "external" or "all")
+    S.footerSig = nil
+    log("external filter: %s", S.filter)
+    refresh()
+end
+
+openSearch = function()
+    if not S or textEdit then return end
+    ensureKeyCaptureBinds()
+    textEdit = { kind = "search", text = tostring(S.query or ""), original = tostring(S.query or ""), def = { maxLength = 64 } }
+    _G.__PNDM_UI_TEXT = true
+    setMenuInput(false)
+    refresh()
+end
+
+requestExternalRefresh = function()
+    if not S then return end
+    scheduleExternalScan()
+    log("external refresh requested")
+    refresh()
+end
+
+-- Reload action ---------------------------------------------------------------------------------
+-- The click handler only records the request and schedules the first slice on the next tick.
+-- Each slice resumes the registry reload coroutine until the next mod boundary, so the game
+-- thread is never held for a whole multi-mod reload and busy state stays visible meanwhile.
+local function formatReloadResult(res)
+    if type(res) ~= "table" then return "Reload failed: no result.", RED end
+    local status = tostring(res.status or "")
+    local reason = tostring(res.reason or "")
+    local ids, seen = {}, {}
+    local function add(id)
+        id = tostring(id or "")
+        if id ~= "" and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+    for _, e in ipairs(res.errors or {}) do
+        if type(e) == "table" and e.id ~= nil then add(e.id) end
+    end
+    if #ids == 0 then
+        for _, id in ipairs(res.mods or {}) do add(id) end
+    end
+    local idText = #ids > 0 and (" [" .. table.concat(ids, ", ") .. "]") or ""
+    if status == "reloaded" and res.ok ~= false then
+        local n = tonumber(res.reloaded) or #(res.mods or {})
+        if n == 0 then return "Reloaded 0 mods (no enabled mods).", GREY end
+        local names = #ids > 0 and (": " .. table.concat(ids, ", ")) or "."
+        return string.format("Reloaded %d mod(s)%s", n, names), GREEN
+    elseif status == "busy" then
+        return "Reload already in progress." .. (reason ~= "" and (" (" .. reason .. ")") or ""), AMBER
+    elseif status == "restart_required" then
+        return "Reload blocked: Restart required - " .. reason .. idText, AMBER
+    elseif status == "validation_failed" then
+        return "Reload rejected: " .. reason .. idText, RED
+    elseif status == "activation_failed" then
+        local msgs, seenMsg = {}, {}
+        local function addMsg(msg)
+            msg = tostring(msg or "")
+            if msg ~= "" and not seenMsg[msg] then seenMsg[msg] = true; msgs[#msgs + 1] = msg end
+        end
+        for _, e in ipairs(res.errors or {}) do
+            if type(e) == "table" then
+                add(e.id)
+                addMsg(e.message)
+            else
+                addMsg(e)
+            end
+        end
+        if #msgs == 0 and reason ~= "" then addMsg(reason) end
+        local reloadedIds, seenReloaded = {}, {}
+        for _, id in ipairs(res.mods or {}) do
+            id = tostring(id or "")
+            if id ~= "" and not seenReloaded[id] then seenReloaded[id] = true; reloadedIds[#reloadedIds + 1] = id end
+        end
+        local extra = #reloadedIds > 0 and (" (reloaded " .. table.concat(reloadedIds, ", ") .. ")") or ""
+        local restart = res.restartRequired == true and " Restart required." or ""
+        local body = #msgs > 0 and table.concat(msgs, "; ") or reason
+        return "Reload failed (activation): " .. body .. idText .. extra .. restart, RED
+    elseif status == "cleanup_failed" then
+        local extra = ""
+        local reloadedIds = {}
+        for _, id in ipairs(res.mods or {}) do reloadedIds[#reloadedIds + 1] = tostring(id) end
+        local n = tonumber(res.reloaded) or #reloadedIds
+        if #reloadedIds > 0 then
+            extra = " (reloaded " .. table.concat(reloadedIds, ", ") .. ")"
+        elseif n and n > 0 then
+            extra = string.format(" (reloaded %d other mod%s)", n, n == 1 and "" or "s")
+        end
+        return "Reload failed (cleanup): Restart required - " .. reason .. extra, RED
+    elseif status == "unavailable" then
+        return "Reload unavailable: " .. reason, RED
+    end
+    return "Reload failed" .. (reason ~= "" and (": " .. reason) or "") .. idText, RED
+end
+
+local function updateReloadFooter()
+    if S and valid(S.reloadNotice) then
+        S.footerSig = nil
+        updateFooter()
+    end
+end
+
+local function finishReload(res)
+    reloadState.busy = false
+    reloadState.job = nil
+    reloadState.stepScheduled = false
+    reloadState.result = res
+    reloadState.display, reloadState.color = formatReloadResult(res)
+    if S and valid(S.panel) and valid(S.reloadNotice) then
+        S.footerSig = nil
+        refresh()
+    elseif S then
+        S.footerSig = nil
+    end
+end
+
+local function driveReloadStep()
+    local job = reloadState.job
+    if not reloadState.busy or not job then return end
+    reloadState.stepScheduled = false
+    local ok, res, done = pcall(job.step)
+    if not ok then
+        finishReload({ ok = false, status = "error", restartRequired = true, reason = tostring(res),
+            errors = { { kind = "internal", message = tostring(res) } } })
+        return
+    end
+    if done or job.done then
+        finishReload(type(res) == "table" and res or type(job.result) == "table" and job.result or
+            { ok = false, status = "error", restartRequired = false, reason = "reload produced no result", errors = {} })
+        return
+    end
+    if reloadState.job == job and reloadState.busy then
+        reloadState.stepScheduled = true
+        nextTick(function()
+            if reloadState.job ~= job or not reloadState.busy then return end
+            driveReloadStep()
+        end)
+    end
+end
+
+requestReload = function()
+    if reloadBusy() then
+        if reloadState.busy then
+            updateReloadFooter()
+        else
+            reloadState.display, reloadState.color = "Reload already in progress.", AMBER
+            updateReloadFooter()
+        end
+        log("reload request ignored: reload already in progress")
+        return
+    end
+    if textEdit then endEdit(false) end
+    if capture then
+        capture = nil
+        _G.__PNDM_UI_CAPTURE = nil
+        setMenuInput(true)
+    end
+    reloadState.busy = true
+    reloadState.job = nil
+    reloadState.result = nil
+    reloadState.stepScheduled = false
+    reloadState.display, reloadState.color = "Reloading mods...", AMBER
+    updateReloadFooter()
+
+    if type(Registry.startReload) == "function" then
+        local ok, job, busy = pcall(Registry.startReload)
+        if not ok then
+            finishReload({ ok = false, status = "error", restartRequired = false, reason = tostring(job),
+                errors = { { kind = "internal", message = tostring(job) } } })
+            return
+        end
+        if not job then
+            finishReload(type(busy) == "table" and busy or
+                { ok = false, status = "busy", restartRequired = false, reason = "reload already in progress", errors = {} })
+            return
+        end
+        reloadState.job = job
+        reloadState.stepScheduled = true
+        nextTick(function()
+            if reloadState.job ~= job or not reloadState.busy then return end
+            driveReloadStep()
+        end)
+        return
+    end
+
+    if type(Registry.reload) ~= "function" then
+        finishReload({ ok = false, status = "unavailable", restartRequired = false,
+            reason = "reload is unavailable", errors = {} })
+        return
+    end
+    -- Older/mocked registries with only the synchronous call still run on a later tick, never in
+    -- the click handler.
+    nextTick(function()
+        if not reloadState.busy or reloadState.job ~= nil then return end
+        local ok, res = pcall(Registry.reload)
+        if not ok then
+            res = { ok = false, status = "error", restartRequired = false, reason = tostring(res),
+                errors = { { kind = "internal", message = tostring(res) } } }
+        elseif type(res) ~= "table" then
+            res = { ok = false, status = "error", restartRequired = false,
+                reason = "reload returned no result", errors = {} }
+        end
+        finishReload(res)
+    end)
+end
+
+-- Build one row/detail per tick so a large mod list never blocks a frame.  The next step is scheduled
+-- for a later tick (never recursively in the same drain), and opening the panel simply shows it while
+-- the same prebuild keeps filling it.
 local function prebuild(state)
     local attempts = 0
     local function step()
@@ -1367,29 +2036,44 @@ local function prebuild(state)
                     logError("panel prebuild did not finish; it will be completed when opened")
                     return
                 end
-                step()
+                nextTick(step)
             else
                 state.built = true
                 log("panel prebuilt")
+                if state.open and state.welcomePending then
+                    -- Welcome audio loads a sound asset; do not block the opening tick.  The panel
+                    -- list/details/footer are already visible, so play it shortly afterwards.
+                    ExecuteWithDelay(250, function()
+                        ExecuteInGameThread(function()
+                            if S ~= state or not state.open or not state.welcomePending then return end
+                            state.welcomePending = nil
+                            playWelcome()
+                        end)
+                    end)
+                end
             end
         end)
     end
     step()
 end
 
--- The title screen has to be quiet before the prebuild creates a single widget: the prebuild starts at least
--- PREBUILD_IDLE_MS after the Mods button injection, on a later game-thread tick than the title's own construction
--- (ExecuteWithDelay, then ExecuteInGameThread), and only once the title's root child count stopped changing.
-local PREBUILD_IDLE_MS = 3000
-local PREBUILD_RECHECK_MS = 500
-local PREBUILD_MAX_RECHECKS = 20
+-- The panel widgets are created from the title's own live tree, so the prebuild waits only for the
+-- title's root child count to stay unchanged for a couple of short checks (no fixed multi-second idle
+-- wait), and never runs before the Mods button is already in place.
+local PREBUILD_IDLE_MS = 50
+local PREBUILD_RECHECK_MS = 16
+local PREBUILD_STABLE_CHECKS = 2
+local PREBUILD_MAX_RECHECKS = 400
 
 local function schedulePrebuild(state)
+    if state.prebuildScheduled or state.prebuildStarted or state.built or state.prebuildAborted then return end
+    state.prebuildScheduled = true
     local function rootChildren()
         local ok, n = pcall(function() return state.root:GetChildrenCount() end)
         return ok and n or nil
     end
     local last = rootChildren()
+    local stable = 0
     local rechecks = 0
     local function check()
         ExecuteInGameThread(function()
@@ -1401,15 +2085,20 @@ local function schedulePrebuild(state)
                 return
             end
             local now = rootChildren()
-            if now ~= last and rechecks < PREBUILD_MAX_RECHECKS then
-                rechecks = rechecks + 1
+            if now == last then
+                stable = stable + 1
+            else
+                stable = 0
                 last = now
+            end
+            if stable < PREBUILD_STABLE_CHECKS and rechecks < PREBUILD_MAX_RECHECKS then
+                rechecks = rechecks + 1
                 ExecuteWithDelay(PREBUILD_RECHECK_MS, check)
                 return
             end
             state.prebuildStarted = true
             log("title screen idle; starting the panel prebuild")
-            prebuild(state)
+            nextTick(function() prebuild(state) end)
         end)
     end
     ExecuteWithDelay(PREBUILD_IDLE_MS, check)
@@ -1419,13 +2108,13 @@ end
 -- string edit polling (only while the panel is open)
 ---------------------------------------------------------------------------------------------------
 local function commitEdits()
-    if not S then return end
+    if not S or reloadBusy() then return end
     for _, ed in ipairs(S.edits or {}) do
         if valid(ed.box) then
             local ok, cur = pcall(function() return ed.box:GetText():ToString() end)
             if ok and cur ~= ed.last then
                 ed.last = cur
-                pcall(Registry.setSetting, ed.mod.id, ed.key, cur)
+                applySetting(ed.mod, ed.key, cur, true)
             end
         end
     end
@@ -1539,55 +2228,277 @@ end
 ---------------------------------------------------------------------------------------------------
 -- open / close
 ---------------------------------------------------------------------------------------------------
-local function setTitleEnabled(en)
-    if not S then return end
+local function suppressTitleControls()
+    if not S or S.titleControlsSuppressed then return end
+    local states = {}
     for _, w in ipairs(S.disableList or {}) do
-        if valid(w) then pcall(function() w:SetIsEnabled(en) end) end
+        if valid(w) then
+            local ok, enabled = pcall(function() return w:GetIsEnabled() end)
+            local known = ok and type(enabled) == "boolean"
+            local changed = not (known and enabled == false)
+            states[#states + 1] = { widget = w, known = known, enabled = enabled, changed = changed }
+            if changed then pcall(function() w:SetIsEnabled(false) end) end
+        end
     end
+    S.titleControlStates = states
+    S.titleControlsSuppressed = true
 end
 
-openPanel = function()
-    if not S or not valid(S.panel) or S.open then return end
-    -- An early click must not synchronously build every row and import every icon.
-    S.folderStatus = nil
-    S.installError = nil
-    S.footerSig = nil
+local function restoreTitleControls(state)
+    state = state or S
+    if not state or not state.titleControlsSuppressed then return false end
+    state.titleControlsSuppressed = false
+    local states = state.titleControlStates or {}
+    state.titleControlStates = nil
+    for _, item in ipairs(states) do
+        if item.changed and valid(item.widget) then
+            local value = item.known and item.enabled or true
+            pcall(function() item.widget:SetIsEnabled(value == true) end)
+        end
+    end
+    return true
+end
+
+local function syncTitleControls(state)
+    state = state or S
+    if not state then return false end
+    if #inputOwnership.shared.leases > 0 then return false end
+    return restoreTitleControls(state)
+end
+
+local function bindEmptyListener(state)
+    if not state then return end
+    local mgr = inputOwnership.shared
+    if state.emptyListenerManager == mgr then return end
+    if state.emptyListenerManager and type(state.emptyListenerManager.removeEmptyListener) == "function" then
+        pcall(function() state.emptyListenerManager:removeEmptyListener(state.emptyListener) end)
+    end
+    state.emptyListenerManager = mgr
+    state.emptyListener = mgr:addEmptyListener(function()
+        restoreTitleControls(state)
+    end)
+end
+
+local function panelButtons(root)
+    local out, seen = {}, {}
+    -- Only actionable buttons belong in the modal focus ring.  A handlerless pseudo-button
+    -- (the "Installed Mods" heading) must never become the first focus target.
+    local function actionable(w)
+        local okF, f = pcall(function() return w:GetFullName() end)
+        if not okF or type(f) ~= "string" then return false end
+        return static[f] ~= nil or dyn[f] ~= nil
+    end
+    local function keyOf(w)
+        local okA, a = pcall(function() return w:GetAddress() end)
+        if okA and type(a) == "number" then return "a:" .. tostring(a) end
+        local okF, f = pcall(function() return w:GetFullName() end)
+        if okF and type(f) == "string" then return "f:" .. f end
+        return nil
+    end
+    local function add(w)
+        if not valid(w) then return end
+        local key = keyOf(w)
+        if key and seen[key] then return end
+        if key then seen[key] = true end
+        out[#out + 1] = w
+    end
+    local function walk(node, depth)
+        if not valid(node) or depth > 10 then return end
+        local okV, vis = pcall(function() return node:GetVisibility() end)
+        if okV and type(vis) == "number" and (vis == 1 or vis == 2) then return end
+        local cls = ""
+        local okC, c = pcall(function() return node:GetClass():GetFName():ToString() end)
+        if okC and type(c) == "string" then cls = c end
+        if cls == "WB_UINavButton_Text_C" or cls == "WB_UINavButton_UseImage_C"
+            or cls == "WB_UINavButton_NoImage_C" or cls:match("^WB_UINavButton_.+_C$") then
+            local okE, en = pcall(function() return node:GetIsEnabled() end)
+            if not (okE and en == false) and actionable(node) then add(node) end
+        end
+        local okN, count = pcall(function() return node:GetChildrenCount() end)
+        if okN and type(count) == "number" then
+            for i = 0, count - 1 do
+                local okG, child = pcall(function() return node:GetChildAt(i) end)
+                if okG then walk(child, depth + 1) end
+            end
+        end
+    end
+    if valid(root) then walk(root, 0) end
+    if #out == 0 and S then
+        local function fallback(entry)
+            local w = type(entry) == "table" and (entry[1] or entry.nb) or entry
+            if not valid(w) then return end
+            local okV, vis = pcall(function() return w:GetVisibility() end)
+            if okV and type(vis) == "number" and (vis == 1 or vis == 2) then return end
+            local okE, en = pcall(function() return w:GetIsEnabled() end)
+            if okE and en == false then return end
+            if not actionable(w) then return end
+            add(w)
+        end
+        for _, entry in ipairs(S.staticBtns or {}) do fallback(entry) end
+        local names = {}
+        for owner in pairs(S.btns or {}) do names[#names + 1] = owner end
+        table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
+        for _, owner in ipairs(names) do
+            for _, entry in ipairs(S.btns[owner] or {}) do fallback(entry) end
+        end
+    end
+    return out
+end
+
+local function releaseTitleLease(state)
+    if not state or not state.lease then return true end
+    local lease = state.lease
+    state.lease = nil
+    local ok, err = inputOwnership.shared:release(lease)
+    if not ok then log("Mods panel input restore failed: %s", tostring(err)) end
+    return ok, err
+end
+
+openPanel = function(origin, generation)
+    local state = origin or S
+    if not state or S ~= state or state.open then return false end
+    -- An aborted shell never becomes usable: an old pending click/queued open must be discarded
+    -- explicitly and must not re-pend after the abort.
+    if state.shellAborted then
+        state.pendingOpen = false
+        state.openRetryScheduled = false
+        return false
+    end
+    -- A queued click belongs to one title generation.  closePanel/onLost/inject/abort bump it, so an
+    -- old queued click can never open the replacement title or reopen after an explicit cancel.
+    if generation ~= nil and state.openGeneration ~= generation then return false end
+    -- The button exists first; shell1 creates the panel, shell2 creates the footer/notice.  A click
+    -- before the usable footer is remembered and opens the panel as soon as the footer exists.
+    if not footerReady(state) then
+        state.pendingOpen = true
+        return false
+    end
+    state.pendingOpen = false
+    -- An early click must not synchronously build every row and import every icon: the same
+    -- per-tick prebuild keeps filling the shown panel.
+    state.folderStatus = nil
+    state.installError = nil
+    state.footerSig = nil
     local started = os.clock()
-    if S.built then
+    if state.built then
         refresh()
     else
         refresh({ footer = true })
-        if not S.prebuildStarted then
-            S.prebuildStarted = true
-            prebuild(S)
-        end
+        schedulePrebuild(state)
     end
     local refreshed = os.clock()
-    S.open = true
-    S.panel:SetVisibility(VIS_SELFHITINVIS)
-    setTitleEnabled(false)
+    state.open = true
+    state.panel:SetVisibility(VIS_SELFHITINVIS)
+    -- Modal ownership needs real usable controls.  The footer buttons exist by now; if no target
+    -- can be collected, do not take a lease that would start with a zero focus index.
+    if #panelButtons(state.panel) == 0 then
+        state.open = false
+        state.pendingOpen = true
+        pcall(function() state.panel:SetVisibility(VIS_COLLAPSED) end)
+        -- shell2 has already consumed its one retry.  Keep the first click reachable with a
+        -- bounded next-tick retry until footer/list controls become usable or it is cancelled.
+        if not state.openRetryScheduled then
+            state.openRetryScheduled = true
+            state.openRetryCount = (state.openRetryCount or 0) + 1
+            if state.openRetryCount <= 120 then
+                local retryGeneration = state.openGeneration
+                nextTick(function()
+                    if S ~= state or state.openGeneration ~= retryGeneration or state.shellAborted then return end
+                    if not state.openRetryScheduled then return end
+                    state.openRetryScheduled = false
+                    if state.open or not state.pendingOpen then return end
+                    openPanel(state, retryGeneration)
+                end)
+            else
+                state.pendingOpen = false
+                state.openRetryScheduled = false
+                state.openRetryCount = nil
+                logError("panel open stopped: no usable controls")
+            end
+        end
+        return false
+    end
+    state.openRetryScheduled = false
+    state.openRetryCount = nil
+    suppressTitleControls()
     startPolling()
     resetButtons(allButtons())
-    playWelcome()
+    local lease, leaseErr = inputOwnership.shared:acquire({
+        owner = state,
+        reason = "Pandemonium Mods panel",
+        kind = "mods",
+        host = state.panel,
+        trackViewport = false,
+        isAlive = function()
+            return valid(state.title) and valid(state.panel) and valid(state.title.UINavPC)
+        end,
+        getFocusables = function() return panelButtons(state.panel) end,
+        activate = function(w)
+            local fn = rawget(_G, "__PNDM_UI_DISPATCH")
+            if type(fn) ~= "function" then return end
+            local okN, name = pcall(function() return w:GetFullName() end)
+            if okN and type(name) == "string" and name ~= "" then fn(name, w) end
+        end,
+        onBack = function()
+            if S == state and state.open then closePanel() end
+        end,
+        onLost = function()
+            if S ~= state then return end
+            state.open = false
+            state.lease = nil
+            state.pendingOpen = false
+            state.openGeneration = (state.openGeneration or 0) + 1
+            state.openRetryScheduled = false
+            state.openRetryCount = nil
+            state.welcomePending = nil
+            state.menuInput = true
+            textEdit = nil
+            _G.__PNDM_UI_TEXT = nil
+            capture = nil
+            _G.__PNDM_UI_CAPTURE = nil
+            stopWelcome()
+            subToken = subToken + 1
+            if valid(state.sub) then setSubtitle(" ") end
+            pollToken = pollToken + 1
+            if valid(state.panel) then pcall(function() state.panel:SetVisibility(VIS_COLLAPSED) end) end
+            syncTitleControls(state)
+        end,
+        focusFirst = true,
+    })
+    if lease then
+        state.lease = lease
+        bindEmptyListener(state)
+    elseif leaseErr then
+        log("Mods panel input lock unavailable: %s", tostring(leaseErr))
+    end
+    scheduleExternalScan()
+    if state.built then playWelcome() else state.welcomePending = true end
     log("panel opened (prebuilt=%s, refresh=%.1f ms, show and welcome=%.1f ms)",
-        tostring(S.built == true), (refreshed - started) * 1000, (os.clock() - refreshed) * 1000)
+        tostring(state.built == true), (refreshed - started) * 1000, (os.clock() - refreshed) * 1000)
+    return true
 end
 
 closePanel = function()
-    if not S or not valid(S.panel) then return end
+    if not S then return end
+    S.openGeneration = (S.openGeneration or 0) + 1
+    S.openRetryScheduled = false
+    S.openRetryCount = nil
     commitEdits()
     textEdit = nil
     _G.__PNDM_UI_TEXT = nil
     capture = nil
     _G.__PNDM_UI_CAPTURE = nil
     S.open = false
+    S.welcomePending = nil
+    S.pendingOpen = false
     stopWelcome()
     subToken = subToken + 1
     if valid(S.sub) then setSubtitle(" ") end
     pollToken = pollToken + 1
     setMenuInput(true)
-    S.panel:SetVisibility(VIS_COLLAPSED)
-    setTitleEnabled(true)
+    if valid(S.panel) then pcall(function() S.panel:SetVisibility(VIS_COLLAPSED) end) end
+    releaseTitleLease(S)
+    syncTitleControls(S)
     if valid(S.modsBtn) then pcall(function() S.modsBtn:OnButtonUnhovered() end) end
     log("panel closed")
 end
@@ -1606,13 +2517,44 @@ end
 -- The left social column fades in/out with the title's animations; copy its opacity/visibility onto the
 -- Mods button so it behaves exactly like its siblings.
 local mirrorToken = 0
+local MIRROR_ACTIVE_MS = 60
+local MIRROR_IDLE_MS = 250
+
+-- The title host is the UserWidget WB_Title_C. Its VerticalBox children inherit
+-- Widget:IsInViewport too, but a nested child may legitimately report false while
+-- the active host is visible, so only the host decides whether the mirror is idle.
+local function mirrorHostActive(state)
+    if not state or not valid(state.title) then return false end
+    local okV, inVp = pcall(function() return state.title:IsInViewport() end)
+    if not okV or type(inVp) ~= "boolean" or inVp ~= true then return false end
+    local okVis, vis = pcall(function() return state.title:GetVisibility() end)
+    if okVis and type(vis) == "number" and (vis == VIS_COLLAPSED or vis == VIS_HIDDEN) then return false end
+    return true
+end
+
 local function startMirror(ref, mine)
     mirrorToken = mirrorToken + 1
     local token = mirrorToken
+    local state = S
+    local title = state and state.title
+    if not state or not title or not valid(title) then return end
     local lastO, lastV, lastX
+    local scheduleRecheck, scheduleFallback
+
+    -- Returns "active", "idle" (same-instance return may resume) or "stop".
     local function step()
-        if token ~= mirrorToken or not S then return true end
-        if not valid(S.title) or not valid(ref) or not valid(mine) then return true end
+        if token ~= mirrorToken or not S or S ~= state then return "stop" end
+        if not valid(state.title) or state.title ~= title then
+            if token == mirrorToken then mirrorToken = mirrorToken + 1 end
+            return "stop"
+        end
+        -- Inactive title: do not poll or mutate the title-owned children. A
+        -- bounded host-only recheck resumes the same instance when it returns.
+        if not mirrorHostActive(state) then return "idle" end
+        if not valid(ref) or not valid(mine) then
+            if token == mirrorToken then mirrorToken = mirrorToken + 1 end
+            return "stop"
+        end
         -- Mirror horizontal inset if another mod (e.g. Ultrawide) shifts the left column inward.
         local okX, refX = pcall(function() return ref.Slot:GetPosition().X end)
         if okX and type(refX) == "number" and (lastX == nil or math.abs(refX - lastX) > 0.01) then
@@ -1629,39 +2571,335 @@ local function startMirror(ref, mine)
             if valid(c) then v = math.min(v, c.RenderOpacity) end
             return v
         end)
-        local okV, v = pcall(function() return ref:GetVisibility() end)
-        if okO and type(o) == "number" and o ~= lastO then
+        local oKnown = okO and type(o) == "number"
+        if oKnown and (lastO == nil or o ~= lastO) then
             lastO = o
             pcall(function() mine:SetRenderOpacity(o) end)
         end
-        if okV and v ~= lastV then
-            lastV = v
-            pcall(function() mine:SetVisibility(v) end)
+        local okV, v = pcall(function() return ref:GetVisibility() end)
+        if okV and type(v) == "number" then
+            local desired = v
+            -- keep clicks off while mostly transparent, then restore the mirrored value
+            if oKnown and o < 0.3 and desired == VIS_SELFHITINVIS then desired = VIS_HITINVIS end
+            if lastV == nil or desired ~= lastV then
+                lastV = desired
+                pcall(function() mine:SetVisibility(desired) end)
+            end
         end
-        -- keep clicks off while mostly transparent
-        if okO and type(o) == "number" and o < 0.3 and lastV == VIS_SELFHITINVIS then
-            pcall(function() mine:SetVisibility(VIS_HITINVIS) end)
-            lastV = nil
+        return "active"
+    end
+
+    local function runActiveLoop()
+        local loop = rawget(_G, "LoopAsync")
+        if type(loop) ~= "function" then return false end
+        local ok, err = pcall(loop, MIRROR_ACTIVE_MS, function()
+            local status = step()
+            if status == "idle" then scheduleRecheck() end
+            return status ~= "active"
+        end)
+        if not ok then
+            log("title mirror active loop registration failed: %s", tostring(err))
+            return false
         end
-        return false
+        return true
     end
-    local loop = rawget(_G, "LoopAsync")
-    if type(loop) == "function" then
-        loop(60, step)
-        return
-    end
-    local function tick()
+
+    scheduleRecheck = function()
         if token ~= mirrorToken then return end
-        ExecuteInGameThread(step)
-        ExecuteWithDelay(60, tick)
+        local delay = rawget(_G, "ExecuteWithDelay")
+        if type(delay) ~= "function" then return end
+        local thread = rawget(_G, "ExecuteInGameThread")
+        local function wake()
+            if token ~= mirrorToken then return end
+            local function check()
+                if token ~= mirrorToken then return end
+                local status = step()
+                if status == "active" then
+                    if not runActiveLoop() then scheduleFallback() end
+                elseif status == "idle" then
+                    scheduleRecheck()
+                end
+            end
+            if type(thread) == "function" then thread(check) else check() end
+        end
+        delay(MIRROR_IDLE_MS, wake)
     end
-    ExecuteWithDelay(60, tick)
+
+    scheduleFallback = function()
+        if token ~= mirrorToken then return end
+        local delay = rawget(_G, "ExecuteWithDelay")
+        if type(delay) ~= "function" then return end
+        local thread = rawget(_G, "ExecuteInGameThread")
+        local function tick()
+            if token ~= mirrorToken then return end
+            local function run()
+                if token ~= mirrorToken then return end
+                local status = step()
+                if status == "stop" then return end
+                delay(status == "idle" and MIRROR_IDLE_MS or MIRROR_ACTIVE_MS, tick)
+            end
+            if type(thread) == "function" then thread(run) else run() end
+        end
+        delay(MIRROR_ACTIVE_MS, tick)
+    end
+
+    if not runActiveLoop() then scheduleFallback() end
+end
+
+-- A shell that cannot finish (invalid title/root/panel, failed construction or teardown) stays
+-- aborted.  Clear pending opens and bump the generation so queued clicks cannot re-pend/open it.
+local function abortShell(state)
+    if not state then return end
+    state.shellAborted = true
+    state.pendingOpen = false
+    state.openGeneration = (state.openGeneration or 0) + 1
+    state.openRetryScheduled = false
+    state.openRetryCount = nil
+    state.welcomePending = nil
+    if state.open then
+        state.open = false
+        state.lease = nil
+    end
+    if valid(state.panel) then pcall(function() state.panel:SetVisibility(VIS_COLLAPSED) end) end
+    restoreTitleControls(state)
+end
+
+-- Create the Mods panel shell on later game-thread ticks after the button is already visible.
+-- Step 1 builds the panel frame/background and the list/detail columns; step 2 adds the footer,
+-- the game's ornate frame and starts the same per-tick prebuild that fills the hidden panel.
+local function buildShell(state)
+    local shell2
+    local function shell1()
+        ExecuteInGameThread(function()
+            if S ~= state or state.shellAborted or state.shellReady then return end
+            if not valid(state.title) or not valid(state.root) then abortShell(state); return end
+            local ok, e = pcall(function()
+                local tree, title, root = state.tree, state.title, state.root
+                -- panel (child of the title's Root canvas, above everything)
+                local panel = mk("CanvasPanel", tree, "PNDM_Panel")
+                local pslot = root:AddChildToCanvas(panel)
+                pslot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+                pslot:SetOffsets(margin(0, 0, 0, 0))
+                pslot:SetZOrder(100)
+                panel:SetVisibility(VIS_COLLAPSED)
+                state.panel = panel
+
+                -- Same backdrop as the Settings screen: blurred title behind the game's own DialogueBox_sub texture.
+                pcall(function()
+                    local blur = mk("BackgroundBlur", tree)
+                    blur:SetBlurStrength(10)
+                    canvasFill(panel, blur)
+                end)
+                local bg = mk("Image", tree)
+                bg:SetColorAndOpacity({ R = 0.03, G = 0.015, B = 0.04, A = 1 }) -- stand-in until the texture is applied
+                canvasFill(panel, bg)
+                state.bg = bg
+                applyBackground(state) -- already loaded by the title/settings, so this is instant; retried at prebuild
+
+                -- content area, laid out inside the frame's opening
+                local content = mk("VerticalBox", tree)
+                local cs = panel:AddChildToCanvas(content)
+                cs:SetAnchors({ Minimum = { X = 0.085, Y = 0.15 }, Maximum = { X = 0.915, Y = 0.86 } })
+                cs:SetOffsets(margin(0, 0, 0, 0))
+                state.content = content
+
+                -- like Settings: the voice line's subtitle on top, then the tab, then the description
+                state.sub = makeText(" ", 30, WHITE, { center = true, typeface = "Main", shadow = false })
+                state.subGhost = makeText(" ", 30, PINK, { center = true, typeface = "Main", shadow = false })
+                pcall(function() state.subGhost:SetOpacity(0.45) end)
+                local subStack = mk("Overlay", tree)
+                local gs = subStack:AddChildToOverlay(state.subGhost)
+                pcall(function() gs:SetPadding(margin(3, 3, 0, 0)); gs:SetHorizontalAlignment(HA_CENTER); gs:SetVerticalAlignment(VA_CENTER) end)
+                local fs = subStack:AddChildToOverlay(state.sub)
+                pcall(function() fs:SetHorizontalAlignment(HA_CENTER); fs:SetVerticalAlignment(VA_CENTER) end)
+                local subBox = mk("Border", tree)
+                pcall(function() subBox:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
+                pcall(function() subBox:SetHorizontalAlignment(HA_CENTER); subBox:SetVerticalAlignment(VA_CENTER) end)
+                subBox:SetContent(subStack)
+                addV(content, sized(subBox, nil, 96), 4, false, HA_CENTER)
+                addV(content, makeBtn("Installed Mods", 530, 70, { pink = true, static = true }), 14, false, HA_CENTER)
+
+                local actionHeading = makeText("MOD OPTIONS", 22, PINK, { center = true })
+                addV(content, actionHeading, 4, false, HA_CENTER)
+                state.titleActionBox = mk("HorizontalBox", tree)
+                state.titleEntries = {}
+                addV(content, state.titleActionBox, 8, false, HA_CENTER)
+
+                local cols = mk("HorizontalBox", tree)
+                addV(content, cols, 12, true)
+
+                state.listScroll = mk("ScrollBox", tree)
+                state.list = mk("VerticalBox", tree)
+                state.listScroll:AddChild(state.list)
+                addH(cols, sized(state.listScroll, 640, nil), 26, false, VA_FILL)
+
+                local right = mk("Border", tree)
+                right:SetBrushColor({ R = 0, G = 0, B = 0, A = 0.4 })
+                right:SetPadding(margin(22, 18, 22, 18))
+                state.detailScroll = mk("ScrollBox", tree)
+                state.detail = mk("VerticalBox", tree)
+                state.detailScroll:AddChild(state.detail)
+                right:SetContent(state.detailScroll)
+                addH(cols, right, 0, true, VA_FILL)
+            end)
+            if not ok then abortShell(state); logError("panel shell failed: %s", tostring(e)); return end
+            nextTick(function() shell2() end)
+        end)
+    end
+
+    shell2 = function()
+        ExecuteInGameThread(function()
+            if S ~= state or state.shellAborted or state.shellReady then return end
+            if not valid(state.title) or not valid(state.root) or not valid(state.panel) then abortShell(state); return end
+            local ok, e = pcall(function()
+                local tree, title, panel = state.tree, state.title, state.panel
+                local content = state.content
+                local WBL = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+                local foot = mk("HorizontalBox", tree)
+                addV(content, foot, 0)
+                local fl = mk("VerticalBox", tree)
+                state.notice = makeText("Restart the game to apply changes", 20, AMBER, { wrap = true })
+                state.reloadNotice = makeText("", 19, AMBER, { wrap = true })
+                state.reloadNotice:SetVisibility(VIS_COLLAPSED)
+                state.count = makeText("", 20, GREY)
+                state.updateNotice = makeText("", 18, AMBER, { wrap = true })
+                state.updateNotice:SetVisibility(VIS_COLLAPSED)
+                addV(fl, state.notice, 2)
+                addV(fl, state.reloadNotice, 2)
+                addV(fl, state.count, 2)
+                addV(fl, state.updateNotice, 0)
+                addH(foot, fl, 20, true)
+                local installBtn = makeBtn("Install update", 240, 62, {
+                    pink = true, keepText = true, hoverLook = true, static = true, handler = installUpdate,
+                })
+                pcall(function() installBtn:SetIsEnabled(false) end)
+                installBtn:SetVisibility(VIS_COLLAPSED)
+                addH(foot, installBtn, 12)
+                state.installUpdateBtn = installBtn
+                local openFolder = makeBtn("Open Mods folder", 320, 62, {
+                    keepText = true, hoverLook = true, static = true, handler = openModsFolder,
+                })
+                addH(foot, openFolder, 12)
+                state.openFolderBtn = openFolder
+                local reloadBtn = makeBtn("Reload", 200, 62, {
+                    keepText = true, hoverLook = true, static = true, handler = function() requestReload() end,
+                })
+                addH(foot, reloadBtn, 12)
+                state.reloadBtn = reloadBtn
+                local back = makeBtn("Back", 260, 62, { keepText = true, hoverLook = true, static = true, handler = function() closePanel() end })
+                addH(foot, back)
+                state.back = back
+
+                -- H46 filter/search/external-refresh controls live on a second
+                -- footer row so existing focus order and footer actions stay intact.
+                local footExtra = mk("HorizontalBox", tree)
+                addV(content, footExtra, 8, false, HA_CENTER)
+                local filterBtn = makeBtn("Filter: All", 260, 54, {
+                    keepText = true, hoverLook = true, static = true, handler = function() cycleFilter() end,
+                })
+                addH(footExtra, filterBtn, 10)
+                state.filterBtn = filterBtn
+                local searchBtn = makeBtn("Search", 320, 54, {
+                    keepText = true, hoverLook = true, static = true, handler = function() openSearch() end,
+                })
+                addH(footExtra, searchBtn, 10)
+                state.searchBtn = searchBtn
+                local refreshListBtn = makeBtn("Refresh list", 260, 54, {
+                    keepText = true, hoverLook = true, static = true, handler = function() requestExternalRefresh() end,
+                })
+                addH(footExtra, refreshListBtn, 10)
+                state.refreshListBtn = refreshListBtn
+                local extSummary = makeText("", 15, GREY, { wrap = true, center = true })
+                addV(content, extSummary, 4, false, HA_CENTER)
+                state.externalSummary = extSummary
+
+                -- the game's own ornate frame with the heading plaque, drawn above the content like in Settings
+                local frameSource = state.frameSource
+                if valid(frameSource) then
+                    local okF, eF = pcall(function()
+                        local f = WBL:Create(title, frameSource:GetClass(), nil)
+                        f:SetHeading(FText("MODS"), FText(""))
+                        canvasFill(panel, f)
+                        state.frame = f
+                    end)
+                    if not okF then log("frame create failed: %s", tostring(eF)) end
+                end
+
+                -- holds loaded icon textures so they stay referenced
+                state.texHolder = mk("VerticalBox", tree)
+                state.texHolder:SetVisibility(VIS_COLLAPSED)
+                panel:AddChildToCanvas(state.texHolder)
+            end)
+            if not ok then abortShell(state); logError("panel shell failed: %s", tostring(e)); return end
+            state.shellReady = true
+            local m = state.metrics or {}
+            log("injected Mods button + panel (btn pos %.1f,%.1f rowY %.0f scale %.2f)", m.posX or 0, m.posY or 0, m.rowY or 0, m.scaleX or 1)
+            local t0 = os.clock()
+            if state.pendingOpen then
+                state.pendingOpen = false
+                if S == state then openPanel(state, state.openGeneration) end
+            end
+            local t1 = os.clock()
+            local okAdapter, adapter = pcall(require, "api.ui_widgets")
+            if okAdapter and type(adapter.setTitleAdapter) == "function" then
+                adapter.setTitleAdapter({ replace = addTitleEntry, widget = state.title })
+            end
+            local t2 = os.clock()
+            schedulePrebuild(state)
+            local t3 = os.clock()
+            local ok2, e2 = pcall(Registry.fireTitleScreen, state.title)
+            log("panel shell ready (open %.1f ms, adapter %.1f ms, prebuild schedule %.1f ms, title callbacks %.1f ms, ok=%s)",
+                (t1 - t0) * 1000, (t2 - t1) * 1000, (t3 - t2) * 1000, (os.clock() - t3) * 1000,
+                tostring(ok2))
+            if not ok2 then logError("fireTitleScreen failed: %s", tostring(e2)) end
+        end)
+    end
+    shell1()
+end
+
+-- Replace/teardown of a title state: preserve valid panel edits, then clear active edit,
+-- capture, welcome audio/subtitle token, polling, modal lease, title controls and visibility.
+local function teardownState(old)
+    if not old then return end
+    if old.edits and #old.edits > 0 then pcall(commitEdits) end
+    -- Preserve the active typed value (valid user work) before dropping the old edit state.
+    local activeEdit = textEdit
+    if activeEdit and activeEdit.mod and activeEdit.key then
+        -- Route through the guarded/logged setting commit: a running reload blocks the write
+        -- (logged, no bypass) and a normal replacement preserves the valid typed value.
+        pcall(applySetting, activeEdit.mod, activeEdit.key, activeEdit.text, true)
+    end
+    textEdit = nil
+    _G.__PNDM_UI_TEXT = nil
+    capture = nil
+    _G.__PNDM_UI_CAPTURE = nil
+    stopWelcome()
+    subToken = subToken + 1
+    if valid(old.sub) then pcall(function() setSubtitle(" ") end) end
+    pollToken = pollToken + 1
+    if old.menuInput == false and S == old then pcall(function() setMenuInput(true) end) end
+    old.openGeneration = (old.openGeneration or 0) + 1
+    old.pendingOpen = false
+    old.openRetryScheduled = false
+    old.openRetryCount = nil
+    old.welcomePending = nil
+    old.open = false
+    if valid(old.panel) then pcall(function() old.panel:SetVisibility(VIS_COLLAPSED) end) end
+    if old.emptyListenerManager and type(old.emptyListenerManager.removeEmptyListener) == "function" then
+        pcall(function() old.emptyListenerManager:removeEmptyListener(old.emptyListener) end)
+    end
+    old.emptyListenerManager, old.emptyListener = nil, nil
+    releaseTitleLease(old)
+    restoreTitleControls(old)
+    old.lease = nil
+    if valid(old.modsBtn) then pcall(function() old.modsBtn:OnButtonUnhovered() end) end
 end
 
 local function inject(title)
     local tree = title.WidgetTree
     local root = tree and tree.RootWidget
     if not valid(root) then return false, "no root" end
+    if S then teardownState(S) end
     local tpl = title.Button_Issue
     if not valid(tpl) then return false, "no Button_Issue" end
     -- Handlers hold widget/mod closures. Drop every stale closure before rebuilding a title.
@@ -1679,14 +2917,23 @@ local function inject(title)
         if valid(c) and c:GetFName():ToString() == "VerticalBox_1" then vb = c end
     end
 
-    S = { title = title, tree = tree, root = root, tpl = tpl, edits = {}, open = false, menuInput = true,
+    S = { title = title, tree = tree, root = root, tpl = tpl, frameSource = frame,
+          edits = {}, open = false, menuInput = true, shellReady = false, pendingOpen = false,
+          openGeneration = 0, shellAborted = false, openRetryScheduled = false, openRetryCount = nil,
           selected = nil, disableList = {}, mainStyle = title.Button_NewGame['Button Style'],
-          btns = {}, staticBtns = {}, rows = {}, rowSig = {} }
+          btns = {}, staticBtns = {}, rows = {}, rowSig = {},
+          titleControlsSuppressed = false, titleControlStates = nil,
+          emptyListener = nil, emptyListenerManager = nil,
+          filter = "all", query = "", selectionInitialized = false }
     static = {}
     dyn = {}
     for _, nm in ipairs({ "VerticalBox_0", "VerticalBox_1", "Box_StreamGuide", "Button_DeleteSaveGame" }) do
         local w = childByName(root, nm)
         if w then S.disableList[#S.disableList + 1] = w end
+    end
+    if #inputOwnership.shared.leases > 0 then
+        suppressTitleControls()
+        bindEmptyListener(S)
     end
 
     -- keep the frame (and everything that was drawn after it) above the new button: bump their Z
@@ -1748,117 +2995,17 @@ local function inject(title)
     mslot:SetVerticalAlignment(VA_CENTER)
     S.modsBtn = modsBtn
     S.modsBox = box
-    static[modsBtn:GetFullName()] = function() openPanel() end
+    S.metrics = { posX = posX, posY = posY, rowY = rowY, scaleX = scale.X }
+    local state = S
+    -- Bind the click to this title state and button identity: a rebuilt title resets the maps,
+    -- and a queued click from the previous title must not open or pend this one.
+    static[modsBtn:GetFullName()] = {
+        fn = function() openPanel(state) end, state = state, widget = modsBtn, opens = true,
+    }
     if valid(vb) then startMirror(vb, box) end
 
-    -- panel (child of the title's Root canvas, above everything)
-    local panel = mk("CanvasPanel", tree, "PNDM_Panel")
-    local pslot = root:AddChildToCanvas(panel)
-    pslot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
-    pslot:SetOffsets(margin(0, 0, 0, 0))
-    pslot:SetZOrder(100)
-    panel:SetVisibility(VIS_COLLAPSED)
-    S.panel = panel
-
-    -- Same backdrop as the Settings screen: blurred title behind the game's own DialogueBox_sub texture.
-    pcall(function()
-        local blur = mk("BackgroundBlur", tree)
-        blur:SetBlurStrength(10)
-        canvasFill(panel, blur)
-    end)
-    local bg = mk("Image", tree)
-    bg:SetColorAndOpacity({ R = 0.03, G = 0.015, B = 0.04, A = 1 }) -- stand-in until the texture is applied
-    canvasFill(panel, bg)
-    S.bg = bg
-    applyBackground(S) -- already loaded by the title/settings, so this is instant; retried at prebuild
-
-    -- content area, laid out inside the frame's opening
-    local content = mk("VerticalBox", tree)
-    local cs = panel:AddChildToCanvas(content)
-    cs:SetAnchors({ Minimum = { X = 0.085, Y = 0.15 }, Maximum = { X = 0.915, Y = 0.86 } })
-    cs:SetOffsets(margin(0, 0, 0, 0))
-
-    -- like Settings: the voice line's subtitle on top, then the tab, then the description
-    S.sub = makeText(" ", 30, WHITE, { center = true, typeface = "Main", shadow = false })
-    S.subGhost = makeText(" ", 30, PINK, { center = true, typeface = "Main", shadow = false })
-    pcall(function() S.subGhost:SetOpacity(0.45) end)
-    local subStack = mk("Overlay", tree)
-    local gs = subStack:AddChildToOverlay(S.subGhost)
-    pcall(function() gs:SetPadding(margin(3, 3, 0, 0)); gs:SetHorizontalAlignment(HA_CENTER); gs:SetVerticalAlignment(VA_CENTER) end)
-    local fs = subStack:AddChildToOverlay(S.sub)
-    pcall(function() fs:SetHorizontalAlignment(HA_CENTER); fs:SetVerticalAlignment(VA_CENTER) end)
-    local subBox = mk("Border", tree)
-    pcall(function() subBox:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
-    pcall(function() subBox:SetHorizontalAlignment(HA_CENTER); subBox:SetVerticalAlignment(VA_CENTER) end)
-    subBox:SetContent(subStack)
-    addV(content, sized(subBox, nil, 96), 4, false, HA_CENTER)
-    addV(content, makeBtn("Installed Mods", 530, 70, { pink = true, static = true }), 14, false, HA_CENTER)
-
-    local actionHeading = makeText("MOD OPTIONS", 22, PINK, { center = true })
-    addV(content, actionHeading, 4, false, HA_CENTER)
-    S.titleActionBox = mk("HorizontalBox", tree)
-    S.titleEntries = {}
-    addV(content, S.titleActionBox, 8, false, HA_CENTER)
-
-    local cols = mk("HorizontalBox", tree)
-    addV(content, cols, 12, true)
-
-    S.listScroll = mk("ScrollBox", tree)
-    S.list = mk("VerticalBox", tree)
-    S.listScroll:AddChild(S.list)
-    addH(cols, sized(S.listScroll, 640, nil), 26, false, VA_FILL)
-
-    local right = mk("Border", tree)
-    right:SetBrushColor({ R = 0, G = 0, B = 0, A = 0.4 })
-    right:SetPadding(margin(22, 18, 22, 18))
-    S.detailScroll = mk("ScrollBox", tree)
-    S.detail = mk("VerticalBox", tree)
-    S.detailScroll:AddChild(S.detail)
-    right:SetContent(S.detailScroll)
-    addH(cols, right, 0, true, VA_FILL)
-
-    local foot = mk("HorizontalBox", tree)
-    addV(content, foot, 0)
-    local fl = mk("VerticalBox", tree)
-    S.notice = makeText("Restart the game to apply changes", 20, AMBER, { wrap = true })
-    S.count = makeText("", 20, GREY)
-    S.updateNotice = makeText("", 18, AMBER, { wrap = true })
-    S.updateNotice:SetVisibility(VIS_COLLAPSED)
-    addV(fl, S.notice, 2)
-    addV(fl, S.count, 2)
-    addV(fl, S.updateNotice, 0)
-    addH(foot, fl, 20, true)
-    local installBtn = makeBtn("Install update", 240, 62, {
-        pink = true, keepText = true, hoverLook = true, static = true, handler = installUpdate,
-    })
-    pcall(function() installBtn:SetIsEnabled(false) end)
-    installBtn:SetVisibility(VIS_COLLAPSED)
-    addH(foot, installBtn, 12)
-    S.installUpdateBtn = installBtn
-    local openFolder = makeBtn("Open Mods folder", 320, 62, {
-        keepText = true, hoverLook = true, static = true, handler = openModsFolder,
-    })
-    addH(foot, openFolder, 12)
-    S.openFolderBtn = openFolder
-    local back = makeBtn("Back", 260, 62, { keepText = true, hoverLook = true, static = true, handler = function() closePanel() end })
-    addH(foot, back)
-    S.back = back
-
-    -- the game's own ornate frame with the heading plaque, drawn above the content like in Settings
-    local okF, eF = pcall(function()
-        local f = WBL:Create(title, frame:GetClass(), nil)
-        f:SetHeading(FText("MODS"), FText(""))
-        canvasFill(panel, f)
-        S.frame = f
-    end)
-    if not okF then log("frame create failed: %s", tostring(eF)) end
-
-    -- holds loaded icon textures so they stay referenced
-    S.texHolder = mk("VerticalBox", tree)
-    S.texHolder:SetVisibility(VIS_COLLAPSED)
-    panel:AddChildToCanvas(S.texHolder)
-
-    log("injected Mods button + panel (btn pos %.1f,%.1f rowY %.0f scale %.2f)", posX, posY, rowY, scale.X)
+    log("injected Mods button (btn pos %.1f,%.1f rowY %.0f scale %.2f)", posX, posY, rowY, scale.X)
+    nextTick(function() buildShell(state) end)
     return true
 end
 
@@ -1870,63 +3017,111 @@ local function handleTitle(title)
     if not ok then logError("inject failed: %s", tostring(res)) return end
     if res == false then log("title screen not ready for injection (%s)", tostring(why)) return end
     seenTitles[name] = true
-    local okAdapter, adapter = pcall(require, "api.ui_widgets")
-    if okAdapter and type(adapter.setTitleAdapter) == "function" then
-        adapter.setTitleAdapter({ replace = addTitleEntry, widget = title })
-    end
-    schedulePrebuild(S)
-    local ok2, e2 = pcall(Registry.fireTitleScreen, title)
-    if not ok2 then logError("fireTitleScreen failed: %s", tostring(e2)) end
+    -- The Mods button is in the live tree now.  The panel shell, the mod title
+    -- callbacks and the panel prebuild are built on the following ticks.
 end
 
--- the widget tree of a new WB_Title_C is built after NotifyOnNewObject fires: retry until it is ready
-local function whenReady(title, attempts)
-    attempts = attempts or 0
-    if attempts > 80 then logError("gave up waiting for the title widget tree") return end
-    if attempts == 0 then log("title screen seen, waiting for its widget tree") end
+-- The widget tree of a new WB_Title_C is built after NotifyOnNewObject fires (or may be
+-- discovered later when a notification was missed).  Inject on the first game-thread check
+-- where the live tree is valid: never wait a fixed polling interval on the critical path.
+local TITLE_READY_TIMEOUT_SECONDS = 60
+local function titleTreeReady(title)
     -- Class defaults share WB_Title_C's class name but own the template
     -- WidgetTree, which is never populated as a live title screen.
     local okName, widgetName = pcall(function() return title:GetName() end)
-    if okName and widgetName == "Default__WB_Title_C" then return end
-    ExecuteWithDelay(400, function()
-        ExecuteInGameThread(function()
-            if not valid(title) then return end
-            if seenTitles[titleKey(title)] then return end
-            local ready = false
-            pcall(function()
-                local r = title.WidgetTree and title.WidgetTree.RootWidget
-                ready = valid(r) and r:GetChildrenCount() > 5 and valid(title.Button_Issue)
-            end)
-            if ready then
-                handleTitle(title)
-            else
-                whenReady(title, attempts + 1)
-            end
-        end)
+    if not okName or widgetName == "Default__WB_Title_C" then return false end
+    local ready = false
+    pcall(function()
+        local r = title.WidgetTree and title.WidgetTree.RootWidget
+        ready = valid(r) and r:GetChildrenCount() > 5 and valid(title.Button_Issue)
     end)
+    return ready
+end
+
+local function whenReady(title, _attempt)
+    if not valid(title) then return end
+    local name = titleKey(title)
+    if seenTitles[name] or pendingTitles[name] then return end
+    local okName, widgetName = pcall(function() return title:GetName() end)
+    if not okName or widgetName == "Default__WB_Title_C" then return end
+    pendingTitles[name] = true
+    local started = os.time()
+    local checks = 0
+    log("title screen seen, waiting for its widget tree")
+    local function attempt()
+        if not valid(title) then pendingTitles[name] = nil; return end
+        if seenTitles[name] then pendingTitles[name] = nil; return end
+        if titleTreeReady(title) then
+            pendingTitles[name] = nil
+            handleTitle(title)
+            return
+        end
+        checks = checks + 1
+        if os.time() - started >= TITLE_READY_TIMEOUT_SECONDS or checks >= 10000 then
+            pendingTitles[name] = nil
+            logError("gave up waiting for the title widget tree")
+            return
+        end
+        nextTick(attempt)
+    end
+    ExecuteInGameThread(attempt)
 end
 
 ---------------------------------------------------------------------------------------------------
 -- hooks
 ---------------------------------------------------------------------------------------------------
-_G.__PNDM_UI_DISPATCH = function(name)
-    local e = dyn[name]
-    local f = static[name] or (e and e.fn)
-    if f then
+local function sameWidget(a, b)
+    if a == b then return true end
+    if not valid(a) or not valid(b) then return false end
+    local okA, aa = pcall(function() return a:GetAddress() end)
+    local okB, ab = pcall(function() return b:GetAddress() end)
+    if okA and okB and type(aa) == "number" and type(ab) == "number" then return aa == ab end
+    local okF, af = pcall(function() return a:GetFullName() end)
+    local okG, bf = pcall(function() return b:GetFullName() end)
+    return okF and okG and type(af) == "string" and af ~= "" and af == bf
+end
+
+_G.__PNDM_UI_DISPATCH = function(name, widget)
+    local entry = static[name]
+    if entry == nil then entry = dyn[name] end
+    if type(entry) ~= "table" or type(entry.fn) ~= "function" then return end
+    local state = entry.state
+    if state ~= nil and S ~= state then return end
+    if state ~= nil and state.shellAborted then return end
+    if widget ~= nil and entry.widget ~= nil and not sameWidget(widget, entry.widget) then return end
+    local f = entry.fn
+    local generation = state and state.openGeneration
+    if entry.opens then
+        if not state or state.open then return end
         -- run on the next game-thread tick: never inside the delegate that is currently being broadcast,
-        -- and without any fixed delay
+        -- and without any fixed delay.  Repeated clicks coalesce when the panel/lease is opened.
         ExecuteInGameThread(function()
+            if S ~= state or state.openGeneration ~= generation or state.shellAborted then return end
+            if entry.widget ~= nil and not valid(entry.widget) then return end
             local ok, err = pcall(f)
             if not ok then logError("click handler error: %s", tostring(err)) end
         end)
+        return
     end
+    -- Non-open handlers (Back, Reload, settings, title actions) are bound to their title,
+    -- generation and clicked widget: an old or destroyed widget queued before replacement/cancel
+    -- must not close or act on a new panel.
+    ExecuteInGameThread(function()
+        if state ~= nil and (S ~= state or state.openGeneration ~= generation or state.shellAborted) then return end
+        if entry.widget ~= nil and not valid(entry.widget) then return end
+        local ok, err = pcall(f)
+        if not ok then logError("click handler error: %s", tostring(err)) end
+    end)
 end
 
 local function installHooks()
     if not _G.__PNDM_UI_CLICKHOOK then
         local ok, e = pcall(RegisterHook, "/Script/UINavigation.UINavComponent:OnButtonClicked", function(self)
-            local okc, name = pcall(function() return self:get():GetFullName() end)
-            if okc and _G.__PNDM_UI_DISPATCH then _G.__PNDM_UI_DISPATCH(name) end
+            local okc, name, widget = pcall(function()
+                local w = self:get()
+                return w:GetFullName(), w
+            end)
+            if okc and _G.__PNDM_UI_DISPATCH then _G.__PNDM_UI_DISPATCH(name, widget) end
         end)
         if ok then _G.__PNDM_UI_CLICKHOOK = true else logError("click hook failed: %s", tostring(e)) end
     end
@@ -1943,7 +3138,18 @@ local function installHooks()
         if _G.__PNDM_UI_CAPTURE then
             _G.__PNDM_UI_CAPTURE = nil; capture = nil; setMenuInput(true); refresh(); return
         end
-        if S and S.open then closePanel() end
+        if inputOwnership.shared:top() then
+            inputOwnership.shared:backFromKey("Escape")
+            return
+        end
+        if S and S.open then closePanel()
+        elseif S then
+            -- Explicit cancel also discards a queued/pending open while the panel is still closed.
+            S.pendingOpen = false
+            S.openGeneration = (S.openGeneration or 0) + 1
+            S.openRetryScheduled = false
+            S.openRetryCount = nil
+        end
     end
     if not _G.__PNDM_UI_NEWOBJ then
         local ok, e = pcall(NotifyOnNewObject, "/Script/UMG.UserWidget", function(obj)
@@ -1995,7 +3201,10 @@ function M.init(registry)
             end)
         end
         -- Object notification can be missed while the boot map is being replaced.
-        -- Stop polling once injection succeeds. Never treat a class default as a live title.
+        -- Keep a short delayed fallback lookup; stop once injection succeeds.
+        -- Never treat a class default as a live title.
+        local DISCOVERY_FALLBACK_MS = 100
+        local DISCOVERY_ATTEMPTS = 600 -- 60 s, no fixed multi-second gaps
         local function discoverTitle(remaining)
             if S and valid(S.title) and valid(S.modsBtn) and seenTitles[titleKey(S.title)] then return end
             local function candidate(t)
@@ -2015,17 +3224,17 @@ function M.init(registry)
                 if found and candidate(t) then pick = t end
             end
             if pick then
-                if remaining < 60 then log("found title during delayed lookup") end
+                if remaining < DISCOVERY_ATTEMPTS then log("found title during delayed lookup") end
                 whenReady(pick, 0)
                 return
             end
             if remaining > 0 then
-                ExecuteWithDelay(2000, function()
+                ExecuteWithDelay(DISCOVERY_FALLBACK_MS, function()
                     ExecuteInGameThread(function() discoverTitle(remaining - 1) end)
                 end)
             end
         end
-        ExecuteInGameThread(function() discoverTitle(60) end)
+        ExecuteInGameThread(function() discoverTitle(DISCOVERY_ATTEMPTS) end)
     end)
     if not ok then
         logError("init failed: %s", tostring(e))

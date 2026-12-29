@@ -71,6 +71,12 @@
 ---@field enabled boolean
 ---@field modId string
 
+---@class Pndm.ScreenPoint
+---@field x number viewport X in pixels
+---@field y number viewport Y in pixels
+---@field onScreen boolean native `ProjectWorldLocationToScreen` result (false = behind the camera/offscreen)
+---@field inViewport boolean true only when the native projection succeeded and x/y are inside [0,width) x [0,height); neither flag implies lack of occlusion
+
 ---@class Pndm.World
 ---@field light fun(component: userdata, values: Pndm.LightOptions): boolean|nil, string|nil apply intensity to the explicitly supplied light component
 ---@field fog fun(component: userdata, values: Pndm.FogOptions): boolean|nil, string|nil apply settings to the explicitly supplied exponential height fog component
@@ -79,6 +85,7 @@
 ---@field setWalkSpeed fun(speed: number): boolean|nil, string|nil CharacterMovement.MaxWalkSpeed
 ---@field teleport fun(x: number, y: number, z: number): boolean|nil, string|nil
 ---@field location fun(): Pndm.Location|nil
+---@field projectToScreen fun(x: number, y: number, z: number): Pndm.ScreenPoint|nil, string|nil project a world point through `PlayerController:ProjectWorldLocationToScreen`; fails soft without a controller or valid viewport, and on missing/throwing/malformed/nonfinite projection results
 ---@field freeCamera fun(on: boolean): boolean|nil, string|nil best-effort spectator/debug camera
 ---@field hud fun(visible: boolean): boolean|nil, string|nil hide or restore the gameplay HUD widgets
 ---@field zone fun(): "bar"|"restroom"|"femmeRoom"|"battle"|"unknown"

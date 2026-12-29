@@ -15,6 +15,7 @@ Then change one thing, restart the game and check the result. A plain text edito
 | Translate a mod or replace voices | [Your own strings](MODDING.md#modlang) | [Game text](api/text.md) and [dialogue](api/dialogue.md) |
 | Change art or music | [Assets](api/assets.md) | [Audio and video](api/media.md) |
 | Diagnose a problem | [Test and share](MODDING.md#test-and-share) | [Debugging](api/debug.md) and [conflicts](api/loader.md) |
+| Install or recover the loader manually | [Manual loader update](MODDING.md#manual-loader-update) | [Troubleshooting](MODDING.md#troubleshooting) |
 
 ## Look up an API
 

@@ -374,6 +374,11 @@ test("drinks-ext: lineup handlers edit the three ids and dynamic ABV/cards apply
     local info = x.drinks.get(1001)
     eq(info.alcoholDynamic, true)
     eq(info.alcohol, 4) -- reported from the last computed value
+    eq(x.drinks.refresh(1001), true)
+    eq(x.drinks.refresh(), true)
+    local mh = assert(x.drinks.nextModifier({ target = "player", addAbv = 1 }))
+    eq(mh.isActive(), true); eq(mh.cancel(), true)
+    eq(select(1, x.drinks.nextModifier("bad")), nil)
 end)
 
 test("drinks-ext: lineup writeback rejects unknown ids", function()
@@ -491,6 +496,7 @@ test("drinks-ext: freeChanges/changeCost write discovered rule fields", function
     -- other names delegate to the base rules
     eq(x.rules.set("initialCoins", 500), true)
     eq(base.rule.set[1], "initialCoins"); eq(base.rule.set[2], 500)
+    x.rules.clear("initialCoins"); eq(base.rule.cleared, "initialCoins")
     local names = x.rules.names()
     local hasCost, hasBase = false, false
     for _, n in ipairs(names) do

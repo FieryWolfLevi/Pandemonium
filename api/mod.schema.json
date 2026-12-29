@@ -20,19 +20,35 @@
     "lua": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+$", "description": "Entry script. Default main.lua." },
     "paks": { "type": "boolean", "description": "false ignores the paks/ folder." },
     "loadStage": { "enum": ["ready", "early"], "description": "When the mod loads: \"ready\" (default) or \"early\" (opt-in earliest safe init)." },
+    "luaCompat": { "enum": ["extlua-4.0-subset-v1"], "description": "Explicit per-mod Lua compatibility mode (H48). Currently only \"extlua-4.0-subset-v1\": isolated external 4.0-style sibling require/dofile, LoopInGameThreadWithDelay/LoopAsync/CancelDelayedAction, RegisterHook/UnregisterHook, RegisterKeyBind, RegisterLoadMapPostHook, object validity and owner cleanup. Unqualified mods stay on the normal Pandemonium environment and external mods stay external." },
+    "nativeEntry": { "$ref": "#/definitions/nativeEntry" },
     "saveNamespace": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?!\\.\\.?$)[A-Za-z0-9_.-]+$", "description": "Optional persistent storage namespace for Mod.storage; defaults to the mod id." },
     "dependencies": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }, "uniqueItems": true, "description": "Mod ids that must be enabled and load first." },
     "loadAfter": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }, "uniqueItems": true, "description": "Optional mod ids that, if present and enabled, load before this mod." },
     "settings": { "type": "array", "items": { "$ref": "#/definitions/setting" } },
     "update": { "$ref": "#/definitions/update" },
-    "homepage": { "type": "string", "pattern": "^https://[^\\s@]+$", "description": "Project page (https:// only)." },
-    "issues": { "type": "string", "pattern": "^https://[^\\s@]+$", "description": "Issue tracker (https:// only)." },
+    "homepage": { "type": "string", "pattern": "^https://[^\\s/?#@]+([/?#][^\\s]*)?$", "description": "Project page (https:// only, with a host)." },
+    "issues": { "type": "string", "pattern": "^https://[^\\s/?#@]+([/?#][^\\s]*)?$", "description": "Issue tracker (https:// only, with a host)." },
     "license": { "type": "string", "description": "SPDX license identifier or a short license name, e.g. MIT." },
     "authors": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "People who made the mod." },
     "touchesSave": { "type": "boolean", "description": "True when the mod changes data stored in the game's save file. The loader copies the save files before the mod's first run." },
     "permissions": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" }, "uniqueItems": true, "description": "Reserved capability names the mod uses, e.g. network. Informational only: mods are trusted code." }
   },
   "definitions": {
+    "nativeEntry": {
+      "description": "Explicit per-mod standalone native DLL/ASI entry (H49). Disabled by default; user enablement is stored separately in config/state.json nativeEnabled. Only x64 standalone DLLs loaded by PandemoniumLoader are supported; proxy-role entries stay blocked/external. Native code is trusted code running in the game process, not Lua-isolated.",
+      "type": "object",
+      "required": ["path", "sha256", "architecture", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "pattern": "^(?![/\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+\\.([dD][lL][lL]|[aA][sS][iI])$", "description": "Relative path inside this mod folder; original names such as version.dll are allowed only with this explicit metadata." },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "Pinned SHA-256 of the entry file; a changed file is blocked, not loaded." },
+        "architecture": { "enum": ["x64", "x86", "arm64"], "description": "Declared PE architecture. Only x64 is loaded; other values stay blocked." },
+        "role": { "enum": ["standalone", "proxy"], "description": "standalone = independently initializing DLL loaded by PandemoniumLoader; proxy = requires Win64/version.dll ownership and stays blocked/external." },
+        "settings": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "pattern": "^(?![/\\])(?![A-Za-z]:)(?!.*\\.\\.)[^<>|\"?*]+$" }, "description": "Optional companion settings files inside the mod folder (typically adjacent to the DLL) that must exist (existence/containment validated; loader never rewrites them)." },
+        "gameBuildSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "Optional pinned SHA-256 of the game executable; unsupported builds stay blocked/inactive." }
+      }
+    },
     "update": {
       "description": "Where the loader looks for new versions. Use exactly one of github or url.",
       "oneOf": [
@@ -48,7 +64,7 @@
             },
             "asset": {
               "type": "string",
-              "pattern": "^[^/\\\\]+$",
+              "pattern": "^(?!.*\\.\\.)[^/\\\\]+$",
               "description": "Glob of the release asset to download. Default <id>-*.zip."
             }
           }
@@ -60,7 +76,7 @@
           "properties": {
             "url": {
               "type": "string",
-              "pattern": "^https://[^\\s/]+",
+              "pattern": "^https://[^\\s/?#@]+([/?#][^\\s]*)?$",
               "description": "https:// URL of a JSON manifest with version, download, sha256, notes, api and game."
             }
           }
@@ -79,7 +95,7 @@
         "min": { "type": "number" },
         "max": { "type": "number" },
         "step": { "type": "number" },
-        "choices": { "type": "array", "items": { "type": "string" } },
+        "choices": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "maxLength": { "type": "integer", "minimum": 1 }
       },
       "allOf": [

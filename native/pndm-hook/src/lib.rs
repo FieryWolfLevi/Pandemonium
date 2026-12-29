@@ -39,11 +39,14 @@ pub use detour::{
 pub use detour::{install, install_relay, install_relay_publishing, write_executable, Detour};
 pub use diag::{clear_panic_logger, set_panic_logger, PanicLogger};
 pub use keys::{
-    bind_count, is_game_window_foreground, is_key_down, key_code, key_name, modifiers_match,
-    register_key_bind, unregister_key_bind, BindId, KeyCallback, Modifiers, KEY_NAMES,
+    bind_count, is_game_window_foreground, is_key_down, is_shift_down, key_code, key_name,
+    modifiers_match, register_key_bind, unregister_key_bind, BindId, KeyCallback, Modifiers,
+    KEY_NAMES,
 };
 pub use perf::{clear_logger as clear_perf_logger, set_logger as set_perf_logger, PerfLogger};
-pub use queue::{drain, set_first_tick_hook, set_tick_hook, submit, submit_boxed, JobQueue};
+pub use queue::{
+    drain, set_begin_tick_hook, set_first_tick_hook, set_tick_hook, submit, submit_boxed, JobQueue,
+};
 pub use timers::{
     cancel, execute_with_delay, loop_async, now_nanos, pending, pump as pump_timers, TimerId,
     TimerWheel,

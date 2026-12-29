@@ -49,12 +49,16 @@ local function arrayLength(t)
     return nil
 end
 
-local function encodeValue(v, pretty, indent, depth, seen)
+local function encodeValue(v, pretty, indent, depth, seen, charge)
+    if charge and not charge(1) then error("work budget exhausted", 0) end
     local tv = type(v)
     if v == json.null or v == nil then return "null" end
     if tv == "boolean" then return v and "true" or "false" end
     if tv == "number" then return encodeNumber(v) end
-    if tv == "string" then return encodeString(v) end
+    if tv == "string" then
+        if charge and not charge(#v) then error("work budget exhausted", 0) end
+        return encodeString(v)
+    end
     if tv ~= "table" then error("cannot encode value of type " .. tv, 0) end
     if depth > 100 then error("nesting too deep", 0) end
     if seen[v] then error("circular reference", 0) end
@@ -70,7 +74,7 @@ local function encodeValue(v, pretty, indent, depth, seen)
         else
             local parts = {}
             for i = 1, n do
-                parts[i] = pad .. encodeValue(v[i], pretty, indent, depth + 1, seen)
+                parts[i] = pad .. encodeValue(v[i], pretty, indent, depth + 1, seen, charge)
             end
             out = "[" .. nl .. table.concat(parts, "," .. nl) .. nl .. padEnd .. "]"
         end
@@ -89,7 +93,8 @@ local function encodeValue(v, pretty, indent, depth, seen)
             local parts = {}
             local sep = pretty and ": " or ":"
             for i, k in ipairs(keys) do
-                parts[i] = pad .. encodeString(tostring(k)) .. sep .. encodeValue(v[k], pretty, indent, depth + 1, seen)
+                if charge and not charge(#tostring(k)) then error("work budget exhausted", 0) end
+                parts[i] = pad .. encodeString(tostring(k)) .. sep .. encodeValue(v[k], pretty, indent, depth + 1, seen, charge)
             end
             out = "{" .. nl .. table.concat(parts, "," .. nl) .. nl .. padEnd .. "}"
         end
@@ -98,9 +103,9 @@ local function encodeValue(v, pretty, indent, depth, seen)
     return out
 end
 
-function json.encode(value, pretty)
+function json.encode(value, pretty, charge)
     if pretty == nil then pretty = true end
-    local ok, res = pcall(encodeValue, value, pretty, "  ", 0, {})
+    local ok, res = pcall(encodeValue, value, pretty, "  ", 0, {}, charge)
     if not ok then return nil, res end
     return res
 end

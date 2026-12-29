@@ -280,6 +280,8 @@ test("famRules works offline with the built-in names", function()
     eq(ids, nil); T.contains(err, "not found")
     local st = assert(ext.fam.state())
     eq(#st.rules, 0)
+    T.truthy(#ext.famRules.builtin >= 18)
+    eq(ext.famRules.events[1], "ruleChanged")
 end)
 
 test("famRules list/get/pool read the mocked assets", function()
