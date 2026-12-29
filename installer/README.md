@@ -51,6 +51,9 @@ PandemoniumInstaller --uninstall     remove the loader folder (prompts; keeps co
 PandemoniumInstaller --uninstall --keep-config
                                      remove everything except config/ (no prompt)
 PandemoniumInstaller --remove-legacy move an old loader to the loader backup folder (prompts)
+PandemoniumInstaller --inspect PATH  read-only preview of folders or ZIPs (no installs)
+PandemoniumInstaller --inspect-json PATH
+                                     read-only versioned inspection report JSON
 PandemoniumInstaller --game-dir PATH use a specific game folder
 PandemoniumInstaller --install --from-dir DIR
                                      install from a local release folder
@@ -69,6 +72,15 @@ PandemoniumInstaller pndm overlays status [--game DIR]
 `--game-dir` also accepts the inner `PUKEY_GODDESS_SHOT_TRICK` folder.
 Without `--yes`, the CLI asks on the terminal; a non-interactive invocation
 must pass `--yes`.
+
+`pndm validate`, `pndm pack` and `--inspect` share the `modtools::validate_manifest`
+validator, which mirrors the loader's manifest and setting rules (unique
+`dependencies`/`loadAfter` ids, `loadStage`, `saveNamespace`, `touchesSave`,
+`permissions`, UTF-8 byte limits for string setting defaults and the
+`api`/`apiVersion` alias). `pndm pack` validates before creating the output folder
+or writing `<id>-<version>.zip` and `SHA256SUMS`, so rejected manifests preserve
+existing output bytes. See [docs/MODDING.md](../docs/MODDING.md#manifest-validation)
+for loader-versus-schema differences and offline limits.
 
 ## Discovery
 
@@ -89,3 +101,13 @@ Pre-checks: game not running, game and `Binaries/Win64` writable and, on Linux,
 ```
 https://github.com/FieryWolfLevi/Pandemonium/releases/latest/download/release.json
 ```
+
+## Read-only mod inspection
+
+`--inspect PATH` classifies existing native mods, complete/partial IoStore sets,
+script-runtime roots, bundled runtimes, proxy/ASI conflicts, configs, templates,
+stock installed-root content, links, unknown binaries and mixed bundles without
+writing or executing anything.
+`--inspect-json PATH` emits the versioned, bounded schema-1 report for H46/H47.
+See [INSPECTION.md](INSPECTION.md) for the contract, decisions, limits and
+rejection rules.

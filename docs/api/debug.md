@@ -1,5 +1,7 @@
 # Reflection dump and inspector (`Mod.debug`)
 
+Runnable example: [LoaderInspector](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LoaderInspector).
+
 `Mod.debug` is a developer tool. It reads the game's live reflection data and
 can write an offline mapping file (`.usmap`) for tools that parse unversioned
 assets. All reads happen on the game thread; a dump is bounded but may take a
@@ -143,7 +145,7 @@ Developer controls for running isolated test scenarios and triggering safe
 - `Mod.debug.scenario.finish()` — drain scenario cleanups in reverse order and return a summary
 - `Mod.debug.scenario.status()` — return `{ active, name, durationMs, cleanups }`
 - `Mod.debug.scenario.defer(label, fn)` — register a scenario-scoped cleanup callback
-- `Mod.debug.scenario.reload()` — validate on disk, run reverse-order cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart
+- `Mod.debug.scenario.reload()` — validate on disk, run reverse-order cleanup on `ready`-stage mods, and reload; rejects syntax/manifest/dependency errors without tearing down running mods, and flags irreversible changes (pak edits, `early`-stage edits, failed cleanups) as requiring a restart. The title-screen Mods panel **Reload** action uses the same validation/reload path without needing `"debug": true`; its result includes `status`, `reason`, `errors`, affected `mods` and any cleanup-only `failed` ids. A rejected reload keeps working mods running, and a cleanup failure reloads the other mods while marking only the failed ids as restart-required. If a mod's Lua entry throws during activation, its partial handlers, export, title callback and newly registered cleanups are rolled back synchronously; the reload reports `status = "activation_failed"`, `ok = false`, only healthy activated mods in `mods`, and deterministic activation/dependency entries in `errors` (with no failed activations in `failed`). Rollback cleanup failures take `cleanup_failed`/`restartRequired = true` precedence and include both diagnostics. The panel shows the failed ids/errors and healthy reloaded peers; stale event/export/import handles from retired or failed activations remain inert.
 - `Mod.debug.scenario.resetState()` — clear scenario, lifecycle detector, and event log state
 - `Mod.debug.scenario.run(name, fn, opts?)` — run `fn` inside `begin`/`finish` and return `ok, result, summary`
 

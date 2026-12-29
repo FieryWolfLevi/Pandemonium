@@ -24,12 +24,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU8, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, GENERIC_WRITE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FlushFileBuffers, WriteFile, CREATE_ALWAYS, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    CreateFileW, FlushFileBuffers, WriteFile, CREATE_ALWAYS, CREATE_NEW, FILE_APPEND_DATA,
+    FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
@@ -47,7 +48,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
 };
 
-use pndm_common::safeboot;
+use pndm_common::linebuf::BoundedLine;
+use pndm_common::{logfile, safeboot};
+
+/// Fixed-capacity formatter used by normal logging and the exception handler.
+type Line<const N: usize> = BoundedLine<N>;
 
 const MAX_FATAL_LOGS: u32 = 5;
 
@@ -109,57 +114,75 @@ static GAME_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 /// Set once the first detoured `GameEngine_Tick` reached the drain.
 static FIRST_TICK_REACHED: AtomicBool = AtomicBool::new(false);
 
-/// Fixed-capacity formatter; it never allocates, so it is safe in the VEH.
-struct Line<const N: usize> {
-    bytes: [u8; N],
-    len: usize,
-}
+/// Process-lifetime startup ownership.
+///
+/// The loader opens a session log once per process. Keeping the lock in a
+/// static (rather than in `Log` or a local guard) means a competing loader
+/// cannot rotate the owner's delete-shared current log after safe-start or
+/// after the worker's `run` function returns. The OS releases it at exit.
+static STARTUP_OWNER: OnceLock<logfile::StartupLock> = OnceLock::new();
 
-impl<const N: usize> Line<N> {
-    fn new() -> Self {
-        Self {
-            bytes: [0u8; N],
-            len: 0,
-        }
-    }
-
-    fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
-    }
-}
-
-impl<const N: usize> fmt::Write for Line<N> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        let room = self.bytes.len().saturating_sub(self.len);
-        let count = text.len().min(room);
-        self.bytes[self.len..self.len + count].copy_from_slice(&text.as_bytes()[..count]);
-        self.len += count;
-        Ok(())
-    }
-}
-
-/// Open the single append handle, truncating the previous run's log once.
+/// Rotate old runs and open the single append handle for this session.
+///
+/// Rotation never truncates the current log before its final rename succeeds;
+/// completed backup moves/removals are reconciled in the crash record even if
+/// a later rename fails. The startup ownership lock is acquired once and is
+/// held for the entire process/crash-reporting lifetime, including after the
+/// worker returns. Opening the new current log with `CREATE_ALWAYS` happens
+/// under that ownership, so a competing startup cannot rotate or truncate this
+/// session between rotation and open or during gameplay. If rotation or opening
+/// fails, logging is disabled and the game still starts; an owner's new crash
+/// record leaves its log claim empty rather than claiming the old current log.
+/// Completed backup moves may already have happened in a bounded slot, but the
+/// loader never truncates the old current bytes.
+///
+/// A non-owner process acquires nothing, does not rotate or open the current
+/// log, and publishes any crash diagnostics to an isolated precomputed file
+/// instead of the shared `crash/last.json`.
 ///
 /// Called from the worker before the crash handler is installed and before any
-/// other thread writes a line.
+/// other thread writes a line; no rotation happens in the exception handler.
 pub fn init_log(path: &Path) -> bool {
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    wide.push(0);
-    // SAFETY: `wide` is a NUL-terminated UTF-16 path and lives for the call.
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            GENERIC_WRITE | FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            ptr::null(),
-            CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            ptr::null_mut(),
-        )
+    SESSION_LOG_OPENED.store(false, Ordering::Release);
+    if STARTUP_OWNER.get().is_none() {
+        match logfile::StartupLock::acquire(path) {
+            Ok(lock) => {
+                if STARTUP_OWNER.set(lock).is_err() {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    let Some(owner) = STARTUP_OWNER.get() else {
+        return false;
     };
-    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+    if !owner.is_for(path) {
         return false;
     }
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let handle = owner.rotate_then(path, || {
+        // SAFETY: `wide` is a NUL-terminated UTF-16 path and lives for the call.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE | FILE_APPEND_DATA,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                ptr::null(),
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(handle)
+    });
+    let Ok(handle) = handle else {
+        return false;
+    };
     let previous = LOG_HANDLE.swap(handle, Ordering::AcqRel);
     if !previous.is_null() && previous != INVALID_HANDLE_VALUE {
         // SAFETY: only `init_log` ever replaces the handle, and it runs before
@@ -168,7 +191,14 @@ pub fn init_log(path: &Path) -> bool {
             CloseHandle(previous);
         }
     }
+    SESSION_LOG_OPENED.store(true, Ordering::Release);
     true
+}
+
+/// The startup ownership guard for this process, if it owns the loader
+/// directory and is therefore allowed to update shared safe-start metadata.
+pub fn startup_owner(path: &Path) -> Option<&'static logfile::StartupLock> {
+    STARTUP_OWNER.get().filter(|owner| owner.is_for(path))
 }
 
 /// Append one complete buffer with a single `WriteFile` and flush it.
@@ -219,9 +249,8 @@ pub fn write_line(text: &str) {
 pub fn write_line_args(args: fmt::Arguments<'_>) {
     let mut line = Line::<4096>::new();
     let _ = line.write_fmt(args);
-    let _ = line.write_str("\n");
     let _guard = lock();
-    write_raw(line.as_bytes());
+    write_raw(line.finish_line());
 }
 
 /// Buffered append for the `<Win64>/PandemoniumLoader/debug` call log.
@@ -675,8 +704,7 @@ unsafe fn log_stack_and_registers(rsp: usize, regs: [(&str, usize); 4]) {
             slot * 8
         );
         write_symbolized(&mut line, module, rva);
-        let _ = line.write_str("\n");
-        write_raw(line.as_bytes());
+        write_raw(line.finish_line());
         printed += 1;
     }
     for (name, value) in regs {
@@ -690,8 +718,7 @@ unsafe fn log_stack_and_registers(rsp: usize, regs: [(&str, usize); 4]) {
             let byte = core::ptr::read_volatile((value + index) as *const u8);
             let _ = write!(line, " {byte:02x}");
         }
-        let _ = line.write_str("\n");
-        write_raw(line.as_bytes());
+        write_raw(line.finish_line());
     }
 }
 
@@ -702,25 +729,51 @@ unsafe fn log_stack_and_registers(rsp: usize, regs: [(&str, usize); 4]) {
 /// Paths prepared at boot (heap allocation is fine there); the handler only
 /// reads the leaked, immutable value.
 struct ReportPaths {
-    /// NUL-terminated UTF-16 path of `crash/last.json`.
+    /// NUL-terminated UTF-16 path of this process's crash report: the shared
+    /// `crash/last.json` for the startup owner, or an isolated non-owner file.
     record_wide: Vec<u16>,
     loader_dir: String,
-    log_path: String,
+    /// Boot-precomputed production destination/log-claim/format seam. The
+    /// exception handler only calls its fixed-buffer `format` and one Win32
+    /// publish closure; it performs no allocation or file management.
+    target: safeboot::CrashReportTarget,
 }
 
 static REPORT_PATHS: AtomicPtr<ReportPaths> = AtomicPtr::new(ptr::null_mut());
+/// True only after this session's current log was opened successfully.
+static SESSION_LOG_OPENED: AtomicBool = AtomicBool::new(false);
 /// The popup is shown at most once per process.
 static POPUP_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// Remember where the crash record goes and which folder the popup names.
-/// Call before [`install`].
+/// Remember where this process's crash record goes and which folder the popup
+/// names. Call before [`install`].
+///
+/// The destination is chosen and encoded once at boot: only the startup owner
+/// writes shared `crash/last.json`; a non-owner writes an isolated
+/// `nonowner-last.<pid>.json` so it can never truncate the active owner's
+/// record during its safe-start acknowledgement.
 pub fn set_report_paths(paths: &pndm_common::LoaderPaths) {
-    let mut record_wide: Vec<u16> = paths.crash_record().as_os_str().encode_wide().collect();
+    let owns_startup = STARTUP_OWNER
+        .get()
+        .is_some_and(|owner| owner.is_for(&paths.log()));
+    // Boot-time destination guard: an existing linked last.json, crash
+    // directory or loader ancestor refuses the shared/nonowner report target
+    // entirely, so the handler never opens through it. A target refused here
+    // leaves REPORT_PATHS unset; the popup still works without a record.
+    let Ok(target) = safeboot::CrashReportTarget::try_new(
+        &paths.crash_dir(),
+        owns_startup,
+        std::process::id(),
+        &paths.log(),
+    ) else {
+        return;
+    };
+    let mut record_wide: Vec<u16> = target.record_path().as_os_str().encode_wide().collect();
     record_wide.push(0);
     let table = Box::into_raw(Box::new(ReportPaths {
         record_wide,
         loader_dir: paths.loader_dir().to_string_lossy().into_owned(),
-        log_path: paths.log().to_string_lossy().into_owned(),
+        target,
     }));
     // Replacing is allowed only at boot, before the handler can run; the old
     // table (if any) is intentionally leaked.
@@ -777,8 +830,10 @@ fn copy_call_detail(bytes: &mut [u8; CALL_DETAIL_MAX]) -> &str {
     }
 }
 
-/// Write `crash/last.json`, then show the crash popup.  No heap allocation:
-/// the record and the wide text are built in fixed stack buffers.
+/// Write this process's precomputed crash record (shared owner `last.json` or
+/// isolated non-owner file), then show the crash popup. No heap allocation,
+/// locks, rotation or file management: the record and wide text are built in
+/// fixed stack buffers and only one precomputed file is created/written.
 unsafe fn write_record_and_popup(code: u32) {
     let paths = REPORT_PATHS.load(Ordering::Acquire);
     let paths = if paths.is_null() { None } else { Some(&*paths) };
@@ -795,39 +850,64 @@ unsafe fn write_record_and_popup(code: u32) {
         let unix = (ticks / 10_000_000).saturating_sub(11_644_473_600);
         let mut detail_bytes = [0u8; CALL_DETAIL_MAX];
         let detail = copy_call_detail(&mut detail_bytes);
-        let mut record = Line::<4096>::new();
-        let _ = safeboot::format_record(
-            &mut record,
-            &safeboot::RecordRef {
+        let record = safeboot::format_crash_record_bounded(
+            &paths.target,
+            &safeboot::CrashReportRef {
                 time: unix,
                 code,
                 step: current_step(),
                 detail,
                 mod_id: who_id,
-                log: &paths.log_path,
-                acknowledged: false,
             },
+            SESSION_LOG_OPENED.load(Ordering::Acquire),
         );
-        let handle = CreateFileW(
-            paths.record_wide.as_ptr(),
-            GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            ptr::null(),
-            CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            ptr::null_mut(),
-        );
-        if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
-            let mut written = 0u32;
-            let _ = WriteFile(
-                handle,
-                record.as_bytes().as_ptr(),
-                record.as_bytes().len() as u32,
-                &mut written,
-                ptr::null_mut(),
-            );
-            let _ = FlushFileBuffers(handle);
-            CloseHandle(handle);
+        // No complete valid record (or an empty buffer) means no CreateFileW:
+        // never CREATE_ALWAYS/truncate a destination for an empty report.
+        if let Some(record) = record {
+            let bytes = record.as_bytes();
+            if !bytes.is_empty() {
+                let _ = paths.target.publish_bytes_with(bytes, |_, bytes| {
+                    // OPEN_REPARSE_POINT prevents a post-boot linked
+                    // last.json from redirecting this write to its target.
+                    // Under Wine a pre-existing file cannot be proven not to
+                    // be a Unix file symlink, so use CREATE_NEW (a later
+                    // link makes the open fail instead of overwriting it).
+                    let disposition = if paths.target.create_new() {
+                        CREATE_NEW
+                    } else {
+                        CREATE_ALWAYS
+                    };
+                    let handle = unsafe {
+                        CreateFileW(
+                            paths.record_wide.as_ptr(),
+                            GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            ptr::null(),
+                            disposition,
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                            ptr::null_mut(),
+                        )
+                    };
+                    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let mut written = 0u32;
+                    // SAFETY: `bytes` is the complete formatted fixed buffer
+                    // for this call and `handle` is the live precomputed handle.
+                    unsafe {
+                        let _ = WriteFile(
+                            handle,
+                            bytes.as_ptr(),
+                            bytes.len() as u32,
+                            &mut written,
+                            ptr::null_mut(),
+                        );
+                        let _ = FlushFileBuffers(handle);
+                        CloseHandle(handle);
+                    }
+                    Ok(())
+                });
+            }
         }
     }
 
@@ -841,11 +921,19 @@ unsafe fn write_record_and_popup(code: u32) {
     }
     let _ = write!(text, " crashed the game (error {code:#010X}). The game will close now.");
     if let Some(paths) = paths {
-        let _ = write!(
-            text,
-            " The log is in the folder {}. On the next start you can choose to disable the cause.",
-            paths.loader_dir
-        );
+        if paths.target.owns_startup() {
+            let _ = write!(
+                text,
+                " The log is in the folder {}. On the next start you can choose to disable the cause.",
+                paths.loader_dir
+            );
+        } else {
+            let _ = write!(
+                text,
+                " The crash details were saved in a separate report in {} without changing the active startup's record.",
+                paths.loader_dir
+            );
+        }
     }
     let mut title = WideLine::<48>::new();
     let _ = title.write_str("PandemoniumLoader - crash");
@@ -896,16 +984,16 @@ pub fn dump_call_ring() {
     let mut header = Line::<160>::new();
     let _ = write!(
         header,
-        "[PandemoniumLoader] crash: call ring: {count} entries ({} recorded, {} dropped)\n",
+        "[PandemoniumLoader] crash: call ring: {count} entries ({} recorded, {} dropped)",
         pndm_ue::callring::recorded(),
         pndm_ue::callring::dropped(),
     );
-    write_raw(header.as_bytes());
+    write_raw(header.finish_line());
     for (index, entry) in entries[..count].iter().enumerate() {
         let mut line = Line::<320>::new();
         let _ = write!(
             line,
-            "[PandemoniumLoader] crash: call[-{}] {} {} obj={:#x} func={:#x} parms={:#x} tid={} seq={}\n",
+            "[PandemoniumLoader] crash: call[-{}] {} {} obj={:#x} func={:#x} parms={:#x} tid={} seq={}",
             count - 1 - index,
             entry.phase.as_str(),
             entry.name(),
@@ -915,7 +1003,7 @@ pub fn dump_call_ring() {
             entry.tid,
             entry.seq,
         );
-        write_raw(line.as_bytes());
+        write_raw(line.finish_line());
     }
 }
 
@@ -969,10 +1057,10 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
         " rsp={:#x} rcx={:#x} rdx={:#x} r8={:#x} r9={:#x} rax={:#x}",
         context.Rsp, context.Rcx, context.Rdx, context.R8, context.R9, context.Rax,
     );
-    let _ = line.write_str("\n");
     // No lock, no allocation, one WriteFile: this works even if the crashing
-    // thread held the logger spinlock or a heap lock.
-    write_raw(line.as_bytes());
+    // thread held the logger spinlock or a heap lock. Overflow truncates at a
+    // UTF-8 boundary and still leaves one terminating newline.
+    write_raw(line.finish_line());
     log_stack_and_registers(
         context.Rsp as usize,
         [

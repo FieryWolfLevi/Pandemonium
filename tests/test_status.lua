@@ -120,3 +120,17 @@ test("status: validation rejects bad inputs", function()
     ok, err = st.apply{ id = "x", stacking = "nope" }; eq(ok, nil); truthy(err)
     ok, err = st.apply{ id = "x", expires = "forever" }; eq(ok, nil); truthy(err)
 end)
+
+test("status: get, clear and tickTurn helpers", function()
+    local _, st = makeMod()
+    local a = st.apply{ id = "a", target = "player", turns = 2 }
+    local b = st.apply{ id = "b", target = "fam", turns = 2 }
+    eq(st.get("a", "player"), a); eq(st.get("a", "fam"), nil)
+    eq(st.get("missing"), nil)
+    eq(st.tickTurn(1), 0); eq(a.remainingTurns, 1)
+    eq(st.clear("player", "bye"), 1)
+    eq(st:has("a"), false); eq(a:isActive(), false)
+    eq(st.tickTurn(1), 1); eq(b:isActive(), false)
+    eq(st.clear(), 0)
+    eq(st.tickTurn(0), 0)
+end)

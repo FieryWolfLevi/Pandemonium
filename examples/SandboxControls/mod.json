@@ -1,0 +1,19 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "SandboxControls",
+  "name": "Sandbox Controls",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "game": "1.0.2",
+  "description": "Suppress vanilla achievements and input while a sandbox session is active, and log native settings changes.",
+  "lua": "main.lua",
+  "settings": [
+    {
+      "key": "toggleKey",
+      "label": "Toggle sandbox key",
+      "type": "key",
+      "default": "F9"
+    }
+  ]
+}

@@ -17,6 +17,10 @@ pub enum Command {
     Install,
     Uninstall,
     RemoveLegacy,
+    Inspect,
+    InspectJson,
+    InstalledPreview,
+    InstalledJson,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +32,8 @@ pub struct Options {
     pub allow_unsigned: bool,
     /// Keep `<Win64>/PandemoniumLoader/config/` on uninstall.
     pub keep_config: bool,
+    pub inspect_path: Option<PathBuf>,
+    pub extra_roots: Vec<PathBuf>,
 }
 
 impl Default for Options {
@@ -39,6 +45,8 @@ impl Default for Options {
             yes: false,
             allow_unsigned: false,
             keep_config: false,
+            inspect_path: None,
+            extra_roots: Vec::new(),
         }
     }
 }
@@ -52,7 +60,15 @@ USAGE:
     PandemoniumInstaller --install --yes Install or update (no prompt)
     PandemoniumInstaller --uninstall     Remove the loader folder (asks twice)
     PandemoniumInstaller --remove-legacy Move an old loader to the loader folder (asks)
+    PandemoniumInstaller --inspect PATH    Read-only preview of folders or ZIPs
+    PandemoniumInstaller --inspect-json PATH
+                                     Read-only versioned inspection report JSON
+    PandemoniumInstaller --installed-preview [--game-dir PATH] [--extra-root PATH]
+                                     Read-only pre-launch preview of installed external entries
+    PandemoniumInstaller --installed-json [--game-dir PATH] [--extra-root PATH]
+                                     Read-only installed-view JSON (schema 1)
     PandemoniumInstaller --game-dir PATH Use a specific game folder
+    --extra-root PATH   Additional explicit read-only external root (repeatable)
     PandemoniumInstaller pndm <command>  Mod authoring: new, validate, pack
 
 OPTIONS:
@@ -76,6 +92,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Opti
             "--install" => set_action(&mut action, Command::Install)?,
             "--uninstall" => set_action(&mut action, Command::Uninstall)?,
             "--remove-legacy" => set_action(&mut action, Command::RemoveLegacy)?,
+            "--inspect" => {
+                set_action(&mut action, Command::Inspect)?;
+                options.inspect_path = Some(PathBuf::from(args.next().ok_or("--inspect needs a path")?));
+            }
+            "--inspect-json" => {
+                set_action(&mut action, Command::InspectJson)?;
+                options.inspect_path = Some(PathBuf::from(args.next().ok_or("--inspect-json needs a path")?));
+            }
+            "--installed-preview" => set_action(&mut action, Command::InstalledPreview)?,
+            "--installed-json" => set_action(&mut action, Command::InstalledJson)?,
+            "--extra-root" => {
+                options.extra_roots.push(PathBuf::from(
+                    args.next().ok_or("--extra-root needs a path")?,
+                ));
+            }
             "--yes" | "-y" => options.yes = true,
             "--keep-config" => options.keep_config = true,
             "--allow-unsigned" => options.allow_unsigned = true,
@@ -98,10 +129,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Opti
                 std::process::exit(0);
             }
             other => {
-                if let Some(value) = other.strip_prefix("--game-dir=") {
+                if let Some(value) = other.strip_prefix("--inspect=") {
+                    set_action(&mut action, Command::Inspect)?;
+                    options.inspect_path = Some(PathBuf::from(value));
+                } else if let Some(value) = other.strip_prefix("--inspect-json=") {
+                    set_action(&mut action, Command::InspectJson)?;
+                    options.inspect_path = Some(PathBuf::from(value));
+                } else if let Some(value) = other.strip_prefix("--game-dir=") {
                     options.game_dir = Some(PathBuf::from(value));
                 } else if let Some(value) = other.strip_prefix("--from-dir=") {
                     options.from_dir = Some(PathBuf::from(value));
+                } else if let Some(value) = other.strip_prefix("--extra-root=") {
+                    options.extra_roots.push(PathBuf::from(value));
                 } else {
                     return Err(format!("unknown argument: {other}\n\n{}", usage()));
                 }
@@ -117,7 +156,7 @@ fn set_action(current: &mut Option<Command>, command: Command) -> std::result::R
     if let Some(existing) = current {
         if *existing != command {
             return Err(
-                "choose only one of --status, --install, --uninstall or --remove-legacy"
+                "choose only one of --status, --install, --uninstall, --remove-legacy, --inspect, --inspect-json, --installed-preview or --installed-json"
                     .to_owned(),
             );
         }
@@ -133,6 +172,10 @@ pub fn run(options: Options) -> Result<()> {
         Command::Install => run_install(&options),
         Command::Uninstall => run_uninstall(&options),
         Command::RemoveLegacy => run_remove_legacy(&options),
+        Command::Inspect => run_inspect(&options, false),
+        Command::InspectJson => run_inspect(&options, true),
+        Command::InstalledPreview => run_installed(&options, false),
+        Command::InstalledJson => run_installed(&options, true),
     }
 }
 
@@ -365,7 +408,39 @@ fn run_uninstall(options: &Options) -> Result<()> {
         println!("Proton DLL override: not removed (the Proton prefix/user.reg was not found).");
         println!("Remove this line from user.reg manually if the prefix reappears: {leftover}");
     }
+    if !report.preserved.is_empty() {
+        println!("Preserved modified/foreign file(s) not removed: {}", report.preserved.join(", "));
+    }
     println!("Mods/ and your mod data were left untouched.");
+    Ok(())
+}
+
+fn run_inspect(options: &Options, json: bool) -> Result<()> {
+    let path = options
+        .inspect_path
+        .as_ref()
+        .ok_or_else(|| Error::new("inspection needs a folder or ZIP path"))?;
+    let report = crate::inspect::inspect(path)?;
+    if json {
+        print!("{}", crate::inspect::to_json_pretty(&report)?);
+    } else {
+        print!("{}", crate::inspect::preview(&report));
+    }
+    Ok(())
+}
+
+fn run_installed(options: &Options, json: bool) -> Result<()> {
+    let game = resolve_game(options)?;
+    let opts = crate::installed::InstalledOptions {
+        explicit_roots: options.extra_roots.clone(),
+        ..Default::default()
+    };
+    let view = crate::installed::inspect_installed(&game.root, &opts)?;
+    if json {
+        print!("{}", crate::installed::to_json_pretty(&view)?);
+    } else {
+        print!("{}", crate::installed::preview_installed(&view));
+    }
     Ok(())
 }
 

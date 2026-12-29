@@ -8,39 +8,65 @@ function M.new(opts)
     opts = opts or {}
     local bus = { handlers = {} }
 
-    function bus.on(name, fn, owner)
+    local function entryLive(entry)
+        if type(entry) ~= "table" then return false end
+        local predicate = entry.alive
+        if type(predicate) ~= "function" then return true end
+        local ok, value = pcall(predicate)
+        return ok and value == true
+    end
+
+    local function liveList(name)
+        local list = bus.handlers[name]
+        if not list then return {} end
+        local out = {}
+        for _, entry in ipairs(list) do
+            if entryLive(entry) then out[#out + 1] = entry end
+        end
+        return out
+    end
+
+    -- on(name, fn, owner, alive?) -> off(). Direct callers without an alive predicate stay always-live.
+    function bus.on(name, fn, owner, alive)
         if type(name) ~= "string" or name == "" then error("event name must be a string", 2) end
         if type(fn) ~= "function" then error("event handler must be a function", 2) end
+        if alive ~= nil and type(alive) ~= "function" then error("event liveness predicate must be a function", 2) end
+        if alive ~= nil and not entryLive({ alive = alive }) then
+            return function() return false end
+        end
         local list = bus.handlers[name]
         if not list then
             list = {}
             bus.handlers[name] = list
         end
-        list[#list + 1] = { fn = fn, owner = owner or "?" }
-        if #list == 1 and opts.onFirst then pcall(opts.onFirst, name) end
-        return function() -- unsubscribe
+        local entry = { fn = fn, owner = owner or "?", alive = alive }
+        list[#list + 1] = entry
+        if #liveList(name) == 1 and opts.onFirst then pcall(opts.onFirst, name) end
+        return function() -- unsubscribe this exact registration
             for i, h in ipairs(list) do
-                if h.fn == fn then table.remove(list, i) return true end
+                if h == entry then
+                    table.remove(list, i)
+                    if #list == 0 and bus.handlers[name] == list then bus.handlers[name] = nil end
+                    return true
+                end
             end
             return false
         end
     end
 
     function bus.count(name)
-        local l = bus.handlers[name]
-        return l and #l or 0
+        return #liveList(name)
     end
 
-    -- Calls every handler; one failing handler never stops the others. Returns the number of handlers run and,
-    -- when the first argument is a string and a handler returned a different string, the final replacement
-    -- (each handler sees the text as changed by the previous ones).
+    -- Calls every live handler; dead entries are skipped and not counted. One failing handler never stops the
+    -- others. Returns the number of handlers run and, when the first argument is a string and a handler returned
+    -- a different string, the final replacement (each handler sees the text as changed by the previous ones).
     function bus.emit(name, ...)
         if eventLogger.isEnabled() then
             eventLogger.record("game", name, ...)
         end
-        local list = bus.handlers[name]
-        if not list then return 0 end
-        local copy = { table.unpack(list) }
+        local copy = liveList(name)
+        if #copy == 0 then return 0 end
         local args = table.pack(...)
         local original = args[1]
         for _, h in ipairs(copy) do
@@ -57,7 +83,11 @@ function M.new(opts)
 
     function bus.names()
         local out = {}
-        for k in pairs(bus.handlers) do out[#out + 1] = k end
+        for k, list in pairs(bus.handlers) do
+            for _, entry in ipairs(list) do
+                if entryLive(entry) then out[#out + 1] = k; break end
+            end
+        end
         table.sort(out)
         return out
     end

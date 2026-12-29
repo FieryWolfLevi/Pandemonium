@@ -49,10 +49,12 @@ test("main.lua: title menu initialises and registers its WB_Title_C hooks", func
 
         -- a new WB_Title_C widget must start the "wait for the widget tree" chain
         local fakeClass = { GetFName = function() return { ToString = function() return "WB_Title_C" end } end }
-        local title = { GetClass = function() return fakeClass end, GetName = function() return "WB_Title_C_1" end }
+        local title = { GetClass = function() return fakeClass end, GetName = function() return "WB_Title_C_1" end,
+            IsValid = function() return true end, GetAddress = function() return 1 end,
+            GetFullName = function() return "W_1" end }
         local before = #rec.delayed
         rec.notifyFns["/Script/UMG.UserWidget"](title)
-        T.truthy(#rec.delayed > before, "UserWidget notify must schedule the title injection")
+        T.truthy(#rec.delayed > before, "UserWidget notify must schedule the next title-tree check")
         T.contains(table.concat(rec.printed), "title screen seen")
     end)
 end)
@@ -69,4 +71,25 @@ test("main.lua: a failing title menu init logs an ERROR line", function()
         T.contains(joined, "[Pandemonium:UI] ERROR: click hook failed")
         T.contains(joined, "[Pandemonium:UI] ERROR: NotifyOnNewObject failed")
     end)
+end)
+
+test("main.lua: Shift Safe Mode session logs clearly and returns before loading mods", function()
+    local oldSession = PNDM.session
+    local oldOnError = PNDM.onScriptError
+    PNDM.session = { noMods = true, safeMode = true }
+    local before = #T.logs
+    local ok, err = pcall(loadfile(T_ROOT .. "/loader/PandemoniumLoader/Scripts/main.lua"))
+    PNDM.session = oldSession
+    PNDM.onScriptError = oldOnError
+    assert(ok, err)
+    local joined = table.concat(T.logs, "\n", before + 1)
+    T.contains(joined, "Safe Mode triggered: starting without Lua mods this session")
+    T.falsy(joined:find("found %d mod", 1, true))
+    PNDM.session = { noMods = true, safeMode = false }
+    before = #T.logs
+    ok, err = pcall(loadfile(T_ROOT .. "/loader/PandemoniumLoader/Scripts/main.lua"))
+    PNDM.session = oldSession
+    assert(ok, err)
+    joined = table.concat(T.logs, "\n", before + 1)
+    T.contains(joined, "safe start: starting without mods this session")
 end)

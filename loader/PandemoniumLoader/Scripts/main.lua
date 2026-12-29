@@ -15,9 +15,13 @@ if type(PNDM) == "table" then
         local ok, toast = pcall(require, "core.errortoast")
         if ok then toast.report(modId, message) end
     end
-    -- Safe start, "Cancel": no mods this session.
-    if type(PNDM.session) == "table" and PNDM.session.noMods then
-        log.warn("safe start: starting without mods this session")
+    -- Safe start, "Cancel", or Shift held at startup: no mods this session.
+    if type(PNDM.session) == "table" and (PNDM.session.noMods or PNDM.session.safeMode) then
+        if PNDM.session.safeMode then
+            log.warn("Safe Mode triggered: starting without Lua mods this session")
+        else
+            log.warn("safe start: starting without mods this session")
+        end
         return
     end
 end

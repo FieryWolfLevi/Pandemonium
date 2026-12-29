@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -41,6 +42,26 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
+      - name: Check pull request attribution
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          EXPECTED: ${{ github.event.pull_request.commits }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/commits?per_page=100" > "$RUNNER_TEMP/commits.json"
+          python3 - "$RUNNER_TEMP/commits.json" <<'PY'
+          import json, os, re, sys
+          commits = [c for page in json.load(open(sys.argv[1])) for c in page]
+          if len(commits) != int(os.environ["EXPECTED"]):
+              sys.exit("Incomplete commit list; refresh the PR or consolidate the changes.")
+          for c in commits:
+              item = c["commit"]
+              if ((c.get("author") or {}).get("type") == "Bot"
+                  or "[bot]" in item["author"]["name"].lower()
+                  or re.search(r"(?im)^\s*co-authored-by\s*:", item["message"])):
+                  sys.exit(f'{c["sha"][:12]}: review and apply the change on a maintainer branch without automated authorship or attribution trailers.')
+          PY
       - name: Checkout (SHA-256 repo)
         env:
           TOKEN: ${{ github.token }}
@@ -60,7 +81,8 @@ jobs:
       - name: Lua, examples, schemas and packaging
         run: |
           ulimit -v 4194304
-          PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 90 lua5.4 tests/run.lua
+          # File-backed reload tests can take over 90 seconds on hosted runners.
+          PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 300 lua5.4 tests/run.lua
           timeout 30 python3 tests/check_docs.py --lua lua5.4 --luac luac5.4
           timeout 30 python3 tests/check_schemas.py
           timeout 60 python3 tests/test_mod_quickstart.py
@@ -80,6 +102,32 @@ jobs:
           ulimit -v 4194304
           timeout 60 bash tools/build_site.sh _site
           timeout 30 python3 tests/check_site.py _site
+
+  windows-updater:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (SHA-256 repo)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b main .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: Basic $auth" fetch -q --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Exercise Windows staging, locking and retries
+        run: cargo test --manifest-path native/Cargo.toml -p pndm-update --locked
+      - name: Exercise Windows proxy recovery tests
+        run: cargo test --manifest-path native/Cargo.toml -p pndm-proxy --locked
+      - name: Clippy updater and proxy
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path native/Cargo.toml -p pndm-update -p pndm-proxy --tests --no-deps --locked -- -D warnings
 
   native:
     needs: changes

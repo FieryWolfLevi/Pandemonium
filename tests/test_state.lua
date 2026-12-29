@@ -1,6 +1,18 @@
 local state = require("core.state")
 local fs = require("core.fs")
+local json = require("core.json")
+local dataMod = require("api.moddata")
+local faults = require("fault_fs")
 local test, eq = T.test, T.eq
+
+local function combineOpen(...)
+    local wrappers = { ... }
+    return function(original)
+        local fn = original
+        for i = #wrappers, 1, -1 do fn = wrappers[i](fn) end
+        return fn
+    end
+end
 
 test("defaults to enabled, persists and reloads", function()
     local d = T.tmpdir()
@@ -57,6 +69,43 @@ test("features default to enabled, can be switched off and survive a save", func
     eq(s2.featureEnabled("title_menu"), false)
 end)
 
+test("localBridge opt-in config survives state load/save unchanged", function()
+    local d = T.tmpdir()
+    T.write(d .. "state.json", '{"enabled":{},"order":[],"localBridge":{"enabled":true,"port":17321}}')
+    local s = state.load(fs, d .. "state.json")
+    eq(type(s.localBridge), "table")
+    eq(s.localBridge.enabled, true)
+    eq(s.localBridge.port, 17321)
+    s.setEnabled("A", false)
+    T.truthy(s.save())
+    local saved = json.decode(T.read(d .. "state.json"))
+    eq(saved.localBridge.enabled, true)
+    eq(saved.localBridge.port, 17321)
+    local s2 = state.load(fs, d .. "state.json")
+    eq(s2.localBridge.enabled, true)
+    eq(s2.localBridge.port, 17321)
+
+    -- Invalid values keep their types so a string port cannot silently become
+    -- the default port after save.
+    local d2 = T.tmpdir()
+    T.write(d2 .. "state.json", '{"localBridge":{"enabled":true,"port":"17321"}}')
+    local bad = state.load(fs, d2 .. "state.json")
+    eq(bad.localBridge.enabled, true)
+    eq(bad.localBridge.port, "17321")
+    T.truthy(bad.save())
+    local saved2 = json.decode(T.read(d2 .. "state.json"))
+    eq(saved2.localBridge.port, "17321")
+
+    -- Missing or scalar localBridge stays absent without breaking state.json.
+    local d3 = T.tmpdir()
+    T.write(d3 .. "state.json", '{"localBridge":true}')
+    local none = state.load(fs, d3 .. "state.json")
+    eq(none.localBridge, nil)
+    T.truthy(none.save())
+    local saved3 = json.decode(T.read(d3 .. "state.json"))
+    eq(saved3.localBridge, nil)
+end)
+
 test("errortoast: rate limit, naming and message trimming", function()
     local et = require("core.errortoast")
     et.reset()
@@ -72,17 +121,6 @@ test("errortoast: rate limit, naming and message trimming", function()
     T.truthy(#et.format("M", string.rep("z", 500)) < 160)
     et.nameOf = function(id) return id end
 end)
-
-local json = require("core.json")
-local faults = require("fault_fs")
-local function combineOpen(...)
-    local wrappers = { ... }
-    return function(original)
-        local fn = original
-        for i = #wrappers, 1, -1 do fn = wrappers[i](fn) end
-        return fn
-    end
-end
 
 test("state: failed temporary close preserves the previous 212-byte state and retries", function()
     local root = T.tmpdir()
@@ -283,6 +321,55 @@ test("state: missing destination, blocked temp and fallback errors preserve stat
     eq(state.load(fs, path4).isEnabled("Only"), false)
 end)
 
+test("Mod.data: failed immediate flush preserves prior data and retries same and different values", function()
+    local root = T.tmpdir()
+    local path = root .. "data.json"
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-data")
+    local data = dataMod.new({ fs = fs, path = path, id = "M" })
+    T.truthy(data.set("old", 1))
+    local before = T.read(path)
+    local ok, err
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected close failure" }),
+    }, function()
+        ok, err = data.set("new", 2)
+    end)
+    eq(ok, false)
+    T.contains(tostring(err), "injected close failure")
+    eq(T.read(path), before, "failed immediate flush keeps prior data.json")
+    eq(data.get("old"), 1)
+    eq(data.get("new"), 2, "pending mutation retained in memory")
+    eq(T.read(sibling), "unrelated-data")
+    T.falsy(fs.exists(path .. ".tmp"))
+    -- retrying the same value after failure must flush instead of short-circuiting
+    local rok, rerr = data.set("new", 2)
+    T.truthy(rok, rerr)
+    local fresh = dataMod.new({ fs = fs, path = path, id = "M" })
+    eq(fresh.get("new"), 2)
+    eq(fresh.get("old"), 1)
+    eq(T.read(sibling), "unrelated-data")
+
+    -- clear failure keeps old bytes and pending empty state; retry flush clears the file
+    local beforeClear = T.read(path)
+    local cok, cerr
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected close failure" }),
+    }, function()
+        cok, cerr = data.clear()
+    end)
+    eq(cok, false)
+    T.contains(tostring(cerr), "injected close failure")
+    eq(T.read(path), beforeClear)
+    eq(data.get("new"), nil)
+    local fok, ferr = data.flush()
+    T.truthy(fok, ferr)
+    local cleared = dataMod.new({ fs = fs, path = path, id = "M" })
+    eq(cleared.get("new"), nil)
+    eq(cleared.get("old"), nil)
+    eq(T.read(sibling), "unrelated-data")
+end)
+
 test("state: competing regular temporary file is preserved on save, failure and retry", function()
     local root = T.tmpdir()
     local path = root .. "state.json"
@@ -329,4 +416,137 @@ test("state: competing regular temporary file is preserved on save, failure and 
     eq(T.read(sibling), "unrelated-state")
     T.falsy(fs.exists(owned))
     eq(state.load(fs, path).activeProfile, "Base")
+end)
+
+test("Mod.data: set rejects thrown and nil encoder failures before mutation", function()
+    for _, behavior in ipairs({ "nil", "throw" }) do
+        local root = T.tmpdir()
+        local path = root .. "data.json"
+        local data = dataMod.new({ fs = fs, path = path, id = "SetEncFail" })
+        T.truthy(data.set("old", 1))
+        local before = T.read(path)
+        local originalEncode = json.encode
+        local expected = "injected Mod.data set encode " .. behavior
+        json.encode = function(value)
+            if type(value) == "table" and value.bad == "__fail__" then
+                if behavior == "nil" then return nil, expected end
+                error(expected)
+            end
+            return originalEncode(value)
+        end
+        local callOk, setOk, setErr = pcall(function()
+            return data.set("bad", { bad = "__fail__" })
+        end)
+        json.encode = originalEncode
+        T.truthy(callOk, "Mod.data.set must surface a returned error, not throw")
+        eq(setOk, false)
+        T.contains(tostring(setErr), expected)
+        eq(data.get("bad"), nil, "rejected value must not be stored")
+        eq(data.get("old"), 1)
+        eq(T.read(path), before, "rejected set must not write data.json")
+        local rok, rerr = data.set("good", { ok = true })
+        T.truthy(rok, rerr)
+        local fresh = dataMod.new({ fs = fs, path = path, id = "SetEncFail" })
+        eq(fresh.get("old"), 1)
+        eq(fresh.get("good").ok, true)
+        eq(fresh.get("bad"), nil)
+    end
+end)
+
+test("Mod.data: thrown and nil encoder failures preserve pending data and retry", function()
+    for _, behavior in ipairs({ "nil", "throw" }) do
+        local root = T.tmpdir()
+        local path = root .. "data.json"
+        local data = dataMod.new({ fs = fs, path = path, id = "EncFail" })
+        T.truthy(data.set("old", 1))
+        local before = T.read(path)
+        local originalEncode = json.encode
+        local expected = "injected Mod.data encode " .. behavior
+        json.encode = function(value)
+            if type(value) == "table" and value.old == 1 and value.marker == "__fail__" then
+                if behavior == "nil" then return nil, expected end
+                error(expected)
+            end
+            return originalEncode(value)
+        end
+        local ok, err = data.set("marker", "__fail__")
+        json.encode = originalEncode
+        eq(ok, false)
+        T.contains(tostring(err), expected)
+        eq(T.read(path), before)
+        eq(data.get("marker"), "__fail__")
+        eq(data.get("old"), 1)
+        local rok, rerr = data.set("marker", "__fail__")
+        T.truthy(rok, rerr)
+        local fresh = dataMod.new({ fs = fs, path = path, id = "EncFail" })
+        eq(fresh.get("marker"), "__fail__")
+        eq(fresh.get("old"), 1)
+    end
+end)
+
+test("Mod.data: failed retire keeps handle stale, rejects writes/flush, and retry preserves pending data", function()
+    local root = T.tmpdir()
+    local path = root .. "data.json"
+    local sibling = root .. "unrelated.txt"
+    T.write(sibling, "unrelated-data")
+    local queue = {}
+    local data, retire = dataMod.new({
+        fs = fs, path = path, id = "StaleData",
+        schedule = function(ms, fn) queue[#queue + 1] = fn end,
+    })
+    T.truthy(data.set("old", 1))
+    T.truthy(data.flush())
+    T.truthy(data.set("pending", 2))
+    local before = T.read(path)
+    local ok, err
+    faults.with({
+        open = faults.open(path .. ".tmp", "wb", "close-error", { message = "injected retire flush failure" }),
+    }, function()
+        ok, err = retire()
+    end)
+    eq(ok, false); T.contains(tostring(err), "injected retire flush failure")
+    local setOk, setErr = data.set("pending", 9)
+    eq(setOk, false); T.truthy(type(setErr) == "string" and setErr ~= "")
+    local clearOk, clearErr = data.clear()
+    eq(clearOk, false); T.truthy(type(clearErr) == "string" and clearErr ~= "")
+    local flushOk, flushErr = data.flush()
+    eq(flushOk, false); T.truthy(type(flushErr) == "string" and flushErr ~= "")
+    eq(data.get("pending"), 2, "cached pending value retained after failed retire")
+    eq(data.all().old, 1)
+    eq(T.read(path), before, "stale mutations/flush preserve pending disk bytes")
+    eq(T.read(sibling), "unrelated-data")
+    -- Retry the retire closure flushes the original pending mutation exactly once.
+    local retryOk, retryErr = retire()
+    T.truthy(retryOk, retryErr)
+    eq(json.decode(T.read(path)).pending, 2)
+    eq(data.flush(), true, "retired clean flush no-op true")
+    local afterSet, afterErr = data.set("after", 3)
+    eq(afterSet, false); T.truthy(type(afterErr) == "string" and afterErr ~= "")
+    eq(T.read(sibling), "unrelated-data")
+end)
+
+test("Mod.data: liveness predicate rejects mutations while cached reads and current writes work", function()
+    local root = T.tmpdir()
+    local path = root .. "live.json"
+    local live = true
+    local data = dataMod.new({
+        fs = fs, path = path, id = "LiveData",
+        schedule = function() end,
+        alive = function() return live end,
+        inactiveReason = function() return "mod 'LiveData' is not active" end,
+    })
+    T.truthy(data.set("x", 1))
+    live = false
+    local setOk, setErr = data.set("x", 2)
+    eq(setOk, false); eq(setErr, "mod 'LiveData' is not active")
+    local clearOk, clearErr = data.clear()
+    eq(clearOk, false); eq(clearErr, "mod 'LiveData' is not active")
+    local flushOk, flushErr = data.flush()
+    eq(flushOk, false); eq(flushErr, "mod 'LiveData' is not active")
+    eq(data.get("x"), 1)
+    eq(data.all().x, 1)
+    live = true
+    T.truthy(data.set("x", 2))
+    T.truthy(data.flush())
+    eq(json.decode(T.read(path)).x, 2)
 end)

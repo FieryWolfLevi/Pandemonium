@@ -1697,6 +1697,7 @@ end
 
 local function addRule(def, modInfo, Mod)
     installHooks()
+    local ruleAlive = ownership.aliveFn(modInfo)
     local d, err = M.normalizeAdd(def)
     if not d then return false, err end
     local previous = S.custom[d.id]
@@ -1710,7 +1711,7 @@ local function addRule(def, modInfo, Mod)
         modDir = modInfo.dir,
         pooled = {},
         errors = {},
-        enabled = function() return modInfo.enabled ~= false end,
+        enabled = ruleAlive,
         game = Mod and Mod.game or nil,
         Mod = Mod,
     }
@@ -1780,9 +1781,10 @@ end
 
 function M.forMod(modInfo, api, Mod)
     -- hooks are installed lazily by the first public call that needs them (list/add/on/state/...).
+    local alive = ownership.aliveFn(modInfo)
     local id = modInfo.id
     local function registerPatch(level, spec)
-        if modInfo.enabled == false then return nil, "mod is disabled" end
+        if not alive() then return nil, "mod is disabled" end
         local current, meta = readPool(level)
         if not current then return nil, meta end
         local nextIds = M.mergeIds(current, spec)
@@ -1856,7 +1858,7 @@ function M.forMod(modInfo, api, Mod)
     end
 
     function famRules.add(def)
-        if modInfo.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local conflicts = api and api.shared and api.shared.conflicts
         if conflicts and type(def) == "table" and def.id ~= nil then
             local claim = "fam:" .. tostring(def.id)
@@ -1918,9 +1920,9 @@ function M.forMod(modInfo, api, Mod)
         if type(name) ~= "string" or name == "" then error("famRules.on: event name must be a string", 2) end
         if type(fn) ~= "function" then error("famRules.on: handler must be a function", 2) end
         if name == "ruleChanged" then
-            if modInfo.enabled == false then return function() return false end end
+            if not alive() then return function() return false end end
             installHooks()
-            return ownership.subscription(modInfo, "femme rule event", bus.on(name, fn, id))
+            return ownership.subscription(modInfo, "femme rule event", bus.on(name, fn, id, alive))
         end
         if Mod and Mod.game and type(Mod.game.on) == "function" then return Mod.game.on(name, fn) end
         error("famRules.on: unknown event '" .. tostring(name) .. "'", 2)
@@ -1946,7 +1948,7 @@ function M.forMod(modInfo, api, Mod)
         local picker = {
             fn = fn,
             modId = id,
-            enabled = function() return modInfo.enabled ~= false end,
+            enabled = alive,
         }
         S.pickers[#S.pickers + 1] = picker
         return ownership.subscription(modInfo, "femme picker", function()

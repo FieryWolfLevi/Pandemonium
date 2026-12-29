@@ -5,7 +5,9 @@ automatic cleanup on mod disable or reload.
 
 Unlike `Mod.data` (which writes a single unversioned `data.json` inside the mod folder),
 `Mod.storage` stores versioned JSON envelopes under `PandemoniumLoader/config/storage/<saveNamespace>/`
-so data survives mod updates and stays isolated across namespaces.
+so data survives mod updates and stays isolated across namespaces. Prefer `Mod.storage` when data needs
+a version or migration; the two stores are independent and do not share keys. Store-handle methods use
+colon calls (`store:get`, `store:set`, `store:save`, `store:close`).
 
 ## Quick start
 
@@ -82,3 +84,18 @@ letters, digits, `_`, `-`, `.`). When omitted, `saveNamespace` defaults to the m
 ## Automatic cleanup
 
 All open store handles are automatically flushed and closed when the mod is disabled or reloaded.
+
+## Retained handles across reload/disable
+
+If another mod keeps a `Mod.storage` factory, store handle or exported closure from an older generation:
+
+- `Mod.storage.open(...)` and `Mod.storage.delete(...)` on the stale factory return `nil, err` with a reason
+  such as `mod '<id>' is not active`. They do not create or migrate files, delete a replacement store, or
+  register cleanup entries.
+- An open stale handle rejects `set`/`delete`/`clear`/`save`/`flush`/`reload`/`close` with `false, err`
+  (`mod '<id>' is not active`) without writing or closing anything.
+- A handle already closed by cleanup keeps its existing behavior: writes return `false, "storage handle is closed"`,
+  a clean `save()`/`flush()` on an existing file is a no-op `true`, and reads return the closed defaults.
+- Read-only `namespace()`, `list()`, `version()` and `path()` still report the captured generation's metadata;
+  `list()` reflects the files currently in that captured namespace. Intentional sharing between two live mods
+  with the same `saveNamespace` is unchanged.

@@ -1,5 +1,7 @@
 # Assets (`Mod.assets`)
 
+Runnable examples: [AssetSwap](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/AssetSwap), [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
+
 `Mod.assets` replaces game assets and imports new ones from files shipped with your mod. One call picks
 the right backend from the replacement file's extension:
 

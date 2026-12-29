@@ -1,5 +1,24 @@
 # PandemoniumLoader changelog
 
+## 1.4.0
+
+### Playing with mods
+
+- **Reload from the Mods menu.** Toggle or reload Lua mods without leaving the title screen. Failed mods are identified individually, and the menu tells you when a restart is required. Pak changes and native plugins still require a restart.
+- **See what else is installed.** Search installed mods and inspect external scripts, pak files and native plugins in the Mods menu or installer. External entries are read-only. Finding a file does not establish that it loaded or won a conflict.
+- **Recover from failures.** Safe boot, repeated-error handling and startup log rotation make broken mods easier to diagnose. Reload cleans up callbacks, input locks and settings handles from previous activations.
+- **Menus and controls.** Improved keyboard and controller focus, overlapping panels, early clicks on the Mods button and returning to the title screen after gameplay.
+- **Updates.** Fixed a Windows staging operation that could report “Access is denied” in writable folders. Improved recovery after interrupted updates. If an older loader cannot stage the update, install 1.4.0 manually. The complete in-game update and rollback cycle still needs confirmation on native Windows.
+
+### Creating mods · API 1.5.0
+
+- **Check compatibility at runtime** with `Mod.hasFeature`, `Mod.requireFeature` and `Mod.features`. See the [compatibility guide](docs/api/compatibility.md) for minimum versions.
+- **Battle and storytelling tools.** Control battle pacing, inspect glass positions, modify selections and work with hand limits. New examples cover [battle speed](examples/BattleSpeed) and [glass interactions](examples/GlassTools). Expanded dialogue, cutscene and audio controls.
+- **Mod authoring.** Create a drink mod from a starter, check a mod and build a shareable ZIP from the workspace. The installer can inspect a folder or archive without running its code.
+- **Optional compatibility.** Mods can opt into a documented subset of external 4.0-style Lua APIs. Standalone x64 DLL/ASI plugins require an explicit manifest and user approval. Native code runs inside the game without a sandbox; enable only plugins you trust.
+- **Local integrations.** The experimental [local event bridge](docs/api/local_bridge.md) is opt-in.
+- **State and lifecycle.** Improved run resets, profile changes and persistence across reloads. Retired mods can no longer overwrite the new activation’s settings or saved state.
+
 ## 1.3.3
 
 - **Panel controls (#35):** Centre button text with native padding. Set panel or row colours, tint the original artwork, or use solid fills with hover and press feedback. `background` takes precedence over `tint` at the same level; `hoverTint` overrides the hovered tint or solid hover fill, and a tint-only button uses `tint` for its hovered state when `hoverTint` is absent. Checkboxes inherit the panel's button styling, label the full-row pointer target while keeping the native checkbox in sync, and bind native checkbox state changes when available. Ordinary button clicks and checkbox changes no longer rebuild the panel. Failed foreground colour assignments are reported and warn once through `nav_style_fill` while still applying the working fields and styles. Settings panels forward these button defaults, and stock input, font, native padding and scaling paths are unchanged.

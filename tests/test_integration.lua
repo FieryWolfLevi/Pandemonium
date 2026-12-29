@@ -28,6 +28,12 @@ test("integration: every 1.2.0 module is attached to Mod", function()
     eq(type(Mod.ui.title), "table")
     eq(type(Mod.ui.title.addButton), "function")
     eq(type(Mod.ui.title.addScreen), "function")
+    eq(type(Mod.ui.pause), "table")
+    eq(type(Mod.ui.pause.addButton), "function")
+    eq(type(Mod.ui.pause.addSection), "function")
+    eq(type(Mod.ui.growth), "table")
+    eq(type(Mod.ui.growth.addButton), "function")
+    eq(type(Mod.ui.growth.addSection), "function")
     for _, k in ipairs({ "drinks", "tricks", "rules", "levels", "famRules", "fam", "souls", "player", "keys" }) do
         eq(type(Mod.game[k]), "table", "game." .. k)
     end

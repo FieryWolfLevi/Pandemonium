@@ -217,7 +217,7 @@ end
 
 function N.forMod(m, api)
     local modId = m.id
-    local function alive() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
     local router
     if type(api) == "table" and type(api.shared) == "table" then
         api.shared.net = api.shared.net or newRouter()

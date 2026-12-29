@@ -191,12 +191,12 @@ fn validate_file(file: &ReleaseFile) -> Result<()> {
     Ok(())
 }
 
-fn is_sha256(value: &str) -> bool {
+pub(crate) fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// One path component (file name): no separators, no drive colons.
-fn is_safe_component(value: &str) -> bool {
+pub(crate) fn is_safe_component(value: &str) -> bool {
     !value.is_empty()
         && value != "."
         && value != ".."

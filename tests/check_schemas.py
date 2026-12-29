@@ -64,8 +64,69 @@ def run_validator_self_tests(checkers: dict[str, Draft7Validator]) -> None:
         "format": 1, "id": "Example_Mod", "name": "Example", "version": "1.0",
         "settings": [{"key": "enabled", "type": "bool", "default": True}],
     }, "valid manifest")
+    require_valid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "Example", "version": "1.0",
+        "luaCompat": "extlua-4.0-subset-v1",
+    }, "valid explicit luaCompat manifest")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "Example", "version": "1.0",
+        "luaCompat": "extlua-4.0",
+    }, "unknown luaCompat mode")
     require_invalid(manifests, {"format": 1, "id": "bad id", "name": "X", "version": "1"},
                     "manifest with invalid id")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "settings": [{"key": "mode", "type": "choice", "choices": []}],
+    }, "empty choice list")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "update": {"github": "owner/repo", "asset": ".."},
+    }, "update.asset parent reference")
+    for field in ("homepage", "issues"):
+        require_invalid(manifests, {
+            "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+            field: "https:///path",
+        }, f"hostless {field}")
+        require_valid(manifests, {
+            "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+            field: "https://example.com/path?user=a@b",
+        }, f"{field} with @ in query")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "update": {"url": "https://?x"},
+    }, "hostless update.url")
+    require_valid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "update": {"url": "https://example.com/update.json?user=a@b"},
+    }, "update.url with @ in query")
+
+    sha = "a" * 64
+    require_valid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "nativeEntry": {"path": "version.dll", "sha256": sha, "architecture": "x64",
+                        "role": "standalone", "settings": ["Fov.ini"],
+                        "gameBuildSha256": sha},
+    }, "valid explicit nativeEntry")
+    require_valid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "nativeEntry": {"path": "bin/Version.Dll", "sha256": sha, "architecture": "x64",
+                        "role": "standalone"},
+    }, "nativeEntry mixed-case extension")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "nativeEntry": {"path": "../version.dll", "sha256": sha, "architecture": "x64",
+                        "role": "standalone"},
+    }, "nativeEntry path traversal")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "nativeEntry": {"path": "version.dll", "sha256": sha, "architecture": "x64",
+                        "role": "host"},
+    }, "nativeEntry role enum")
+    require_invalid(manifests, {
+        "format": 1, "id": "Example_Mod", "name": "X", "version": "1",
+        "nativeEntry": {"path": "version.dll", "sha256": sha, "architecture": "x64",
+                        "role": "standalone", "extra": 1},
+    }, "nativeEntry unknown field")
 
     require_valid(drinks, [{"id": 1000, "name": {"en": "Example", "ja": "例"},
                             "pool": "special", "reaction": ["LINE_A", "LINE_B"]}],

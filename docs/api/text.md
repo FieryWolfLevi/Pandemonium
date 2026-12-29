@@ -1,5 +1,7 @@
 # Text tables (`Mod.text`)
 
+Runnable example: [TextPack](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TextPack).
+
 `Mod.text` reads the game's localized text tables. Use it for
 subtitles, dialogue lines, item names and any text that should use the game's font and language
 selection. For mod-local UI strings that never enter the game's text tables, `Mod.lang` is simpler.

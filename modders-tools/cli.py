@@ -33,6 +33,10 @@ WORKSPACE_TOOLS = {
     "create-mod": ROOT / "workspace" / "create_mod.py",
 }
 
+CHECK_TOOLS = {
+    "check-mod": ("check", ROOT / "workspace" / "check_mod.py"),
+    "build-zip": ("pack", ROOT / "workspace" / "check_mod.py"),
+}
 
 def _dispatch(script: Path, argv: list[str]) -> int:
     parent = str(script.parent)
@@ -62,7 +66,9 @@ def _usage() -> str:
         "  usmap ...       Validate or inspect a .usmap file\n"
         "  sdk ...         Generate local LuaLS annotations from a snapshot or index\n"
         "  setup ...       Create a VS Code-ready modding workspace (one-click installer)\n"
-        "  create-mod ...  Create a new mod folder with mod.json and main.lua\n"
+        "  create-mod ...  Create a new mod folder (basic Lua, language or custom drink)\n"
+        "  check-mod ...   Check a mod statically (folder, schema, files, art paths, ids, compatibility; no game launch)\n"
+        "  build-zip ...   Preview the archive, block errors, build <id>-<version>.zip + SHA256SUMS and show install steps\n"
     )
 
 
@@ -101,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd in WORKSPACE_TOOLS:
         return _dispatch(WORKSPACE_TOOLS[cmd], rest)
+
+    if cmd in CHECK_TOOLS:
+        subcommand, script = CHECK_TOOLS[cmd]
+        return _dispatch(script, [subcommand, *rest])
 
     print(f"Unknown command: {cmd}\n\n{_usage()}", file=sys.stderr)
     return 2

@@ -9,12 +9,15 @@
 -- dispatch slot.  On an older runtime those functions are absent and unhook() only silences the
 -- callbacks.  Disabling a mod unhooks everything it registered (see m.cleanups).
 local log = require("core.log")
+local breaker = require("core.breaker")
+local ownership = require("core.ownership")
 local profiler = require("core.profiler").shared
 
 local H = {}
-local MAX_ERROR_LOGS = 5
 
--- Call UnregisterHook for every distinct, non-zero registration id.
+-- Call UnregisterHook for every distinct, non-zero registration id. Native
+-- false/nil means the id is already absent and counts as removed; a thrown Lua
+-- error is uncertain and propagates so the record keeps its retry ownership.
 local function unregister_hook_ids(ids)
     local un = rawget(_G, "UnregisterHook")
     if type(un) ~= "function" then return end
@@ -23,18 +26,19 @@ local function unregister_hook_ids(ids)
         if id ~= nil and id ~= 0 and not seen[id] then
             seen[id] = true
             local ok, removed = pcall(un, id)
-            if not ok or removed == false then failure = tostring(removed) end
+            if not ok then failure = failure or tostring(removed) end
         end
     end
     if failure then error("UnregisterHook failed: " .. failure) end
 end
 
--- Call UnregisterNotify for a NotifyOnNewObject registration id.
+-- Call UnregisterNotify for a NotifyOnNewObject registration id. As with hooks,
+-- false/nil is an already-absent native id; only a thrown error is retryable.
 local function unregister_notify_id(id)
     local un = rawget(_G, "UnregisterNotify")
     if type(un) == "function" and id ~= nil and id ~= 0 then
         local ok, removed = pcall(un, id)
-        if not ok or removed == false then error("UnregisterNotify failed: " .. tostring(removed)) end
+        if not ok then error("UnregisterNotify failed: " .. tostring(removed)) end
     end
 end
 
@@ -64,10 +68,35 @@ function H.forMod(m, alive)
     local records = {}
     local cleanupAdded = false
 
+    local function stop_record(record)
+        if record.stopped or not record.stop then return true end
+        record.stopped = true
+        local ok, err = pcall(record.stop)
+        if not ok then record.stopped = false; return false, err end
+        return true
+    end
+
+    local function suspend(record)
+        if not record.active then return end
+        -- Stop callbacks immediately, but retain the record and cleanup ownership
+        -- when native unregistration throws so a later cleanup can retry it.
+        record.active = false
+        local ok, err = stop_record(record)
+        if not ok then
+            log.modError(id, "unhook on quarantine failed: %s", tostring(err))
+            return false
+        end
+        for i = #records, 1, -1 do
+            if records[i] == record then table.remove(records, i) end
+        end
+        return true
+    end
+
     local function forget(record)
         if not record.active then return false end
+        local ok, err = stop_record(record)
+        if not ok then error(tostring(err), 2) end
         record.active = false
-        if record.stop then record.stop() end
         for i = #records, 1, -1 do
             if records[i] == record then table.remove(records, i) end
         end
@@ -79,23 +108,29 @@ function H.forMod(m, alive)
         cleanupAdded = true
         local cleanups = m.cleanups
         if type(cleanups) ~= "table" then cleanups = {}; m.cleanups = cleanups end
-        cleanups[#cleanups + 1] = function()
+        -- Explicit owned retry contract: a thrown native unregistration keeps
+        -- the cleanup retryable through Registry.reload, while one-shot sticky
+        -- failures elsewhere are not blindly replayed. On retry, stopped records
+        -- are skipped and the failed unregistration is attempted again.
+        ownership.defer(m, "hooks", function()
             -- Copy first: forget() removes entries from the live list.
             local pending = {}
             for i = 1, #records do pending[i] = records[i] end
+            -- Retry any previously failed stop first in the same reverse order.
             local failure
             for i = #pending, 1, -1 do
                 local record = pending[i]
                 record.active = false
-                if record.stop then
+                if record.stop and not record.stopped then
+                    record.stopped = true
                     local ok, err = pcall(record.stop)
-                    if not ok then failure = err end
+                    if not ok then record.stopped = false; failure = failure or err end
                 end
             end
             if failure then error(failure) end
             records = {}
             cleanupAdded = false
-        end
+        end, { retryable = true })
     end
 
     local function track(record)
@@ -103,20 +138,24 @@ function H.forMod(m, alive)
         ensure_cleanup()
     end
 
-    local function guard(label, fn, kind)
-        local failures = 0
+    local function guard(label, fn, kind, record)
         fn = profiler.wrap(id, kind or "hook", label, fn)
+        local state = breaker.new({
+            modId = id,
+            kind = kind or "hook",
+            label = label,
+            onTrip = record and function() suspend(record) end,
+        })
         return function(...)
             if not alive() then return end
+            if record and not record.active then return end
+            if state.quarantined then state:skip(); return end
             local ok, res = pcall(fn, ...)
             if not ok then
-                failures = failures + 1
-                if failures <= MAX_ERROR_LOGS then
-                    log.modError(id, "%s failed: %s%s", label, tostring(res),
-                        failures == MAX_ERROR_LOGS and " (further errors of this callback are not logged)" or "")
-                end
+                state:fail(res)
                 return
             end
+            state:success()
             return res
         end
     end
@@ -148,8 +187,8 @@ function H.forMod(m, alive)
         end
 
         local record = { active = true }
-        local gpre = (pre or block) and guard("hook " .. path .. " (pre)", with_block(pre, block))
-        local gpost = post and guard("hook " .. path .. " (post)", post)
+        local gpre = (pre or block) and guard("hook " .. path .. " (pre)", with_block(pre, block), "hook", record)
+        local gpost = post and guard("hook " .. path .. " (post)", post, "hook", record)
         local function gate(g) return g and function(...) if record.active then return g(...) end end end
         local ok, a, b = pcall(reg, path, gate(gpre), gate(gpost))
         if not ok then
@@ -179,7 +218,7 @@ function H.forMod(m, alive)
             return nil, err
         end
         local record = { active = true }
-        local g = guard("onObject " .. classPath, fn, "event")
+        local g = guard("onObject " .. classPath, fn, "event", record)
         local ok, notify_id = pcall(reg, classPath, function(obj)
             if record.active then g(obj) end
         end)

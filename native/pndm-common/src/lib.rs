@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 pub mod backup;
 pub mod early;
+pub mod linebuf;
+pub mod logfile;
+pub mod native;
 pub mod retained;
 pub mod safeboot;
 
@@ -150,7 +153,8 @@ impl LoaderPaths {
         self.loader_dir.join("Scripts")
     }
 
-    /// Loader run log, truncated on every start.
+    /// Current loader run log; previous sessions are rotated to `.log.1`
+    /// and `.log.2` before a new run starts.
     pub fn log(&self) -> PathBuf {
         self.loader_dir.join("PandemoniumLoader.log")
     }
@@ -284,6 +288,25 @@ impl LoaderPaths {
     /// Reflection dumps produced by the debug API.
     pub fn dump_dir(&self) -> PathBuf {
         self.loader_dir.join("dump")
+    }
+
+    /// Native per-mod plugin state (H49).  Standalone plugin metadata is
+    /// validated and loaded by the loader worker; only `in-progress.json` and
+    /// `status.json` live here, never copied third-party payloads.
+    pub fn native_dir(&self) -> PathBuf {
+        self.loader_dir.join("native")
+    }
+
+    /// Durable last-startup result shown in the Mods panel.
+    pub fn native_status(&self) -> PathBuf {
+        self.native_dir().join("status.json")
+    }
+
+    /// Written immediately before a plugin entry is mapped and removed after
+    /// all queued entries finish, so the next boot can detect an interrupted
+    /// startup without guessing from a mapped module.
+    pub fn native_in_progress(&self) -> PathBuf {
+        self.native_dir().join("in-progress.json")
     }
 
     /// A switch/marker file such as `debug`, `perf` or `no-lua`.

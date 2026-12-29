@@ -1,5 +1,7 @@
 # UI widgets: panels, subtitles and messages
 
+Runnable examples: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory).
+
 `Mod.ui` can build small pieces of UI at runtime from the game's own UMG widgets. Widget availability depends on the active screen. A mod's panels, subtitles and messages are destroyed automatically when the mod is
 disabled.
 
@@ -10,8 +12,8 @@ disabled.
 | `Mod.ui.banner(opts_or_text, seconds=4)` | top-centre non-blocking banner with optional title |
 | `Mod.ui.message(title, text, buttons, fn)` | a simple modal message box |
 | `Mod.ui.confirm(opts_or_title, text, onConfirm, onCancel)` | two-button confirmation modal |
-| `Mod.ui.confirmSpend(opts)` | confirm, recheck current coins, and deduct once |
-| `Mod.ui.spendPrompt(opts)` | spend prompt returning `true, modalHandle` (or `false, err`) |
+| `Mod.ui.confirmSpend(opts)` | ask before spending coins; returns `true, modalHandle` when shown, or `false, err` (an error string) |
+| `Mod.ui.spendPrompt(opts)` | preferred spelling for coin spending; same behavior and return values as `confirmSpend` |
 | `Mod.ui.choiceModal(opts)` | vertical choice modal for multiple options |
 | `Mod.ui.settingsPanel(opts_or_path)` | build a settings panel from a JSON schema (`mod.json` or custom JSON) |
 | `Mod.ui.overlay(opts)` | reusable full-picture image with optional fades |
@@ -99,6 +101,7 @@ colours even when panel button defaults are set.
 | `panel:slider(label, min, max, value, fn)` | add a slider row with `<` / `>` buttons; `fn(newValue)` receives the clamped value |
 | `panel:show()` | show the panel |
 | `panel:hide()` | hide the panel but keep its rows |
+| `panel:clear([title])` | remove all rows (and optionally replace the title) without destroying the panel; useful for paged content |
 | `panel:destroy()` | remove the panel and release its widgets |
 | `panel:isVisible()` / `panel:isDestroyed()` | current state |
 
@@ -269,8 +272,9 @@ handle also has `:close()` and `:isOpen()`.
 `confirmSpend{ cost, title?, text?, onConfirm?, onCancel? }` asks "Spend N coins?" with Confirm and Cancel
 buttons. The balance is read again when Confirm is clicked, because it may have changed; if it is still enough, the cost is
 deducted with `Mod.game.player.addCoins(-cost)` and `onConfirm(cost)` runs. `onCancel(reason)` runs when the player cancels or
-the balance is too low. It returns `true` when the prompt was shown, or `false, err` (invalid cost, coins unavailable, not enough
-coins). Tested in the game: Confirm deducts exactly, Cancel does not.
+the balance is too low. It returns `true, modalHandle` (the modal handle has `:close()` and `:isOpen()`) when the prompt was shown,
+or `false, err` where `err` is an error string (invalid cost, coins unavailable, not enough coins). `spendPrompt` is the preferred
+spelling and returns the same values. Tested in the game: Confirm deducts exactly, Cancel does not.
 
 The modal dims the screen, shows the mouse cursor and pauses the game (both best effort). Buttons are
 limited to eight.
@@ -279,11 +283,72 @@ limited to eight.
 
 - `Mod.ui.banner(text, seconds)` or `Mod.ui.banner{ title, text, seconds }`: shows a non-blocking top-centre banner that auto-closes after `seconds` (clamped `0.5..30`) or on `:close()`.
 - `Mod.ui.confirm(title, text, onConfirm, onCancel)` or `Mod.ui.confirm{ title, text, confirmLabel, cancelLabel, pause, onConfirm, onCancel }`: two-button confirmation modal returning a `Pndm.UIMessage` handle.
-- `Mod.ui.spendPrompt(opts)`: alias for `Mod.ui.confirmSpend(opts)` that returns `true, modalHandle` when shown.
+- `Mod.ui.spendPrompt(opts)`: preferred spelling for `Mod.ui.confirmSpend(opts)` (an alias with the same behavior) that returns `true, modalHandle` when shown, or `false, err` (an error string).
 - `Mod.ui.choiceModal{ title, text, choices, cancelLabel, pause, onSelect, onCancel }`: vertical modal for selecting one of `choices` (strings or `{ label, value }`).
 - `Mod.ui.settingsPanel(opts_or_path)`: reads a JSON settings array or `mod.json` `"settings"` schema, builds checkboxes/sliders/choice cyclers bound to `Mod.config`, and adds Reset Defaults / Close buttons. Inline setting schemas require `type = "bool"` — `"boolean"` is rejected as an unknown type.
 
 All panels and modals track nested input leases, mouse cursor visibility, widget focus (`SetInputMode_GameAndUIEx` / `SetInputMode_GameOnly`, `SetUserFocus`, `SetKeyboardFocus`), and pause state (`GameplayStatics:SetGamePaused`), cleanly restoring the previous state on close or mod teardown.
+
+## Modal input ownership
+
+Interactive panels, messages, `confirm`, `confirmSpend`, `choiceModal` and `settingsPanel` (when
+`input` is not `false`) own modal input while open:
+
+- Each open panel leases one native `BCS_InputLockSubsystem` lock and shows the mouse cursor if it was
+  hidden; the panel host receives focus and the active title menu stays focused only on its own disabled
+  controls. The panel and title menu do not receive leaked keyboard or controller
+  navigation/accept input: UINav input methods are consumed/routed to the panel while its lease is
+  active. The panel's visible navigation buttons form a logical focus ring driven by
+  `Mod.ui.focus.navigate/select/back`, by the engine's `UINavPCComponent` input methods, and by
+  native keyboard key binds (`RETURN`, `SPACE`, `LEFT_ARROW`, `RIGHT_ARROW`, `UP_ARROW`, `DOWN_ARROW`)
+  polled while the game window is foreground. `Escape` is the polled title key bind; it closes only the
+  top lease, so a `Mod.ui.panel` above the Mods panel closes first and leaves the Mods panel open.
+  Keyboard/controller keys use exact FKey names: `SpaceBar`, `Enter`/`RETURN` and
+  `Gamepad_FaceButton_Bottom` activate, `Escape` and `Gamepad_FaceButton_Right` go Back, and
+  `Left`/`Right`/`Up`/`Down` (arrows/`*_ARROW`) plus `Gamepad_DPad_*` navigate. Shoulders, triggers,
+  special/other faces and `BackSpace` are not mapped; text editing consumes panel input without
+  triggering navigation or activation. Press actions run once; held repeats and the matching release are
+  consumed even after a panel closes, so they do not leak to the game or close the next panel. A fresh
+  press after release works normally. Polling and `InputKey` are coordinated per physical press in either
+  order, including when the top lease popped earlier in that frame. Clicking a button whose callback
+  raises an error logs the error and keeps the panel and lock until it is closed.
+- Overlapping panels share one ownership stack. Closing an older panel releases only its own lock and
+  leaves the newer panel focused and locked. Closing the newest panel returns focus to the older
+  panel host and keeps its focus-ring position. The Mods panel snapshots the original enabled state of
+  the title controls: they stay suppressed until the last lease closes (also when the lower Mods panel
+  closes out of order or is lost by the watchdog) and are restored exactly once to that original state
+  (an originally disabled control stays disabled). On the first panel the previous UMG mode is
+  snapshotted: closing the last panel restores the prior `GameAndUI`/`UIOnly`/`GameOnly` mode (with its
+  host and flags) when known, or preserves the existing mode rather than forcing `GameOnly`; cursor state
+  is restored only when the last panel closes, and unrelated locks owned by the game or other mods always
+  survive.
+- Explicit close (`panel:hide()`, `panel:destroy()`, message close, Back/Esc) releases the lease;
+  disabling/reloading the owning mod runs the same cleanup automatically. A short watchdog releases
+  leases whose widget was removed by a map transition or title rebuild, so input cannot stay stuck.
+- Fail-soft: if `BCS_InputLockSubsystem`, a widget class/focus API or native lock release fails, the
+  failure is logged once and the panel stays usable: the remaining restores still run, a failed native
+  release or acquisition is retained and retried on later ticks with nonblocking exponential backoff
+  (capped at 15 s) and diagnostics; temporary subsystem loss keeps ownership, and a replaced subsystem
+  is never asked to release a foreign handle. A missing lock subsystem leaves the UMG input mode/focus
+  fallback in place. A missing `RegisterHook` on the first acquire retries nonblockingly while the lease
+  stays active, and partial hook registration records each missing hook, retries only the missing hooks
+  without duplicating successful ones, and logs diagnostics. No engine call blocks the game thread.
+
+Limits:
+
+- `Mod.ui.banner`, `Mod.ui.subtitle`, `Mod.ui.toast` and `Mod.ui.overlay` are non-modal and never
+  acquire an input lock. `input = false` opts a panel out of modal input ownership.
+- Native locks use a 24-hour maximum lifetime (`Mod.input.pushLock` uses the same default); a modal
+  that stays open longer should not rely on a single lock surviving forever.
+- The focus ring covers the panel's visible `WB_UINavButton_*_C` buttons (including checkbox rows
+  and slider `<`/`>` steppers) and the Mods panel's native `WB_UINavButton_UseImage_C` buttons.
+  Injected panel buttons are not viewport-focusable in the live game, so the panel host remains the
+  actual focused widget while the ring tracks the selected control. The slider track itself is still
+  changed by pointer drag or the stepper buttons; pointer input to other widgets is not intercepted.
+- Raw controller input is routed through `UINavPCComponent`; real keyboard input uses the native key
+  bind polling route (`RegisterKeyBind`) in addition to any engine path. If hook registration itself is
+  unavailable, `Mod.ui.focus.*` calls still route to the panel but the engine's own navigation path is
+  not intercepted. Physical Steam Deck/controller hardware remains to be verified on Deck.
 
 ## Title menu extensions
 
@@ -310,6 +375,56 @@ local ok, handle = Mod.ui.title.customize({
 
 `Mod.ui.title.restore()` removes this mod's customizations (they are also restored automatically on mod disable).
 `Mod.ui.title.getWidget()` returns the active `WB_Title_C` widget when available.
+
+## Pause Menu and Growth Screen extensions
+
+Non-title menus use the same ownership and click-dispatch model as the title menu:
+
+```lua
+local ok, handle = Mod.ui.pause.addButton{
+    text = "Quick Note",
+    order = 10,
+    onClick = function() Mod.log("pause button clicked") end,
+}
+Mod.ui.pause.addSection{
+    title = "My Section",
+    order = 20,
+    buttons = {
+        { text = "Action A", onClick = function() end },
+    },
+}
+Mod.ui.growth.addButton{
+    text = "Growth Action",
+    order = 5,
+    onClick = function() end,
+}
+Mod.ui.growth.addSection{
+    title = "Build",
+    order = 6,
+    build = function(section)
+        section:text("Extra controls appear in the real menu tree.")
+        section:button("Build action", function() end)
+    end,
+}
+```
+
+`Mod.ui.pause` injects into the live Pause Menu widget (`WB_GameMenu_C`) and `Mod.ui.growth` into the Growth Screen widget (`WB_GameOver_C`).
+Both expose:
+
+| Method | Purpose |
+|---|---|
+| `addButton{ text, order?, onClick }` | add one `WB_UINavButton_Text_C` control with the shared click hook |
+| `addSection{ title?, order?, buttons?, build? }` | add a titled section; `build(section)` provides `section:button(text, fn)` and `section:text(text)` |
+| `getWidget()` | returns the active menu widget when available |
+
+Use `Mod.ui.pause.getWidget()` / `Mod.ui.growth.getWidget()` to query the currently live widget.
+`addButton` and `addSection` return a `Pndm.UIMenuHandle`; call `handle:off()` to remove only that registration's controls and callbacks.
+
+A screen is injected only after it is live in the viewport, so controls are never attached to an early, hidden or stale widget instance. While a registration exists the loader keeps checking the real menu, re-injecting the controls if the game rebuilds the widget tree when the screen is opened again.
+
+Callbacks run on the next tick through the real `UINavComponent:OnButtonClicked` hook and are guarded against errors.
+Entries are owned by the mod: disabling, reloading, or calling `handle:off()` removes that owner's controls and click map entries while leaving other mods' controls untouched. Opening the menu again creates fresh controls and still invokes each click callback once per click. `text` and `title` pass through `Mod.lang.t`.
+Injections are removed automatically when the owning mod is disabled or reloaded; explicit cleanup is also available through each returned handle. The modal/panel input API (`Mod.ui.panel`) follows the Pause/Growth lifecycle and is unaffected by these hooks.
 
 ## Click detection
 
@@ -338,3 +453,17 @@ the number stale. Repeated samples in the same step do not trigger duplicate cal
 - All widgets are owned by the mod and removed when the mod is disabled.
 - If a required engine class or the navigation-button asset is unavailable, the failure is logged once and
   the panel stays a valid but inert object. Calls never throw into the game.
+
+## Screen layers, fades and flashes
+
+The screen-layer wrappers are available under `Mod.ui` as aliases of `Mod.cutscene`: `screenImage`,
+`fade`, `flash`, `flipbook` and `staffRoll`. They create mod-owned UMG overlays over the game picture and
+restore the native subsystem's previous `ActiveWidget` on stop or disable. See
+[cutscenes and screen layers](cutscene.md#screen-layers-credits-and-cut-ins) for options and handles.
+
+```lua
+local fade = Mod.ui.fade({ from = 0, to = 1, seconds = 0.4, color = "#000000" })
+-- the overlay is visible and held; fade:stop() removes it
+Mod.ui.flash({ color = "red", seconds = 0.15, opacity = 0.5 })
+Mod.ui.screenImage({ image = "art/notice.png", seconds = 3, fadeIn = 0.2 })
+```

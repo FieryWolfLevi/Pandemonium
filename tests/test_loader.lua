@@ -164,6 +164,33 @@ test("savebackup: discover candidates, copy only .sav, unique folders", function
     eq(noFiles, nil); T.contains(nerr, "no save files")
 end)
 
+test("savebackup: preserves pre-existing .pndm_probe and unrelated entries", function()
+    local d = T.tmpdir()
+    local env = { LOCALAPPDATA = d .. "LocalAppData" }
+    local realRoot = savebackup.candidates(env)[1]
+    T.write(realRoot .. "/GameData.sav", "save-data")
+    T.write(realRoot .. "/.pndm_probe", "keep-real-probe")
+    T.write(realRoot .. "/notes.txt", "unrelated-save-note")
+    local root = d .. "Loader/savebackup"
+    local stamp = savebackup.stamp(1700000000)
+    local parked = root .. "/" .. stamp
+    T.write(parked .. "/.pndm_probe", "keep-backup-probe")
+    T.write(parked .. "/notes.txt", "unrelated-backup-note")
+    eq(savebackup.findSaveDir(fs, env), realRoot)
+    eq(T.read(realRoot .. "/.pndm_probe"), "keep-real-probe")
+    eq(T.read(realRoot .. "/notes.txt"), "unrelated-save-note")
+    local res, err = savebackup.ensure(fs, { backupRoot = root, env = env, now = 1700000000 })
+    T.truthy(res, err)
+    eq(res.dir, parked .. "-2")
+    eq(T.read(realRoot .. "/.pndm_probe"), "keep-real-probe")
+    eq(T.read(realRoot .. "/notes.txt"), "unrelated-save-note")
+    eq(T.read(parked .. "/.pndm_probe"), "keep-backup-probe")
+    eq(T.read(parked .. "/notes.txt"), "unrelated-backup-note")
+    eq(T.read(res.dir .. "/GameData.sav"), "save-data")
+    T.falsy(fs.exists(res.dir .. "/.pndm_probe"))
+    T.falsy(fs.exists(res.dir .. "/notes.txt"))
+end)
+
 test("state: save backups persist and old achievement keys are ignored", function()
     local d = T.tmpdir()
     T.write(d .. "state.json", '{"blockAchievementsWhenBalanceMods":true}')

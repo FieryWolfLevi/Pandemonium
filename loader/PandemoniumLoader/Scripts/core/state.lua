@@ -3,11 +3,33 @@ local json = require("core.json")
 
 local state = {}
 
+-- Copies a JSON-decoded config value without changing primitive types, so an
+-- invalid localBridge setting (for example a string port) stays invalid when
+-- state.json is saved again instead of becoming a default-enabled bridge.
+local function copyConfigValue(value, depth)
+    if depth > 6 then return nil end
+    local kind = type(value)
+    if kind == "boolean" or kind == "number" or kind == "string" then return value end
+    if kind ~= "table" or getmetatable(value) ~= nil then return nil end
+    local copy = {}
+    for k, v in pairs(value) do
+        local key = nil
+        if type(k) == "string" then key = k
+        elseif type(k) == "number" and k == k and k ~= math.huge and k ~= -math.huge then key = k end
+        if key ~= nil then
+            local item = copyConfigValue(v, depth + 1)
+            if item ~= nil then copy[key] = item end
+        end
+    end
+    return copy
+end
+
 -- Loads (or creates in memory) the state stored at `path`. Returns a state object.
 function state.load(fs, path, log)
     local s = {
-        enabled = {}, order = {}, dirty = false, game = {}, debug = false,
+        enabled = {}, nativeEnabled = {}, order = {}, dirty = false, game = {}, debug = false,
         saveBackup = {}, features = {}, profiles = {}, activeProfile = nil,
+        localBridge = nil,
     }
     local text = fs.read(path)
     if text then
@@ -18,11 +40,20 @@ function state.load(fs, path, log)
                     if type(k) == "string" and type(v) == "boolean" then s.enabled[k] = v end
                 end
             end
+            if type(data.nativeEnabled) == "table" then
+                for k, v in pairs(data.nativeEnabled) do
+                    if type(k) == "string" and type(v) == "boolean" then s.nativeEnabled[k] = v end
+                end
+            end
             if type(data.game) == "table" then
                 if type(data.game.version) == "string" then s.game.version = data.game.version end
                 if type(data.game.buildId) == "string" then s.game.buildId = data.game.buildId end
             end
             if data.debug == true then s.debug = true end
+            if type(data.localBridge) == "table" and getmetatable(data.localBridge) == nil then
+                local bridge = copyConfigValue(data.localBridge, 0)
+                if type(bridge) == "table" then s.localBridge = bridge end
+            end
             if type(data.profiles) == "table" and getmetatable(data.profiles) == nil then
                 for name, p in pairs(data.profiles) do
                     if type(name) == "string" and type(p) == "table" and type(p.mods) == "table" then
@@ -71,6 +102,15 @@ function state.load(fs, path, log)
     function s.setEnabled(id, v)
         if s.enabled[id] ~= v then s.enabled[id] = v; s.dirty = true end
     end
+    -- Explicit per-mod native entries default to disabled.  This is separate
+    -- from the ordinary Lua/pak enabled flag.
+    function s.isNativeEnabled(id)
+        return s.nativeEnabled[id] == true
+    end
+    function s.setNativeEnabled(id, v)
+        v = v == true
+        if s.nativeEnabled[id] ~= v then s.nativeEnabled[id] = v; s.dirty = true end
+    end
     -- Built-in features (e.g. "title_menu") can be switched off, by hand or after repeated crashes.
     function s.featureEnabled(name)
         local v = s.features[name]
@@ -115,10 +155,12 @@ function state.load(fs, path, log)
     end
     function s.save()
         local data = { enabled = s.enabled, order = json.array({ table.unpack(s.order) }) }
+        if next(s.nativeEnabled) then data.nativeEnabled = s.nativeEnabled end
         if next(s.game) then data.game = s.game end
         if s.debug then data.debug = true end
         if next(s.saveBackup) then data.saveBackup = s.saveBackup end
         if next(s.features) then data.features = s.features end
+        if type(s.localBridge) == "table" then data.localBridge = s.localBridge end
         if next(s.profiles) then
             local profiles = {}
             for name, p in pairs(s.profiles) do profiles[name] = { mods = p.mods, created = p.created } end

@@ -1,3 +1,4 @@
+local ownership = require("core.ownership")
 -- Public PandemoniumAPI - semver + deprecation policy apply.
 -- api.objects: Mod.find / findAll / findByName / isValid. Every returned object passed :IsValid().
 local O = {}
@@ -168,7 +169,13 @@ end
 
 function O.forMod(m, timer)
     local pending = {}
-    local function enabled() return type(m) ~= "table" or m.enabled ~= false end
+    local activation = type(m) == "table" and m.activation or nil
+    local function enabled()
+        if type(m) ~= "table" then return true end
+        if m.enabled == false then return false end
+        if activation ~= nil then return ownership.isLive(m, activation) end
+        return true
+    end
     local api = {
         find = O.find, findAll = O.findAll, findByName = O.findByName, isValid = O.isValid,
         reflect = { get = O.reflectGet, set = O.reflectSet },

@@ -44,3 +44,90 @@
 ---@field stop fun(reason?: string): boolean
 ---@field isPlaying fun(): boolean
 ---@field current fun(): Pndm.CutsceneHandle|nil
+---@field screenImage fun(optsOrImage: string|Pndm.ScreenImageOptions): Pndm.ScreenLayerHandle|nil, string|nil show an owned screen-layer image and restore BCS_ChobiScreenImageSubsystem.ActiveWidget on stop/disable
+---@field fade fun(opts?: Pndm.ScreenFadeOptions|number): Pndm.ScreenLayerHandle|nil, string|nil screen fade using BCS_ChobiScreenFadeSubsystem and an owned overlay
+---@field flash fun(opts?: Pndm.ScreenFlashOptions|number): Pndm.ScreenLayerHandle|nil, string|nil full-screen flash using BCS_ChobiScreenFlashSubsystem and an owned overlay
+---@field flipbook fun(optsOrImage: string|Pndm.FlipbookOptions): Pndm.ScreenLayerHandle|nil, string|nil fullscreen flipbook using BCS_ChobiFullscreenFlipbookSubsystem
+---@field staffRoll fun(optsOrData?: string|Pndm.StaffRollOptions): Pndm.ScreenLayerHandle|nil, string|nil roll credits with BCS_ChobiStaffRollSubsystem and BCS_StaffRollWidget
+---@field cutIn fun(optsOrImage: string|Pndm.CutInOptions): Pndm.ScreenLayerHandle|nil, string|nil trick cut-in using BCS_TrickMovieFadeSubsystem and BCS_ChobiCommand_PlayFamTrickCutIn
+---@field playFamTrickCutIn fun(optsOrImage: string|Pndm.CutInOptions): Pndm.ScreenLayerHandle|nil, string|nil alias of cutIn that documents the native PlayFamTrickCutIn command table support
+---@field collapseWhenBlack fun(widget?: userdata, opts?: table): boolean|nil, string|nil call BCS_TrickMovieFadeSubsystem:CollapseWidgetWhenBlack for a widget or the active cut-in
+---@field stopAll fun(reason?: string): integer stop all owned screen layers and cut-ins; returns how many were stopped
+
+---@class Pndm.ScreenLayerOptions
+---@field context? userdata explicit world context object (defaults to the active player controller/world)
+---@field world? userdata alias of context
+---@field zOrder? integer viewport Z order (defaults 10000..10004 by layer kind)
+---@field z? integer alias of zOrder
+---@field onComplete? fun(completed: boolean, reason?: string) called once on natural completion or stop
+---@field onInterrupt? fun(reason?: string) called once when stopped before natural completion
+
+---@class Pndm.ScreenImageOptions : Pndm.ScreenLayerOptions
+---@field image? string mod-relative image path or `/Game/...` texture asset path
+---@field texture? userdata Texture2D object (alternative to image)
+---@field opacity? number overlay opacity 0..1 (default 1)
+---@field fadeIn? number seconds to fade in (default 0)
+---@field fadeOut? number seconds to fade out at the end of seconds (default 0)
+---@field seconds? number optional lifetime in seconds (default 0 = until stopped)
+---@field duration? number alias of seconds
+---@field height? number image height fraction 0.01..1 (default 1)
+---@field angle? number rotation in degrees (default 0)
+---@field position? table `{ x, y }` render translation (default 0, 0)
+
+---@class Pndm.ScreenFadeOptions : Pndm.ScreenLayerOptions
+---@field from? number starting opacity 0..1 (default 0)
+---@field to? number target opacity 0..1 (default 1)
+---@field seconds? number fade duration in seconds 0..30 (default 0.5)
+---@field duration? number alias of seconds
+---@field color? string|table `#rrggbb`, color name or `{ r, g, b, a }` (default black)
+---@field hold? boolean keep the overlay at `to` until stopped (default true when to > 0)
+
+---@class Pndm.ScreenFlashOptions : Pndm.ScreenLayerOptions
+---@field seconds? number flash duration in seconds 0.01..30 (default 0.25)
+---@field duration? number alias of seconds
+---@field color? string|table flash color (default white)
+---@field opacity? number peak opacity 0..1 (default 0.8)
+
+---@class Pndm.FlipbookOptions : Pndm.ScreenLayerOptions
+---@field frames? (string|userdata)[] frame image paths or textures, in playback order
+---@field images? (string|userdata)[] alias of frames
+---@field image? string|userdata single-frame shorthand
+---@field texture? userdata single-frame texture shorthand
+---@field fps? number frames per second 1..120 (default 24)
+---@field loop? boolean repeat until stopped (default false)
+---@field seconds? number optional maximum lifetime in seconds (default frames/fps)
+---@field duration? number alias of seconds
+---@field fadeIn? number seconds to fade in (default 0)
+---@field fadeOut? number seconds to fade out before the end (default 0)
+---@field opacity? number overlay opacity 0..1 (default 1)
+---@field height? number height fraction 0.01..1 (default 1)
+
+---@class Pndm.CutInOptions : Pndm.FlipbookOptions
+---@field reason? string reason name passed to RequestTrickMovieFadeIn (default "cutin")
+---@field collapse? boolean call CollapseWidgetWhenBlack when the cut-in finishes or stops (default true)
+---@field table? table|userdata optional InstancedStruct table for BCS_ChobiCommand_PlayFamTrickCutIn
+---@field command? userdata optional existing PlayFamTrickCutIn command object
+---@field native? boolean reserved; a supplied table/command is run through a temporary ChobiScript
+
+---@class Pndm.StaffRollOptions : Pndm.ScreenLayerOptions
+---@field data? string|userdata BCS_StaffRollDataAsset or `/Game/...` path (default DA_StaffRoll)
+---@field seconds? number optional auto-complete delay in seconds (default 0 = until stopped)
+---@field duration? number alias of seconds
+---@field opacity? number widget opacity 0..1 (default 1)
+
+---@class Pndm.ScreenLayerHandle
+---@field id integer
+---@field kind "image"|"fade"|"flash"|"flipbook"|"staffroll"|"cutin"|"lipsync"|"voice"
+---@field active boolean
+---@field completed boolean
+---@field widget? userdata owned UserWidget / native credits widget
+---@field image? userdata owned UMG Image inside the overlay
+---@field subsystem? userdata native subsystem or component wrapped by this handle
+---@field color? table last flash/fade color
+---@field data? userdata staff-roll data asset
+---@field isActive fun(self: Pndm.ScreenLayerHandle): boolean
+---@field stop fun(self: Pndm.ScreenLayerHandle, reason?: string): boolean, string|nil
+---@field skip fun(self: Pndm.ScreenLayerHandle): boolean, string|nil
+---@field interrupt fun(self: Pndm.ScreenLayerHandle, reason?: string): boolean, string|nil
+---@field onComplete fun(self: Pndm.ScreenLayerHandle, fn: fun(completed: boolean, reason?: string)): Pndm.ScreenLayerHandle
+---@field onInterrupt fun(self: Pndm.ScreenLayerHandle, fn: fun(reason?: string)): Pndm.ScreenLayerHandle

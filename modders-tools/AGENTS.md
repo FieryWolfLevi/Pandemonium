@@ -57,7 +57,18 @@ itself, read [CONTRIBUTING.md](https://github.com/FieryWolfLevi/Pandemonium/blob
    `loadStage: "early"` edits still require a restart).
 6. **Read the log after every run.** Search for `[YourModId]`, `ERROR`, `WARN`, `SLOW` and `PERF`.
 7. **Test with other mods enabled** and with your mod switched off and on again in the Mods menu.
-8. **Release** a zip containing the mod folder, with a short README that says what the mod changes.
+8. **Check and release.** In a generated workspace run `./check-mod.sh mods/<id>` to check the folder
+   statically (no game launch and no proof of live behaviour), then `./build-zip.sh mods/<id>` to preview
+   and build `<id>-<version>.zip` plus `SHA256SUMS` with a short release description. Packaging is blocked
+   while errors remain. Extract the ZIP **directly into `<game>/Mods/`** (do not create a subfolder first);
+   the ZIP already has one `<id>/` root and yields `<game>/Mods/<id>/mod.json`. Build ZIP excludes local
+   state, saves, logs, workspace references, SDK/reference exports and links outside the mod folder, while
+   shared `pndm pack`/`.pndmignore` rules exclude dotfiles and old ZIP/SHA256SUMS and keep author defaults.
+   Project/workspace/current-folder installer binaries are never run automatically; put a trusted
+   PandemoniumInstaller in an absolute trusted `PATH` directory outside cwd/workspace/project (relative/empty
+   PATH entries and aliases into those folders are ignored), set `PANDEMONIUM_PNDM`/`PNDM_BIN`, or pass
+   `--pndm /path/to/PandemoniumInstaller` (explicit opt-ins are preserved) to use `pndm validate`/`pndm pack`. Without it the bundled
+   packer uses the same flat conventions and Build ZIP adapts both to the rooted share ZIP.
 
 ## The API at a glance
 

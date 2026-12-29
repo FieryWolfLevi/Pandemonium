@@ -22,8 +22,9 @@
 //!    records it in `offsets.json`;
 //! 6. writes the outcome (cache hit/rescan, every symbol RVA, the detected
 //!    layout and a one-off hex dump of `GUObjectArray`, validation results,
-//!    timings, total time) to `PandemoniumLoader.log` in the loader folder,
-//!    truncated at every start.
+//!    timings, total time) to `PandemoniumLoader.log` in the loader folder;
+//!    the previous two sessions are kept as `PandemoniumLoader.log.1` and
+//!    `PandemoniumLoader.log.2`.
 //!
 //! `panic = "unwind"` is set for the release profile so the timer and key
 //! callback boundaries can isolate a mod panic with `catch_unwind`; this code
@@ -33,6 +34,7 @@
 #![cfg(windows)]
 #![allow(non_snake_case)]
 
+mod boot_sampling;
 mod crash;
 mod guard;
 pub mod index;
@@ -40,6 +42,7 @@ mod live;
 mod m4;
 mod m5;
 mod m6;
+mod native_plugins;
 
 use std::ffi::c_void;
 use std::fs::{self, File};
@@ -146,12 +149,18 @@ const FUNCTION_SYMBOLS: &[&str] = &[
 // Logging
 // ---------------------------------------------------------------------------
 
-/// Run log at `<loader>/PandemoniumLoader.log`, truncated at
-/// every start so it only shows the latest run.  A missing/unwritable log
-/// never stops the loader (and never panics).
+/// Run log at `<loader>/PandemoniumLoader.log`, with the previous two
+/// sessions kept as `.log.1` and `.log.2` (rotation runs before the new log
+/// is opened).  A missing/unwritable log, failed rotation or failed open never
+/// stops the loader (and never panics); rotation never truncates the current
+/// log before its final rename succeeds, though completed backup moves remain in
+/// place after a later failure.
 ///
-/// The file is opened exactly once through [`crash::init_log`]: a single
-/// `FILE_APPEND_DATA` handle shared with the crash handler.  Every line is
+/// The file is opened exactly once through `crash::init_log`: the process
+/// keeps startup ownership for its entire crash-reporting lifetime (including
+/// after this worker/run returns), while the same ownership serializes the
+/// safe-start `last.json`/`streak.json` update and acknowledgement. A single
+/// `FILE_APPEND_DATA` handle is shared with the crash handler. Every line is
 /// formatted under a spinlock and appended with one `WriteFile`, so two
 /// threads can no longer clobber each other's lines.
 struct Log {
@@ -1323,12 +1332,18 @@ fn m2b_self_test(
     reflection.set_layouts(layouts);
     // Calibration is finished; only now may ToString be used.  Recompute the
     // bound from the live array so newly created objects are covered too.
+    let limit_started = Instant::now();
+    let limit_objects = reflection.array().count();
     let tostring_limit = name_index_limit(reflection.array());
     reflection
         .names_mut()
         .source_mut()
         .set_name_index_limit(tostring_limit);
-    log.log(&format!("M2b: ToString FName index limit {tostring_limit}"));
+    log.log(&format!(
+        "M2b: ToString FName index limit {tostring_limit} ({} objects, {})",
+        limit_objects,
+        millis(limit_started.elapsed())
+    ));
 
     if verbose {
         check_m2b_budget(
@@ -2385,10 +2400,21 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
         return;
     }
 
+    // Safe Mode shortcut: holding Shift during loader startup disables Lua mods
+    // for this boot only. No switch/config/state file is written, so a normal
+    // next launch is unaffected; ordinary log rotation and boot markers may
+    // still be written. This early sample runs before pak staging, the
+    // background Lua preload thread and guard::safe_start (bundled Lua modules
+    // may still be read synchronously later if no preload exists). A second sample runs later after engine/user32
+    // initialization; it can disable Lua mods but cannot undo cooked paks that
+    // were already staged by the early pak sync. The existing no-lua switch file
+    // still takes precedence.
     // Earliest safe worker initialization outside DllMain: mirror enabled
     // cooked paks before UE mounts Content/Paks/ and before fsindex is built.
     let early_started = Instant::now();
-    let early_scan = pndm_common::early::prepare(&paths);
+    let early_sample = boot_sampling::early_sample(&paths, pndm_hook::is_shift_down());
+    let mut shift_safe = early_sample.shift_safe;
+    let early_scan = early_sample.early_scan;
     let early_elapsed = early_started.elapsed();
 
     // Do this first, before hashing/scanning/calibration and before Lua can
@@ -2399,9 +2425,12 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
     let index_elapsed = index_started.elapsed();
     let index_path = paths.fsindex();
 
-    // The single log location, truncated by `Log::open` on every start.
+    // The single log location: `Log::open` rotates old sessions before opening.
     let log_path = paths.log();
     let mut log = Log::open(&log_path);
+    if shift_safe {
+        log.log("Safe Mode triggered: Shift held during loader startup; Lua mods disabled for this boot");
+    }
     // The frame-time profiler writes only while this marker exists.  Checking
     // it here honours a marker created before boot; the tick path re-checks
     // with a cheap metadata call at most every five seconds.
@@ -2455,7 +2484,9 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
 
     // Preload the loader's shared Lua modules on a background thread while
     // exe hashing, validation, and Unreal Engine boot run in parallel.
-    let preloaded_sources = if !paths.switch("no-lua").exists() {
+    let preloaded_sources = if !paths.switch("no-lua").exists()
+        && !pndm_common::safeboot::session_no_mods()
+    {
         let scripts_dir = paths.scripts_dir();
         thread::Builder::new()
             .name("pndm-lua-preload".into())
@@ -2675,6 +2706,7 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
         }
     };
 
+    log.log(&format!("M4: context ready ({})", millis(started.elapsed())));
     let runtime = if selftest {
         if let Err(err) = m2_self_test(host_base as usize, &offsets, layout, &mut log) {
             log.log(&format!("M2 self-test: FAILED: {err}"));
@@ -2722,9 +2754,31 @@ fn run(own_path: &Path, host_path: &Path, own_base: usize) {
     match runtime {
         Ok(runtime) => {
             let win64 = host_path.parent().unwrap_or_else(|| Path::new("."));
-            // Before any mod loads: ask what to do after a crash, then back up
-            // the saves in the background.  The `no-lua` switch still wins.
-            guard::safe_start(&paths);
+            // Sample Shift again after engine/user32 initialization.  Windows
+            // returns the real keyboard state at both points; this also catches a
+            // key that was already held while the process was starting.
+            let late_sample = boot_sampling::late_sample(&paths, shift_safe, pndm_hook::is_shift_down());
+            shift_safe = late_sample.shift_safe;
+            if late_sample.triggered {
+                log.log("Safe Mode triggered: Shift held during loader startup; Lua mods disabled for this boot");
+            }
+            let _ = shift_safe;
+            // Before any mod loads: update/acknowledge safe-start metadata
+            // under the process-lifetime startup ownership, then back up the
+            // saves in the background. The `no-lua` switch still wins.
+            guard::safe_start(&paths, crash::startup_owner(&log_path));
+            // Explicit per-mod native entries are checked and mapped after
+            // safe-start has decided whether this is a no-mods session, and
+            // before any Lua/early stage can run.  Safe boot bypasses them
+            // before LoadLibrary; nothing is ever unloaded or hot-swapped.
+            let native_bypass = if paths.switch("no-lua").exists() {
+                Some("no-lua safe boot switch")
+            } else if pndm_common::safeboot::session_no_mods() {
+                Some("safe-start: start without mods this session")
+            } else {
+                None
+            };
+            native_plugins::start(&paths, Some(&file_hash), native_bypass, &mut log);
             if !paths.switch("no-lua").exists() && !pndm_common::safeboot::session_no_mods() {
                 guard::spawn_save_backup(&paths);
             }

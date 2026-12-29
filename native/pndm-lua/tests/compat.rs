@@ -13,8 +13,8 @@ use pndm_lua::mods::Discovery;
 use pndm_lua::services::{FnLogger, Logger, MockServices, Services};
 use pndm_lua::{
     discover, dispatch_delay, dispatch_delegate, dispatch_hook, dispatch_job, dispatch_loop,
-    dispatch_notify, install, is_active, pump_net, shutdown, start, Bus, DiscoverResult, LuaHost,
-    MockAudio, MockNet, NetEvent, NetMessage,
+    dispatch_notify, install, is_active, pump_net, shutdown, start, Bridge, Bus, DiscoverResult,
+    LuaHost, MockAudio, MockNet, NetEvent, NetMessage,
 };
 
 const DRINK: Obj = 0x20;
@@ -1058,6 +1058,45 @@ fn pndm_audio_reports_an_unavailable_device() {
         "@test",
     )
     .unwrap();
+}
+
+#[test]
+fn out_parameters_follow_the_return_value() {
+    let mock = demo()
+        .function_n(
+            PROGRESS,
+            "ProjectWorldLocationToScreen",
+            1,
+            CallResult {
+                return_value: Some(BValue::Bool(true)),
+                out_params: vec![BValue::Struct(vec![
+                    ("X".to_string(), BValue::Float(321.5)),
+                    ("Y".to_string(), BValue::Float(-12.0)),
+                ])],
+            },
+        )
+        .function_n(
+            PROGRESS,
+            "GetViewportSize",
+            2,
+            CallResult {
+                return_value: None,
+                out_params: vec![BValue::Int(1280), BValue::Int(720)],
+            },
+        );
+    let fixture = fixture(mock);
+    fixture.run(
+        r#"
+        local pp = FindFirstOf("BCS_PlayerProgressSubsystem")
+        local ok, screen = pp:ProjectWorldLocationToScreen({ X = 0, Y = 0, Z = 0 })
+        print("project", ok, screen.X, screen.Y)
+        local none, width, height = pp:GetViewportSize(0, 0)
+        print("viewport", none == nil, width, height)
+        "#,
+    );
+    let log = fixture.log();
+    assert!(log.contains("project\ttrue\t321.5\t-12"), "{log}");
+    assert!(log.contains("viewport\ttrue\t1280\t720"), "{log}");
 }
 
 #[test]
@@ -2784,6 +2823,101 @@ fn pndm_net_forwards_lobby_and_p2p_and_pumps_on_game_thread() {
 }
 
 #[test]
+fn pndm_bridge_fails_soft_without_a_native_backend() {
+    let fixture = fixture(demo());
+    fixture.run(
+        r#"
+        assert(type(PndmBridge) == "table")
+        local ok, reason = PndmBridge.available()
+        assert(ok == false and type(reason) == "string" and #reason > 0)
+        local st = PndmBridge.status()
+        assert(st.available == false and st.enabled == false and st.listening == false)
+        local ok2, err2 = PndmBridge.emit("Mod:event", "{}")
+        assert(ok2 == false and type(err2) == "string")
+        local polled = PndmBridge.poll()
+        assert(type(polled.messages) == "table" and #polled.messages == 0)
+        assert(PndmBridge.setPumpCallback(nil) == true)
+        assert(type(PndmBridge.threadId()) == "number")
+        assert(PndmBridge.maxFrameBytes == 65536)
+        assert(PndmBridge.maxTopicBytes == 128)
+        assert(PndmBridge.maxNamespaceBytes == 192)
+        assert(PndmBridge.maxClients == 32)
+        assert(PndmBridge.defaultPort == 17321)
+        "#,
+    );
+}
+
+#[test]
+fn pndm_bridge_forwards_events_and_pumps_on_game_thread() {
+    let bridge = pndm_lua::MockBridge::new();
+    let services = MockServices::with_bridge(bridge.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        local ok, err = PndmBridge.available()
+        assert(ok == true and err == nil, tostring(err))
+        local st = PndmBridge.status()
+        assert(st.available == true and st.enabled == true and st.listening == true)
+        assert(st.address == "127.0.0.1" and st.port == 17321)
+
+        -- Bad arguments fail soft without throwing.
+        local b1, e1 = PndmBridge.emit("", "{}")
+        assert(b1 == false and type(e1) == "string")
+        local b2, e2 = PndmBridge.emit("Mod:event", "not json")
+        assert(b2 == false and type(e2) == "string")
+        local b3, e3 = PndmBridge.emit("Mod:event", nil)
+        assert(b3 == true and e3 == nil)
+
+        assert(PndmBridge.emit("Mod:event", "{\"a\":1,\"b\":null}"))
+        local beforeThread = PndmBridge.threadId()
+        assert(type(beforeThread) == "number")
+        _G.pumped = {}
+        PndmBridge.setPumpCallback(function(batch)
+            local tid = PndmBridge.threadId()
+            local rows = {}
+            for _, msg in ipairs(batch.messages) do
+                rows[#rows + 1] = msg.topic .. ":" .. tostring(msg.data.k) .. ":" ..
+                    tostring(msg.data.nilValue) .. ":" .. tostring(msg.clientId) .. ":" ..
+                    tostring(msg.frameBytes) .. ":" .. type(msg.data)
+            end
+            print("BRIDGE_PUMPED:" .. #rows .. ":" .. tostring(tid == beforeThread)
+                .. ":" .. table.concat(rows, ","))
+        end)
+        "#,
+        "pndm_bridge_test",
+    )
+    .unwrap();
+
+    let emitted = bridge.emitted();
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(emitted[0].topic, "Mod:event");
+    assert_eq!(emitted[0].data_json, "null");
+    assert_eq!(emitted[1].data_json, "{\"a\":1,\"b\":null}");
+
+    bridge.push_message(
+        "Mod:cmd",
+        serde_json::json!({"k": "v", "nilValue": null}),
+        9,
+        33,
+    );
+    bridge.push_message("Mod:other", serde_json::json!([1, 2]), 10, 44);
+
+    install(host).unwrap();
+    pndm_lua::pump_bridge();
+    shutdown();
+
+    let log = read_log(&lines);
+    assert!(log.contains("BRIDGE_PUMPED:2:true:"), "unexpected bridge log: {log}");
+    assert!(log.contains("Mod:cmd:v:nil:9:33:table"), "unexpected bridge log: {log}");
+    assert!(log.contains("Mod:other:nil:nil:10:44:table"), "unexpected bridge log: {log}");
+}
+
+#[test]
 fn pndm_install_update_invokes_service_and_reports_unavailable_cleanly() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2799,6 +2933,10 @@ fn pndm_install_update_invokes_service_and_reports_unavailable_cleanly() {
     host.run_script(
         r#"
         assert(type(PNDM) == "table" and type(PNDM.installUpdate) == "function")
+        assert(type(PNDM.monotonicSeconds) == "function")
+        local t0 = PNDM.monotonicSeconds()
+        local t1 = PNDM.monotonicSeconds()
+        assert(type(t0) == "number" and t0 >= 0 and type(t1) == "number" and t1 >= t0)
         local ok, reason = PNDM.installUpdate()
         assert(ok == false and type(reason) == "string" and #reason > 0, tostring(reason))
         "#,
@@ -2831,4 +2969,298 @@ fn pndm_install_update_invokes_service_and_reports_unavailable_cleanly() {
     .unwrap();
     assert_eq!(handler_calls.load(Ordering::Relaxed), 2);
     assert_eq!(services.install_update_calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn pndm_bridge_shared_budget_denies_at_exhaustion_and_keeps_pending_fifo() {
+    let bridge = pndm_lua::MockBridge::new();
+    let services = MockServices::with_bridge(bridge.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        PndmBridge.setPumpCallback(function(batch)
+            local rows = {}
+            for _, msg in ipairs(batch.messages) do
+                rows[#rows + 1] = msg.topic .. ":" .. tostring(msg.data.k)
+            end
+            print("H40_PUMP:" .. table.concat(rows, ","))
+        end)
+        "#,
+        "h40_pump_setup",
+    )
+    .unwrap();
+
+    // Explicit emit at exhaustion fails before accepting and is not emitted.
+    pndm_lua::set_bridge_budget_limit(1);
+    pndm_lua::begin_tick();
+    host.run_script(
+        r#"
+        assert(PndmBridge._spend(1) == true)
+        local ok, reason = PndmBridge.emit("Mod:event", "{\"n\":1}")
+        assert(ok == false and type(reason) == "string", tostring(reason))
+        local hasBudget = tostring(reason):find("budget", 1, true) ~= nil
+        print("H40_DENY:" .. tostring(ok) .. ":" .. tostring(hasBudget))
+        "#,
+        "h40_deny",
+    )
+    .unwrap();
+    assert!(bridge.emitted().is_empty());
+
+    // Explicit raw poll returns a bounded FIFO prefix and leaves the rest in
+    // the native inbox without incrementing dropped counters.
+    bridge.push_message("Mod:a", serde_json::json!({"k": "a", "text": "one"}), 7, 40);
+    bridge.push_message("Mod:b", serde_json::json!({"k": "b", "text": "two"}), 8, 40);
+    pndm_lua::set_bridge_budget_limit(2);
+    pndm_lua::begin_tick();
+    host.run_script(
+        r#"
+        local batch = PndmBridge.poll()
+        local rows = {}
+        for _, msg in ipairs(batch.messages) do
+            rows[#rows + 1] = msg.topic .. ":" .. tostring(msg.data.k)
+        end
+        print("H40_RAW:" .. #batch.messages .. ":" .. table.concat(rows, ","))
+        "#,
+        "h40_raw_first",
+    )
+    .unwrap();
+    let status = bridge.status();
+    assert!(status.messages_deferred >= 1, "status={status:?}");
+    assert_eq!(status.messages_dropped, 0);
+    pndm_lua::begin_tick();
+    host.run_script(
+        r#"
+        local batch = PndmBridge.poll()
+        local rows = {}
+        for _, msg in ipairs(batch.messages) do
+            rows[#rows + 1] = msg.topic .. ":" .. tostring(msg.data.k)
+        end
+        print("H40_RAW:" .. #batch.messages .. ":" .. table.concat(rows, ","))
+        "#,
+        "h40_raw_second",
+    )
+    .unwrap();
+
+    // Pump-callback delivery uses the same epoch budget and preserves the
+    // polled batch for the next tick instead of dropping it.
+    install(host).unwrap();
+    bridge.push_message("Mod:c", serde_json::json!({"k": "c"}), 9, 20);
+    bridge.push_message("Mod:d", serde_json::json!({"k": "d"}), 10, 20);
+    pndm_lua::set_bridge_budget_limit(2);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    pndm_lua::set_bridge_budget_limit(2);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    for _ in 0..8 {
+        pndm_lua::begin_tick();
+        pndm_lua::pump_bridge();
+    }
+
+    let log = read_log(&lines);
+    assert!(log.contains("H40_DENY:false:true"), "unexpected log: {log}");
+    assert!(log.contains("H40_RAW:1:Mod:a:a"), "unexpected log: {log}");
+    assert!(log.contains("H40_RAW:1:Mod:b:b"), "unexpected log: {log}");
+    assert!(log.contains("H40_PUMP:Mod:c:c"), "unexpected log: {log}");
+    assert!(log.contains("H40_PUMP:Mod:d:d"), "unexpected log: {log}");
+    let c_pos = log.find("H40_PUMP:Mod:c:c").unwrap();
+    let d_pos = log.find("H40_PUMP:Mod:d:d").unwrap();
+    assert!(c_pos < d_pos, "pump order changed: {log}");
+    let status = bridge.status();
+    assert_eq!(status.messages_dropped, 0);
+    assert_eq!(status.messages_delivered, 4);
+    shutdown();
+    pndm_lua::set_bridge_budget_limit(1_048_576);
+}
+
+#[test]
+fn pndm_bridge_tick_pump_resumes_lua_deferred_handlers_without_new_traffic() {
+    use std::path::PathBuf;
+
+    let bridge = pndm_lua::MockBridge::new();
+    let services = MockServices::with_bridge(bridge.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../loader/PandemoniumLoader/Scripts");
+    host.set_package_path(&scripts).unwrap();
+    host.run_script(
+        r#"
+        local bridgeMod = require("api.bridge")
+        local m = { id = "H40Tick", enabled = true, cleanups = {} }
+        local api = { shared = {}, bridgeBackend = PndmBridge }
+        local facade = bridgeMod.forMod(m, api)
+        _G.H40_ORDER = {}
+        for i = 1, 3 do
+            facade.onMessage("cmd", function()
+                _G.H40_ORDER[#_G.H40_ORDER + 1] = i
+                print("H40_HANDLER:" .. tostring(i))
+            end)
+        end
+        "#,
+        "h40_tick_setup",
+    )
+    .unwrap();
+
+    install(host).unwrap();
+    bridge.push_message("H40Tick:cmd", serde_json::json!({"n": 1}), 4, 30);
+
+    // Tick 1: native poll spends the whole small epoch on the message itself,
+    // so delivery is preserved as native-pending work.
+    pndm_lua::set_bridge_budget_limit(1);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    assert_eq!(bridge.status().messages_delivered, 1);
+
+    // Tick 2: the batch reaches Lua, where two handler starts fit and the
+    // third is deferred by the shared Lua allowance.
+    pndm_lua::set_bridge_budget_limit(2);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+
+    // Tick 3: no new native traffic arrives.  The production tick pump must
+    // still invoke the Lua pump callback so the pending third handler resumes.
+    pndm_lua::set_bridge_budget_limit(2);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    // One more quiescent tick must not duplicate anything.
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+
+    shutdown();
+    let log = read_log(&lines);
+    assert!(log.contains("H40_HANDLER:1"), "unexpected log: {log}");
+    assert!(log.contains("H40_HANDLER:2"), "unexpected log: {log}");
+    assert!(log.contains("H40_HANDLER:3"), "unexpected log: {log}");
+    let one = log.find("H40_HANDLER:1").unwrap();
+    let two = log.find("H40_HANDLER:2").unwrap();
+    let three = log.find("H40_HANDLER:3").unwrap();
+    assert!(one < two && two < three, "handler FIFO changed: {log}");
+    assert_eq!(log.matches("H40_HANDLER:1").count(), 1, "log: {log}");
+    assert_eq!(log.matches("H40_HANDLER:2").count(), 1, "log: {log}");
+    assert_eq!(log.matches("H40_HANDLER:3").count(), 1, "log: {log}");
+    let status = bridge.status();
+    assert_eq!(status.messages_dropped, 0);
+    assert_eq!(status.messages_delivered, 1);
+    pndm_lua::set_bridge_budget_limit(1_048_576);
+}
+
+#[test]
+fn pndm_bridge_pending_pump_batch_is_bounded_by_the_current_epoch() {
+    let bridge = pndm_lua::MockBridge::new();
+    let services = MockServices::with_bridge(bridge.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        PndmBridge.setPumpCallback(function(batch)
+            local rows = {}
+            for _, msg in ipairs(batch.messages) do
+                rows[#rows + 1] = msg.topic .. ":" .. tostring(msg.data.k)
+            end
+            print("H40_BOUND:" .. #batch.messages .. ":" .. table.concat(rows, ","))
+        end)
+        "#,
+        "h40_bound_setup",
+    )
+    .unwrap();
+    install(host).unwrap();
+    for name in ["a", "b", "c"] {
+        bridge.push_message(
+            format!("Mod:{name}"),
+            serde_json::json!({"k": name}),
+            1,
+            20,
+        );
+    }
+    // Polling all three spends the epoch while removing them from the native
+    // inbox; delivery is held in the shared pending FIFO.
+    pndm_lua::set_bridge_budget_limit(21);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    assert_eq!(bridge.status().messages_delivered, 3);
+    // One unit per tick must deliver exactly one pending message per epoch.
+    for _ in 0..2 {
+        pndm_lua::set_bridge_budget_limit(1);
+        pndm_lua::begin_tick();
+        pndm_lua::pump_bridge();
+    }
+    pndm_lua::set_bridge_budget_limit(1);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    shutdown();
+    let log = read_log(&lines);
+    assert!(log.contains("H40_BOUND:1:Mod:a:a"), "unexpected log: {log}");
+    assert!(log.contains("H40_BOUND:1:Mod:b:b"), "unexpected log: {log}");
+    assert!(log.contains("H40_BOUND:1:Mod:c:c"), "unexpected log: {log}");
+    let a = log.find("H40_BOUND:1:Mod:a:a").unwrap();
+    let b = log.find("H40_BOUND:1:Mod:b:b").unwrap();
+    let c = log.find("H40_BOUND:1:Mod:c:c").unwrap();
+    assert!(a < b && b < c, "pending pump FIFO changed: {log}");
+    assert!(!log.contains("H40_BOUND:3:"), "pending batch ignored budget: {log}");
+    assert_eq!(bridge.status().messages_dropped, 0);
+    pndm_lua::set_bridge_budget_limit(1_048_576);
+}
+
+#[test]
+fn pndm_bridge_raw_poll_charges_pending_delivery_in_current_epoch() {
+    let bridge = pndm_lua::MockBridge::new();
+    let services = MockServices::with_bridge(bridge.clone());
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logger_lines = lines.clone();
+    let logger: Arc<dyn Logger> = Arc::new(FnLogger(move |line: &str| {
+        logger_lines.lock().unwrap().push(line.to_string());
+    }));
+    let host = LuaHost::new(Box::new(demo()), services, logger).unwrap();
+    host.run_script(
+        r#"
+        PndmBridge.setPumpCallback(function(batch)
+            print("H40_PUMP:" .. tostring(#batch.messages))
+        end)
+        _G.H40_RAW_JOB = ExecuteInGameThread(function()
+            local batch = PndmBridge.poll()
+            local st = PndmBridge.status()
+            print("H40_PENDING_RAW:" .. tostring(#batch.messages) .. ":" ..
+                tostring(st.budgetRemaining) .. ":" .. tostring(st.budgetExhaustions))
+        end)
+        assert(type(_G.H40_RAW_JOB) == "number")
+        "#,
+        "h40_raw_pending_setup",
+    )
+    .unwrap();
+    install(host).unwrap();
+    bridge.push_message("Mod:p", serde_json::json!({"n": 1}), 1, 20);
+    pndm_lua::set_bridge_budget_limit(1);
+    pndm_lua::begin_tick();
+    pndm_lua::pump_bridge();
+    // Native poll removed the message but spent the epoch, so it is held as
+    // native-pending work for a later delivery.
+    assert_eq!(bridge.status().messages_delivered, 1);
+    assert!(bridge.status().event_frames_queued == 0);
+
+    pndm_lua::set_bridge_budget_limit(1);
+    pndm_lua::begin_tick();
+    assert!(dispatch_job(1));
+    shutdown();
+    let log = read_log(&lines);
+    assert!(log.contains("H40_PENDING_RAW:1:0:"), "unexpected log: {log}");
+    assert!(!log.contains("H40_PUMP:"), "unexpected pump callback: {log}");
+    let status = bridge.status();
+    assert_eq!(status.messages_dropped, 0);
+    pndm_lua::set_bridge_budget_limit(1_048_576);
 }

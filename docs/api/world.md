@@ -47,6 +47,7 @@ and [UExponentialHeightFogComponent API](https://dev.epicgames.com/documentation
 | `Mod.world.setWalkSpeed(speed)` | `CharacterMovement.MaxWalkSpeed` of the player pawn |
 | `Mod.world.teleport(x, y, z)` | moves the player pawn with `K2_SetActorLocation` |
 | `Mod.world.location()` | `{x=, y=, z=}` of the player pawn, or `nil` |
+| `Mod.world.projectToScreen(x, y, z)` | `{x=, y=, onScreen=, inViewport=}` viewport pixels through `PlayerController:ProjectWorldLocationToScreen`, or `nil, err` outside a live battle/viewport |
 | `Mod.world.freeCamera(on)` | best-effort free camera (spectator pawn, then debug camera) |
 | `Mod.world.hud(visible)` | hides or restores the main gameplay widgets (`WB_MainGame*`, `WB_HUD*`, ...) |
 | `Mod.world.zone()` | `"bar"`, `"restroom"`, `"femmeRoom"`, `"battle"` or `"unknown"` |
@@ -63,6 +64,14 @@ Mod.keys.bind("F7", function() Mod.world.setTimeScale(1.0) end)
 Mod.world.teleport(1200, -340, 95)
 local p = Mod.world.location()
 Mod.log("at %.0f %.0f %.0f", p.x, p.y, p.z)
+
+-- project a world point to viewport pixels (nil, err at the title screen or
+-- when no viewport is active)
+local screen = Mod.world.projectToScreen(0, 0, 100)
+if screen then
+    Mod.log("screen %.0f,%.0f onScreen=%s inViewport=%s", screen.x, screen.y,
+        tostring(screen.onScreen), tostring(screen.inViewport))
+end
 
 -- react to door and mirror interactions
 local off = Mod.world.on("interact", function(pointId)
@@ -143,6 +152,29 @@ Mod.fx.cameraShake(false)
 Mod.fx.stop("screenSmoke")
 Mod.fx.stop("drunkDistortion")
 Mod.fx.stop()                   -- same as Mod.fx.reset()
+```
+
+### World-to-screen projection
+
+`Mod.world.projectToScreen(x, y, z)` calls the live
+`PlayerController:ProjectWorldLocationToScreen` UFunction and returns viewport pixels plus two
+separate flags. `onScreen` is the native Boolean result unchanged. `inViewport` is `true` only
+when that native projection succeeded and the returned point lies inside the active viewport's
+half-open pixel bounds `[0, width) × [0, height)`. A behind-camera point is reported with
+`onScreen = false`; a forward point outside the viewport can have `onScreen = true` and
+`inViewport = false`. Finite off-viewport coordinates are preserved so callers can draw an edge
+indicator. Neither `onScreen` nor `inViewport` means the point is unoccluded.
+
+The helper returns `nil, err` when there is no player controller, the viewport lookup is
+missing, throws, or returns malformed, nonfinite or non-positive dimensions (title/boot), or the
+native projection call, return value or screen coordinate is missing, malformed or nonfinite. It
+does not crash or substitute camera math when the engine call cannot be made.
+
+```lua
+local at = Mod.world.projectToScreen(0, 0, 120)
+if at and at.inViewport then
+    Mod.log("HUD marker at %.1f, %.1f", at.x, at.y)
+end
 ```
 
 All effects are registered with the mod ownership system. Disabling or reloading the mod runs the

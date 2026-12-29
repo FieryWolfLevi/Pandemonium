@@ -42,4 +42,8 @@ body:
     id: log
     attributes:
       label: Log
-      description: Remove private information before attaching PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log (drag the file into this box).
+      description: >-
+        Before a restart (or right after a crash), attach PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/PandemoniumLoader.log.
+        After a restart, the crashed session is PandemoniumLoader.log.1 (PandemoniumLoader.log.2 is the session before it),
+        and crash/last.json's log field names the file for the last crash (or is empty when startup could not open a log; a competing non-owner writes crash/nonowner-last.<pid>.json instead). Drag the file into this box, and remove private
+        information first (user names, local file paths, account details and personal mod settings).

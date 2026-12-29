@@ -1,0 +1,12 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "RunTracker",
+  "name": "Run Tracker",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "game": "1.0.2",
+  "author": "PandemoniumAPI examples",
+  "description": "Tracks wins across runs in a counter and versioned storage, records the last result in Mod.run and logs run resets. Storage flushes and closes automatically when the mod is disabled.",
+  "lua": "main.lua"
+}

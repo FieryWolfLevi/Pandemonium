@@ -359,6 +359,10 @@ local S = {
 
 local function G(name) return rawget(_G, name) end
 
+local function finiteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
 local function valid(o)
     if o == nil then return false end
     local t = type(o)
@@ -663,7 +667,7 @@ end
 ---------------------------------------------------------------------------------------------------
 local function newState(mod)
     local id = mod.id
-    local st = { id = id, mod = mod, fxUndo = {}, effectUpdates = {}, visuals = {}, warned = {}, ppValues = {}, ppModifier = nil, ppModifierPcm = nil, ppCleanupDeferred = false }
+    local st = { id = id, mod = mod, alive = ownership.aliveFn(mod), fxUndo = {}, effectUpdates = {}, visuals = {}, warned = {}, ppValues = {}, ppModifier = nil, ppModifierPcm = nil, ppCleanupDeferred = false }
     return st
 end
 
@@ -925,7 +929,7 @@ local function ensurePpHook()
         local key = address(obj) or obj
         local st = key ~= nil and S.ppModifierByAddress[key] or nil
         if not st or not st.ppValues or next(st.ppValues) == nil then return end
-        if st.mod.enabled == false then return end
+        if not st.alive() then return end
         local settingsParam = settings
         local writable = settings
         if writable ~= nil and type(writable.get) == "function" then
@@ -1258,6 +1262,67 @@ local function playerCameraManager()
     return firstOf({ "PlayerCameraManager" })
 end
 
+-- GetViewportSize has two CPF_OutParm ints.  A missing, throwing, malformed,
+-- nonfinite or non-positive viewport has no usable projection target; fail soft
+-- instead of handing callers meaningless bounds or calling native projection.
+local function viewportDimensions(pc)
+    local gotGetter, viewport = pcall(function() return pc.GetViewportSize end)
+    if not gotGetter then
+        return nil, "viewport lookup failed (GetViewportSize): " .. tostring(viewport)
+    end
+    if type(viewport) ~= "function" then
+        return nil, "viewport size unavailable (GetViewportSize)"
+    end
+    local vok, vret, sx, sy = pcall(viewport, pc, 0, 0)
+    if not vok then
+        return nil, "viewport size failed (GetViewportSize): " .. tostring(vret)
+    end
+    if not finiteNumber(sx) or not finiteNumber(sy) then
+        return nil, "GetViewportSize returned an invalid viewport"
+    end
+    if sx <= 0 or sy <= 0 then
+        return nil, "no active viewport"
+    end
+    return sx, sy
+end
+
+-- Project one world-space point through the live PlayerController.  The native
+-- UFunction returns a bool and writes its Vector2D ScreenLocation through a
+-- CPF_OutParm; the Lua binding appends out parameters after the return value.
+-- `onScreen` stays the native bool; `inViewport` additionally requires native
+-- success and a point inside the active viewport's half-open pixel rectangle.
+-- Neither field says anything about occlusion.
+function M.projectWorldPoint(pc, x, y, z)
+    local px, py, pz = tonumber(x), tonumber(y), tonumber(z)
+    if not finiteNumber(px) or not finiteNumber(py) or not finiteNumber(pz) then
+        return nil, "projectToScreen needs three finite numbers"
+    end
+    if not valid(pc) then return nil, "no player controller" end
+
+    local width, heightOrErr = viewportDimensions(pc)
+    if not width then return nil, heightOrErr end
+    local height = heightOrErr
+
+    local gotFn, fn = pcall(function() return pc.ProjectWorldLocationToScreen end)
+    if not gotFn then
+        return nil, "projection lookup failed (ProjectWorldLocationToScreen): " .. tostring(fn)
+    end
+    if type(fn) ~= "function" then return nil, "ProjectWorldLocationToScreen unavailable" end
+    local called, ret, screen = pcall(fn, pc, { X = px, Y = py, Z = pz }, { X = 0, Y = 0 }, false)
+    if not called then return nil, "ProjectWorldLocationToScreen failed: " .. tostring(ret) end
+    if type(ret) ~= "boolean" then
+        return nil, "ProjectWorldLocationToScreen returned an invalid result"
+    end
+    if screen == nil then return nil, "ProjectWorldLocationToScreen returned no screen position" end
+    local vx, vy = read(screen, "X"), read(screen, "Y")
+    if not finiteNumber(vx) or not finiteNumber(vy) then
+        return nil, "ProjectWorldLocationToScreen returned an invalid screen position"
+    end
+    local onScreen = ret == true
+    local inViewport = onScreen and vx >= 0 and vx < width and vy >= 0 and vy < height
+    return { x = vx, y = vy, onScreen = onScreen, inViewport = inViewport }
+end
+
 -- LoadClass resolves the game's cooked camera-shake Blueprint (or the engine legacy class as a
 -- last resort). It is only called when the mod first uses Mod.fx.cameraShake.
 local function loadShakeClass()
@@ -1362,7 +1427,7 @@ local function applyCameraShake(st, scale)
     -- non-game-thread Lua callback (such as a title/UI hook) crashes the process.
     return onGameThread(function()
         if st.cameraShakeGen ~= gen then return true, "cancelled" end
-        if st.mod.enabled == false then return false, "mod is disabled" end
+        if not st.alive() then return false, "mod is disabled" end
         local pcm = playerCameraManager()
         if not valid(pcm) then return false, "no player camera manager" end
         ensureShakeUndo(st)
@@ -1937,7 +2002,7 @@ end
 -- Returns { world = ..., fx = ..., console = ... }. The integrator assigns the three fields.
 function M.forMod(m, api, Mod)
     local id = m.id
-    local alive = function() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
     local st = newState(m)
     S.bus = S.bus or makeBus()
     local bus = S.bus
@@ -2043,6 +2108,13 @@ function M.forMod(m, api, Mod)
         local ok, vec = invoke(pawn, "K2_GetActorLocation")
         if not ok then return nil end
         return vectorFrom(vec)
+    end
+
+    -- World-space point -> viewport pixels plus the native on-screen flag.
+    function world.projectToScreen(x, y, z)
+        if not alive() then return nil, "mod is disabled" end
+        if isEarlyStage() then return rejectEarly("Mod.world.projectToScreen", true) end
+        return M.projectWorldPoint(playerController(), x, y, z)
     end
 
     function world.freeCamera(on)

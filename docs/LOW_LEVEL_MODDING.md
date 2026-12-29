@@ -88,7 +88,7 @@ The loader appends the hook context as the final callback argument. In a pre cal
 the original function; `ctx:setReturn(value)` also skips it and supplies a return value. In a post callback,
 `ctx:getReturn()` reads the current return and `ctx:setReturn(value)` changes what the caller receives.
 Use only a context operation appropriate to that phase. `Mod.hook` catches callback errors and returns a
-handle (or `nil, err`) for registration. Call `hook.unhook()` when your feature no longer needs it; the
+handle (or `nil, err`) for registration. Call `hook:unhook()` when your feature no longer needs it; the
 loader also cleans up registrations when a mod is disabled.
 
 Do not call engine object APIs from arbitrary callbacks or worker contexts. Schedule object work using

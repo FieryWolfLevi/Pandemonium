@@ -452,10 +452,18 @@ impl<'m, M: Memory> ObjectArray<'m, M> {
     }
 
     /// Raw `FName` pair `(ComparisonIndex, Number)` at `UObject::Name`.
+    ///
+    /// Both words are read in one guarded 8-byte block; the previous two
+    /// separate 4-byte reads each validated the same page with `VirtualQuery`,
+    /// which dominated full-array trips such as the name-index bound scan.
     pub fn name_key(&self, object: ObjPtr) -> Option<(u32, u32)> {
         let base = object.0.checked_add(self.uobject.name as usize)?;
-        let comparison_index = read_u32(self.memory, base)?;
-        let number = read_u32(self.memory, base.checked_add(4)?)?;
+        let mut bytes = [0u8; 8];
+        if !self.memory.read_into(base, &mut bytes) {
+            return None;
+        }
+        let comparison_index = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+        let number = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
         Some((comparison_index, number))
     }
 

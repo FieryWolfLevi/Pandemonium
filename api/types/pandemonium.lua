@@ -38,6 +38,14 @@
 ---@field api? string semver range of the mod API the new version needs
 ---@field game? string game version the new version was tested on
 
+---@class Pndm.NativeEntry
+---@field path string relative .dll/.asi path inside the mod folder
+---@field sha256 string pinned SHA-256 (64 hex characters)
+---@field architecture "x64"|"x86"|"arm64" declared PE architecture; only x64 is loaded
+---@field role "standalone"|"proxy" standalone DLL loaded by PandemoniumLoader, or proxy (blocked/external)
+---@field settings? string[] optional adjacent companion settings files validated inside the mod folder
+---@field gameBuildSha256? string optional pinned game executable SHA-256
+
 ---@class Pndm.Manifest
 ---@field format 1
 ---@field id string letters, digits, `_`; equals the folder name
@@ -54,6 +62,8 @@
 ---@field dependencies? string[] mod ids loaded first
 ---@field loadAfter? string[] optional mod ids loaded first if present and enabled
 ---@field loadStage? "ready"|"early" load stage ("ready" default, "early" opt-in)
+---@field luaCompat? "extlua-4.0-subset-v1" explicit per-mod external-runtime 4.0-style Lua subset mode (H48)
+---@field nativeEntry? Pndm.NativeEntry explicit standalone native DLL entry (disabled by default; restart required)
 ---@field saveNamespace? string persistent storage namespace for Mod.storage
 ---@field settings? Pndm.Setting[]
 ---@field update? Pndm.Update GitHub repo or an external update manifest URL
@@ -65,6 +75,21 @@
 ------------------------------------------------------------------------------------------------
 -- Shared types
 ------------------------------------------------------------------------------------------------
+
+---@class Pndm.FeatureInfo
+---@field id string public API path or feature name
+---@field stability "stable"|"experimental"|"deprecated"
+---@field minimumLoader string minimum known PandemoniumLoader version
+---@field minimumApi string minimum mod API version
+---@field description? string short feature description
+---@field available boolean true when this loader provides the feature
+---@field upgrade string loader update URL
+
+---@class Pndm.Features
+---@field has fun(id: string): boolean true when this loader provides the public API feature
+---@field require fun(id: string): boolean, string|nil true, or false and an actionable upgrade message for older 1.4.0 loaders
+---@field get fun(id: string): Pndm.FeatureInfo|nil
+---@field list fun(): string[] installed feature ids, sorted
 
 ---@class Pndm.TimerHandle
 ---@field cancel fun(self: Pndm.TimerHandle)
@@ -302,17 +327,21 @@
 ---@field player Pndm.GamePlayer player intoxication / lives
 ---@field keys Pndm.GameKeys Silver / Gold / Goddess Fragment flags
 ---@field events string[] names accepted by `on`
+---@field settings Pndm.GameSettings native user settings readback and change events
 
 ---@class Pndm.Assets
 ---@field texture fun(path: string): userdata|nil, string|nil PNG/JPG/BMP/TGA -> Texture2D, cached (more in api/types/assets.lua)
 
 ---@class Pndm.UI
 ---@field toast fun(text: string, seconds?: number): boolean on-screen notification (default 4 s)
----@field confirmSpend fun(opts: { cost: integer, title?: string, text?: string, onConfirm?: fun(cost: integer), onCancel?: fun(reason: string) }): boolean, string|nil "spend N coins?" prompt; re-checks the balance on Confirm, deducts it, then calls onConfirm
+---@field confirmSpend fun(opts: { cost: integer, title?: string, text?: string, onConfirm?: fun(cost: integer), onCancel?: fun(reason: string) }): boolean, Pndm.UIMessage|string|nil "spend N coins?" prompt; true and the modal handle when shown, or false and an error string; re-checks the balance on Confirm, deducts it, then calls onConfirm
+---@field spendPrompt fun(opts: Pndm.UIConfirmSpendOptions): boolean, Pndm.UIMessage|string|nil preferred spelling for coin spending; true and the modal handle when shown, or false and an error string
 ---@field overlay fun(opts: { image: string, seconds?: number, fadeIn?: number, fadeOut?: number, fit?: "game"|"screen", preload?: boolean, zOrder?: integer }): { show: fun(self): boolean, hide: fun(self), preload: fun(self): boolean } full-picture image overlay with fades, built once and reused
 ---@field panel fun(opts?: Pndm.UIPanelOptions|string): Pndm.UIPanel runtime panel; a string is used as the title
 ---@field subtitle fun(text: string, seconds?: number): boolean bottom-centre subtitle (default 4 s, 0.5..30 s)
 ---@field message fun(title: string, text: string, buttons?: string[]|Pndm.UIMessageButton[]|table<string, any>, fn?: fun(label: string, index: integer, value: any)): Pndm.UIMessage modal message box
+---@field focus Pndm.UIFocus CommonUI/UINavigation focus stack helpers
+---@field buttonGuide Pndm.ButtonGuide BCS_ButtonGuideLibrary and button-guide glyph helpers
 
 ------------------------------------------------------------------------------------------------
 -- Mod
@@ -325,6 +354,9 @@
 ---@field dir string mod folder relative to the game's working directory, ends with "/"
 ---@field loadStage "ready"|"early" load stage declared in mod.json ("ready" or "early")
 ---@field apiVersion string mod API semver string
+---@field hasFeature fun(id: string): boolean true when this loader provides the public API feature; prefer this over assuming Mod.apiVersion alone
+---@field requireFeature fun(id: string): boolean, string|nil true, or false and an actionable upgrade message for older 1.4.0 loaders
+---@field features Pndm.Features runtime feature checks and metadata (same has/require as Mod.hasFeature/Mod.requireFeature)
 ---@field log Pndm.Log
 ---@field config Pndm.Config
 ---@field timer Pndm.Timer
@@ -354,8 +386,9 @@
 ---@field console fun(cmd: string): boolean|nil, string|nil run an Unreal console command (shipping builds may ignore some)
 ---@field cutscene Pndm.Cutscene on-demand cutscenes with completion and safe interruption handling
 ---@field anim Pndm.Animation montage playback, chaining, safe interruption, and post-match transitions
----@field battle Pndm.Battle battle phase/cadence hooks, glass manipulation, and turn/card-phase guards
+---@field battle Pndm.Battle battle phase/cadence hooks, glass manipulation, turn/card-phase guards, and reversible animation speed
 ---@field net Pndm.Net Steamworks lobbies and P2P packet transport over Valve SDR relay
+---@field bridge Pndm.Bridge opt-in localhost event bridge (experimental; disabled by default)
 ---@field run Pndm.Run per-run key/value data
 ---@field status Pndm.Status status effect stacking and expiry
 ---@field trophies Pndm.Trophies mod-local achievements
@@ -364,6 +397,7 @@
 ---@field effects Pndm.Effects shared cross-mod effect definitions and instances
 ---@field loader Pndm.Loader loader state, conflict inspection, and mod profiles
 ---@field input Pndm.Input controller and Steam Deck input awareness
+---@field achievements Pndm.Achievements vanilla Steam achievement guard and local suppression boundary
 ---@field route Pndm.Routes multi-step state machines
 ---@field endings Pndm.Endings vanilla ending observer and custom ending gallery
 ---@field modes Pndm.Modes challenge-mode definitions and isolated mode launch

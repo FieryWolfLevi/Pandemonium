@@ -10,6 +10,8 @@ mod cli;
 mod discovery;
 mod error;
 mod gui;
+mod inspect;
+mod installed;
 mod install;
 mod legacy;
 mod manifest;

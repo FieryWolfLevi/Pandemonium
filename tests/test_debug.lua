@@ -158,6 +158,13 @@ test("debug: eventLog is opt-in, bounded, filtered, and never retains userdata",
     local m = mod()
     m.cleanups = {}
     local d = debugMod.forMod(m, {}, m)
+    eq(d.eventLog.isEnabled(), true)
+    eq(d.eventLog.clear(), 3)
+    eq(#eventLogger.entries(), 0)
+    eq(d.eventLog.disable(), true)
+    eq(eventLogger.isEnabled(), false)
+    d.eventLog.enable({ clearFilter = true })
+    eq(eventLogger.isEnabled(), true)
     local seen = {}
     d.eventLog.onEvent(function(e) seen[#seen + 1] = e.event end)
     eventLogger.record("mod", "ping", "hi")
@@ -189,5 +196,50 @@ test("debug: scenario controls run isolated cleanups in reverse order", function
     eq(order[1], "second")
     eq(order[2], "first")
     eq(d.scenario.status().active, false)
+
+    -- direct begin/finish and a registry reload result
+    local st2 = d.scenario.begin("manual_case")
+    eq(st2.active, true); eq(st2.name, "manual_case")
+    T.truthy(d.scenario.defer("manual", function() order[#order + 1] = "manual" end))
+    local summary2 = d.scenario.finish()
+    eq(summary2.cleanupOk, true); eq(order[#order], "manual")
+    T.truthy(not pcall(d.scenario.begin, ""))
+    local rel = d.scenario.reload()
+    eq(type(rel), "table")
+    d.scenario.begin("bad_case")
+    T.truthy(not pcall(d.scenario.defer, "x", "not a function"))
+    d.scenario.finish()
     scenario.resetState()
+end)
+
+test("debug: conflicts shortcut and profiler write, show and hide", function()
+    local m = mod()
+    local d = debugMod.forMod(m, {}, { loader = { conflictText = function() return "no conflicts" end } })
+    eq(d.conflicts(), "no conflicts")
+    local none, err = debugMod.forMod(m, {}, {}).conflicts()
+    eq(none, nil); T.contains(err, "unavailable")
+
+    eq(d.profiler.isEnabled(), false)
+    d.profiler.enable(); eq(d.profiler.isEnabled(), true)
+    d.profiler.measure("sample", function() return 7 end)
+
+    local panel = { destroyed = false, lines = {} }
+    function panel:text(line) self.lines[#self.lines + 1] = line end
+    function panel:button() end
+    function panel:destroy() self.destroyed = true end
+    local fakeMod = { ui = { panel = function() return panel end } }
+    local pd = debugMod.forMod(m, {}, fakeMod)
+    local shown, serr = pd.profiler.show({ top = 1 })
+    T.truthy(shown, tostring(serr)); eq(type(shown), "table")
+    T.truthy(#panel.lines >= 1)
+    eq(pd.profiler.hide(), true); eq(panel.destroyed, true)
+    eq(pd.profiler.hide(), false)
+
+    local saved = PNDM.paths.dump
+    PNDM.paths.dump = T.tmpdir()
+    local paths, werr = pd.profiler.write("profile")
+    PNDM.paths.dump = saved
+    T.truthy(paths, tostring(werr)); eq(type(paths), "table")
+    T.truthy(T.read(paths.text)); T.truthy(T.read(paths.json))
+    d.profiler.disable(); d.profiler.reset()
 end)

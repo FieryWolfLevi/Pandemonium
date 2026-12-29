@@ -427,6 +427,12 @@ pub fn is_key_down(key: &str) -> bool {
     key_code(key).is_some_and(platform_key_down)
 }
 
+/// Is either Shift key held right now? Used by the loader's boot-time Safe Mode
+/// shortcut before any mod or Lua code runs.
+pub fn is_shift_down() -> bool {
+    platform_key_down(VK_SHIFT)
+}
+
 // ---------------------------------------------------------------------------
 // Tick polling
 // ---------------------------------------------------------------------------

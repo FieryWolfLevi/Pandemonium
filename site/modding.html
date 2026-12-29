@@ -5,7 +5,7 @@
 <div class="actions">
   <a class="btn" href="MyMod.zip" download>Download starter mod (.zip)</a>
 </div>
-<p class="jump"><a href="#mod-json">Write it by hand</a> · <a href="#one-click-workspace">Set up an editor</a> · <a href="#next">Explore examples</a></p>
+<p class="jump"><a href="#mod-json">Write it by hand</a> · <a href="#one-click-workspace">Set up an editor</a> · <a href="#drink-starter">Make a drink without Lua</a> · <a href="#next">Explore examples</a></p>
 
 <h2 id="install">1. Put the folder in Mods</h2>
 <p>Open <strong>Mods → Open Mods folder</strong> on the title screen, then close the game.
@@ -52,11 +52,80 @@
   <li>Extract the entire ZIP. Keep <code>api/</code> beside <code>modders-tools/</code>.
     Inside <code>modders-tools/</code>, run <code>setup-workspace.bat</code> (Windows) or <code>bash setup-workspace.sh</code> (Linux or macOS).</li>
   <li>Choose a new folder outside the extracted tools. Skip reference exports for now.
-    Say yes to creating a template, choose <strong>basic</strong> and give it a unique ID.</li>
+    Say yes to creating a template, then choose <strong>basic</strong> (a Lua hotkey),
+    <strong>language</strong> (your own strings) or <strong>drink</strong> (a custom drink without writing Lua).</li>
   <li>Open the new workspace folder in VS Code and install the recommended <strong>Lua</strong> extension.
     Copy <code>mods/&lt;id&gt;</code> into the game’s <code>Mods/</code> folder to test. Copy changes again after editing.</li>
   <li>For another mod, run <code>create-mod.bat</code> or <code>./create-mod.sh</code> from the workspace.</li>
 </ol>
+
+<h2 id="drink-starter">Make a drink without writing Lua</h2>
+<p>Choose <strong>drink</strong> as the starter template in the wizard, or run <code>create-mod</code> with
+  <code>--template drink</code>. The generator asks for the drink settings and explains each one:</p>
+<ul>
+  <li><strong>Drink name</strong> — shown in the bar and on the bottle (1 to 64 characters).</li>
+  <li><strong>Alcohol value</strong> — how much one glass raises intoxication, an integer from -99 to 99.
+    The default is 5; 0 is non-alcoholic and negative values lower intoxication.</li>
+  <li><strong>Optional original artwork</strong> — a PNG (square, 128x128 works well) copied into the mod’s
+    <code>art/</code> folder and used as the bottle icon. Leave it out for the game’s default icon. Use your
+    own art, not game art.</li>
+  <li><strong>Optional consume effect</strong> — the next lesson below: show a toast when the player drinks it.</li>
+</ul>
+<p>You can also generate the workspace and a drink in one non-interactive command (on Windows use <code>py -3</code>):</p>
+<pre><code>python3 modders-tools/cli.py setup ../MyWorkspace --yes --skip-game --skip-reference --create-mod --template drink --mod-name "My Drink" --drink-name "My Drink" --drink-alcohol 5
+# optional flags: --drink-id 2001 --drink-art my_bottle.png --drink-effect</code></pre>
+<p>Or from an existing workspace: <code>./create-mod.sh --yes --template drink --drink-name "My Drink" --drink-alcohol 5</code>
+  (Windows: <code>create-mod.bat ...</code>). The generated project contains <code>mod.json</code>,
+  <code>drinks.json</code>, <code>main.lua</code>, optional <code>art/</code> and a <code>README.md</code>.
+  The generator writes the required Lua, reuses the same <code>drinks.json</code> schema and drink API as the
+  <a href="@REPO@/tree/main/examples/NewDrinks"><strong>NewDrinks</strong></a> example, and hides loader template
+  IDs and boilerplate from the files you edit.</p>
+<p><strong>Drink ID:</strong> custom IDs must be 1000 to 99999. The generator offers an unused ID by scanning
+  discoverable local definitions in <code>mods/*/drinks.json</code> and <code>examples/*/drinks.json</code>.
+  IDs are not globally unique: another player may install a different mod with the same ID. If two enabled mods
+  register the same ID, the Mods menu reports a conflict and the first loaded wins. Pass <code>--drink-id</code>
+  (or edit <code>id</code> in <code>drinks.json</code> and <code>DRINK_ID</code> in <code>main.lua</code>) to override
+  the offered ID; a local collision is allowed but explained in the output and generated README.
+  If another enabled mod already owns the ID (or <code>drinks.json</code> has no matching entry), the
+  generated <code>main.lua</code> logs the reason and skips board placement, delayed retries and the
+  consume effect so the other owner and board stay untouched; change <code>DRINK_ID</code> and
+  <code>id</code> together or create a mod with an unused ID.</p>
+<p><strong>Minimum compatible version:</strong> the generated <code>mod.json</code> asks for Mod API <code>^1.4</code>
+  (PandemoniumLoader 1.3.0 or newer; API 1.4.0), which provides <code>Mod.addDrink</code> and the drink events.</p>
+<p><strong>Exact destination and enable steps:</strong> copy the whole <code>mods/&lt;id&gt;/</code> folder to
+  <code>&lt;game&gt;/Mods/&lt;id&gt;/</code> so the loader finds <code>&lt;game&gt;/Mods/&lt;id&gt;/mod.json</code>
+  (not <code>Mods/&lt;id&gt;/&lt;id&gt;/</code>). Start or restart the game, open <strong>Mods</strong> on the title
+  screen, tick your mod’s name if it is off, and close the menu. New mods start enabled; enabling a Lua mod runs it
+  immediately.</p>
+<p><strong>Shortest route to see the drink:</strong> start a game and a battle. The generated <code>main.lua</code>
+  listens for the battle phase and puts your drink on all three glasses of each board, so it is the first glass you pick;
+  you do not need a lucky random draw. Remove the <code>phase</code> handler in <code>main.lua</code> to let the game
+  pick the board drinks normally.</p>
+<p><strong>Edits:</strong> after changing <code>drinks.json</code> or <code>main.lua</code>, copy the changed file into
+  <code>&lt;game&gt;/Mods/&lt;id&gt;/</code>. Press <strong>Ctrl+R</strong> only when loader hot reload is enabled
+  (<code>"debug": true</code> in <code>PandemoniumLoader/config/state.json</code>); otherwise restart the game. Start a
+  new battle to build a new board or see a changed value. Changing <code>mod.json</code>, adding or removing the
+  folder, or changing artwork needs a restart.</p>
+
+<h3 id="drink-consume-lesson">Optional next lesson: show a visible effect when you drink it</h3>
+<p>Open <code>mods/&lt;id&gt;/main.lua</code> and add this handler (or choose <code>--drink-effect</code> during
+  creation to have it generated). <code>Mod.game.on("drink", ...)</code> uses the supported <code>drink</code> game
+  event, and PandemoniumLoader removes the subscription automatically when the mod is disabled or reloaded. Replace
+  <code>2001</code> with your drink’s ID (the generated <code>main.lua</code> already has <code>local DRINK_ID</code>
+  for you).</p>
+<pre><code>local DRINK_ID = 2001
+Mod.game.on("drink", function(event)
+    if event.who ~= "player" then return end
+    for _, drink in ipairs(event.drinks or {}) do
+        if drink.id == DRINK_ID then
+            Mod.ui.toast(("You drank %s!"):format(tostring(drink.name)), 3)
+        end
+    end
+end)</code></pre>
+<p>Save, copy the changed <code>main.lua</code> to <code>&lt;game&gt;/Mods/&lt;id&gt;/</code>, reload with
+  <strong>Ctrl+R</strong> if enabled or restart, start a new battle, and drink the first glass. The toast appears in
+  the top right. Disable the mod in <strong>Mods</strong> (and restart if prompted) to remove the handler without
+  leaving a timer or effect behind. The generated project’s <code>README.md</code> links back to this exact recipe.</p>
 
 <details>
   <summary>Optional: tools for exporting game assets, text &amp; voices</summary>

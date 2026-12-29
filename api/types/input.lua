@@ -34,3 +34,7 @@
 ---@field bindAction fun(name: string, spec: Pndm.InputActionSpec, fn: fun()): Pndm.InputActionHandle|nil, string|nil
 ---@field hint fun(name: string): string|nil, string|nil prompt label for the active input type
 ---@field actions fun(): { name: string, keys: string[] }[]
+---@field pushLock fun(reason: string, maxSeconds?: number): boolean|nil, string|nil acquire a native BCS_InputLockSubsystem lock owned by this mod (maxSeconds defaults to 86400; omitted/0 uses 24h; positive durations expire natively); auto-released on mod disable
+---@field popLock fun(reason: string): boolean|nil, string|nil release this mod's most recent outstanding lock with reason (LIFO per reason; expired handles reconciled first, one attempt per handle; unrelated healthy keys still release once; release failures stay observable and retryable)
+---@field isLocked fun(): boolean|nil, string|nil native IsInputLocked() readback
+---@field locks fun(): { reason: string, id: integer|nil, maxSeconds: number, serial: integer }[]|nil, string|nil this mod's outstanding locks; expired handles reconciled with the post-acquire native wall clock plus a conservative 50 ms grace inference (not a guaranteed bound), or nil, err when reconciliation fails

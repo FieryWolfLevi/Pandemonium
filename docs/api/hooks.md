@@ -82,12 +82,28 @@ local handle = Mod.hook(path, function(self, params, ctx) end, function(self, pa
 -- handle.id is the first native registration id (may be nil on old runtimes)
 -- handle.ids contains the distinct native registration ids
 -- handle:isActive() is false after unhook()
--- handle.unhook() removes the hook (returns true the first time)
+-- handle:unhook() removes the hook (returns true the first time)
 ```
 
 When the runtime provides `UnregisterHook` (current loader), `unhook()` frees the native dispatch
 entry; no callback of that registration runs again. Disabling a mod in the Mods menu unhooks every
 hook and object listener it registered, so re-enabling does not stack duplicate callbacks.
+
+`RegisterHook` can return one native registration id for the whole hook, or `0` for an absent
+callback (for example a pre-only hook may return `id, 0` and a post-only hook `0, id`). `handle.ids`
+contains each distinct non-zero id once, and `unhook()` unregisters each id once. A native
+`UnregisterHook`/`UnregisterNotify` result of `false` means the id is already absent and counts as
+removed. Only a thrown unregistration error is a failure: `unhook()` reports it and keeps the handle
+active so a later `unhook()` or disable cleanup can retry the same ownership.
+
+### Pre/post callbacks and the breaker
+
+A `Mod.hook` registration with both `pre` and `post` is one handle and one ownership unit, but its
+two callbacks have independent consecutive-error counters (and independent success resets). If either
+callback reaches three consecutive unhandled errors, the whole hook registration is quarantined: both
+callbacks stop running and the handle's native id is unregistered. If native unregistration throws
+during quarantine, the callbacks stay suspended/inert and the registration remains owned for cleanup
+retry. Other hook registrations and other mods are not affected.
 
 `Mod.onObject(classPath, fn)` returns a handle with the same `unhook()`/`isActive()` methods; its
 `unhook()` calls `UnregisterNotify`.
@@ -129,7 +145,7 @@ the cross-mod conflict check. `handle:isActive()` reports whether the bind is st
 ```lua
 local bind = Mod.keys.bind("F6", function() end, { ctrl = true })
 -- bind.signature is "CTRL+F6"
-bind.unbind()
+bind:unbind()
 ```
 
 ## Classes that are not loaded yet (pending registrations)

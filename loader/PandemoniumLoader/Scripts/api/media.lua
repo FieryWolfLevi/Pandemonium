@@ -58,6 +58,10 @@ local S = {
     audioVoiceLastSource = nil, -- "sound" or "dialogue" (only dedup across different triggers)
     audioVoiceHooks = nil,    -- list of { path, pre, post } hook handles for direct voice playback hooks
     audioCompObserver = nil,  -- nil = not tried, true/false = result (NotifyOnNewObject AudioComponent)
+    audioCompNotifyId = nil,  -- UnregisterNotify id for the AudioComponent observer, when provided
+    audioCompPending = nil,   -- coalesced components waiting for their single delayed Sound retry
+    audioCompRetryScheduled = false,
+    audioCompGeneration = 0,  -- invalidates delayed retries after observer removal/reset
     audioSharedIndex = nil,   -- textApi -> { lang, baseLang, version, index } shared reverse index
     audioVoiceMods = nil,     -- cached list of distinct Mod tables with active voice replacements
     voiceSoundClass = nil,    -- cached SC_Voice SoundClass object to avoid repeated FindAllOf scans
@@ -936,25 +940,73 @@ function M.installAudioComponentObserver(modId)
         S.audioCompObserver = false
         return false
     end
-    local function checkComp(comp, retry)
-        if next(S.audio) == nil or not valid(comp) then return end
+    local generation = S.audioCompGeneration
+    local function checkComp(comp)
+        if next(S.audio) == nil or not valid(comp) then return false end
         local sound = M.componentSound(comp)
         if sound then
             pcall(M.onVoiceSound, sound, "audioComponent")
-            return
+            return true
         end
-        if retry then
-            delay(30, function() checkComp(comp, false) end)
-        end
+        return false
     end
-    local ok = pcall(reg, "/Script/Engine.AudioComponent", function(obj)
-        checkComp(obj, true)
+    -- One shared 30 ms retry timer for components whose Sound is assigned just after construction.
+    -- Transient battle SFX/UI components normally have nil Sound and are destroyed before this
+    -- runs; coalescing keeps hundreds of short-lived components from scheduling hundreds of Lua
+    -- timers, and invalid entries are dropped without another retry.
+    local function scheduleRetry(comp)
+        local pending = S.audioCompPending
+        if not pending then
+            pending = {}
+            S.audioCompPending = pending
+        end
+        for i = 1, #pending do
+            if pending[i] == comp then return end
+        end
+        pending[#pending + 1] = comp
+        if S.audioCompRetryScheduled then return end
+        S.audioCompRetryScheduled = true
+        delay(30, function()
+            if S.audioCompGeneration ~= generation then return end
+            S.audioCompRetryScheduled = false
+            local list = S.audioCompPending
+            S.audioCompPending = nil
+            if type(list) ~= "table" or next(S.audio) == nil then return end
+            for i = 1, #list do
+                if S.audioCompGeneration ~= generation then return end
+                checkComp(list[i])
+            end
+        end)
+    end
+    local ok, nid = pcall(reg, "/Script/Engine.AudioComponent", function(obj)
+        if S.audioCompGeneration ~= generation then return end
+        if next(S.audio) == nil or not valid(obj) then return end
+        if checkComp(obj) then return end
+        scheduleRetry(obj)
     end)
     S.audioCompObserver = ok == true
-    if not S.audioCompObserver then
+    if S.audioCompObserver then
+        if type(nid) == "number" and nid ~= 0 then S.audioCompNotifyId = nid end
+    else
         warnOnce("audioCompObserver", modId, "cannot observe new AudioComponents; C++ dialogue voices may rely on hooks")
     end
     return S.audioCompObserver
+end
+
+-- Remove the AudioComponent creation observer when the last voice replacement is restored.
+-- Leaving it registered makes the native StaticConstructObject hook queue every transient SFX/UI
+-- AudioComponent even when no mod can use the callback.
+local function unregisterAudioComponentObserver()
+    S.audioCompGeneration = S.audioCompGeneration + 1
+    S.audioCompObserver = nil
+    S.audioCompPending = nil
+    S.audioCompRetryScheduled = false
+    local id = S.audioCompNotifyId
+    S.audioCompNotifyId = nil
+    if id ~= nil then
+        local un = globalFn("UnregisterNotify")
+        if un then pcall(un, id) end
+    end
 end
 
 -- Install direct playback hooks so voice replacements also trigger outside MainGame
@@ -1232,12 +1284,25 @@ function M.restoreAudioReplacement(rep)
         function() if rep.mirror then return M.stopMirror(rep) end end,
         function() if S.audioVoiceOwner == rep then return M.stopVoice() end end,
     }
+    local observerNeeded = false
+    for _, other in pairs(S.audio) do
+        if other ~= rep and other.voice and other.useDialogue then
+            observerNeeded = true
+            break
+        end
+    end
     local last = next(S.audio) == nil
     if last then
         local off = S.audioVoiceOff
         S.audioVoiceOff, S.audioVoiceTried, S.audioVoiceShared = nil, false, false
         if type(off) == "function" then undo[#undo + 1] = off end
         undo[#undo + 1] = function() unregisterVoiceHooks() end
+    end
+    -- Only dialogue-backed voice replacements use the class-wide AudioComponent observer.
+    -- SFX replacements and poll-fallback voices do not need it, so remove the native
+    -- notification hook as soon as no remaining replacement can consume its callback.
+    if not observerNeeded then
+        undo[#undo + 1] = function() unregisterAudioComponentObserver() end
     end
     local ok, err = ownership.drain(undo)
     rep.restoreError = err
@@ -1758,12 +1823,16 @@ function M.forMod(m, api, Mod)
         M.installSoundObserver(id)
         if rep.voice then
             M.installVoiceHooks()
-            M.installAudioComponentObserver(id)
         end
         if rep.voice and M.installAudioDialogueHandler(Mod, api and api.gameBus) and type(Mod and Mod.text) == "table" then
             -- The dialogue event maps the displayed text back through Mod.text.
             rep.useDialogue = true
             S.audioVoiceMods = nil
+            -- Only dialogue-backed voice replacements need the class-wide AudioComponent
+            -- creation observer for C++-spawned voice components (Title Settings, intro
+            -- cutscenes). The poll fallback below already mirrors every AudioComponent, so
+            -- registering this observer there would only add transient-object notification work.
+            M.installAudioComponentObserver(id)
         elseif rep.voice then
             -- No event source or no text index: fall back to the AudioComponent poll.
             rep.poll = true
@@ -1930,7 +1999,7 @@ function M._reset()
     S.audioVoiceShared = false
     S.audioVoiceLastKey, S.audioVoiceLastAt, S.audioVoiceLastSource = nil, nil, nil
     unregisterVoiceHooks()
-    S.audioCompObserver = nil
+    unregisterAudioComponentObserver()
     S.voiceSoundClass = nil
     S.audioObserver = nil
     S.audioPoller = false

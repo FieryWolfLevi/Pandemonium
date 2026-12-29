@@ -9,6 +9,12 @@ local M = {}
 local MAX_JSON_DEPTH = 4
 local MAX_JSON_FILES = 200
 
+local function cleanupFailureDetail(prev)
+    local detail = prev and (prev.cleanupFailureMessage or prev.error) or nil
+    if detail == nil or tostring(detail) == "" then return "" end
+    return ": " .. tostring(detail)
+end
+
 local function setsEqual(a, b)
     for k in pairs(a or {}) do if not (b and b[k]) then return false end end
     for k in pairs(b or {}) do if not (a and a[k]) then return false end end
@@ -33,11 +39,12 @@ local function pakSetsMatch(a, b)
     return true
 end
 
-local function validateJsonTree(fs, dir, depth, state, errors, id)
+local function validateJsonTree(fs, dir, depth, state, errors, id, cooperate)
     if depth > MAX_JSON_DEPTH or state.count >= MAX_JSON_FILES then return end
     local files = fs.listFiles and fs.listFiles(dir)
     if type(files) == "table" then
         for _, name in ipairs(files) do
+            if cooperate then cooperate() end
             state.count = state.count + 1
             if state.count > MAX_JSON_FILES then return end
             local lower = name:lower()
@@ -58,16 +65,18 @@ local function validateJsonTree(fs, dir, depth, state, errors, id)
     local dirs = fs.listDirs and fs.listDirs(dir)
     if type(dirs) == "table" then
         for _, sub in ipairs(dirs) do
+            if cooperate then cooperate() end
             if sub:sub(1, 1) ~= "." and sub:sub(1, 1) ~= "_" then
-                validateJsonTree(fs, dir .. sub .. "/", depth + 1, state, errors, id)
+                validateJsonTree(fs, dir .. sub .. "/", depth + 1, state, errors, id, cooperate)
             end
         end
     end
 end
 
-local function validatePreScannedJson(fs, dir, relFiles, errors, id)
+local function validatePreScannedJson(fs, dir, relFiles, errors, id, cooperate)
     local count = 0
     for _, rel in ipairs(relFiles) do
+        if cooperate then cooperate() end
         count = count + 1
         if count > MAX_JSON_FILES then return end
         local lower = rel:lower()
@@ -108,6 +117,7 @@ function M.validate(opts)
     local currentMods = opts.currentMods or {}
     local bootPaks = opts.bootPaks or {}
     local apiVersion = opts.apiVersion
+    local cooperate = type(opts.cooperate) == "function" and opts.cooperate or nil
 
     local validationErrors = {}
     local irreversible = {}
@@ -171,6 +181,7 @@ function M.validate(opts)
 
     local idSet = {}
     for _, id in ipairs(ids) do
+        if cooperate then cooperate() end
         idSet[id] = true
         local dir = modsRoot .. id .. "/"
         local prev = currentMods[id]
@@ -229,10 +240,43 @@ function M.validate(opts)
 
         -- Check irreversible conditions on existing mod state
         if prev then
+            local function sameNativeList(a, b)
+                a = type(a) == "table" and a or {}
+                b = type(b) == "table" and b or {}
+                if #a ~= #b then return false end
+                for i = 1, #a do if a[i] ~= b[i] then return false end end
+                return true
+            end
+            if prev.nativeRestart then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "native_entry",
+                    message = "mod '" .. id .. "' native plugin enablement changed; restart required (no live unload/reload)",
+                }
+            end
+            local prevNative = prev.native
+            local nextNative = c.manifest and c.manifest.nativeEntry
+            local nativeChanged = false
+            if (prevNative == nil) ~= (nextNative == nil) then
+                nativeChanged = true
+            elseif prevNative and nextNative then
+                if prevNative.path ~= nextNative.path or prevNative.sha256 ~= nextNative.sha256
+                    or prevNative.role ~= nextNative.role or prevNative.architecture ~= nextNative.architecture
+                    or not sameNativeList(prevNative.settings, nextNative.settings)
+                    or tostring(prevNative.gameBuildSha256 or "") ~= tostring(nextNative.gameBuildSha256 or "") then
+                    nativeChanged = true
+                end
+            end
+            if nativeChanged then
+                irreversible[#irreversible + 1] = {
+                    id = id, kind = "native_entry",
+                    message = "mod '" .. id .. "' nativeEntry metadata changed; restart required (no live unload/reload)",
+                }
+            end
             if prev.cleanupFailed then
                 irreversible[#irreversible + 1] = {
                     id = id, kind = "cleanup_failed",
-                    message = "mod '" .. id .. "' had a previous cleanup failure; restart required",
+                    message = "mod '" .. id .. "' had a previous cleanup failure"
+                        .. cleanupFailureDetail(prev) .. "; restart required",
                 }
             end
             if prev.reloadBlocked then
@@ -298,9 +342,9 @@ function M.validate(opts)
                 end
             end
             if preScannedJson ~= nil then
-                validatePreScannedJson(fs, dir, preScannedJson[id] or {}, validationErrors, id)
+                validatePreScannedJson(fs, dir, preScannedJson[id] or {}, validationErrors, id, cooperate)
             else
-                validateJsonTree(fs, dir, 0, { count = 0 }, validationErrors, id)
+                validateJsonTree(fs, dir, 0, { count = 0 }, validationErrors, id, cooperate)
             end
         end
 
@@ -309,11 +353,13 @@ function M.validate(opts)
 
     -- Removed mods that were early-stage, had boot paks, or had failed cleanup
     for id, prev in pairs(currentMods) do
+        if cooperate then cooperate() end
         if not idSet[id] then
             if prev.cleanupFailed then
                 irreversible[#irreversible + 1] = {
                     id = id, kind = "cleanup_failed",
-                    message = "removed mod '" .. id .. "' had a cleanup failure; restart required",
+                    message = "removed mod '" .. id .. "' had a cleanup failure"
+                        .. cleanupFailureDetail(prev) .. "; restart required",
                 }
             end
             if prev.enabled and (prev.loadStage or "ready") == "early" then
@@ -334,6 +380,7 @@ function M.validate(opts)
     -- Case-insensitive mod id collision check
     local seenLower = {}
     for _, id in ipairs(ids) do
+        if cooperate then cooperate() end
         local low = id:lower()
         local firstId = seenLower[low]
         if firstId then
@@ -349,6 +396,7 @@ function M.validate(opts)
     -- Dependency validation (missing, disabled, stage mismatch, cycles)
     local visitState = {}
     local function checkDeps(id)
+        if cooperate then cooperate() end
         local st = visitState[id]
         if st == "visiting" then
             validationErrors[#validationErrors + 1] = {

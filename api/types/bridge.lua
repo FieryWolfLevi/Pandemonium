@@ -1,0 +1,89 @@
+---@meta
+-- PandemoniumAPI: LuaLS annotations for `Mod.bridge` and the native `PndmBridge` global.
+-- Guide: docs/api/local_bridge.md
+-- Read by lua-language-server only; never loaded by the game.
+
+---@class Pndm.BridgeStatus
+---@field available boolean true when the bridge is enabled and listening on 127.0.0.1
+---@field enabled boolean true when config/state.json opted in with localBridge.enabled = true
+---@field listening boolean true while the loopback listener is bound
+---@field address? string listener address (`"127.0.0.1"`) when listening
+---@field port? integer loopback port (17321 by default)
+---@field clients integer currently connected loopback clients
+---@field framesReceived integer valid message frames received
+---@field messagesReceived integer incoming client messages accepted
+---@field messagesDelivered integer incoming messages removed from the native inbox for the Lua pump (not Lua handler invocations)
+---@field eventsEmitted integer accepted emit calls
+---@field eventFramesQueued integer per-client event frames queued
+---@field oversizedRejected integer frames rejected for exceeding `maxFrameBytes`
+---@field invalidRejected integer malformed frames rejected
+---@field clientsRejected integer connections rejected by the client cap, loopback check, setup failure or slow-client bound
+---@field messagesDropped integer incoming messages dropped when the queue was full (not budget deferral)
+---@field blankFrames integer whitespace-only frames ignored within the frame cap
+---@field framingScannedBytes integer bytes examined while scanning buffered client frames
+---@field jsonParses integer JSON frames parsed for incoming messages or emitted events
+---@field jsonEncodes integer JSON values encoded for emitted events
+---@field jsonConversions integer bounded JSON-to-Lua message conversions prepared for the poll pump
+---@field acceptAttempts integer non-blocking accept syscall attempts
+---@field acceptRetries integer accept attempts retried after `Interrupted`
+---@field readAttempts integer non-blocking read syscall attempts
+---@field readRetries integer read attempts retried after `Interrupted`
+---@field readBytes integer bytes read from accepted loopback clients
+---@field writeAttempts integer non-blocking write syscall attempts
+---@field writeRetries integer write attempts retried after `Interrupted`
+---@field writeBytes integer bytes written to loopback clients
+---@field setupFailures integer listener or accepted-stream non-blocking setup failures
+---@field messagesDeferred integer unique incoming messages left queued by budget exhaustion (counted once while pending; not dropped)
+---@field pollDeferred integer poll calls that left native inbox work for the next tick because the allowance was exhausted (one count per poll call)
+---@field eventFramesDeferred integer unique accepted outgoing recipient frames deferred at least once because the allowance was exhausted (not re-counted across zero-budget ticks)
+---@field tickEpoch integer current shared game-thread work epoch
+---@field budgetLimit integer configured weighted work allowance per tick
+---@field budgetRemaining integer remaining weighted work allowance in the current epoch
+---@field budgetTicks integer game-thread ticks that reset the shared allowance
+---@field budgetDenials integer bridge work attempts denied at zero allowance
+---@field budgetExhaustions integer times the allowance reached zero
+---@field callbacksStarted integer Lua `onMessage` handlers started (across all mods sharing the router)
+---@field callbacksDeferred integer Lua handler starts postponed to the next tick by the shared allowance (counted once per pending start while deferred)
+---@field callbacksRetiredSkipped integer snapshot handlers skipped because they were unsubscribed or disabled (not budget deferral)
+---@field callbacksFailed integer Lua `onMessage` handlers that raised an error (logged and isolated)
+---@field subscriptions integer this mod's active `onMessage` subscriptions
+---@field reason? string human-readable reason when unavailable/disabled
+
+---@class Pndm.BridgeMessageMeta
+---@field modId string owning mod id
+---@field topic string mod-local topic passed to `Mod.bridge.onMessage`
+---@field namespacedTopic string full wire topic (`"<Mod.id>:<topic>"`)
+---@field clientId integer local connection identity assigned by the native server
+---@field frameBytes integer JSON frame size in bytes (excluding the newline)
+
+---Opt-in localhost event bridge (`Mod.bridge`).
+---Disabled by default; enable `"localBridge": { "enabled": true, "port": 17321 }` in
+---`config/state.json`. Topics are namespaced per mod as `<Mod.id>:<topic>`.
+---@class Pndm.Bridge
+---@field maxFrameBytes integer maximum JSON frame size in bytes (65536)
+---@field maxTopicBytes integer maximum mod-local topic length in bytes (128)
+---@field maxNamespaceBytes integer maximum namespaced topic length in bytes (192)
+---@field available fun(): boolean, string|nil true only when the bridge is enabled and listening
+---@field status fun(): Pndm.BridgeStatus diagnostic status and measured counters
+---@field emit fun(topic: string, data?: any): boolean, string|nil broadcast a structured JSON event to connected loopback clients
+---@field onMessage fun(topic: string, fn: fun(data: any, meta: Pndm.BridgeMessageMeta)): fun(): boolean subscribe to incoming client messages on a mod-local topic; returns an idempotent unsubscribe function
+---@field poll fun(): integer pump pending incoming messages immediately; returns the number of callbacks delivered
+
+---Low-level native loopback server shared across all mods.
+---Prefer `Mod.bridge` for automatic topic namespacing and ownership cleanup.
+---@class Pndm.BridgeNative
+---@field maxFrameBytes integer maximum JSON frame size in bytes (65536)
+---@field maxTopicBytes integer maximum `Mod.bridge` topic before namespacing (128)
+---@field maxNamespaceBytes integer maximum low-level/namespaced topic length in bytes (192)
+---@field maxClients integer maximum simultaneous loopback clients (32)
+---@field defaultPort integer default loopback port (17321)
+---@field available fun(): boolean, string|nil
+---@field status fun(): Pndm.BridgeStatus
+---@field emit fun(topic: string, dataJson?: string): boolean, string|nil low-level emit with a namespaced topic and JSON text (`nil` means `null`)
+---@field poll fun(): { messages: table[] } drain pending incoming messages without dispatching Lua callbacks
+---@field setPumpCallback fun(fn?: fun(batch: { messages: table[] })): boolean
+---@field threadId fun(): integer process-local numeric id of the calling OS thread (diagnostic)
+
+---@type Pndm.BridgeNative
+---@diagnostic disable-next-line: missing-fields
+PndmBridge = {}

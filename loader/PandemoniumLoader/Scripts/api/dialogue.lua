@@ -746,7 +746,7 @@ end
 function M.forMod(modInfo, api, Mod)
     Mod = Mod or {}
     local id = modInfo.id
-    local function alive() return modInfo.enabled ~= false end
+    local alive = ownership.aliveFn(modInfo)
     local function register(records, key, value, undo)
         records[key] = value
         ownership.defer(modInfo, "dialogue registration " .. key, function()

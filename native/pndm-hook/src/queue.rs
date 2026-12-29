@@ -122,6 +122,11 @@ static FIRST_TICK_HOOK: AtomicUsize = AtomicUsize::new(0);
 /// notification that arrived while a short Lua entry was still unwinding).
 static TICK_HOOK: AtomicUsize = AtomicUsize::new(0);
 
+/// Optional observer called at the very start of every drain, before queued
+/// jobs, timers, key polling and the end-of-tick hook.  The Lua host uses it
+/// to begin one shared work-budget epoch before any callback can run.
+static BEGIN_TICK_HOOK: AtomicUsize = AtomicUsize::new(0);
+
 /// Register a one-shot `extern "system" fn()` that runs on the first detoured
 /// tick.  Pass the function's address; `0` disables it again.
 pub fn set_first_tick_hook(hook: usize) {
@@ -131,6 +136,13 @@ pub fn set_first_tick_hook(hook: usize) {
 /// Register an `extern "system" fn()` that runs on every detoured tick.
 pub fn set_tick_hook(hook: usize) {
     TICK_HOOK.store(hook, Ordering::Release);
+}
+
+/// Register an `extern "system" fn()` called once at the very start of every
+/// tick drain, before queued jobs, timers, keys and the tick hook.  Pass `0`
+/// to clear it.
+pub fn set_begin_tick_hook(hook: usize) {
+    BEGIN_TICK_HOOK.store(hook, Ordering::Release);
 }
 
 /// Submit a closure to run on the next game-thread tick.
@@ -156,6 +168,12 @@ pub extern "system" fn drain() {
     // isolated; individual jobs are already caught inside `run_pending`.
     crate::perf::begin_tick();
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        let begin_hook = BEGIN_TICK_HOOK.load(Ordering::Acquire);
+        if begin_hook != 0 {
+            // SAFETY: the loader stores the address of an `extern "system" fn()`.
+            let hook: extern "system" fn() = unsafe { core::mem::transmute(begin_hook) };
+            let _ = catch_unwind(AssertUnwindSafe(|| hook()));
+        }
         let hook = FIRST_TICK_HOOK.swap(0, Ordering::AcqRel);
         if hook != 0 {
             // SAFETY: the loader stores the address of an `extern "system" fn()`.

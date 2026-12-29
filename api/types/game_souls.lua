@@ -124,8 +124,8 @@
 ---@field get fun(): Pndm.PlayerState|nil
 ---@field setAlcohol fun(value: number): boolean, string|nil clamped to 0..alcoholMax
 ---@field setAlcoholMax fun(value: number): boolean, string|nil
----@field addLives fun(n: integer): boolean, string|nil may be negative
----@field setLives fun(n: integer): boolean, string|nil
+---@field addLives fun(n: integer): boolean, string|nil may be negative; verifies read-back, returns false on mismatch
+---@field setLives fun(n: integer): boolean, string|nil verifies read-back (including max clamp), returns false on mismatch
 ---@field getLevel fun(): integer|nil current character level
 ---@field setLevel fun(level: integer): boolean, string|nil set character level (supports > 20 when extended)
 ---@field addLevel fun(delta: integer): boolean, string|nil add/subtract character levels

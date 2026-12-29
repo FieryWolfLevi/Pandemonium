@@ -1,5 +1,7 @@
 # Extended drinks: dynamic ABV, pools, card odds and lineups
 
+Runnable examples: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules).
+
 `Mod.addDrink` (alias of `Mod.game.drinks.add`), `Mod.nextDrinkModifier` (alias of `Mod.game.drinks.nextModifier`), `Mod.game.drinks`, and `Mod.game.rules` extend the basic drinks API. They are aimed at drinks whose ABV depends on the battle state, custom House Specials, per-drink card weights, consumption modifiers, and mods that need to see (or change) the three drinks picked for the next board.
 
 All calls stay pcall-protected and return `ok, err` instead of throwing. Engine details that could not be
@@ -135,7 +137,7 @@ When multiple active modifiers match a drinker (`target == who` or `target == "b
 - `expires = "drink"` (default): decrements `uses` (default `1`) for the targeted drinker after that drinker's drink is applied. For `target = "both"`, each of `"player"` and `"fam"` has its own `uses` counter.
 - `expires = "turn"`: expires at the next turn (`SetupDrinkDeck`).
 - `expires = "battle"`: expires on run reset / battle end.
-- Manual cancellation: `handle.cancel()` deactivates the modifier immediately; `handle.isActive()` checks whether it is still active.
+- Manual cancellation: `handle:cancel()` deactivates the modifier immediately; `handle:isActive()` checks whether it is still active.
 - Mod unload (automatic cleanup): all modifiers registered by a mod are automatically cancelled when the mod is disabled or unloaded.
 
 ## Lineup event

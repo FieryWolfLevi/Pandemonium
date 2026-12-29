@@ -1449,6 +1449,7 @@ end
 ---------------------------------------------------------------------------------------------------
 function M.forMod(m, api, Mod)
     local id, dir = m.id, m.dir
+    local alive = ownership.aliveFn(m)
     local t = {}
 
     local added = {}          -- group -> key -> owned row definition
@@ -1643,9 +1644,9 @@ function M.forMod(m, api, Mod)
     end
 
     function t.onLanguageChanged(fn)
-        if m.enabled == false then return nil, "mod is disabled" end
+        if not alive() then return nil, "mod is disabled" end
         if type(fn) ~= "function" then return nil, "listener must be a function" end
-        local entry = { fn = fn, modId = id, alive = function() return m.enabled ~= false end }
+        local entry = { fn = fn, modId = id, alive = alive }
         S.languageListeners[#S.languageListeners + 1] = entry
         local active = true
         local function off()
@@ -1664,7 +1665,7 @@ function M.forMod(m, api, Mod)
     end
 
     function t.setLanguage(code)
-        if m.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         S.cachedCulture = nil
         S.cachedCultureLib = nil
         local prev = t.currentLanguage()
@@ -1955,7 +1956,7 @@ function M.forMod(m, api, Mod)
     end
 
     function t.add(group, key, langs)
-        if m.enabled == false then return false, "mod is disabled" end
+        if not alive() then return false, "mod is disabled" end
         local canonical = M.canonicalGroup(group)
         if not canonical then return false, "unknown text group '" .. tostring(group) .. "' (see Mod.text.groups())" end
         if type(key) ~= "string" or key == "" then return false, "key must be a non-empty string" end
@@ -2107,7 +2108,7 @@ function M.forMod(m, api, Mod)
     end
 
     function t.registerBundle(spec)
-        if m.enabled == false then return nil, "mod is disabled" end
+        if not alive() then return nil, "mod is disabled" end
         if type(spec) ~= "table" then return nil, "registerBundle expects a table" end
 
         local prefix = M.prefixFor(id)

@@ -23,6 +23,13 @@ sha2 = "0.11"
 # to x86_64-pc-windows-gnu. `default-features = false` drops gzip/brotli.
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 base64 = "0.23"
 ed25519-dalek = "3.0"

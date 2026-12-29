@@ -307,7 +307,10 @@ function M.forMod(m, api, Mod, opts)
         local l = { event = event, fn = fn, mod = modId }
         S.listeners[#S.listeners + 1] = l
         local function off()
-            for i, x in ipairs(S.listeners) do if x == l then table.remove(S.listeners, i); return end end
+            for i, x in ipairs(S.listeners) do
+                if x == l then table.remove(S.listeners, i); return true end
+            end
+            return false
         end
         ownership.defer(m, "effects listener", function() off() end)
         return off

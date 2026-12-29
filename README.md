@@ -70,8 +70,16 @@ Copy any folder from `examples/` into your `Mods/` folder:
 
 Built for the Steam release of PUKEY GODDESS SHOT TRICK (Windows, plus Linux / Steam Deck via Proton). Reports and
 questions are welcome in [Discussions](https://github.com/FieryWolfLevi/Pandemonium/discussions) or
-[Issues](https://github.com/FieryWolfLevi/Pandemonium/issues/new/choose) (attach `PandemoniumLoader.log` from
-`PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/`).
+[Issues](https://github.com/FieryWolfLevi/Pandemonium/issues/new/choose). The loader keeps the current session in
+`PandemoniumLoader.log` and the previous two sessions as `PandemoniumLoader.log.1` and
+`PandemoniumLoader.log.2`, in `PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64/PandemoniumLoader/`. Before a restart (or
+right after a crash), share `PandemoniumLoader.log`; after a restart, the crashed session is
+`PandemoniumLoader.log.1` (and the session before it is `PandemoniumLoader.log.2`), while
+`PandemoniumLoader.log` is the new startup run. The `log` field in `crash/last.json` names the file for the last
+crash, or is empty when that startup could not open a session log (for example an owner failure path starts with
+logging disabled, or a competing non-owner writes its diagnostics to the isolated
+`crash/nonowner-last.<pid>.json` instead of shared `crash/last.json`). Redact private information before attaching a log: remove user names, local file paths, account or Steam
+details, and any personal mod settings.
 
 - Lua mods require a game restart to be switched off (or use `Ctrl+R` hot reload when `"debug": true` is enabled).
 - Full reflection dumps of every game asset can crash the game; narrow dumps to the packages you need.
@@ -114,3 +122,10 @@ bash tools/build_site.sh         # _site/: rendered website and API docs
 - Third-party components: [THIRD-PARTY.md](tools/release/THIRD-PARTY.md) and [THIRD-PARTY-LICENSES.md](tools/release/THIRD-PARTY-LICENSES.md)
 
 Details: [LICENSE](LICENSE). Copyright (c) 2026 FieryWolfLevi.
+
+## AI Disclosure
+
+- Art/Visuals: Minor
+- Code/Logic: Major
+- Audio: None
+- Concept/Planning/Design: Minor

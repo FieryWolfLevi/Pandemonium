@@ -1,0 +1,12 @@
+{
+  "$schema": "../../api/mod.schema.json",
+  "format": 1,
+  "id": "TextPack",
+  "name": "Text Pack",
+  "version": "1.0.0",
+  "api": "^1.4",
+  "game": "1.0.2",
+  "author": "PandemoniumAPI examples",
+  "description": "Adds localized text rows and a spoken dialogue line, and shows a subtitle on a key bind. Ownership cleanup removes the rows, lines, key bind and subtitle when the mod is disabled.",
+  "lua": "main.lua"
+}

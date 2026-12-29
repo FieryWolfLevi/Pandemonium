@@ -26,6 +26,35 @@ M.VANILLA = {
     { id = "99", name = "99 Showdowns in Hell", rounds = 99, challenge = true },
 }
 
+-- One process-wide active session. A session with a live progress subsystem is
+-- keyed by that stable subsystem object identity; sessions launched without a
+-- subsystem use a separate slot. Names, mod ids and mode ids are never keys.
+local P = {
+    active = nil,
+    activeOwner = nil,
+    activeModId = nil,
+    bySubsystem = setmetatable({}, { __mode = "k" }),
+    noSubsystem = nil,
+}
+
+local STATE_FIELDS = { "modeId", "rounds", "level", "round", "coins", "completed" }
+local LIVE_FIELDS = {
+    { field = "level", setter = "SetCurrentGameLevel", getter = "GetCurrentGameLevel" },
+    { field = "bgm", setter = "SetChallengeBGMGameLevel", getter = "GetChallengeBGMGameLevel" },
+    { field = "round", setter = "SetCurrentRoundIndex", getter = "GetCurrentRoundIndex" },
+    { field = "coins", setter = "SetCoin", getter = "GetCoin" },
+}
+local GUARD_SPECS = {
+    { path = "/Script/Bacchus.BCS_PlayerProgressSubsystem:AsyncSaveData", ret = true },
+    { path = "/Script/Bacchus.BCS_PlayerProgressSubsystem:DeleteSaveData", ret = false },
+    { path = "/Script/Engine.GameplayStatics:SaveGameToSlot", ret = true },
+}
+local REQUIRED_METHODS = {
+    "GetCoin", "SetCoin", "GetCurrentGameLevel", "SetCurrentGameLevel",
+    "GetChallengeBGMGameLevel", "SetChallengeBGMGameLevel",
+    "GetCurrentRoundIndex", "SetCurrentRoundIndex",
+}
+
 local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -47,6 +76,14 @@ local function copy(v)
     local o = {}
     for k, x in pairs(v) do o[k] = copy(x) end
     return o
+end
+
+local function isInt(v, min, max)
+    if type(v) ~= "number" then return false end
+    if v ~= v or v == math.huge or v == -math.huge then return false end
+    if v ~= math.floor(v) then return false end
+    if v < min or v > max then return false end
+    return true
 end
 
 local function normalizeRules(rules)
@@ -102,6 +139,13 @@ local function copyDef(d)
     }
 end
 
+local function getMethod(obj, name)
+    if obj == nil then return nil end
+    local ok, fn = pcall(function() return obj[name] end)
+    if ok and type(fn) == "function" then return fn end
+    return nil
+end
+
 local function isValidObj(Mod, obj)
     if obj == nil then return false end
     if type(Mod) == "table" and type(Mod.isValid) == "function" then
@@ -109,9 +153,11 @@ local function isValidObj(Mod, obj)
         return ok and v == true
     end
     if type(obj) == "table" or type(obj) == "userdata" then
-        local ok, v = pcall(function() return obj:IsValid() end)
-        if ok then return v == true end
-        return true
+        local check = getMethod(obj, "IsValid")
+        if check == nil then return true end
+        local ok, v = pcall(check, obj)
+        if not ok then return false end
+        return v == true
     end
     return false
 end
@@ -125,13 +171,170 @@ local function findProgress(Mod)
     return nil
 end
 
-local function callMethod(obj, name, ...)
-    if not obj then return nil end
-    local fn = obj[name]
-    if type(fn) ~= "function" then return nil end
-    local ok, res = pcall(fn, obj, ...)
-    if ok then return res end
-    return nil
+-- Calls a method and keeps thrown errors distinct from a nil/void return.
+local function invoke(obj, name, ...)
+    if obj == nil then return false, name .. " is unavailable" end
+    local fn = getMethod(obj, name)
+    if not fn then return false, name .. " is unavailable" end
+    local res = table.pack(pcall(fn, obj, ...))
+    if not res[1] then return false, name .. " threw: " .. tostring(res[2]) end
+    return true, res[2], res[3]
+end
+
+local function readNumber(obj, name, label)
+    local ok, v, d = invoke(obj, name)
+    if not ok then return nil, label .. ": " .. tostring(v) end
+    if v == nil then
+        if d ~= nil then return nil, label .. ": " .. tostring(d) end
+        return nil, label .. ": returned nil"
+    end
+    if v == false then return nil, label .. ": returned false" end
+    if type(v) ~= "number" then return nil, label .. ": expected a number, got " .. type(v) end
+    return v
+end
+
+local function callSetter(obj, name, ...)
+    local ok, v, d = invoke(obj, name, ...)
+    if not ok then return false, tostring(v) end
+    if v == false then
+        return false, name .. " returned false" .. (d ~= nil and (": " .. tostring(d)) or "")
+    end
+    if v == nil and d ~= nil then return false, name .. " rejected: " .. tostring(d) end
+    return true
+end
+
+local function storeResult(ok, v, d, label)
+    if not ok then return false, label .. ": " .. tostring(v) end
+    if v == false then return false, label .. ": " .. tostring(d or "returned false") end
+    if v == nil and d ~= nil then return false, label .. ": " .. tostring(d) end
+    return true
+end
+
+local function closeStoreOnAbort(store)
+    if not store then return true end
+    local ok, v, d = invoke(store, "close")
+    if not ok then return false, tostring(v) end
+    if v == false then return false, tostring(d or "close failed") end
+    if v == nil and d ~= nil then return false, tostring(d) end
+    return true
+end
+
+local function ctxOf(...)
+    local n = select("#", ...)
+    return n > 0 and select(n, ...) or nil
+end
+
+local function setGuardReturn(ctx, retVal)
+    if (type(ctx) == "table" or type(ctx) == "userdata") and type(ctx.setReturn) == "function" then
+        pcall(ctx.setReturn, ctx, retVal)
+    end
+end
+
+local function rawGuardCallback(retVal)
+    return function(...)
+        local ctx = ctxOf(...)
+        setGuardReturn(ctx, retVal)
+        if (type(ctx) == "table" or type(ctx) == "userdata") and type(ctx.skip) == "function" then
+            pcall(ctx.skip, ctx)
+        end
+    end
+end
+
+local function modGuardPre(retVal)
+    return function(...)
+        setGuardReturn(ctxOf(...), retVal)
+    end
+end
+
+local function removeGuard(g)
+    if g.removed then return true end
+    if g.mode == "raw" then
+        local un = rawget(_G, "UnregisterHook")
+        if type(un) ~= "function" then return false, "UnregisterHook unavailable" end
+        local errs = {}
+        for i = 1, #g.ids do
+            local item = g.ids[i]
+            if not item.removed then
+                local ok, res, detail = pcall(un, item.id)
+                if not ok then
+                    errs[#errs + 1] = "UnregisterHook threw for " .. tostring(item.id) .. ": " .. tostring(res)
+                elseif res == false then
+                    errs[#errs + 1] = "UnregisterHook rejected " .. tostring(item.id)
+                        .. (detail ~= nil and (": " .. tostring(detail)) or "")
+                elseif res == nil and detail ~= nil then
+                    errs[#errs + 1] = "UnregisterHook rejected " .. tostring(item.id) .. ": " .. tostring(detail)
+                elseif res == 0 or res == "0" then
+                    errs[#errs + 1] = "UnregisterHook returned 0 for " .. tostring(item.id)
+                else
+                    item.removed = true
+                end
+            end
+        end
+        if #errs > 0 then return false, table.concat(errs, "; ") end
+        g.removed = true
+        return true
+    end
+    local ok, res, detail = pcall(g.handle.unhook, g.handle)
+    if not ok then return false, "unhook threw: " .. tostring(res) end
+    if res == false then
+        return false, "unhook rejected" .. (detail ~= nil and (": " .. tostring(detail)) or "")
+    end
+    if res == nil and detail ~= nil then return false, "unhook rejected: " .. tostring(detail) end
+    if res == 0 or res == "0" then return false, "unhook returned 0" end
+    g.removed = true
+    return true
+end
+
+local function removeAllGuards(guards)
+    local errs = {}
+    for i = #guards, 1, -1 do
+        local g = guards[i]
+        if not g.removed then
+            local ok, err = removeGuard(g)
+            if ok then g.removed = true else errs[#errs + 1] = g.path .. ": " .. tostring(err) end
+        end
+    end
+    if #errs > 0 then return false, table.concat(errs, "; ") end
+    return true
+end
+
+local function validateSaved(saved, def, sid)
+    if type(saved) ~= "table" then return nil, "saved state is not a table" end
+    if saved.modeId ~= nil then
+        local msid = normId(saved.modeId)
+        if not msid or msid ~= sid then
+            return nil, "saved modeId does not match mode '" .. sid .. "'"
+        end
+    end
+    local out = {
+        modeId = sid,
+        rounds = def.rounds,
+        level = def.level,
+        round = 0,
+        coins = def.startCoins or 0,
+        completed = false,
+    }
+    if saved.level ~= nil then
+        if not isInt(saved.level, 1, 5) then return nil, "saved level must be an integer in 1..5" end
+        out.level = saved.level
+    end
+    if saved.round ~= nil then
+        if not isInt(saved.round, 0, def.rounds) then
+            return nil, "saved round must be an integer in 0.." .. tostring(def.rounds)
+        end
+        out.round = saved.round
+    end
+    if saved.coins ~= nil then
+        if not isInt(saved.coins, 0, math.huge) then
+            return nil, "saved coins must be a non-negative integer"
+        end
+        out.coins = saved.coins
+    end
+    if saved.completed ~= nil then
+        if type(saved.completed) ~= "boolean" then return nil, "saved completed must be a boolean" end
+        out.completed = saved.completed
+    end
+    return out
 end
 
 -- Definitions are pure Lua; no timestamps are stored, so there is no now() option.
@@ -143,64 +346,92 @@ function M.forMod(m, api, Mod)
         skipTips = copy(M.SKIP_TIPS),
         vanilla = copy(M.VANILLA),
     }
-    local activeSession = nil
+    local abandoned = {}
 
     local function logWarn(fmt, ...) log.modWarn(modId, "[modes] " .. fmt, ...) end
 
+    local function snapshotCleanupSet()
+        local before = {}
+        if type(m) == "table" and type(m.cleanups) == "table" then
+            for i = 1, #m.cleanups do before[m.cleanups[i]] = true end
+        end
+        return before
+    end
+
+    local function stripAddedCleanups(before)
+        if type(m) == "table" and type(m.cleanups) == "table" then
+            for i = #m.cleanups, 1, -1 do
+                local fn = m.cleanups[i]
+                if fn ~= nil and not before[fn] then ownership.removeCleanup(m, fn) end
+            end
+        end
+    end
+
     local function installSaveGuard()
-        local hookFn = (type(Mod) == "table" and type(Mod.hook) == "function" and Mod.hook)
-        local regFn = rawget(_G, "RegisterHook")
-        if type(hookFn) ~= "function" and type(regFn) ~= "function" then
-            return {}, true
+        local rawReg = rawget(_G, "RegisterHook")
+        local rawUnreg = rawget(_G, "UnregisterHook")
+        local modHook = (type(Mod) == "table" and type(Mod.hook) == "function") and Mod.hook or nil
+        local mode
+        if type(rawReg) == "function" then
+            if type(rawUnreg) ~= "function" then
+                return nil, "UnregisterHook unavailable"
+            end
+            mode = "raw"
+        elseif type(modHook) == "function" then
+            mode = "modhook"
+        else
+            return nil, "neither Mod.hook nor RegisterHook is available"
         end
 
         local guards = {}
-        local function addGuard(path, retVal, required)
-            if type(hookFn) == "function" then
-                local h, err = hookFn(path, {
-                    pre = function(...)
-                        local n = select("#", ...)
-                        local ctx = n > 0 and select(n, ...) or nil
-                        if (type(ctx) == "table" or type(ctx) == "userdata") and type(ctx.setReturn) == "function" then
-                            pcall(ctx.setReturn, ctx, retVal)
-                        end
-                    end,
-                    block = true,
-                })
-                if h then
-                    guards[#guards + 1] = function() pcall(h.unhook) end
-                    return true
-                end
-                if required then return false, err end
-                return true
-            end
-            local ok, id = pcall(regFn, path, function(...)
-                local n = select("#", ...)
-                local ctx = n > 0 and select(n, ...) or nil
-                if (type(ctx) == "table" or type(ctx) == "userdata") then
-                    if type(ctx.setReturn) == "function" then pcall(ctx.setReturn, ctx, retVal) end
-                    if type(ctx.skip) == "function" then pcall(ctx.skip, ctx) end
-                end
-            end)
-            if ok and id then
-                guards[#guards + 1] = function()
-                    local un = rawget(_G, "UnregisterHook")
-                    if type(un) == "function" then pcall(un, id) end
-                end
-                return true
-            end
-            if required then return false, tostring(id) end
-            return true
+        local seen = {}
+        local function fail(message)
+            local ok, err = removeAllGuards(guards)
+            local text = tostring(message)
+            if not ok then text = text .. "; cleanup failed: " .. tostring(err) end
+            return nil, text
         end
 
-        local okMain, errMain = addGuard("/Script/Bacchus.BCS_PlayerProgressSubsystem:AsyncSaveData", true, true)
-        if not okMain then
-            for _, stop in ipairs(guards) do stop() end
-            return nil, errMain
+        for _, spec in ipairs(GUARD_SPECS) do
+            if mode == "raw" then
+                local ok, a, b = pcall(rawReg, spec.path, rawGuardCallback(spec.ret))
+                if not ok then return fail("RegisterHook threw for " .. spec.path .. ": " .. tostring(a)) end
+                if a == nil or a == false or a == 0 or a == "0" or (type(a) == "number" and a ~= a) then
+                    local detail = b ~= nil and (": " .. tostring(b)) or ""
+                    return fail("RegisterHook rejected " .. spec.path .. ": " .. tostring(a) .. detail)
+                end
+                if seen[a] then
+                    return fail("duplicate hook id " .. tostring(a) .. " for " .. spec.path)
+                end
+                seen[a] = true
+                local guard = { path = spec.path, mode = "raw", ids = { { id = a, removed = false } }, removed = false }
+                if b ~= nil and b ~= false and b ~= 0 and b ~= "0" and b ~= a then
+                    if seen[b] then
+                        guards[#guards + 1] = guard
+                        return fail("duplicate hook id " .. tostring(b) .. " for " .. spec.path)
+                    end
+                    seen[b] = true
+                    guard.ids[#guard.ids + 1] = { id = b, removed = false }
+                end
+                guards[#guards + 1] = guard
+            else
+                local before = snapshotCleanupSet()
+                local ok, handle, herr = pcall(modHook, spec.path, { pre = modGuardPre(spec.ret), block = true })
+                stripAddedCleanups(before)
+                if not ok then return fail("Mod.hook threw for " .. spec.path .. ": " .. tostring(handle)) end
+                if handle == nil or handle == false then
+                    return fail("Mod.hook rejected " .. spec.path .. ": " .. tostring(herr))
+                end
+                if type(handle) ~= "table" and type(handle) ~= "userdata" then
+                    return fail("Mod.hook returned an invalid handle for " .. spec.path)
+                end
+                if type(handle.unhook) ~= "function" then
+                    return fail("Mod.hook handle has no unhook for " .. spec.path)
+                end
+                guards[#guards + 1] = { path = spec.path, mode = "modhook", handle = handle, removed = false }
+            end
         end
-        addGuard("/Script/Bacchus.BCS_PlayerProgressSubsystem:DeleteSaveData", false, false)
-        addGuard("/Script/Engine.GameplayStatics:SaveGameToSlot", true, false)
-        return guards, true
+        return guards
     end
 
     -- add{ id, name, rounds?, level?, rules?, startCoins? } -> true | nil, err
@@ -268,12 +499,15 @@ function M.forMod(m, api, Mod)
     end
 
     function t.active()
-        return activeSession
+        if P.active ~= nil and P.activeOwner == t then return P.active end
+        return nil
     end
 
     function t.stop()
-        if not activeSession then return true end
-        return activeSession:stop()
+        local active = P.active
+        if not active then return true end
+        if P.activeOwner ~= t then return true end
+        return active:stop()
     end
 
     function t.launch(id, opts)
@@ -285,12 +519,16 @@ function M.forMod(m, api, Mod)
         end
         opts = opts or {}
 
-        if activeSession then
-            if opts.replace then
-                activeSession:stop()
-            else
-                return nil, "mode '" .. activeSession.id .. "' is already active"
+        local active = P.active
+        if active then
+            if P.activeOwner ~= t then
+                return nil, "mode '" .. active.id .. "' is already active in mod '" .. tostring(P.activeModId) .. "'"
             end
+            if not opts.replace then
+                return nil, "mode '" .. active.id .. "' is already active"
+            end
+            local stopOk, stopErr = active:stop()
+            if not stopOk then return nil, stopErr end
         end
 
         local def = defs[sid]
@@ -298,14 +536,34 @@ function M.forMod(m, api, Mod)
         if opts.requireGame and not pp then
             return nil, "BCS_PlayerProgressSubsystem not available"
         end
-
-        local guards, gerr = installSaveGuard()
-        if not guards then
-            logWarn("failed to install save isolation guard for mode '%s': %s", sid, tostring(gerr))
-            return nil, "cannot install save isolation guard: " .. tostring(gerr)
+        if pp then
+            for _, name in ipairs(REQUIRED_METHODS) do
+                if not getMethod(pp, name) then
+                    return nil, "BCS_PlayerProgressSubsystem missing required method " .. name
+                end
+            end
+            if opts.transition == true then
+                for _, name in ipairs({ "PrepareChallengeNewGameFromTitle", "StartChallengeFromTitle" }) do
+                    if not getMethod(pp, name) then
+                        return nil, "BCS_PlayerProgressSubsystem missing required method " .. name
+                    end
+                end
+            end
         end
 
-        local store = nil
+        local snapshot = nil
+        if pp then
+            local coins, cerr = readNumber(pp, "GetCoin", "GetCoin")
+            if not coins then return nil, "baseline: " .. cerr end
+            local level, lerr = readNumber(pp, "GetCurrentGameLevel", "GetCurrentGameLevel")
+            if not level then return nil, "baseline: " .. lerr end
+            local round, rerr = readNumber(pp, "GetCurrentRoundIndex", "GetCurrentRoundIndex")
+            if not round then return nil, "baseline: " .. rerr end
+            local bgm, berr = readNumber(pp, "GetChallengeBGMGameLevel", "GetChallengeBGMGameLevel")
+            if not bgm then return nil, "baseline: " .. berr end
+            snapshot = { coins = coins, level = level, round = round, bgm = bgm }
+        end
+
         local state = {
             modeId = sid,
             rounds = def.rounds,
@@ -314,47 +572,182 @@ function M.forMod(m, api, Mod)
             coins = def.startCoins or 0,
             completed = false,
         }
+        local store = nil
+        local storeClosed = false
+        local storeName = "mode_" .. sid
+        local storageCleanupEntries = {}
+
+        local function abortStore()
+            if not store or storeClosed then return true end
+            local ok, err = closeStoreOnAbort(store)
+            if ok then storeClosed = true; return true end
+            abandoned[storeName] = store
+            return false, err
+        end
+
+        local function writeStoreState(targetState, allowDisabled)
+            if not store or storeClosed then return true end
+            local wasEnabled = m.enabled
+            if wasEnabled == false and allowDisabled then m.enabled = true end
+            local ok, err = true, nil
+            for _, k in ipairs(STATE_FIELDS) do
+                local sok, v, d = invoke(store, "set", k, targetState[k])
+                local good, serr = storeResult(sok, v, d, "set " .. k)
+                if not good then ok = false; err = serr; break end
+            end
+            if ok then
+                local sok, v, d = invoke(store, "save")
+                local good, serr = storeResult(sok, v, d, "save")
+                if not good then ok = false; err = serr end
+            end
+            if wasEnabled == false and allowDisabled then m.enabled = wasEnabled end
+            return ok, err
+        end
+
+        local function resetStore()
+            if not store or storeClosed then return true end
+            local ok, v, d = invoke(store, "clear")
+            local good, err = storeResult(ok, v, d, "clear")
+            if not good then return false, err end
+            for _, k in ipairs(STATE_FIELDS) do
+                local sok, sv, sd = invoke(store, "set", k, state[k])
+                local sgood, serr = storeResult(sok, sv, sd, "set " .. k)
+                if not sgood then return false, serr end
+            end
+            local sok, sv, sd = invoke(store, "save")
+            local sgood, serr = storeResult(sok, sv, sd, "save")
+            if not sgood then return false, serr end
+            return true
+        end
 
         if opts.persist ~= false and type(Mod) == "table" and type(Mod.storage) == "table"
             and type(Mod.storage.open) == "function" then
+            local prevStore = abandoned[storeName]
+            if prevStore then
+                local ok, cerr = closeStoreOnAbort(prevStore)
+                if not ok then
+                    return nil, "previous mode storage has pending changes: " .. tostring(cerr)
+                end
+                abandoned[storeName] = nil
+            end
+            local cleanBefore = snapshotCleanupSet()
             local s, serr = Mod.storage.open({
-                name = "mode_" .. sid,
+                name = storeName,
                 version = 1,
                 defaults = state,
             })
             if not s then
-                for _, stop in ipairs(guards) do stop() end
                 return nil, "cannot open isolated mode storage: " .. tostring(serr)
             end
             store = s
-            if opts.reset then
-                store:clear()
-                for k, v in pairs(state) do store:set(k, v) end
-            else
+            -- The mode session owns persistence/close of this store while it
+            -- is active, so disable drains the session first. Keep the
+            -- storage cleanup entries in place only if launch aborts before
+            -- publishing a session (H50 retry then remains intact).
+            if type(m) == "table" and type(m.cleanups) == "table" then
+                for i = 1, #m.cleanups do
+                    local fn = m.cleanups[i]
+                    if fn ~= nil and not cleanBefore[fn] then
+                        storageCleanupEntries[#storageCleanupEntries + 1] = fn
+                    end
+                end
+            end
+            if not opts.reset then
                 local saved = store:all()
-                if type(saved.level) == "number" then state.level = saved.level end
-                if type(saved.round) == "number" then state.round = saved.round end
-                if type(saved.coins) == "number" then state.coins = saved.coins end
-                if type(saved.completed) == "boolean" then state.completed = saved.completed end
+                local valid, verr = validateSaved(saved, def, sid)
+                if not valid then
+                    local closeOk, closeErr = abortStore()
+                    local msg = "invalid saved mode state: " .. tostring(verr)
+                    if not closeOk then msg = msg .. "; close: " .. tostring(closeErr) end
+                    return nil, msg
+                end
+                for k, v in pairs(valid) do state[k] = v end
             end
         end
 
-        local snapshot = nil
-        if pp then
-            snapshot = {
-                coins = callMethod(pp, "GetCoin"),
-                level = callMethod(pp, "GetCurrentGameLevel"),
-                round = callMethod(pp, "GetCurrentRoundIndex"),
-            }
-            callMethod(pp, "SetCurrentGameLevel", state.level)
-            callMethod(pp, "SetChallengeBGMGameLevel", state.level)
-            callMethod(pp, "SetCurrentRoundIndex", state.round)
-            if state.coins ~= nil then
-                callMethod(pp, "SetCoin", state.coins)
+        local guards, gerr = installSaveGuard()
+        if not guards then
+            local closeOk, closeErr = abortStore()
+            local msg = "cannot install save isolation guard: " .. tostring(gerr)
+            if not closeOk then msg = msg .. "; close: " .. tostring(closeErr) end
+            return nil, msg
+        end
+
+        local applied = {}
+
+        local function rollbackLive(targetPp, list, baseline)
+            local errs = {}
+            for i = #list, 1, -1 do
+                local entry = list[i]
+                local base = baseline and baseline[entry.field]
+                if base ~= nil then
+                    local ok, err = callSetter(targetPp, entry.setter, base)
+                    if not ok then
+                        errs[#errs + 1] = entry.field .. " rollback: " .. tostring(err)
+                    else
+                        local got, gerr2 = readNumber(targetPp, entry.getter, entry.getter)
+                        if not got then
+                            errs[#errs + 1] = entry.field .. " rollback read-back: " .. tostring(gerr2)
+                        elseif got ~= base then
+                            errs[#errs + 1] = entry.field .. " rollback mismatch: expected "
+                                .. tostring(base) .. ", got " .. tostring(got)
+                        end
+                    end
+                end
             end
+            if #errs > 0 then return false, table.concat(errs, "; ") end
+            return true
+        end
+
+        local function failLaunch(message)
+            local msg = tostring(message)
+            if pp then
+                local ok, err = rollbackLive(pp, applied, snapshot)
+                if not ok then msg = msg .. "; rollback failed: " .. tostring(err) end
+            end
+            local okG, errG = removeAllGuards(guards)
+            if not okG then msg = msg .. "; guard cleanup failed: " .. tostring(errG) end
+            local okS, errS = abortStore()
+            if not okS then msg = msg .. "; close: " .. tostring(errS) end
+            return nil, msg
+        end
+
+        -- reset is a store mutation applied only after all guards installed
+        -- transactionally, so a guard fault never changes storage first.
+        if store and not storeClosed and opts.reset then
+            local ok, rerr = resetStore()
+            if not ok then
+                return failLaunch("cannot reset isolated mode storage: " .. tostring(rerr))
+            end
+        end
+
+        if pp then
+            local function applyField(field, setter, getter, value)
+                local entry = { field = field, setter = setter, getter = getter }
+                applied[#applied + 1] = entry
+                local ok, err = callSetter(pp, setter, value)
+                if not ok then return false, field .. ": " .. tostring(err) end
+                local got, gerr2 = readNumber(pp, getter, getter)
+                if not got then return false, field .. " read-back: " .. tostring(gerr2) end
+                if got ~= value then
+                    return false, field .. " read-back mismatch: expected " .. tostring(value)
+                        .. ", got " .. tostring(got)
+                end
+                return true
+            end
+            local ok, err = applyField("level", "SetCurrentGameLevel", "GetCurrentGameLevel", state.level)
+            if not ok then return failLaunch(err) end
+            ok, err = applyField("bgm", "SetChallengeBGMGameLevel", "GetChallengeBGMGameLevel", state.level)
+            if not ok then return failLaunch(err) end
+            ok, err = applyField("round", "SetCurrentRoundIndex", "GetCurrentRoundIndex", state.round)
+            if not ok then return failLaunch(err) end
+            ok, err = applyField("coins", "SetCoin", "GetCoin", state.coins)
+            if not ok then return failLaunch(err) end
             if opts.transition == true then
-                callMethod(pp, "PrepareChallengeNewGameFromTitle")
-                callMethod(pp, "StartChallengeFromTitle")
+                local pok, perr = callSetter(pp, "PrepareChallengeNewGameFromTitle")
+                if not pok then return failLaunch("PrepareChallengeNewGameFromTitle: " .. tostring(perr)) end
+                local sok, serr = callSetter(pp, "StartChallengeFromTitle")
+                if not sok then return failLaunch("StartChallengeFromTitle: " .. tostring(serr)) end
             end
         end
 
@@ -362,96 +755,356 @@ function M.forMod(m, api, Mod)
             and type(Mod) == "table" and type(Mod.game) == "table"
             and type(Mod.game.rules) == "table" and type(Mod.game.rules.set) == "function" then
             for k, v in pairs(def.rules) do
-                pcall(Mod.game.rules.set, k, v)
+                local ok, res, detail = pcall(Mod.game.rules.set, k, v)
+                if not ok then
+                    return failLaunch("rule '" .. tostring(k) .. "': threw: " .. tostring(res))
+                elseif res == false then
+                    return failLaunch("rule '" .. tostring(k) .. "': returned false"
+                        .. (detail ~= nil and (": " .. tostring(detail)) or ""))
+                elseif res == nil and detail ~= nil then
+                    return failLaunch("rule '" .. tostring(k) .. "': rejected: " .. tostring(detail))
+                end
             end
         end
 
         local isClosed = false
+        local frozen = false
+        local stopStarted = false
+        local persistDone = false
+        local restoreDone = {}
+        local guardsDone = false
+        local closeDone = false
+        local cleanupEntry = nil
+
         local session = {
             id = sid,
             mode = copyDef(def),
             isolated = true,
         }
 
-        local function syncFromLive()
+        local function syncFromLive(strict)
+            if isClosed then return true end
+            if frozen then return true end
+            if pp == nil then return true end
             local curPp = findProgress(Mod)
-            if curPp then
-                local c = callMethod(curPp, "GetCoin")
-                local lv = callMethod(curPp, "GetCurrentGameLevel")
-                local rd = callMethod(curPp, "GetCurrentRoundIndex")
-                if type(c) == "number" then state.coins = c end
-                if type(lv) == "number" then state.level = lv end
-                if type(rd) == "number" then state.round = rd end
+            local failMsg = nil
+            if curPp == nil then
+                failMsg = "BCS_PlayerProgressSubsystem is unavailable"
+            elseif not rawequal(curPp, pp) then
+                failMsg = "BCS_PlayerProgressSubsystem was replaced"
             end
+            if failMsg then
+                if strict then return false, failMsg end
+                return true
+            end
+            local coins, cerr = readNumber(curPp, "GetCoin", "GetCoin")
+            if not coins then
+                if strict then return false, cerr end
+                return true
+            end
+            local level, lerr = readNumber(curPp, "GetCurrentGameLevel", "GetCurrentGameLevel")
+            if not level then
+                if strict then return false, lerr end
+                return true
+            end
+            local round, rerr = readNumber(curPp, "GetCurrentRoundIndex", "GetCurrentRoundIndex")
+            if not round then
+                if strict then return false, rerr end
+                return true
+            end
+            state.coins = coins
+            state.level = level
+            state.round = round
+            return true
+        end
+
+        local function restoreFieldNow(entry)
+            if not snapshot then return true end
+            local base = snapshot[entry.field]
+            local ok, err = callSetter(pp, entry.setter, base)
+            if not ok then return false, err end
+            local got, gerr2 = readNumber(pp, entry.getter, entry.getter)
+            if not got then return false, "read-back: " .. tostring(gerr2) end
+            if got ~= base then
+                return false, "read-back mismatch: expected " .. tostring(base) .. ", got " .. tostring(got)
+            end
+            return true
         end
 
         function session.isActive()
-            return not isClosed and activeSession == session and m.enabled ~= false
+            return not isClosed and P.active == session
         end
 
         function session.state()
-            if not isClosed then syncFromLive() end
+            if not isClosed and not frozen then syncFromLive(false) end
             return copy(state)
         end
 
         function session.setState(first, second)
             local patch = (first == session) and second or first
             if isClosed then return false, "mode session is closed" end
+            if stopStarted then return false, "mode session stop is pending" end
             if type(patch) ~= "table" then return false, "setState: table expected" end
-            if type(patch.level) == "number" then state.level = patch.level end
-            if type(patch.round) == "number" then state.round = patch.round end
-            if type(patch.coins) == "number" then state.coins = patch.coins end
-            if type(patch.completed) == "boolean" then state.completed = patch.completed end
-            local curPp = findProgress(Mod)
-            if curPp then
-                if patch.level ~= nil then
-                    callMethod(curPp, "SetCurrentGameLevel", state.level)
-                    callMethod(curPp, "SetChallengeBGMGameLevel", state.level)
+            if patch.level ~= nil and not isInt(patch.level, 1, 5) then
+                return false, "setState: level must be an integer in 1..5"
+            end
+            if patch.round ~= nil and not isInt(patch.round, 0, state.rounds) then
+                return false, "setState: round must be an integer in 0.." .. tostring(state.rounds)
+            end
+            if patch.coins ~= nil and not isInt(patch.coins, 0, math.huge) then
+                return false, "setState: coins must be a non-negative integer"
+            end
+            if patch.completed ~= nil and type(patch.completed) ~= "boolean" then
+                return false, "setState: completed must be a boolean"
+            end
+            local newState = copy(state)
+            if patch.level ~= nil then newState.level = patch.level end
+            if patch.round ~= nil then newState.round = patch.round end
+            if patch.coins ~= nil then newState.coins = patch.coins end
+            if patch.completed ~= nil then newState.completed = patch.completed end
+            local oldState = copy(state)
+
+            local curPp = nil
+            if pp ~= nil then
+                curPp = findProgress(Mod)
+                if curPp == nil then return false, "setState: BCS_PlayerProgressSubsystem is unavailable" end
+                if not rawequal(curPp, pp) then return false, "setState: BCS_PlayerProgressSubsystem was replaced" end
+            end
+
+            local liveApplied = {}
+            local function rollbackSetLive()
+                if not curPp then return true end
+                local errs = {}
+                for i = #liveApplied, 1, -1 do
+                    local e = liveApplied[i]
+                    local ok, err = callSetter(curPp, e.setter, e.oldValue)
+                    if not ok then
+                        errs[#errs + 1] = e.field .. " rollback: " .. tostring(err)
+                    else
+                        local got, gerr2 = readNumber(curPp, e.getter, e.getter)
+                        if not got then
+                            errs[#errs + 1] = e.field .. " rollback read-back: " .. tostring(gerr2)
+                        elseif got ~= e.oldValue then
+                            errs[#errs + 1] = e.field .. " rollback mismatch: expected "
+                                .. tostring(e.oldValue) .. ", got " .. tostring(got)
+                        end
+                    end
                 end
-                if patch.round ~= nil then callMethod(curPp, "SetCurrentRoundIndex", state.round) end
-                if patch.coins ~= nil then callMethod(curPp, "SetCoin", state.coins) end
+                if #errs > 0 then return false, table.concat(errs, "; ") end
+                return true
             end
-            if store and store:isOpen() then
-                for k, v in pairs(state) do store:set(k, v) end
+
+            local function tryLive(field, setter, getter, value, oldValue)
+                local ok, err = callSetter(curPp, setter, value)
+                liveApplied[#liveApplied + 1] = {
+                    field = field, setter = setter, getter = getter, oldValue = oldValue,
+                }
+                if not ok then return false, field .. ": " .. tostring(err) end
+                local got, gerr2 = readNumber(curPp, getter, getter)
+                if not got then return false, field .. " read-back: " .. tostring(gerr2) end
+                if got ~= value then
+                    return false, field .. " read-back mismatch: expected " .. tostring(value)
+                        .. ", got " .. tostring(got)
+                end
+                return true
             end
+
+            local function failSet(errText)
+                local msg = "setState: " .. tostring(errText)
+                local okR, errR = rollbackSetLive()
+                if not okR then msg = msg .. "; live rollback failed: " .. tostring(errR) end
+                return false, msg
+            end
+
+            if curPp and patch.level ~= nil then
+                local oldLevel, lerr = readNumber(curPp, "GetCurrentGameLevel", "GetCurrentGameLevel")
+                if not oldLevel then return false, "setState: " .. tostring(lerr) end
+                local oldBgm, berr = readNumber(curPp, "GetChallengeBGMGameLevel", "GetChallengeBGMGameLevel")
+                if not oldBgm then return false, "setState: " .. tostring(berr) end
+                local ok, err = tryLive("level", "SetCurrentGameLevel", "GetCurrentGameLevel", newState.level, oldLevel)
+                if not ok then return failSet(err) end
+                ok, err = tryLive("bgm", "SetChallengeBGMGameLevel", "GetChallengeBGMGameLevel", newState.level, oldBgm)
+                if not ok then return failSet(err) end
+            end
+            if curPp and patch.round ~= nil then
+                local oldRound, rerr = readNumber(curPp, "GetCurrentRoundIndex", "GetCurrentRoundIndex")
+                if not oldRound then return false, "setState: " .. tostring(rerr) end
+                local ok, err = tryLive("round", "SetCurrentRoundIndex", "GetCurrentRoundIndex", newState.round, oldRound)
+                if not ok then return failSet(err) end
+            end
+            if curPp and patch.coins ~= nil then
+                local oldCoins, cerr = readNumber(curPp, "GetCoin", "GetCoin")
+                if not oldCoins then return false, "setState: " .. tostring(cerr) end
+                local ok, err = tryLive("coins", "SetCoin", "GetCoin", newState.coins, oldCoins)
+                if not ok then return failSet(err) end
+            end
+
+            if store and not storeClosed then
+                local wok, werr = writeStoreState(newState, true)
+                if not wok then
+                    local msg = "setState: " .. tostring(werr)
+                    local wasEnabled = m.enabled
+                    if wasEnabled == false then m.enabled = true end
+                    local restoredStore = true
+                    local storeErrs = {}
+                    for _, k in ipairs(STATE_FIELDS) do
+                        local sok, v, d = invoke(store, "set", k, oldState[k])
+                        local good, serr = storeResult(sok, v, d, "set " .. k)
+                        if not good then restoredStore = false; storeErrs[#storeErrs + 1] = serr end
+                    end
+                    if wasEnabled == false then m.enabled = wasEnabled end
+                    if not restoredStore then
+                        msg = msg .. "; store rollback failed: " .. table.concat(storeErrs, "; ")
+                    end
+                    local okR, errR = rollbackSetLive()
+                    if not okR then msg = msg .. "; live rollback failed: " .. tostring(errR) end
+                    return false, msg
+                end
+            end
+
+            state.level = newState.level
+            state.round = newState.round
+            state.coins = newState.coins
+            state.completed = newState.completed
             return true
         end
 
         function session.save()
             if isClosed then return false, "mode session is closed" end
-            syncFromLive()
-            if store and store:isOpen() then
-                for k, v in pairs(state) do store:set(k, v) end
-                return store:save()
+            if not frozen then
+                local ok, err = syncFromLive(true)
+                if not ok then return false, "save: " .. tostring(err) end
+            end
+            if store and not storeClosed then
+                local wasEnabled = m.enabled
+                if wasEnabled == false then m.enabled = true end
+                local lineOk, lineErr = true, nil
+                for _, k in ipairs(STATE_FIELDS) do
+                    local sok, v, d = invoke(store, "set", k, state[k])
+                    local good, serr = storeResult(sok, v, d, "set " .. k)
+                    if not good then lineOk = false; lineErr = serr; break end
+                end
+                if lineOk then
+                    local sok, v, d = invoke(store, "save")
+                    local good, serr = storeResult(sok, v, d, "save")
+                    if not good then lineOk = false; lineErr = serr end
+                end
+                if wasEnabled == false then m.enabled = wasEnabled end
+                if not lineOk then return false, "save: " .. tostring(lineErr) end
             end
             return true
         end
 
         function session.stop()
             if isClosed then return true end
-            syncFromLive()
-            if store and store:isOpen() then
-                for k, v in pairs(state) do pcall(store.set, store, k, v) end
-                pcall(store.close, store)
+            stopStarted = true
+            if pp ~= nil then
+                local curPp = findProgress(Mod)
+                if curPp == nil then
+                    return false, "subsystem: BCS_PlayerProgressSubsystem is unavailable"
+                end
+                if not rawequal(curPp, pp) then
+                    return false, "subsystem: BCS_PlayerProgressSubsystem was replaced"
+                end
             end
-            local curPp = findProgress(Mod)
-            if curPp and snapshot then
-                if type(snapshot.level) == "number" then callMethod(curPp, "SetCurrentGameLevel", snapshot.level) end
-                if type(snapshot.round) == "number" then callMethod(curPp, "SetCurrentRoundIndex", snapshot.round) end
-                if type(snapshot.coins) == "number" then callMethod(curPp, "SetCoin", snapshot.coins) end
+            if not frozen then
+                if pp ~= nil then
+                    local coins, cerr = readNumber(pp, "GetCoin", "GetCoin")
+                    if not coins then return false, "freeze: " .. tostring(cerr) end
+                    local level, lerr = readNumber(pp, "GetCurrentGameLevel", "GetCurrentGameLevel")
+                    if not level then return false, "freeze: " .. tostring(lerr) end
+                    local round, rerr = readNumber(pp, "GetCurrentRoundIndex", "GetCurrentRoundIndex")
+                    if not round then return false, "freeze: " .. tostring(rerr) end
+                    state.coins = coins
+                    state.level = level
+                    state.round = round
+                end
+                frozen = true
             end
-            for i = #guards, 1, -1 do
-                pcall(guards[i])
+            if not persistDone then
+                if store and not storeClosed then
+                    local wasEnabled = m.enabled
+                    if wasEnabled == false then m.enabled = true end
+                    local lineOk, lineErr = true, nil
+                    for _, k in ipairs(STATE_FIELDS) do
+                        local sok, v, d = invoke(store, "set", k, state[k])
+                        local good, serr = storeResult(sok, v, d, "set " .. k)
+                        if not good then lineOk = false; lineErr = serr; break end
+                    end
+                    if lineOk then
+                        local sok, v, d = invoke(store, "save")
+                        local good, serr = storeResult(sok, v, d, "save")
+                        if not good then lineOk = false; lineErr = serr end
+                    end
+                    if wasEnabled == false then m.enabled = wasEnabled end
+                    if not lineOk then return false, "persist: " .. tostring(lineErr) end
+                end
+                persistDone = true
+            end
+            if snapshot ~= nil and pp ~= nil then
+                local errs = {}
+                for _, entry in ipairs(LIVE_FIELDS) do
+                    if not restoreDone[entry.field] then
+                        local ok, err = restoreFieldNow(entry)
+                        if ok then
+                            restoreDone[entry.field] = true
+                        else
+                            errs[#errs + 1] = entry.field .. ": " .. tostring(err)
+                        end
+                    end
+                end
+                if #errs > 0 then return false, "restore: " .. table.concat(errs, "; ") end
+            end
+            if not guardsDone then
+                local errs = {}
+                for i = #guards, 1, -1 do
+                    local g = guards[i]
+                    if not g.removed then
+                        local ok, err = removeGuard(g)
+                        if ok then
+                            g.removed = true
+                        else
+                            errs[#errs + 1] = g.path .. ": " .. tostring(err)
+                        end
+                    end
+                end
+                if #errs > 0 then return false, "guards: " .. table.concat(errs, "; ") end
+                guardsDone = true
+            end
+            if not closeDone then
+                if store and not storeClosed then
+                    local ok, err = closeStoreOnAbort(store)
+                    if not ok then return false, "close: " .. tostring(err) end
+                    storeClosed = true
+                end
+                closeDone = true
             end
             isClosed = true
-            if activeSession == session then activeSession = nil end
+            if P.active == session then
+                P.active = nil
+                P.activeOwner = nil
+                P.activeModId = nil
+                if pp ~= nil then
+                    if P.bySubsystem[pp] == session then P.bySubsystem[pp] = nil end
+                elseif P.noSubsystem == session then
+                    P.noSubsystem = nil
+                end
+            end
+            if cleanupEntry ~= nil then ownership.removeCleanup(m, cleanupEntry); cleanupEntry = nil end
             return true
         end
 
-        activeSession = session
-        ownership.defer(m, "modes session " .. sid, function()
-            if not isClosed then session.stop() end
-        end)
+        for _, entry in ipairs(storageCleanupEntries) do
+            ownership.removeCleanup(m, entry)
+        end
+        P.active = session
+        P.activeOwner = t
+        P.activeModId = modId
+        if pp ~= nil then P.bySubsystem[pp] = session else P.noSubsystem = session end
+        cleanupEntry = ownership.defer(m, "modes session " .. sid, function()
+            if isClosed then return true end
+            return session.stop()
+        end, { retryable = true })
 
         return session
     end

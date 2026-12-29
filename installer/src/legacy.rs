@@ -225,8 +225,19 @@ fn copy_path(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Read the names of DLLs in a PE file's import table. Returns an empty vector
 /// for anything that is not a readable PE image; the caller treats that as "no
 /// evidence" rather than guessing from the file name.
-fn pe_imports(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn pe_imports(bytes: &[u8]) -> Vec<String> {
     parse_pe_imports(bytes).unwrap_or_default()
+}
+
+pub(crate) fn pe_machine(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 0x40 || &bytes[..2] != b"MZ" {
+        return None;
+    }
+    let pe = u32_at(bytes, 0x3c)? as usize;
+    if pe.checked_add(24)? > bytes.len() || &bytes[pe..pe + 4] != b"PE\0\0" {
+        return None;
+    }
+    u16_at(bytes, pe + 4)
 }
 
 fn parse_pe_imports(bytes: &[u8]) -> Option<Vec<String>> {

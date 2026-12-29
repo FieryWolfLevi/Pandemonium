@@ -1,5 +1,7 @@
 # Dialogue, voice and reactions
 
+Runnable examples: [TextPack](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TextPack), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory).
+
 `Mod.dialogue` plays the game's dialogue lines, adds your own localized lines, replaces or redirects existing
 lines, reacts to battle events, picks weighted lines and shows subtitle-only messages. The game's own dialogue
 widget is used for the text, so the subtitle uses the game font and language settings.
@@ -251,3 +253,39 @@ it (also removed automatically when the mod is disabled).
 - `onFinished` is time-based until the game's dialogue delegates are exposed.
 - Subtitles are intended for the in-game dialogue widget; outside it they become toasts.
 - `soul` reactions need a game event or an explicit `emit` call on current game builds.
+
+## Lip-sync control
+
+`Mod.dialogue.lipSync(opts)` wraps the live `BCS_FamLipSyncComponent` (normally attached to the
+bartender as `BP_BT0000_C.FamLipSync`). Custom dialogue and voice mods can point the component at another
+`BCS_FamMouthDataAsset`, change its `MovieComponentName`, supply the material used by
+`SetTargetMaterial`, and call `ResetLipSync` to return the mouth to its idle frame.
+
+```lua
+local lip = Mod.dialogue.lipSync({
+    mouthTable = "/Game/Bacchus/Art/Character/Fam/Mouth/DA_FamMouthTable",
+    movieName = "PlaneMovie",
+    reset = true,
+})
+
+local state = Mod.dialogue.lipSyncState() -- { available, component, owner, movieName, mouthTable, clips, material }
+lip:update({ movieName = "PlaneMovie" })  -- apply more options and reset again
+lip:speak(0.8, 0.85)                      -- drive MouthVisible to 0.85 for 0.8s, then close it
+lip:setMouth(0)                           -- close the mouth immediately (0..1)
+lip:reset()                               -- ResetLipSync without changing the fields
+lip:stop()                                -- restore the previous MouthTable/MovieComponentName and reset
+```
+
+`BCS_FamLipSyncComponent` drives the target material's `MouthVisible` scalar while the game plays a
+voiced line. `handle:speak(seconds?, level?)` drives the same scalar for custom dialogue lines that do not
+go through the game's voice event (`seconds` default 0.5, `level` default 0.85), and returns the mouth to
+0 when the timer ends or the handle stops. `handle:setMouth(level)` sets it immediately for frame-by-frame
+custom lip-sync. Pass `material = mid` (a `MaterialInstanceDynamic` made from the Fam movie material) to
+drive a dedicated instance; without `material`, the component's current material is used.
+
+Only the fields still holding this mod's values are restored; if another owner changed `MouthTable` or
+`MovieComponentName` meanwhile, their change is left in place. Starting another `lipSync` supersedes the
+previous handle. The handle is cleaned up automatically when the mod is disabled. If the component is
+missing, a mouth-table asset cannot be loaded, or `ResetLipSync` fails, the call returns `nil, err` and
+rolls back fields it already changed. Lip-sync is a native mouth-material animation; the subtitles and
+voice playback themselves are unchanged.

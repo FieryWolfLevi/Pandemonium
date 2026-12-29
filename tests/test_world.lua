@@ -1145,7 +1145,311 @@ test("world: addInteractable shows a proximity prompt, fires once, and cleans up
         hooks[interactPath]()
         eq(calls, 1)
 
+        eq(g.world.removeInteractable(h.id), true)
+        eq(h.isEnabled(), false)
+        eq(g.world.removeInteractable("missing"), false)
         T.truthy(ownership.drain(m.cleanups))
         eq(select(2, g.world.addInteractable({ id = "x" })) ~= nil, true)
+    end)
+end)
+
+local function withProjector(pc, fn)
+    withGlobals({
+        FindFirstOf = function(cls)
+            if cls == "BCS_PlayerController" or cls == "PlayerController" then return pc end
+            return nil
+        end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+    }, function()
+        local m = { id = "ProjectTest", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        fn(g, m)
+    end)
+end
+
+test("world: projectToScreen adds viewport bounds without discarding native coordinates", function()
+    local calls = { project = 0, viewport = 0 }
+    local viewportW, viewportH = 640, 480
+    local lastWorld, lastScreen, lastRelative
+    local pc = obj("BP_PlayerController_MainGame_C")
+    pc.GetViewportSize = function(self, sx, sy)
+        calls.viewport = calls.viewport + 1
+        assert(sx == 0 and sy == 0, "viewport out params requested")
+        return nil, viewportW, viewportH
+    end
+    pc.ProjectWorldLocationToScreen = function(self, world, screen, relative)
+        calls.project = calls.project + 1
+        lastWorld, lastScreen, lastRelative = world, screen, relative
+        if world.X == -1 then return false, { X = 320, Y = 240 } end
+        if world.X == -2 then return false, { X = -12, Y = 650 } end
+        if world.X == -3 then return false, { X = 0, Y = 0 } end
+        return true, { X = world.X, Y = world.Y }
+    end
+
+    withProjector(pc, function(g)
+        local point = assert(g.world.projectToScreen(320, 240, 10))
+        eq(point.x, 320); eq(point.y, 240)
+        eq(point.onScreen, true); eq(point.inViewport, true)
+        eq(lastWorld.X, 320); eq(lastWorld.Y, 240); eq(lastWorld.Z, 10)
+        eq(lastScreen.X, 0); eq(lastScreen.Y, 0); eq(lastRelative, false)
+
+        local origin = assert(g.world.projectToScreen(0, 0, 0))
+        eq(origin.x, 0); eq(origin.y, 0)
+        eq(origin.onScreen, true); eq(origin.inViewport, true)
+        local nearEdge = assert(g.world.projectToScreen(639.5, 479.5, 0))
+        eq(nearEdge.onScreen, true); eq(nearEdge.inViewport, true)
+
+        local rightEdge = assert(g.world.projectToScreen(640, 100, 0))
+        eq(rightEdge.x, 640); eq(rightEdge.y, 100)
+        eq(rightEdge.onScreen, true); eq(rightEdge.inViewport, false)
+        local bottomEdge = assert(g.world.projectToScreen(100, 480, 0))
+        eq(bottomEdge.x, 100); eq(bottomEdge.y, 480)
+        eq(bottomEdge.onScreen, true); eq(bottomEdge.inViewport, false)
+        local leftOutside = assert(g.world.projectToScreen(-0.5, 10, 0))
+        eq(leftOutside.x, -0.5); eq(leftOutside.y, 10)
+        eq(leftOutside.onScreen, true); eq(leftOutside.inViewport, false)
+        local aboveOutside = assert(g.world.projectToScreen(10, -0.5, 0))
+        eq(aboveOutside.x, 10); eq(aboveOutside.y, -0.5)
+        eq(aboveOutside.onScreen, true); eq(aboveOutside.inViewport, false)
+        local forwardOff = assert(g.world.projectToScreen(900, 250, 0))
+        eq(forwardOff.x, 900); eq(forwardOff.y, 250)
+        eq(forwardOff.onScreen, true); eq(forwardOff.inViewport, false)
+
+        -- A false native result wins even when the output looks in-bounds.
+        local behindInBounds = assert(g.world.projectToScreen(-1, 0, 0))
+        eq(behindInBounds.x, 320); eq(behindInBounds.y, 240)
+        eq(behindInBounds.onScreen, false); eq(behindInBounds.inViewport, false)
+        local behindOffscreen = assert(g.world.projectToScreen(-2, 0, 0))
+        eq(behindOffscreen.x, -12); eq(behindOffscreen.y, 650)
+        eq(behindOffscreen.onScreen, false); eq(behindOffscreen.inViewport, false)
+        local behindOrigin = assert(g.world.projectToScreen(-3, 0, 0))
+        eq(behindOrigin.x, 0); eq(behindOrigin.y, 0)
+        eq(behindOrigin.onScreen, false); eq(behindOrigin.inViewport, false)
+
+        viewportW, viewportH = 1, 1
+        local tinyIn = assert(g.world.projectToScreen(0, 0, 0))
+        eq(tinyIn.onScreen, true); eq(tinyIn.inViewport, true)
+        local tinyOut = assert(g.world.projectToScreen(1, 0, 0))
+        eq(tinyOut.onScreen, true); eq(tinyOut.inViewport, false)
+
+        eq(calls.project, 13); eq(calls.viewport, 13)
+
+        local nilPoint, invalidErr = g.world.projectToScreen(0, 0, nil)
+        eq(nilPoint, nil); T.contains(invalidErr, "finite")
+        local nanPoint, nanErr = g.world.projectToScreen(0, 0, 0 / 0)
+        eq(nanPoint, nil); T.contains(nanErr, "finite")
+        local infPoint, infErr = g.world.projectToScreen(0, 1 / 0, 0)
+        eq(infPoint, nil); T.contains(infErr, "finite")
+        local ninfPoint, ninfErr = g.world.projectToScreen(0, 0, -1 / 0)
+        eq(ninfPoint, nil); T.contains(ninfErr, "finite")
+        eq(calls.project, 13); eq(calls.viewport, 13)
+    end)
+end)
+
+test("world: projectToScreen fails soft on invalid viewports and recovers", function()
+    local calls = { project = 0, viewport = 0 }
+    local pc = obj("BP_PlayerController_MainGame_C")
+    pc.ProjectWorldLocationToScreen = function(self, world)
+        calls.project = calls.project + 1
+        return true, { X = 12, Y = 34 }
+    end
+
+    withProjector(pc, function(g, m)
+        local function setGetter(getter)
+            setmetatable(pc, nil)
+            pc.GetViewportSize = getter
+        end
+        local function reject(setup, expected)
+            setup()
+            local beforeProject = calls.project
+            local point, err = g.world.projectToScreen(0, 0, 0)
+            eq(point, nil)
+            T.contains(err, "viewport")
+            if expected then T.contains(err, expected) end
+            eq(calls.project, beforeProject, "invalid viewport must not call native projection")
+        end
+
+        reject(function() setGetter(nil) end, "GetViewportSize")
+        reject(function() setGetter("640x480") end, "GetViewportSize")
+        reject(function()
+            pc.GetViewportSize = nil
+            setmetatable(pc, { __index = function(_, key)
+                if key == "GetViewportSize" then error("viewport getter boom") end
+            end })
+        end, "lookup failed")
+        reject(function()
+            setGetter(function()
+                calls.viewport = calls.viewport + 1
+                error("viewport call boom")
+            end)
+        end, "viewport call boom")
+        reject(function() setGetter(function() return nil end) end, "GetViewportSize")
+        reject(function() setGetter(function() return nil, 640 end) end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return "nope" end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, "640", 480 end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, {}, 480 end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, 0 / 0, 480 end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, 640, 1 / 0 end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, -1 / 0, 480 end)
+        end, "GetViewportSize")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, 0, 480 end)
+        end, "no active viewport")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, 640, 0 end)
+        end, "no active viewport")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, -640, 480 end)
+        end, "no active viewport")
+        reject(function()
+            setGetter(function() calls.viewport = calls.viewport + 1; return nil, 640, -480 end)
+        end, "no active viewport")
+
+        setGetter(function()
+            calls.viewport = calls.viewport + 1
+            return nil, 640, 480
+        end)
+        local recovered = assert(g.world.projectToScreen(0, 0, 0))
+        eq(recovered.x, 12); eq(recovered.y, 34)
+        eq(recovered.onScreen, true); eq(recovered.inViewport, true)
+        eq(calls.project, 1)
+
+        m.enabled = false
+        local disabled, disabledErr = g.world.projectToScreen(0, 0, 0)
+        eq(disabled, nil); T.contains(disabledErr, "disabled")
+    end)
+end)
+
+test("world: projectToScreen rejects malformed or nonfinite projection results and recovers", function()
+    local calls = { project = 0, viewport = 0 }
+    local pc = obj("BP_PlayerController_MainGame_C")
+    pc.GetViewportSize = function()
+        calls.viewport = calls.viewport + 1
+        return nil, 640, 480
+    end
+
+    withProjector(pc, function(g)
+        local function setProject(fn)
+            setmetatable(pc, nil)
+            pc.ProjectWorldLocationToScreen = fn
+        end
+        local function reject(setup, expected)
+            setProject(nil)
+            setmetatable(pc, nil)
+            setup()
+            local point, err = g.world.projectToScreen(0, 0, 0)
+            eq(point, nil)
+            T.contains(err, expected)
+        end
+
+        reject(function() end, "ProjectWorldLocationToScreen")
+        reject(function()
+            setProject(nil)
+            setmetatable(pc, { __index = function(_, key)
+                if key == "ProjectWorldLocationToScreen" then
+                    error("projection getter boom")
+                end
+            end })
+        end, "lookup failed")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1
+                error("projection call boom")
+            end)
+        end, "projection call boom")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return nil, { X = 10, Y = 20 } end)
+        end, "invalid result")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return "yes", { X = 10, Y = 20 } end)
+        end, "invalid result")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return true, nil end)
+        end, "no screen position")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return false, nil end)
+        end, "no screen position")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return true, {} end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function() calls.project = calls.project + 1; return true, { X = 10 } end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, { X = "10", Y = 20 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, { X = 0 / 0, Y = 20 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, { X = 10, Y = 1 / 0 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, { X = -1 / 0, Y = 20 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, { X = 10, Y = 0 / 0 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return false, { X = 0 / 0, Y = 20 }
+            end)
+        end, "invalid screen position")
+        reject(function()
+            setProject(function()
+                calls.project = calls.project + 1; return true, "not a vector"
+            end)
+        end, "invalid screen position")
+
+        setProject(function()
+            calls.project = calls.project + 1
+            return false, { X = 320, Y = 240 }
+        end)
+        local nativeFalse = assert(g.world.projectToScreen(0, 0, 0))
+        eq(nativeFalse.x, 320); eq(nativeFalse.y, 240)
+        eq(nativeFalse.onScreen, false); eq(nativeFalse.inViewport, false)
+
+        setProject(function()
+            calls.project = calls.project + 1
+            return true, { X = 10, Y = 20 }
+        end)
+        local recovered = assert(g.world.projectToScreen(0, 0, 0))
+        eq(recovered.x, 10); eq(recovered.y, 20)
+        eq(recovered.onScreen, true); eq(recovered.inViewport, true)
+    end)
+end)
+
+test("world: projectToScreen soft-fails without a player controller", function()
+    withGlobals({
+        FindFirstOf = function() return nil end,
+        FindAllOf = function() return {} end,
+        StaticFindObject = function() return nil end,
+    }, function()
+        local m = { id = "NoController", enabled = true, cleanups = {} }
+        local g = worldMod.forMod(m, {}, {})
+        local nilPoint, err = g.world.projectToScreen(0, 0, 0)
+        eq(nilPoint, nil); T.contains(err, "controller")
     end)
 end)

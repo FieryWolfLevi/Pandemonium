@@ -1,5 +1,7 @@
 # Audio and video
 
+Runnable examples: [MediaSwap](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/MediaSwap), [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
+
 `Mod.audio` plays sounds and voices; `Mod.media` redirects the game's video files to files shipped with your
 mod, and can skip the intro movie. Both APIs fail soft: engine problems are logged as `[media] ...` and the call
 returns `nil, err` (or `false, err`) instead of raising into the game.
@@ -158,3 +160,34 @@ future boot widgets.
   file, or `Mod.audio.replace` for a voice/sound only.
 - Audio files are decoded at runtime. Ship a compressed OGG/MP3/FLAC file for longer voices; WAV is simplest for
   short effects but is much larger.
+
+## Voice effect profiles
+
+`Mod.audio.voiceEffect(profile, fadeOrOpts?)` wraps `BCS_VoiceEffectSubsystem:SetVoiceEffect` so custom
+dialogue and voice mods can switch the native voice-filter profile (for example `"Abyss"`) and restore
+the previous profile later.
+
+```lua
+local fx = Mod.audio.voiceEffect("Abyss", { fade = 0.2 })
+local state = Mod.audio.voiceEffectState() -- { available, current, registered, loadedSubmixes }
+if state then Mod.log("voice filter: %s", tostring(state.current)) end
+fx:stop()                                   -- restores the previous profile, or clears the override
+
+Mod.audio.clearVoiceEffect(0.2)             -- ClearVoiceEffectOverride; returns true, { before, current }
+```
+
+`voiceEffect` reads `GetVoiceEffect()` back and returns `nil, err` if the profile was not accepted or the
+subsystem is unavailable (including an unreadable starting profile). Handles and mods that overlap on the
+same native subsystem instance are tracked in order, so stopping an older owner leaves a newer profile in
+place, stopping the newest owner restores the nearest surviving earlier owner's profile, and stopping the
+last owner restores the original profile (or clears the override when there was none). Owners using the
+same profile name are independent; a profile changed outside the API is observed by both handle state and
+`voiceEffectState()` and is preserved rather than overwritten, and replacing the subsystem instance does not
+redirect old handles to the new one. External-change detection relies on the profile name reported by
+`GetVoiceEffect()`: an external write of the same profile name already reported, or a write that changes away
+and back to the managed profile between API observations, is observationally indistinguishable and cannot be
+detected, so old handles may treat it as their own and restore the baseline. Handles are restored
+automatically when the mod is disabled, separately from explicit `stop()`/`restore()`. A failed restoration
+is reported and retires the uncertain ownership chain instead of restoring a stale profile later. The handle
+state is the native subsystem state; audible voice-filter output still requires an audio device and a playing
+voice line.

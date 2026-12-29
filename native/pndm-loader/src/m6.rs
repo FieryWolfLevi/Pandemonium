@@ -472,6 +472,7 @@ struct LiveServices {
     keys: RefCell<HashMap<u64, (String, Vec<String>)>>,
     audio: Arc<dyn pndm_lua::audio::Audio>,
     net: Arc<dyn pndm_lua::net::Net>,
+    bridge: Arc<dyn pndm_lua::bridge::Bridge>,
     update_paths: pndm_update::Paths,
 }
 
@@ -766,12 +767,18 @@ impl pndm_lua::net::Net for LiveNet {
 
 impl LiveServices {
     fn new(state: Rc<LiveState>, paths: &LoaderPaths) -> Self {
+        let state_file = paths.state();
+        let bridge = match std::fs::read_to_string(&state_file) {
+            Ok(text) => pndm_lua::bridge::LocalBridge::from_state_text(Some(&text)),
+            Err(_) => pndm_lua::bridge::LocalBridge::from_state_text(None),
+        };
         Self {
             state,
             hooks: RefCell::new(HashMap::new()),
             keys: RefCell::new(HashMap::new()),
             audio: Arc::new(LiveAudio::new()),
             net: Arc::new(LiveNet::new()),
+            bridge: Arc::new(bridge),
             update_paths: pndm_update::Paths::from_loader_dir(paths.loader_dir()),
         }
     }
@@ -3714,6 +3721,10 @@ impl Services for LiveServices {
         Some(self.net.clone())
     }
 
+    fn bridge(&self) -> Option<Arc<dyn pndm_lua::bridge::Bridge>> {
+        Some(self.bridge.clone())
+    }
+
     fn install_update(&self) -> Result<(), String> {
         pndm_update::stage_now(&self.update_paths, pndm_common::loader_version(), None)
     }
@@ -3910,6 +3921,12 @@ thread_local! {
     static IDLE_SWEEP_COOLDOWN: Cell<u32> = const { Cell::new(0) };
 }
 
+/// Tick observer start: begin one shared bridge work-budget epoch before
+/// queued jobs, timers, deferred callbacks, `pump_net()` and `pump_bridge()`.
+extern "system" fn begin_tick_lua() {
+    pndm_lua::begin_tick();
+}
+
 /// Tick observer: advance the incremental reflection indexes and run Lua
 /// callbacks that were deferred until after the active Lua entry.
 extern "system" fn drain_deferred_lua() {
@@ -3936,6 +3953,7 @@ extern "system" fn drain_deferred_lua() {
     }
     pndm_lua::drain_deferred();
     pndm_lua::pump_net();
+    pndm_lua::pump_bridge();
 }
 
 /// Start the native host for `discovery` on the game thread and wait for the
@@ -4067,6 +4085,18 @@ pub fn run(
         function_layouts: RefCell::new(HashMap::new()),
     });
     let services = Arc::new(LiveServices::new(state, paths));
+    if let Some(status) = services.bridge().map(|bridge| bridge.status()) {
+        if status.enabled {
+            match &status.reason {
+                Some(reason) => log.log(&format!("H08: local bridge unavailable: {reason}")),
+                None => log.log(&format!(
+                    "H08: local bridge listening on 127.0.0.1:{}",
+                    status.port.unwrap_or(0)
+                )),
+            }
+        }
+    }
+    pndm_hook::set_begin_tick_hook(begin_tick_lua as *const () as usize);
     pndm_hook::set_tick_hook(drain_deferred_lua as *const () as usize);
     if let Err(error) = start(services, paths, &discovery, preloaded_sources, log) {
         log.log(&format!("M6: {error}"));

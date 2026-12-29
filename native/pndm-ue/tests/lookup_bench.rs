@@ -456,7 +456,16 @@ fn outer_rename_invalidates_cached_path_and_reconciles_descendant() {
         reflection.find_object_by_path("RootWidget.ObjectProperty"),
         Some(ObjPtr::from_raw(child))
     );
+    assert_eq!(
+        reflection.path_name(ObjPtr::from_raw(child)).as_deref(),
+        Some("RootWidget.ObjectProperty")
+    );
     live.0.borrow_mut().put_u32(parent + 0x18, BENCH_ACTOR);
+    // No lookup, cache clear or index advancement between mutation and read.
+    assert_eq!(
+        reflection.path_name(ObjPtr::from_raw(child)).as_deref(),
+        Some("BenchActor.ObjectProperty")
+    );
     assert_eq!(
         reflection.find_object_by_path("RootWidget.ObjectProperty"),
         None
@@ -467,6 +476,799 @@ fn outer_rename_invalidates_cached_path_and_reconciles_descendant() {
     assert_eq!(
         reflection.find_object_by_path("BenchActor.ObjectProperty"),
         Some(ObjPtr::from_raw(child))
+    );
+}
+
+fn h34_chain_scene() -> (Live, Names) {
+    let (mut memory, names) = benchmark_scene_sized(100);
+    let grandparent = object_addr(39);
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let other = object_addr(42);
+    let sibling = object_addr(43);
+
+    memory.put_object(grandparent, CLASS, TARGET_CLASS);
+    memory.put_object(parent, ROOT_WIDGET, TARGET_CLASS);
+    memory.put_object(child, OBJECT_PROPERTY, TARGET_CLASS);
+    memory.put_object(other, BENCH_ACTOR, TARGET_CLASS);
+    memory.put_object(sibling, BENCH_ACTOR, TARGET_CLASS);
+
+    memory.put_u64(parent + 0x20, grandparent as u64);
+    memory.put_u64(child + 0x20, parent as u64);
+    memory.put_u64(sibling + 0x20, parent as u64);
+
+    (Live(std::cell::RefCell::new(memory)), names)
+}
+
+fn h34_path<M: Memory, S: NameSource>(
+    reflection: &mut Reflection<'_, M, S>,
+    address: usize,
+    expected: Option<&str>,
+) {
+    assert_eq!(
+        reflection.path_name(ObjPtr::from_raw(address)).as_deref(),
+        expected,
+        "unexpected path for object at {address:#x}"
+    );
+}
+
+fn h34_reconcile<M: Memory, S: NameSource>(reflection: &mut Reflection<'_, M, S>) {
+    // Same small-fixture reconciliation allowance as the existing tests.  This is
+    // not a production-time discovery guarantee.
+    for _ in 0..20 {
+        reflection.advance_indexes(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn h34_grandparent_rename_invalidates_children_and_cached_ancestors() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let grandparent = object_addr(39);
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let sibling = object_addr(43);
+
+    let old = "Class.RootWidget.ObjectProperty";
+    let new = "BenchActor.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+
+    h34_path(&mut reflection, grandparent, Some("Class"));
+    h34_path(&mut reflection, parent, Some("Class.RootWidget"));
+    h34_path(&mut reflection, child, Some(old));
+    h34_path(
+        &mut reflection,
+        sibling,
+        Some("Class.RootWidget.BenchActor"),
+    );
+
+    live.0.borrow_mut().put_u32(grandparent + 0x18, BENCH_ACTOR);
+
+    // Neither the child nor its immediate parent changed.  No index
+    // advancement happens before these reads.
+    h34_path(&mut reflection, child, Some(new));
+
+    // Independently refreshing ancestors must not hide a stale sibling.
+    h34_path(&mut reflection, grandparent, Some("BenchActor"));
+    h34_path(&mut reflection, parent, Some("BenchActor.RootWidget"));
+    h34_path(
+        &mut reflection,
+        sibling,
+        Some("BenchActor.RootWidget.BenchActor"),
+    );
+
+    assert_eq!(reflection.find_object_by_path(old), None);
+    if let Some(found) = reflection.find_object_by_path(new) {
+        assert_eq!(found, ObjPtr::from_raw(child));
+    }
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(new),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+#[test]
+fn h34_direct_rename_replaces_only_the_changed_component() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+    let new = "Class.RootWidget.Class";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    live.0.borrow_mut().put_u32(child + 0x18, CLASS);
+
+    h34_path(&mut reflection, child, Some(new));
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(new),
+        Some(ObjPtr::from_raw(child))
+    );
+
+    live.0.borrow_mut().put_u32(child + 0x18, OBJECT_PROPERTY);
+    h34_path(&mut reflection, child, Some(old));
+}
+
+#[test]
+fn h34_direct_and_ancestor_reparent_follow_live_links() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let other = object_addr(42);
+
+    let original = "Class.RootWidget.ObjectProperty";
+    let direct = "BenchActor.ObjectProperty";
+    let indirect = "BenchActor.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(original),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(original));
+
+    live.0.borrow_mut().put_u64(child + 0x20, other as u64);
+
+    h34_path(&mut reflection, child, Some(direct));
+    assert_eq!(reflection.find_object_by_path(original), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(direct),
+        Some(ObjPtr::from_raw(child))
+    );
+
+    live.0.borrow_mut().put_u64(child + 0x20, parent as u64);
+    h34_path(&mut reflection, child, Some(original));
+
+    // Prime the parent independently before changing its outer.
+    h34_path(&mut reflection, parent, Some("Class.RootWidget"));
+
+    live.0.borrow_mut().put_u64(parent + 0x20, other as u64);
+
+    h34_path(&mut reflection, child, Some(indirect));
+    assert_eq!(reflection.find_object_by_path(direct), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(indirect),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+#[test]
+fn h34_detached_ancestor_removes_the_old_prefix_immediately() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+    let new = "RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    live.0.borrow_mut().put_u64(parent + 0x20, 0);
+
+    h34_path(&mut reflection, child, Some(new));
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(new),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+struct H34NameFault {
+    inner: Live,
+    blocked: std::cell::Cell<Option<usize>>,
+}
+
+impl Memory for H34NameFault {
+    fn read_into(&self, addr: usize, buf: &mut [u8]) -> bool {
+        let Some(end) = addr.checked_add(buf.len()) else {
+            return false;
+        };
+
+        if let Some(object) = self.blocked.get() {
+            let name_start = object + 0x18;
+            let name_end = object + 0x20;
+            if addr < name_end && end > name_start {
+                return false;
+            }
+        }
+
+        self.inner.read_into(addr, buf)
+    }
+}
+
+#[test]
+fn h34_unreadable_ancestor_does_not_reuse_its_old_rendered_path() {
+    let (live, names) = h34_chain_scene();
+    let memory = H34NameFault {
+        inner: live,
+        blocked: std::cell::Cell::new(None),
+    };
+
+    let mut reflection = Reflection::new(ObjectArray::new(&memory, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let grandparent = object_addr(39);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    memory.blocked.set(Some(grandparent));
+
+    // The old full path must not be supplied by the memo.
+    assert_ne!(
+        reflection.path_name(ObjPtr::from_raw(child)).as_deref(),
+        Some(old)
+    );
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    // A failed traversal must not poison later successful reads.
+    memory.blocked.set(None);
+    h34_path(&mut reflection, child, Some(old));
+}
+
+fn h34_read_pointer(memory: &Flat, addr: usize) -> usize {
+    let mut bytes = [0u8; 8];
+    assert!(
+        memory.read_into(addr, &mut bytes),
+        "missing fixture pointer at {addr:#x}"
+    );
+    usize::try_from(u64::from_le_bytes(bytes)).expect("fixture pointer fits usize")
+}
+
+fn h34_slot_object_address(memory: &Flat, index: u32) -> usize {
+    let chunk_table = h34_read_pointer(memory, GU + LAYOUT.objects_offset as usize);
+    let chunk_index = index / CHUNK_SIZE;
+    let within_chunk = index % CHUNK_SIZE;
+
+    let chunk = h34_read_pointer(memory, chunk_table + chunk_index as usize * 8);
+
+    chunk + within_chunk as usize * LAYOUT.item_size as usize + LAYOUT.object_offset as usize
+}
+
+#[test]
+fn h34_same_address_reuse_does_not_preserve_an_ancestor_path() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+
+    let old = "Class.RootWidget.ObjectProperty";
+    let new = "BenchActor.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    // Rebuild the synthetic object at the same address.  put_object also
+    // resets its OuterPrivate to null.
+    live.0
+        .borrow_mut()
+        .put_object(parent, BENCH_ACTOR, TARGET_CLASS);
+
+    h34_path(&mut reflection, child, Some(new));
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(new),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+#[test]
+fn h34_reused_slot_rejects_the_previous_object_pointer() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let child_index = 41;
+    let old_child = object_addr(child_index);
+    let replacement = 0x2000_0000usize;
+    let parent = object_addr(40);
+
+    let path = "Class.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(path),
+        Some(ObjPtr::from_raw(old_child))
+    );
+    h34_path(&mut reflection, old_child, Some(path));
+
+    {
+        let mut memory = live.0.borrow_mut();
+        let object_field = h34_slot_object_address(&memory, child_index);
+
+        assert_eq!(h34_read_pointer(&memory, object_field), old_child);
+
+        // A separate mapped region, not another live object-array slot.
+        memory.map(replacement, STRIDE);
+        memory.put_object(replacement, OBJECT_PROPERTY, TARGET_CLASS);
+        memory.put_u64(replacement + 0x20, parent as u64);
+        memory.put_u64(object_field, replacement as u64);
+    }
+
+    assert_eq!(
+        reflection.get(child_index),
+        Some(ObjPtr::from_raw(replacement))
+    );
+
+    // Both objects have the same readable name and outer.  The slot pointer
+    // check, not path equality, must reject the old cached candidate.
+    assert_ne!(
+        reflection.find_object_by_path(path),
+        Some(ObjPtr::from_raw(old_child))
+    );
+
+    h34_path(&mut reflection, replacement, Some(path));
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(path),
+        Some(ObjPtr::from_raw(replacement))
+    );
+}
+
+#[test]
+fn h34_removed_ancestor_slot_and_detachment_reconcile_the_descendant() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let grandparent_index = 39;
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+    let new = "RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    {
+        let mut memory = live.0.borrow_mut();
+        let object_field = h34_slot_object_address(&memory, grandparent_index);
+        memory.put_u64(object_field, 0);
+        memory.put_u64(parent + 0x20, 0);
+    }
+
+    // First reflection operation after removal and detachment.
+    h34_path(&mut reflection, child, Some(new));
+
+    assert_eq!(reflection.get(grandparent_index), None);
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(new),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+#[test]
+fn h34_unrenderable_ancestor_name_fails_without_poisoning_the_memo() {
+    let (live, names) = h34_chain_scene();
+
+    let invalid_name = u32::MAX;
+    assert!(!names.0.contains_key(&invalid_name));
+
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    live.0.borrow_mut().put_u32(parent + 0x18, invalid_name);
+
+    h34_path(&mut reflection, child, None);
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    live.0.borrow_mut().put_u32(parent + 0x18, ROOT_WIDGET);
+    h34_path(&mut reflection, child, Some(old));
+}
+
+#[test]
+fn h34_name_number_change_revalidates_the_component_memo() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+    let numbered = "Class.RootWidget_0.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    {
+        let mut memory = live.0.borrow_mut();
+        memory.put_u32(parent + 0x18, ROOT_WIDGET);
+        memory.put_u32(parent + 0x1c, 1);
+    }
+
+    h34_path(&mut reflection, child, Some(numbered));
+
+    live.0.borrow_mut().put_u32(parent + 0x1c, 0);
+    h34_path(&mut reflection, child, Some(old));
+}
+
+#[test]
+fn h34_cached_descendant_cannot_hide_a_new_outer_cycle() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let grandparent = object_addr(39);
+    let parent = object_addr(40);
+    let child = object_addr(41);
+    let old = "Class.RootWidget.ObjectProperty";
+
+    assert_eq!(
+        reflection.find_object_by_path(old),
+        Some(ObjPtr::from_raw(child))
+    );
+    h34_path(&mut reflection, child, Some(old));
+
+    // Before: child -> parent -> grandparent -> null
+    // After:  child -> parent -> grandparent -> parent -> ...
+    live.0
+        .borrow_mut()
+        .put_u64(grandparent + 0x20, parent as u64);
+
+    h34_path(&mut reflection, child, None);
+    h34_path(&mut reflection, parent, None);
+    assert_eq!(reflection.find_object_by_path(old), None);
+
+    live.0.borrow_mut().put_u64(grandparent + 0x20, 0);
+
+    h34_path(&mut reflection, child, Some(old));
+}
+
+#[test]
+fn h34_self_outer_preserves_the_existing_terminal_convention() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let parent = object_addr(40);
+    let child = object_addr(41);
+
+    h34_path(
+        &mut reflection,
+        child,
+        Some("Class.RootWidget.ObjectProperty"),
+    );
+
+    live.0.borrow_mut().put_u64(parent + 0x20, parent as u64);
+
+    h34_path(&mut reflection, child, Some("RootWidget.ObjectProperty"));
+    h34_path(&mut reflection, parent, Some("RootWidget"));
+
+    live.0.borrow_mut().put_u64(child + 0x20, child as u64);
+
+    h34_path(&mut reflection, child, Some("ObjectProperty"));
+}
+
+#[test]
+fn h34_slot_churn_alternates_live_identity_without_stale_paths() {
+    let (live, names) = h34_chain_scene();
+    let mut reflection = Reflection::new(ObjectArray::new(&live, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let child_index = 41;
+    let child = object_addr(child_index);
+    let parent = object_addr(40);
+    let replacement = 0x2100_0000usize;
+    let path = "Class.RootWidget.ObjectProperty";
+
+    {
+        let mut memory = live.0.borrow_mut();
+        memory.map(replacement, STRIDE);
+        memory.put_object(replacement, OBJECT_PROPERTY, TARGET_CLASS);
+        memory.put_u64(replacement + 0x20, parent as u64);
+    }
+
+    let object_field = h34_slot_object_address(&live.0.borrow(), child_index);
+
+    for turn in 0..30 {
+        let selected = match turn % 4 {
+            3 => None,
+            0 | 2 => Some(child),
+            _ => Some(replacement),
+        };
+        live.0
+            .borrow_mut()
+            .put_u64(object_field, selected.unwrap_or(0) as u64);
+        h34_reconcile(&mut reflection);
+
+        match selected {
+            Some(object) => {
+                assert_eq!(
+                    reflection.find_object_by_path(path),
+                    Some(ObjPtr::from_raw(object))
+                );
+                h34_path(&mut reflection, object, Some(path));
+            }
+            None => assert_eq!(reflection.find_object_by_path(path), None),
+        }
+    }
+
+    // Restore the original live object and verify normal path lookup again.
+    live.0.borrow_mut().put_u64(object_field, child as u64);
+    h34_reconcile(&mut reflection);
+    assert_eq!(
+        reflection.find_object_by_path(path),
+        Some(ObjPtr::from_raw(child))
+    );
+}
+
+#[test]
+fn h34_acyclic_depth_limit_is_not_bypassed_by_warm_ancestors() {
+    let (mut memory, names) = benchmark_scene_sized(4096);
+
+    // Each additional object is a child of the previous one.  Querying
+    // progressively deeper objects intentionally primes every shorter path.
+    for index in 2..4096 {
+        let object = object_addr(index);
+        memory.put_object(object, ROOT_WIDGET, TARGET_CLASS);
+        if index > 2 {
+            memory.put_u64(object + 0x20, object_addr(index - 1) as u64);
+        }
+    }
+
+    let mut reflection = Reflection::new(ObjectArray::new(&memory, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let mut last_valid = None;
+    let mut first_rejected = None;
+
+    for index in 2..4096 {
+        let object = ObjPtr::from_raw(object_addr(index));
+
+        match reflection.path_name(object) {
+            Some(path) => {
+                assert_eq!(path.split('.').count(), (index - 1) as usize);
+                last_valid = Some(index);
+            }
+            None => {
+                first_rejected = Some(index);
+                break;
+            }
+        }
+    }
+
+    let last_valid = last_valid.expect("a single root should be readable");
+    let first_rejected =
+        first_rejected.expect("fixture must exceed the configured outer depth limit");
+
+    assert_eq!(first_rejected, last_valid + 1);
+
+    assert!(reflection
+        .path_name(ObjPtr::from_raw(object_addr(last_valid)))
+        .is_some());
+
+    // A successful read of the shorter chain cannot validate the extra node.
+    assert!(reflection
+        .path_name(ObjPtr::from_raw(object_addr(first_rejected)))
+        .is_none());
+}
+
+fn h34_depth_workload(
+    mut memory: Flat,
+    names: Names,
+    scene: &str,
+    depth: u32,
+    siblings: u32,
+    rounds: u32,
+) {
+    use std::hint::black_box;
+
+    assert!(depth >= 1);
+    assert!(siblings >= 1);
+
+    let root_index = 10;
+    let leaf_start = 40;
+
+    assert!(
+        root_index + depth <= leaf_start,
+        "ancestor and sibling fixtures must not overlap"
+    );
+
+    // depth includes the leaf itself.
+    for offset in 0..depth - 1 {
+        let node = object_addr(root_index + offset);
+        memory.put_object(node, ROOT_WIDGET, TARGET_CLASS);
+        if offset > 0 {
+            memory.put_u64(node + 0x20, object_addr(root_index + offset - 1) as u64);
+        }
+    }
+
+    for offset in 0..siblings {
+        let leaf = object_addr(leaf_start + offset);
+        memory.put_object(leaf, OBJECT_PROPERTY, TARGET_CLASS);
+        if depth > 1 {
+            memory.put_u64(leaf + 0x20, object_addr(root_index + depth - 2) as u64);
+        }
+    }
+
+    let measured = Measured {
+        inner: &memory,
+        reads: std::cell::Cell::new(0),
+    };
+
+    // No layouts/index build here: this measures direct path rendering from an
+    // unprimed memo, then repeated calls on the same warm Reflection.
+    let mut reflection = Reflection::new(ObjectArray::new(&measured, GU, LAYOUT), names);
+
+    let mut expected = "RootWidget.".repeat((depth - 1) as usize);
+    expected.push_str("ObjectProperty");
+
+    // Separate cold construction and sibling prefix reuse from warm reads.
+    measured.reads.set(0);
+    let cold_started = Instant::now();
+
+    for offset in 0..siblings {
+        let leaf = ObjPtr::from_raw(object_addr(leaf_start + offset));
+        let result = reflection.path_name(leaf);
+        assert_eq!(result.as_deref(), Some(expected.as_str()));
+        black_box(result);
+    }
+
+    let cold_elapsed = cold_started.elapsed();
+    let cold_reads = measured.reads.get();
+
+    measured.reads.set(0);
+    let warm_started = Instant::now();
+    let mut output_bytes = 0usize;
+
+    for _ in 0..rounds {
+        for offset in 0..siblings {
+            let leaf = ObjPtr::from_raw(object_addr(leaf_start + offset));
+            let result =
+                black_box(reflection.path_name(black_box(leaf))).expect("warm path must resolve");
+            output_bytes += result.len();
+            black_box(result);
+        }
+    }
+
+    let warm_elapsed = warm_started.elapsed();
+    let warm_reads = measured.reads.get();
+    let calls = rounds as usize * siblings as usize;
+
+    assert_eq!(output_bytes, calls * expected.len());
+
+    eprintln!(
+        "H34 scene={scene} depth={depth} siblings={siblings} \
+         cold_calls={siblings} cold_elapsed={cold_elapsed:?} \
+         cold_reads={cold_reads} warm_calls={calls} \
+         warm_elapsed={warm_elapsed:?} warm_reads={warm_reads} \
+         warm_reads_per_call={:.3} output_bytes={output_bytes}",
+        warm_reads as f64 / calls as f64
+    );
+
+    // Deliberately generous relative to a name/outer walk.  Detect a
+    // regression to walking the object array, not a specific accessor ABI.
+    assert!(
+        warm_reads <= calls * (depth as usize * 32 + 32),
+        "warm path calls used too many memory reads: \
+         depth={depth}, calls={calls}, reads={warm_reads}"
+    );
+}
+
+#[test]
+#[ignore = "manual H34 release-mode path-cost comparison"]
+fn h34_path_cost_comparison() {
+    for depth in [1, 2, 4, 8, 16] {
+        for siblings in [1, 32] {
+            let (memory, names) = benchmark_scene_sized(100);
+            h34_depth_workload(memory, names, "100", depth, siblings, 2_000);
+
+            let (memory, names) = benchmark_scene();
+            h34_depth_workload(memory, names, "200k", depth, siblings, 2_000);
+        }
+    }
+}
+
+#[test]
+fn h34_warm_positive_path_lookup_does_not_scan_the_world() {
+    let (mut memory, names) = benchmark_scene();
+
+    let grandparent = object_addr(39);
+    let parent = object_addr(40);
+    let child = object_addr(41);
+
+    memory.put_object(grandparent, CLASS, TARGET_CLASS);
+    memory.put_object(parent, ROOT_WIDGET, TARGET_CLASS);
+    memory.put_object(child, OBJECT_PROPERTY, TARGET_CLASS);
+    memory.put_u64(parent + 0x20, grandparent as u64);
+    memory.put_u64(child + 0x20, parent as u64);
+
+    let measured = Measured {
+        inner: &memory,
+        reads: std::cell::Cell::new(0),
+    };
+
+    let mut reflection = Reflection::new(ObjectArray::new(&measured, GU, LAYOUT), names)
+        .with_layouts(Layouts::default());
+
+    let path = "Class.RootWidget.ObjectProperty";
+
+    // Exclude initial index construction from the warm measurement.
+    assert_eq!(
+        reflection.find_object_by_path(path),
+        Some(ObjPtr::from_raw(child))
+    );
+
+    measured.reads.set(0);
+    let started = Instant::now();
+
+    for _ in 0..100 {
+        assert_eq!(
+            reflection.find_object_by_path(path),
+            Some(ObjPtr::from_raw(child))
+        );
+    }
+
+    let elapsed = started.elapsed();
+    let reads = measured.reads.get();
+
+    eprintln!("H34 warm positive lookups=100 elapsed={elapsed:?} reads={reads}");
+
+    assert!(
+        reads < 50_000,
+        "warm positive path lookups appear to scan the object array"
     );
 }
 

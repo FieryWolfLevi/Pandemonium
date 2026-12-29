@@ -84,8 +84,10 @@ class SlugTests(unittest.TestCase):
     def test_template_aliases(self) -> None:
         self.assertEqual(create_mod.normalize_template("lua"), "basic")
         self.assertEqual(create_mod.normalize_template("Language"), "language")
+        self.assertEqual(create_mod.normalize_template("drinks"), "drink")
+        self.assertEqual(create_mod.normalize_template("custom-drink"), "drink")
         with self.assertRaises(ValueError):
-            create_mod.normalize_template("drinks")
+            create_mod.normalize_template("bogus")
 
 
 class SetupTests(unittest.TestCase):
@@ -974,6 +976,80 @@ class CreateModTests(unittest.TestCase):
             self.assertIn("greeting", strings)
             self.assertIn("Mod.lang.t", (mod_dir / "main.lua").read_text())
 
+    def test_starter_minimum_versions_and_generated_guards(self) -> None:
+        inventory = json.loads((ROOT / "api" / "inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(create_mod.STARTER_MIN_LOADER, inventory["starters"]["workspace.basic"]["minimumLoader"])
+        self.assertEqual(create_mod.DRINK_MIN_LOADER, inventory["starters"]["workspace.drink"]["minimumLoader"])
+        self.assertEqual(create_mod.STARTER_MIN_LOADER, "1.1.0")
+        self.assertEqual(create_mod.DRINK_MIN_LOADER, "1.3.0")
+        basic = create_mod.basic_main("Demo")
+        language = create_mod.language_main("Demo")
+        drink = create_mod.drink_main("Demo", drink_id=2001, effect=False)
+        for text in (basic, language):
+            self.assertNotIn("requireFeature", text)
+        self.assertIn("Compatibility: needs PandemoniumLoader 1.3.0 or newer", drink)
+        self.assertIn("Mod.requireFeature", drink)
+        self.assertIn("Mod.addDrink", drink)
+        self.assertIn("Mod.battle.modifyGlass", drink)
+        self.assertIn(create_mod.UPGRADE_URL, drink)
+
+        # Older 1.4.0 hosts lack Mod.requireFeature/addDrink/battle: the generated drink starter
+        # logs the actionable upgrade message and stops before calling the absent APIs.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "drink.lua"
+            script.write_text(drink, encoding="utf-8")
+            driver = r'''
+local messages = {}
+local function append(fmt, ...)
+    if select("#", ...) > 0 then messages[#messages + 1] = string.format(fmt, ...)
+    else messages[#messages + 1] = tostring(fmt) end
+end
+PNDM = { version = "1.1.0" }
+Mod = {
+    apiVersion = "1.4.0",
+    log = setmetatable({ error = append, warn = append, info = append }, { __call = function(_, ...) append(...) end }),
+    game = { drinks = { modify = function() error("must not reach the newer call") end } },
+}
+assert(loadfile(arg[1]))()
+print(table.concat(messages, "\n"))
+'''
+            result = subprocess.run(["lua", "-", str(script)], input=driver, text=True,
+                                    capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Mod.addDrink needs PandemoniumLoader 1.3.0 or newer", result.stdout)
+            self.assertIn("this loader is 1.1.0", result.stdout)
+            self.assertIn("Update PandemoniumLoader:", result.stdout)
+            self.assertIn("https://github.com/FieryWolfLevi/Pandemonium/releases", result.stdout)
+
+            # A newer host with the feature check continues past the guard.
+            newer = r'''
+PNDM = { version = "1.3.0" }
+local added, placed, handlers = false, 0, {}
+Mod = {
+    apiVersion = "1.5.0",
+    log = setmetatable({ error = function(_, fmt, ...) error("unexpected guard error: " .. tostring(fmt)) end,
+        warn = function() end, info = function() end }, { __call = function() end }),
+    requireFeature = function(id)
+        return id == "Mod.addDrink" or id == "Mod.battle.modifyGlass", nil
+    end,
+    addDrink = function() added = true; return true end,
+    game = {
+        loadData = function() return { drinks = { { id = 2001, name = "Demo", alcohol = 5 } } } end,
+        on = function(event, fn) handlers[event] = fn; return function() end end,
+    },
+    battle = { modifyGlass = function() placed = placed + 1; return true end },
+    delay = function(_, seconds, fn) fn() end,
+}
+assert(loadfile(arg[1]))()
+assert(added, "drink must be registered through Mod.addDrink")
+assert(type(handlers.phase) == "function")
+handlers.phase("PlayDrinkToBoard")
+assert(placed == 3, "expected three glass placements")
+'''
+            result = subprocess.run(["lua", "-", str(script)], input=newer, text=True,
+                                    capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_invalid_id_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             result = run(
@@ -999,6 +1075,1025 @@ class CreateModTests(unittest.TestCase):
             self.assertNotEqual(second.returncode, 0)
             third = run("create-mod", "--root", tmp, "--yes", "--name", "Twice", "--force")
             self.assertEqual(third.returncode, 0, third.stderr)
+
+
+class DrinkStarterTests(unittest.TestCase):
+    DRINKS_SCHEMA = ROOT / "api" / "drinks.schema.json"
+
+    def assert_valid_manifest(self, manifest: dict, folder_name: str) -> None:
+        if Draft7Validator is not None:
+            errors = list(Draft7Validator(json.loads(MOD_SCHEMA.read_text())).iter_errors(manifest))
+            self.assertEqual(errors, [])
+        else:
+            self.assertEqual(manifest["format"], 1)
+            self.assertRegex(manifest["id"], r"^[A-Za-z0-9_]+$")
+            self.assertEqual(manifest["id"], folder_name)
+            self.assertTrue(manifest["name"])
+            self.assertTrue(manifest["version"])
+            for setting in manifest.get("settings", []):
+                self.assertIn(setting["type"], ("bool", "number", "choice", "key", "string"))
+
+    def _png(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"original-test-art")
+        return path
+
+    def assert_valid_drinks(self, value: object) -> None:
+        if Draft7Validator is not None:
+            errors = list(
+                Draft7Validator(json.loads(self.DRINKS_SCHEMA.read_text())).iter_errors(value)
+            )
+            self.assertEqual(errors, [])
+        else:
+            items = value["drinks"] if isinstance(value, dict) else value
+            self.assertTrue(items)
+            for item in items:
+                self.assertGreaterEqual(item["id"], 1000)
+                self.assertLessEqual(item["id"], 99999)
+                self.assertTrue(item["name"])
+
+    def test_drink_mod_noninteractive_generates_clean_valid_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            art = self._png(Path(tmp) / "my_bottle.png")
+            result = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Frosty Fizz",
+                "--id",
+                "Frosty_Fizz",
+                "--author",
+                "Tester",
+                "--game-version",
+                "1.0.1",
+                "--description",
+                "A cold custom drink.",
+                "--template",
+                "drink",
+                "--drink-name",
+                "Frosty Fizz",
+                "--drink-alcohol",
+                "7",
+                "--drink-id",
+                "2301",
+                "--drink-art",
+                str(art),
+                "--drink-effect",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mod_dir = root / "mods" / "Frosty_Fizz"
+            manifest = json.loads((mod_dir / "mod.json").read_text())
+            self.assert_valid_manifest(manifest, "Frosty_Fizz")
+            self.assertEqual(manifest["api"], "^1.4")
+            self.assertEqual(manifest["game"], "1.0.1")
+            self.assertEqual(manifest["description"], "A cold custom drink.")
+            self.assertNotIn("settings", manifest)
+            self.assertEqual(manifest["lua"], "main.lua")
+
+            drinks_text = (mod_dir / "drinks.json").read_text(encoding="utf-8")
+            drinks = json.loads(drinks_text)
+            self.assert_valid_drinks(drinks)
+            self.assertEqual(
+                drinks,
+                {
+                    "drinks": [
+                        {
+                            "id": 2301,
+                            "name": "Frosty Fizz",
+                            "alcohol": 7,
+                            "icon": "art/my_bottle.png",
+                        }
+                    ]
+                },
+            )
+            for boilerplate in ('"template"', '"tp"', '"special"', '"unlock"'):
+                self.assertNotIn(boilerplate, drinks_text)
+            self.assertEqual(
+                (mod_dir / "art" / "my_bottle.png").read_bytes(), art.read_bytes()
+            )
+
+            main = (mod_dir / "main.lua").read_text(encoding="utf-8")
+            self.assertIn('Mod.game.loadData("drinks.json")', main)
+            self.assertIn("Mod.addDrink(drink)", main)
+            self.assertIn("local DRINK_ID = 2301", main)
+            self.assertIn('Mod.game.on("phase"', main)
+            self.assertIn("for index = 1, 3 do", main)
+            self.assertIn("Mod.battle.modifyGlass(index, { drinkId = DRINK_ID })", main)
+            self.assertIn("Mod.delay(0.15", main)
+            self.assertIn('Mod.game.on("drink"', main)
+            self.assertIn("Mod.ui.toast", main)
+            self.assertIn(create_mod.CONSUME_HANDLER, main)
+            self.assertNotIn("template = 20", main)
+            self.assertNotIn('"template"', main)
+
+            readme = (mod_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("<game>/Mods/Frosty_Fizz/mod.json", readme)
+            self.assertIn("PandemoniumLoader 1.3.0 or newer", readme)
+            self.assertIn("Mod API `^1.4`", readme)
+            self.assertIn("Enable steps", readme)
+            self.assertIn("first glass", readme)
+            self.assertIn("Ctrl+R", readme)
+            self.assertIn("new battle", readme)
+            self.assertIn("restart", readme)
+            self.assertIn("not globally unique", readme)
+            self.assertIn("1000 to 99999", readme)
+            self.assertIn("optional next lesson", readme.lower())
+            self.assertIn(create_mod.DRINK_LESSON_URL, readme)
+            self.assertIn("Optional next lesson", readme)
+            self.assertIn(create_mod.consume_recipe(2301), readme)
+            self.assertIn("art/my_bottle.png", readme)
+
+            output = result.stdout
+            self.assertIn("Created", output)
+            self.assertIn("<game>/Mods/Frosty_Fizz/mod.json", output)
+            self.assertIn("PandemoniumLoader 1.3.0 or newer", output)
+            self.assertIn("^1.4", output)
+            self.assertIn("Enable steps", output)
+            self.assertIn("first glass", output)
+            self.assertIn("Ctrl+R", output)
+            self.assertIn("new battle", output)
+            self.assertIn("restart", output)
+            self.assertIn(create_mod.DRINK_LESSON_URL, output)
+
+    def test_drink_defaults_and_optional_effect_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            result = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Plain Sip",
+                "--template",
+                "drinks",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mod_dir = root / "mods" / "Plain_Sip"
+            manifest = json.loads((mod_dir / "mod.json").read_text())
+            self.assertEqual(manifest["api"], "^1.4")
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assert_valid_drinks(drinks)
+            self.assertEqual(drinks, {"drinks": [{"id": 2001, "name": "Plain Sip", "alcohol": 5}]})
+            self.assertFalse((mod_dir / "art").exists())
+            main = (mod_dir / "main.lua").read_text(encoding="utf-8")
+            self.assertNotIn('Mod.game.on("drink"', main)
+            self.assertNotIn("Mod.ui.toast", main)
+            self.assertIn('Mod.game.on("phase"', main)
+            readme = (mod_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("not included", readme)
+            self.assertIn(create_mod.DRINK_LESSON_URL, readme)
+            self.assertIn(create_mod.consume_recipe(2001), readme)
+
+    def test_drink_artwork_and_recipe_match_site(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            result = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Site Recipe",
+                "--drink-name",
+                "Site Recipe",
+                "--drink-alcohol",
+                "0",
+                "--drink-id",
+                "2001",
+                "--template",
+                "drink",
+                "--drink-effect",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mod_dir = root / "mods" / "Site_Recipe"
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 0)
+            self.assertNotIn("icon", drinks["drinks"][0])
+            recipe = create_mod.consume_recipe(2001)
+            self.assertIn(create_mod.CONSUME_HANDLER, (mod_dir / "main.lua").read_text(encoding="utf-8"))
+            self.assertIn(recipe, (mod_dir / "README.md").read_text(encoding="utf-8"))
+            site = (ROOT / "site" / "modding.html").read_text(encoding="utf-8")
+            self.assertIn('id="drink-consume-lesson"', site)
+            self.assertIn('id="drink-starter"', site)
+            self.assertIn(create_mod.DRINK_LESSON_URL.split("#", 1)[1], site)
+            self.assertIn(recipe, site)
+            self.assertIn(create_mod.consume_recipe(2001), site)
+            self.assertIn("Mod.game.on(\"drink\"", site)
+
+    def test_drink_offers_unused_id_across_several_mods_and_local_definitions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            expected = [2001, 2002, 2003, 2004]
+            for index, drink_id in enumerate(expected):
+                result = run(
+                    "create-mod",
+                    "--root",
+                    str(root),
+                    "--yes",
+                    "--name",
+                    f"Drink {index}",
+                    "--template",
+                    "drink",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                drinks = json.loads(
+                    (root / "mods" / f"Drink_{index}" / "drinks.json").read_text()
+                )
+                self.assertEqual(drinks["drinks"][0]["id"], drink_id)
+
+            # Wrapped and bare arrays, examples/ and duplicate owners all count.
+            other = root / "examples" / "Other"
+            other.mkdir(parents=True)
+            (other / "drinks.json").write_text(
+                json.dumps({"drinks": [{"id": 2005, "name": "Five"}, {"id": 2001, "name": "Dup"}]})
+            )
+            bare = root / "mods" / "Bare"
+            bare.mkdir(parents=True)
+            (bare / "drinks.json").write_text(
+                json.dumps([{"id": 2006, "name": "Six"}, {"id": 2007, "name": "Seven"}])
+            )
+            broken = root / "mods" / "Broken"
+            broken.mkdir(parents=True)
+            (broken / "drinks.json").write_text("{not json")
+            owners = create_mod.discover_drink_owners(root)
+            self.assertEqual(owners[2001], ["mods/Drink_0/drinks.json", "examples/Other/drinks.json"])
+            self.assertEqual(owners[2005], ["examples/Other/drinks.json"])
+            self.assertEqual(owners[2006], ["mods/Bare/drinks.json"])
+            self.assertEqual(create_mod.unused_drink_id(owners), 2008)
+
+    def test_drink_id_collision_is_explained_and_can_be_overridden(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            new_drinks = root / "mods" / "NewDrinks"
+            new_drinks.mkdir(parents=True)
+            original = json.dumps(
+                {
+                    "drinks": [
+                        {"id": 2001, "name": "Sinoff Ice", "alcohol": 1, "template": 20},
+                        {"id": 2002, "name": "Sinoff Classic", "alcohol": 4, "template": 20},
+                    ]
+                }
+            )
+            (new_drinks / "drinks.json").write_text(original, encoding="utf-8")
+            result = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Collide",
+                "--template",
+                "drink",
+                "--drink-id",
+                "2001",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Collision", result.stdout)
+            self.assertIn("mods/NewDrinks/drinks.json", result.stdout)
+            self.assertIn("only one enabled mod", result.stdout)
+            self.assertIn("override", result.stdout.lower())
+            mod_dir = root / "mods" / "Collide"
+            readme = (mod_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("Collision override", readme)
+            self.assertIn("mods/NewDrinks/drinks.json", readme)
+            self.assertIn("not globally unique", readme)
+            self.assertEqual(
+                json.loads((mod_dir / "drinks.json").read_text())["drinks"][0]["id"], 2001
+            )
+            # The existing project is untouched.
+            self.assertEqual((new_drinks / "drinks.json").read_text(encoding="utf-8"), original)
+
+    def test_drink_bad_inputs_are_rejected_without_creating_a_project(self) -> None:
+        cases = [
+            (["--drink-alcohol", "abc"], "drink alcohol"),
+            (["--drink-alcohol", "1.5"], "drink alcohol"),
+            (["--drink-alcohol", "100"], "drink alcohol"),
+            (["--drink-alcohol", "-100"], "drink alcohol"),
+            (["--drink-id", "999"], "drink id"),
+            (["--drink-id", "100000"], "drink id"),
+            (["--drink-id", "abc"], "drink id"),
+            (["--drink-id", "1.5"], "drink id"),
+            (["--drink-name", ""], "drink name"),
+            (["--drink-name", "x" * 65], "drink name"),
+        ]
+        for extra, message in cases:
+            with self.subTest(extra=extra):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / "workspace"
+                    result = run(
+                        "create-mod", "--root", str(root), "--yes", "--name", "Bad", "--template", "drink", *extra
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse((root / "mods" / "Bad").exists())
+                    self.assertFalse((root / "mods").exists())
+
+    def test_drink_bad_artwork_is_rejected_without_creating_a_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            missing = base / "missing.png"
+            wrong_ext = base / "art.jpg"
+            wrong_ext.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x")
+            fake_png = self._png(base / "fake.png")
+            fake_png.write_bytes(b"not a png")
+            directory = base / "folder.png"
+            directory.mkdir()
+            cases = [
+                (missing, "artwork not found"),
+                (wrong_ext, "PNG"),
+                (fake_png, "valid PNG"),
+                (directory, "not a file"),
+            ]
+            for art, message in cases:
+                with self.subTest(art=art.name):
+                    root = base / ("ws_" + art.stem)
+                    result = run(
+                        "create-mod",
+                        "--root",
+                        str(root),
+                        "--yes",
+                        "--name",
+                        "BadArt",
+                        "--template",
+                        "drink",
+                        "--drink-art",
+                        str(art),
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse((root / "mods" / "BadArt").exists())
+                    self.assertFalse((root / "mods").exists())
+
+    def test_existing_drink_project_is_refused_and_force_overwrites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            first = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Twice Drink",
+                "--template",
+                "drink",
+                "--drink-alcohol",
+                "3",
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            mod_dir = root / "mods" / "Twice_Drink"
+            original = (mod_dir / "drinks.json").read_text(encoding="utf-8")
+            (mod_dir / "notes.txt").write_text("keep me", encoding="utf-8")
+            second = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Twice Drink",
+                "--template",
+                "drink",
+                "--drink-alcohol",
+                "9",
+            )
+            self.assertNotEqual(second.returncode, 0)
+            self.assertIn("already exists", second.stderr)
+            self.assertEqual((mod_dir / "drinks.json").read_text(encoding="utf-8"), original)
+
+            third = run(
+                "create-mod",
+                "--root",
+                str(root),
+                "--yes",
+                "--name",
+                "Twice Drink",
+                "--template",
+                "drink",
+                "--drink-alcohol",
+                "9",
+                "--drink-id",
+                "2501",
+                "--force",
+            )
+            self.assertEqual(third.returncode, 0, third.stderr)
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 9)
+            self.assertEqual(drinks["drinks"][0]["id"], 2501)
+            self.assertEqual((mod_dir / "notes.txt").read_text(encoding="utf-8"), "keep me")
+
+    def test_drink_interactive_asks_and_explains_each_setting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            answers = [
+                "Interactive Brew",  # mod name
+                "",  # mod id default
+                "Tester",  # author
+                "1.0.1",  # game version
+                "",  # description default
+                "drink",  # template
+                "",  # drink name default -> mod name
+                "",  # offered drink id
+                "",  # alcohol default 5
+                "",  # skip artwork
+                "",  # no consume effect (default false)
+            ]
+            output = StringIO()
+            with mock.patch("builtins.input", side_effect=answers), redirect_stdout(output):
+                mod_dir = create_mod.run_interactive(root)
+            self.assertTrue((mod_dir / "mod.json").is_file())
+            self.assertEqual(mod_dir.name, "Interactive_Brew")
+            manifest = json.loads((mod_dir / "mod.json").read_text())
+            self.assertEqual(manifest["api"], "^1.4")
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(drinks["drinks"][0]["name"], "Interactive Brew")
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 5)
+            self.assertEqual(drinks["drinks"][0]["id"], 2001)
+            text = output.getvalue()
+            self.assertIn("Name: shown in the bar", text)
+            self.assertIn("Drink ID: custom IDs are 1000 to 99999", text)
+            self.assertIn("not globally unique", text)
+            self.assertIn("Alcohol: how much one glass raises intoxication", text)
+            self.assertIn("Artwork: optional original PNG", text)
+            self.assertIn("Consume effect: optional next lesson", text)
+            self.assertIn("automatically", text)
+            self.assertIn("Shortest route", text)
+            self.assertIn(create_mod.DRINK_LESSON_URL, text)
+            self.assertNotIn('Mod.game.on("drink"', (mod_dir / "main.lua").read_text())
+
+    def test_drink_interactive_artwork_and_effect_choices(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "workspace"
+            art = self._png(base / "drawn.png")
+            answers = [
+                "Art Brew",  # mod name
+                "Art_Brew",  # mod id
+                "",  # author
+                "",  # game version
+                "",  # description
+                "drink",  # template
+                "Painted Sip",  # drink name
+                "2222",  # drink id
+                "4",  # alcohol
+                str(art),  # artwork
+                "y",  # consume effect
+            ]
+            with mock.patch("builtins.input", side_effect=answers), redirect_stdout(StringIO()):
+                mod_dir = create_mod.run_interactive(root)
+            self.assertTrue((mod_dir / "art" / "drawn.png").is_file())
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(
+                drinks,
+                {
+                    "drinks": [
+                        {"id": 2222, "name": "Painted Sip", "alcohol": 4, "icon": "art/drawn.png"}
+                    ]
+                },
+            )
+            self.assertIn(
+                create_mod.CONSUME_HANDLER,
+                (mod_dir / "main.lua").read_text(),
+            )
+            self.assertIn("included", (mod_dir / "README.md").read_text())
+
+    def test_setup_can_create_drink_with_options_and_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            workspace = base / "workspace"
+            art = self._png(base / "bottle.png")
+            result = setup_workspace(
+                workspace,
+                "--create-mod",
+                "--mod-name",
+                "Workspace Sip",
+                "--author",
+                "Tester",
+                "--template",
+                "drink",
+                "--drink-name",
+                "Berry Shot",
+                "--drink-alcohol",
+                "9",
+                "--drink-id",
+                "2401",
+                "--drink-art",
+                str(art),
+                "--drink-effect",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mod_dir = workspace / "mods" / "Workspace_Sip"
+            manifest = json.loads((mod_dir / "mod.json").read_text())
+            self.assertEqual(manifest["api"], "^1.4")
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assert_valid_drinks(drinks)
+            self.assertEqual(drinks["drinks"][0]["id"], 2401)
+            self.assertEqual(drinks["drinks"][0]["name"], "Berry Shot")
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 9)
+            self.assertIn("drink-consume-lesson", result.stdout)
+            self.assertIn("Workspace_Sip", result.stdout)
+            self.assertIn("Make a drink without writing Lua", (workspace / "README.md").read_text())
+
+    def test_drink_alcohol_boundaries_and_special_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            for index, alcohol in enumerate((-99, -1, 0, 1, 99)):
+                result = run(
+                    "create-mod",
+                    "--root",
+                    str(root),
+                    "--yes",
+                    "--name",
+                    f"Boundary {index}",
+                    "--drink-name",
+                    f'Fizz "Quote" {index} & Sip',
+                    "--drink-alcohol",
+                    str(alcohol),
+                    "--template",
+                    "drink",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                mod_dir = root / "mods" / f"Boundary_{index}"
+                manifest = json.loads((mod_dir / "mod.json").read_text())
+                self.assert_valid_manifest(manifest, f"Boundary_{index}")
+                drinks = json.loads((mod_dir / "drinks.json").read_text())
+                self.assert_valid_drinks(drinks)
+                self.assertEqual(drinks["drinks"][0]["alcohol"], alcohol)
+                self.assertEqual(drinks["drinks"][0]["name"], f'Fizz "Quote" {index} & Sip')
+                self.assertEqual(drinks["drinks"][0]["id"], 2001 + index)
+
+    def test_drink_force_without_id_keeps_existing_choice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            first = run(
+                "create-mod", "--root", str(root), "--yes", "--name", "Keep",
+                "--template", "drink", "--drink-alcohol", "3",
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            mod_dir = root / "mods" / "Keep"
+            second = run(
+                "create-mod", "--root", str(root), "--yes", "--name", "Keep",
+                "--template", "drink", "--drink-alcohol", "4", "--force",
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(drinks["drinks"][0]["id"], 2001)
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 4)
+            self.assertNotIn("Collision", (mod_dir / "README.md").read_text())
+
+    def test_drink_interactive_reprompts_bad_values_and_explains_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            existing = root / "mods" / "NewDrinks"
+            existing.mkdir(parents=True)
+            (existing / "drinks.json").write_text(
+                json.dumps({"drinks": [{"id": 2001, "name": "Sinoff Ice", "alcohol": 1}]})
+            )
+            answers = [
+                "Retry Brew",  # mod name
+                "",  # mod id default
+                "",  # author default
+                "",  # game version
+                "",  # description
+                "bogus",  # invalid template
+                "drink",  # template retry
+                "x" * 65,  # too long drink name
+                "Retry Sip",  # valid drink name
+                "999",  # invalid id
+                "2001",  # collision override accepted
+                "abc",  # invalid alcohol
+                "11",  # valid alcohol
+                "",  # skip art
+                "n",  # no effect
+            ]
+            output = StringIO()
+            with mock.patch("builtins.input", side_effect=answers), redirect_stdout(output):
+                mod_dir = create_mod.run_interactive(root)
+            self.assertEqual(mod_dir.name, "Retry_Brew")
+            drinks = json.loads((mod_dir / "drinks.json").read_text())
+            self.assertEqual(
+                drinks,
+                {"drinks": [{"id": 2001, "name": "Retry Sip", "alcohol": 11}]},
+            )
+            text = output.getvalue()
+            self.assertIn("Use 1 to 64 characters", text)
+            self.assertIn("drink id must be an integer", text)
+            self.assertIn("Collision: 2001 is already used by mods/NewDrinks/drinks.json", text)
+            self.assertIn("Overriding as requested", text)
+            self.assertIn("drink alcohol must be an integer", text)
+            self.assertIn("Collision override", (mod_dir / "README.md").read_text())
+
+    def test_drink_help_and_discovery_edges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            self.assertEqual(create_mod.discover_drink_owners(root), {})
+            owners = {i: ["mods/X/drinks.json"] for i in range(1000, 100000)}
+            with self.assertRaises(ValueError):
+                create_mod.unused_drink_id(owners)
+        help_result = run("create-mod", "--help")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        for flag in ("--template", "--drink-name", "--drink-alcohol", "--drink-id", "--drink-art", "--drink-effect"):
+            self.assertIn(flag, help_result.stdout)
+        setup_help = run("setup", "--help")
+        self.assertEqual(setup_help.returncode, 0, setup_help.stderr)
+        for flag in ("--drink-name", "--drink-alcohol", "--drink-id", "--drink-art", "--drink-effect"):
+            self.assertIn(flag, setup_help.stdout)
+
+    @unittest.skipIf(os.name == "nt", "POSIX launcher")
+    def test_portable_workspace_wrapper_creates_drink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = setup_workspace(root / "original")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            workspace = (root / "original").rename(root / "Moved Workspace")
+            (workspace / ".pandemonium-workspace.json").write_text('{"moddersTools":"missing"}')
+            done = subprocess.run(
+                [
+                    workspace / "create-mod.sh",
+                    "--yes",
+                    "--name",
+                    "Portable Sip",
+                    "--template",
+                    "drink",
+                    "--drink-name",
+                    "Portable Sip",
+                    "--drink-alcohol",
+                    "2",
+                ],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            drinks = json.loads((workspace / "mods" / "Portable_Sip" / "drinks.json").read_text())
+            self.assertEqual(drinks["drinks"][0]["alcohol"], 2)
+            self.assertEqual(drinks["drinks"][0]["id"], 2001)
+            self.assertFalse((root / "mods").exists())
+
+class DrinkCollisionTests(unittest.TestCase):
+    DRIVER = r'''
+local scenario = arg[2] or "accepted"
+local messages, added, rejected, placed, delays, toasts, ownerToasts = {}, {}, {}, {}, {}, {}, {}
+local handlers = { phase = {}, drink = {} }
+local glassCalls, delayTotal = 0, 0
+local allowGlass = false
+local failIndex2Once = scenario == "accepted_partial"
+local board = { [1] = 2301, [2] = 2302, [3] = 2301 }
+local function appendMessage(fmt, ...)
+    local msg
+    if select("#", ...) > 0 then msg = string.format(fmt, ...) else msg = tostring(fmt) end
+    messages[#messages + 1] = msg
+end
+local function logTable()
+    return setmetatable({ error = appendMessage, warn = appendMessage, info = appendMessage, debug = appendMessage },
+        { __call = function(_, fmt, ...) appendMessage(fmt, ...) end })
+end
+local function isTable(v) return type(v) == "table" end
+local function definitionId(drink)
+    if isTable(drink) then return drink.id end
+    return nil
+end
+local function addDrink(drink)
+    local id = definitionId(drink)
+    if not isTable(drink) then
+        rejected[#rejected + 1] = tostring(drink)
+        return false, "drink definition must be a table, got " .. type(drink)
+    end
+    if id == 2301 and (scenario == "rejected" or scenario == "rejected_malformed") then
+        rejected[#rejected + 1] = tostring(id)
+        return false, "id 2301 is already used by mod Owner"
+    end
+    if id == 2301 and scenario == "rejected_silent" then
+        rejected[#rejected + 1] = tostring(id)
+        return false, nil
+    end
+    if type(id) ~= "number" then
+        rejected[#rejected + 1] = tostring(id)
+        return false, "drink id must be a number"
+    end
+    added[#added + 1] = id
+    return true
+end
+local function modifyGlass(index, patch)
+    glassCalls = glassCalls + 1
+    local id = isTable(patch) and patch.drinkId or nil
+    placed[#placed + 1] = tostring(index) .. ":" .. tostring(id)
+    if scenario == "accepted_partial" and index == 2 and failIndex2Once then
+        failIndex2Once = false
+        return false
+    end
+    if scenario == "accepted_stale" and not allowGlass then
+        return false
+    end
+    if scenario == "accepted_never" then
+        return false
+    end
+    board[index] = id
+    return true
+end
+local function loadList()
+    if scenario == "missing" then
+        return { drinks = { { id = 2302, name = "Valid Unrelated", alcohol = 2 } } }
+    elseif scenario == "rejected" or scenario == "rejected_silent" then
+        return { drinks = {
+            { id = 2301, name = "Colliding Starter", alcohol = 7 },
+            { id = 2302, name = "Valid Unrelated", alcohol = 2 },
+        } }
+    elseif scenario == "rejected_malformed" then
+        return { drinks = {
+            42,
+            { id = 2301, name = "Colliding Starter", alcohol = 7 },
+            { id = 2302, name = "Valid Unrelated", alcohol = 2 },
+        } }
+    elseif scenario == "accepted_malformed" then
+        return { drinks = {
+            42,
+            { id = 2301, name = "Unique Starter", alcohol = 7 },
+            { id = 2302, name = "Valid Unrelated", alcohol = 2 },
+        } }
+    elseif scenario == "accepted_empty" then
+        return { drinks = {} }
+    elseif scenario == "accepted_error" then
+        return nil, "no drinks file"
+    end
+    return { drinks = {
+        { id = 2301, name = "Unique Starter", alcohol = 7 },
+        { id = 2302, name = "Valid Unrelated", alcohol = 2 },
+    } }
+end
+Mod = {
+    apiVersion = "1.5.0",
+    log = logTable(),
+    requireFeature = function(id) return true, nil end,
+    addDrink = addDrink,
+    game = {
+        loadData = function(rel) return loadList() end,
+        on = function(event, fn)
+            local list = handlers[event]
+            if not list then list = {}; handlers[event] = list end
+            list[#list + 1] = fn
+            return function() end
+        end,
+    },
+    battle = { modifyGlass = modifyGlass },
+    delay = function(seconds, fn, opts)
+        delayTotal = delayTotal + 1
+        delays[#delays + 1] = { seconds = seconds, fn = fn }
+        return true
+    end,
+    ui = { toast = function(text) toasts[#toasts + 1] = tostring(text) end },
+}
+-- Existing colliding drink owner's consume effect, registered before the starter.
+handlers.drink[#handlers.drink + 1] = function(event)
+    if event.who ~= "player" then return end
+    for _, drink in ipairs(event.drinks or {}) do
+        if drink.id == 2301 then ownerToasts[#ownerToasts + 1] = tostring(drink.name) end
+    end
+end
+local function fire(event, ...)
+    local list = handlers[event] or {}
+    for i = 1, #list do list[i](...) end
+end
+local function runDelays()
+    local pending = delays
+    delays = {}
+    for i = 1, #pending do pending[i].fn() end
+end
+assert(loadfile(arg[1]))()
+local drinkEvent = { who = "player", drinks = { { id = 2301, name = "Colliding Starter", alcohol = 7 } } }
+if scenario == "rejected" or scenario == "rejected_malformed" or scenario == "rejected_silent" or scenario == "missing" then
+    fire("phase", "PlayDrinkToBoard")
+    fire("phase", "SelectGlassPlayer")
+    fire("phase", "ShuffleDrinksOnBoard")
+    runDelays()
+    runDelays()
+    fire("drink", drinkEvent)
+    fire("drink", { who = "fam", drinks = drinkEvent.drinks })
+elseif scenario == "accepted_partial" then
+    fire("phase", "PlayDrinkToBoard")
+    runDelays()
+    fire("drink", drinkEvent)
+    fire("drink", { who = "fam", drinks = drinkEvent.drinks })
+    fire("drink", { who = "player", drinks = { { id = 2302, name = "Valid Unrelated", alcohol = 2 } } })
+elseif scenario == "accepted_stale" then
+    fire("phase", "PlayDrinkToBoard")
+    allowGlass = true
+    fire("phase", "ShuffleDrinksOnBoard")
+    runDelays()
+    fire("drink", drinkEvent)
+    fire("drink", { who = "fam", drinks = drinkEvent.drinks })
+elseif scenario == "accepted" or scenario == "accepted_malformed" then
+    fire("phase", "PlayDrinkToBoard")
+    runDelays()
+    fire("drink", drinkEvent)
+    fire("drink", { who = "fam", drinks = drinkEvent.drinks })
+    fire("drink", { who = "player", drinks = { { id = 2302, name = "Valid Unrelated", alcohol = 2 } } })
+elseif scenario == "accepted_never" then
+    fire("phase", "PlayDrinkToBoard")
+    while #delays > 0 do runDelays() end
+elseif scenario == "accepted_empty" or scenario == "accepted_error" then
+    fire("phase", "PlayDrinkToBoard")
+    runDelays()
+    fire("drink", drinkEvent)
+end
+for i = 1, #messages do print("LOG=" .. messages[i]) end
+print("ADDED=" .. table.concat(added, ","))
+print("REJECTED=" .. table.concat(rejected, ","))
+print("PLACED=" .. table.concat(placed, ","))
+print("GLASS_CALLS=" .. glassCalls)
+print("DELAYS=" .. delayTotal)
+print("TOASTS=" .. table.concat(toasts, "|"))
+print("OWNER_TOASTS=" .. table.concat(ownerToasts, "|"))
+print("PHASE_HANDLERS=" .. #(handlers.phase or {}))
+print("DRINK_HANDLERS=" .. #(handlers.drink or {}))
+for i = 1, 3 do print("BOARD" .. i .. "=" .. tostring(board[i])) end
+'''
+
+    def _generate_main(self, root: Path) -> str:
+        result = run(
+            "create-mod",
+            "--root",
+            str(root),
+            "--yes",
+            "--name",
+            "Collision Brew",
+            "--template",
+            "drink",
+            "--drink-name",
+            "Starter Sip",
+            "--drink-id",
+            "2301",
+            "--drink-alcohol",
+            "7",
+            "--drink-effect",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mod_dir = root / "mods" / "Collision_Brew"
+        main = (mod_dir / "main.lua").read_text(encoding="utf-8")
+        readme = (mod_dir / "README.md").read_text(encoding="utf-8")
+        return main, readme
+
+    def _run_driver(self, script_text: str, scenario: str) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "main.lua"
+            script.write_text(script_text, encoding="utf-8")
+            result = subprocess.run(
+                ["lua", "-", str(script), scenario],
+                input=self.DRIVER,
+                text=True,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        data: dict[str, object] = {"logs": []}
+        for line in result.stdout.splitlines():
+            if line.startswith("LOG="):
+                data["logs"].append(line[4:])
+            elif "=" in line:
+                key, value = line.split("=", 1)
+                data[key] = value
+        return data
+
+    def test_rejected_target_id_gates_board_retries_and_consume_effect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, readme = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "rejected")
+        self.assertEqual(data["ADDED"], "2302", "unrelated definitions must still register")
+        self.assertEqual(data["REJECTED"], "2301")
+        self.assertEqual(data["GLASS_CALLS"], "0", "rejected target must not write any board glass")
+        self.assertEqual(data["DELAYS"], "0", "rejected target must not schedule delayed retries")
+        self.assertEqual(data["TOASTS"], "", "our consume effect must stay inactive on rejection")
+        self.assertEqual(data["OWNER_TOASTS"], "Colliding Starter", "owner consume effect must still run")
+        self.assertEqual(data["BOARD1"], "2301")
+        self.assertEqual(data["BOARD2"], "2302")
+        self.assertEqual(data["BOARD3"], "2301")
+        self.assertEqual(data["PHASE_HANDLERS"], "1", "phase handler stays harmless when target is rejected")
+        self.assertEqual(data["DRINK_HANDLERS"], "1", "only the existing owner subscribes to consume")
+        logs = "\n".join(data["logs"])
+        self.assertIn("2301", logs)
+        self.assertIn("already used by mod Owner", logs)
+        self.assertIn("Change DRINK_ID in main.lua", logs)
+        self.assertIn("drinks.json", logs)
+        self.assertIn("skipped", logs)
+        self.assertIn("skips board placement, delayed retries and the consume effect", readme)
+        self.assertIn("Change `DRINK_ID` in `main.lua`", readme)
+
+    def test_rejected_target_keeps_unrelated_definitions_after_malformed_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "rejected_malformed")
+        self.assertEqual(data["ADDED"], "2302", "malformed entry must not abort following valid definitions")
+        self.assertEqual(data["REJECTED"], "42,2301")
+        self.assertEqual(data["GLASS_CALLS"], "0")
+        self.assertEqual(data["DELAYS"], "0")
+        self.assertEqual(data["TOASTS"], "")
+        self.assertEqual(data["OWNER_TOASTS"], "Colliding Starter")
+        self.assertEqual(data["PHASE_HANDLERS"], "1")
+        self.assertEqual(data["DRINK_HANDLERS"], "1")
+        logs = "\n".join(data["logs"])
+        self.assertIn("entry #1", logs)
+        self.assertIn("drink definition must be a table", logs)
+        self.assertIn("already used by mod Owner", logs)
+
+    def test_silent_rejection_is_reported_as_rejected_not_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "rejected_silent")
+        self.assertEqual(data["ADDED"], "2302")
+        self.assertEqual(data["GLASS_CALLS"], "0")
+        self.assertEqual(data["DELAYS"], "0")
+        self.assertEqual(data["TOASTS"], "")
+        self.assertEqual(data["OWNER_TOASTS"], "Colliding Starter")
+        logs = "\n".join(data["logs"])
+        self.assertIn("Mod.addDrink rejected it", logs)
+        self.assertNotIn("no matching entry", logs)
+
+    def test_missing_target_id_gates_board_retries_and_consume_effect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "missing")
+        self.assertEqual(data["ADDED"], "2302")
+        self.assertEqual(data["GLASS_CALLS"], "0")
+        self.assertEqual(data["DELAYS"], "0")
+        self.assertEqual(data["TOASTS"], "")
+        self.assertEqual(data["OWNER_TOASTS"], "Colliding Starter")
+        self.assertEqual(data["PHASE_HANDLERS"], "1")
+        self.assertEqual(data["DRINK_HANDLERS"], "1")
+        logs = "\n".join(data["logs"])
+        self.assertIn("2301", logs)
+        self.assertIn("not registered", logs)
+        self.assertIn("no matching entry", logs)
+        self.assertIn("Change DRINK_ID in main.lua", logs)
+
+    def test_accepted_target_places_retries_consumes_and_keeps_unrelated_definitions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "accepted_partial")
+        self.assertEqual(data["ADDED"], "2301,2302")
+        self.assertEqual(data["GLASS_CALLS"], "6", "first partial placement then one retry")
+        self.assertEqual(data["PLACED"], "1:2301,2:2301,3:2301,1:2301,2:2301,3:2301")
+        self.assertEqual(data["DELAYS"], "1")
+        self.assertEqual(data["BOARD1"], "2301")
+        self.assertEqual(data["BOARD2"], "2301")
+        self.assertEqual(data["BOARD3"], "2301")
+        self.assertEqual(data["TOASTS"], "You drank Colliding Starter!")
+        self.assertEqual(data["OWNER_TOASTS"], "Colliding Starter")
+        self.assertEqual(data["PHASE_HANDLERS"], "1")
+        self.assertEqual(data["DRINK_HANDLERS"], "2")
+
+    def test_zero_target_definitions_and_unreadable_data_do_not_place(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        empty = self._run_driver(main, "accepted_empty")
+        self.assertEqual(empty["ADDED"], "")
+        self.assertEqual(empty["GLASS_CALLS"], "0")
+        self.assertEqual(empty["DELAYS"], "0")
+        self.assertEqual(empty["TOASTS"], "")
+        self.assertEqual(empty["OWNER_TOASTS"], "Colliding Starter")
+        self.assertEqual(empty["PHASE_HANDLERS"], "1")
+        self.assertEqual(empty["DRINK_HANDLERS"], "1")
+        empty_logs = "\n".join(empty["logs"])
+        self.assertIn("no matching entry", empty_logs)
+        self.assertIn("Change DRINK_ID in main.lua", empty_logs)
+        broken = self._run_driver(main, "accepted_error")
+        self.assertEqual(broken["GLASS_CALLS"], "0")
+        self.assertEqual(broken["DELAYS"], "0")
+        self.assertEqual(broken["TOASTS"], "")
+        self.assertEqual(broken["PHASE_HANDLERS"], "0")
+        self.assertEqual(broken["DRINK_HANDLERS"], "1")
+        self.assertIn("could not read drinks.json: no drinks file", "\n".join(broken["logs"]))
+
+    def test_accepted_target_ignores_stale_delayed_retry_and_bounds_attempts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        stale = self._run_driver(main, "accepted_stale")
+        self.assertEqual(stale["ADDED"], "2301,2302")
+        self.assertEqual(stale["GLASS_CALLS"], "6", "stale timer must not retry after a newer phase")
+        self.assertEqual(stale["DELAYS"], "1")
+        self.assertEqual(stale["BOARD1"], "2301")
+        self.assertEqual(stale["BOARD2"], "2301")
+        self.assertEqual(stale["BOARD3"], "2301")
+        never = self._run_driver(main, "accepted_never")
+        self.assertEqual(never["GLASS_CALLS"], "63", "at most 21 placement attempts (0..20)")
+        self.assertIn("could not place drink 2301 on the board", "\n".join(never["logs"]))
+
+    def test_accepted_target_with_malformed_entry_still_places_and_toasts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main, _ = self._generate_main(Path(tmp) / "workspace")
+        data = self._run_driver(main, "accepted_malformed")
+        self.assertEqual(data["ADDED"], "2301,2302", "malformed entry must not abort valid definitions")
+        self.assertEqual(data["REJECTED"], "42")
+        self.assertEqual(data["GLASS_CALLS"], "3")
+        self.assertEqual(data["BOARD1"], "2301")
+        self.assertEqual(data["BOARD2"], "2301")
+        self.assertEqual(data["BOARD3"], "2301")
+        self.assertEqual(data["TOASTS"], "You drank Colliding Starter!")
+        logs = "\n".join(data["logs"])
+        self.assertIn("entry #1", logs)
+        self.assertIn("drink definition must be a table", logs)
 
 
 if __name__ == "__main__":

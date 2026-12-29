@@ -89,6 +89,13 @@ test("game facade loads data files and rejects bad entries without a game", func
     local g = game.forMod({ id = "TestMod", dir = dir }, { fs = fs })
     eq(g.apiVersion, require("core.version"))
     eq(g.drinks.addFromFile("drinks.json"), 2)
+    local nCards, cardsErr = g.tricks.addFromFile("missing.json")
+    T.falsy(nCards); T.contains(tostring(cardsErr), "cannot read")
+    local savedFindAll = rawget(_G, "FindAllOf")
+    _G.FindAllOf = function() return {} end
+    local gave, giveErr = g.tricks.give(999999)
+    _G.FindAllOf = savedFindAll
+    T.falsy(gave); T.contains(tostring(giveErr), "not found")
     local ok, err = g.drinks.add({ id = 2001, name = "dup is fine for same mod" }); T.truthy(ok)
     local g2 = game.forMod({ id = "Other", dir = dir }, { fs = fs })
     local ok2, err2 = g2.drinks.add({ id = 2001, name = "clash" }); T.falsy(ok2); T.contains(err2, "already used")
@@ -97,6 +104,26 @@ test("game facade loads data files and rejects bad entries without a game", func
     T.truthy(g.rules.set("initialCoins", 500))
     local ok4 = pcall(g.on, "notAnEvent", function() end); T.falsy(ok4)
     eq(g.state().inGame, false)
+end)
+
+test("events: coinsChanged, levelChange and lifeLost are accepted by game.on", function()
+    local game = require("api.game")
+    local g = game.forMod({ id = "EventNames", dir = "/tmp/events/", enabled = true }, { fs = require("core.fs") })
+    for _, name in ipairs({ "coinsChanged", "levelChange", "lifeLost" }) do
+        local ok, err = pcall(g.on, name, function() end)
+        T.truthy(ok, tostring(err))
+    end
+    local okCoins, errCoins = pcall(function() return g.on("coinsChanged", function() end) end)
+    T.truthy(okCoins, tostring(errCoins))
+    local okLevel, errLevel = pcall(function() return g.on("levelChange", function() end) end)
+    T.truthy(okLevel, tostring(errLevel))
+    local okLife, errLife = pcall(function() return g.on("lifeLost", function() end) end)
+    T.truthy(okLife, tostring(errLife))
+    local okReroll, errReroll = pcall(function() return g.on("reroll", function() end) end)
+    T.truthy(okReroll, tostring(errReroll))
+    local okTrick, errTrick = pcall(function() return g.on("trickUsed", function() end) end)
+    T.truthy(okTrick, tostring(errTrick))
+    T.truthy(not pcall(g.on, "notAnEvent", function() end))
 end)
 
 local function drinkHookFixture()

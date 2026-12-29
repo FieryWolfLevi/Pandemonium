@@ -1389,3 +1389,239 @@ test("overlay: caches PlayerController, skips search probe during active battle,
     _G.UnregisterHook = nil
     if not ok then error(err, 0) end
 end)
+
+test("overlay: PNG prewarm waits for grace, then imports one texture per scheduled step", function()
+    local env = makeMockEnv()
+    local timers = {}
+    rawset(_G, "ExecuteWithDelay", function(ms, fn)
+        timers[#timers + 1] = { ms = ms, fn = fn }
+        return true
+    end)
+    local dir = T.tmpdir()
+    for i = 1, 5 do
+        T.write(dir .. string.format(
+            "overlays/Content/Bacchus/Art/Character/Fam/Texture/T_FAM_RESULT_A_TYPEB_01/BACK/T_FAM_RESULT_A_TYPEB_01_BACK_%04d.png", i), "png" .. i)
+    end
+    assets._reset()
+    overlay._reset()
+    local ok, err = pcall(function()
+        local m = { id = "WarmMod", dir = dir, enabled = true, cleanups = {} }
+        local Mod = { log = { warn = function() end, info = function() end } }
+        Mod.assets = assets.forMod(m, { fs = fs }, Mod)
+        eq((Mod.assets.replaceFromFolder("overlays", { overlay = true })), 5)
+        eq(#env.imported, 0, "registration must not import synchronously")
+
+        local grace
+        for _, t in ipairs(timers) do
+            if t.ms == 3000 then grace = t; break end
+        end
+        T.truthy(grace, "expected delayed 3s prewarm grace timer")
+        grace.fn()
+        eq(#env.imported, 0, "grace callback queues prewarm instead of importing a burst")
+
+        local imports = 0
+        for _ = 1, 12 do
+            local pump
+            for i, t in ipairs(timers) do
+                if t.ms == 100 then pump = table.remove(timers, i); break end
+            end
+            if not pump then break end
+            local before = #env.imported
+            pump.fn()
+            local delta = #env.imported - before
+            T.truthy(delta <= 1, "at most one ImportTexture per prewarm step")
+            imports = imports + delta
+            -- Run the per-tick cooldown guard after each import step.
+            for i = #timers, 1, -1 do
+                if timers[i].ms == 0 then
+                    local t = table.remove(timers, i)
+                    t.fn()
+                end
+            end
+            if #env.imported >= 5 then break end
+        end
+        eq(#env.imported, 5, "all registered PNG overlays are prewarmed")
+        eq(imports, 5)
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: first battle flipbook entry budgets imports and still shows every overlay", function()
+    local env = makeMockEnv()
+    local timers = {}
+    rawset(_G, "ExecuteWithDelay", function(ms, fn)
+        timers[#timers + 1] = { ms = ms, fn = fn }
+        return true
+    end)
+    local function named(name)
+        return {
+            IsValid = function() return true end,
+            GetFullName = function() return "Texture2D /Game/" .. name .. "." .. name end,
+            GetFName = function() return { ToString = function() return name end } end,
+        }
+    end
+    local frameStem = "T_FAM_RESULT_A_TYPEB_01_BACK_0001"
+    local sprite = named(frameStem .. "_Sprite")
+    sprite.BakedSourceTexture = named(frameStem)
+    local fb = named("FB_Test")
+    fb.KeyFrames = { { FrameRun = 1, Sprite = sprite } }
+
+    assets._reset()
+    overlay._reset()
+    local ok, err = pcall(function()
+        local imports = {}
+        local e1 = assert(overlay.register({
+            modId = "A", kind = "image", target = frameStem, path = "/a.png", zOrder = 1,
+            loader = function() imports[#imports + 1] = "a"; return named("ImportedA") end,
+        }))
+        local e2 = assert(overlay.register({
+            modId = "B", kind = "image", target = frameStem, path = "/b.png", zOrder = 2,
+            loader = function() imports[#imports + 1] = "b"; return named("ImportedB") end,
+        }))
+        T.truthy(e1 and e2)
+        eq(#imports, 0, "no eager import before battle flipbook display")
+        timers = {}
+        env.battle.PaperFlipbook_Front = {
+            bHiddenInGame = false, bVisible = true,
+            IsValid = function() return true end,
+            IsVisible = function() return true end,
+            CachedFrameIndex = 0,
+            GetFlipbook = function() return fb end,
+        }
+
+        local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        T.truthy(onPlay, "expected OnPlayNewMovie hook")
+        onPlay(env.battle, nil)
+        eq(#imports, 1, "first battle sync imports only one PNG")
+        eq(#env.spawned, 1, "first overlay shown immediately")
+        -- A second burst in the same tick must not issue another import or duplicate queue work.
+        onPlay(env.battle, nil)
+        eq(#imports, 1, "same-tick repeat sync stays inside the import budget")
+
+        -- Same-drain 0 ms timers must not spend a second import: the cooldown release is
+        -- deferred and the urgent pump keeps the second overlay queued.
+        local function runZeroTimers()
+            local zero, rest = {}, {}
+            for _, t in ipairs(timers) do
+                if t.ms == 0 then zero[#zero + 1] = t else rest[#rest + 1] = t end
+            end
+            timers = rest
+            for _, t in ipairs(zero) do t.fn() end
+        end
+        runZeroTimers()
+        eq(#imports, 1, "same-tick timer drain keeps one import")
+        eq(#env.spawned, 1, "second overlay waits for the next tick")
+
+        -- Next tick: cooldown releases, urgent pump imports the second PNG, then the
+        -- scheduled 100 ms burst sync displays it without dropping either overlay.
+        runZeroTimers()
+        eq(#imports, 2, "queued PNG imported on the next tick")
+        local sync100
+        for i, t in ipairs(timers) do
+            if t.ms == 100 then sync100 = table.remove(timers, i); break end
+        end
+        T.truthy(sync100, "expected delayed battle burst sync")
+        sync100.fn()
+        eq(#env.spawned, 2, "second overlay spawned after its queued import")
+        eq(env.spawned[1].bHidden, false, "first overlay remains visible")
+        eq(env.spawned[2].bHidden, false, "second overlay remains visible (not dropped)")
+        eq(imports[1], "a")
+        eq(imports[2], "b")
+    end)
+    env.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("overlay: pre-timer job direct import and same-drain clear/pump keep one import per tick", function()
+    local env = makeMockEnv()
+    local timers = {}
+    rawset(_G, "ExecuteWithDelay", function(ms, fn)
+        timers[#timers + 1] = { ms = ms, fn = fn }
+        return true
+    end)
+    local function take(ms)
+        local batch, rest = {}, {}
+        for _, t in ipairs(timers) do
+            if t.ms == ms then batch[#batch + 1] = t else rest[#rest + 1] = t end
+        end
+        timers = rest
+        return batch
+    end
+    local function run(batch)
+        for _, t in ipairs(batch) do t.fn() end
+    end
+    local function named(name)
+        return {
+            IsValid = function() return true end,
+            GetFullName = function() return "Texture2D /Game/" .. name .. "." .. name end,
+            GetFName = function() return { ToString = function() return name end } end,
+        }
+    end
+    local frameStem = "T_FAM_RESULT_A_TYPEB_01_BACK_0009"
+    local sprite = named(frameStem .. "_Sprite")
+    sprite.BakedSourceTexture = named(frameStem)
+    local fb = named("FB_RaceTest")
+    fb.KeyFrames = { { FrameRun = 1, Sprite = sprite } }
+    env.battle.PaperFlipbook_Front = {
+        bHiddenInGame = false, bVisible = true,
+        IsValid = function() return true end,
+        IsVisible = function() return true end,
+        CachedFrameIndex = 0,
+        GetFlipbook = function() return fb end,
+    }
+    assets._reset()
+    overlay._reset()
+    local imports = {}
+    local battleNotify
+    local origNotify = rawget(_G, "NotifyOnNewObject")
+    rawset(_G, "NotifyOnNewObject", function(cls, cb)
+        if cls == "/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C" then battleNotify = cb end
+        return origNotify(cls, cb)
+    end)
+    local ok, err = pcall(function()
+        for i = 1, 3 do
+            local idx = i
+            T.truthy(overlay.register({
+                modId = "Race" .. idx, kind = "image", target = frameStem,
+                path = "/race" .. idx .. ".png", zOrder = idx,
+                loader = function() imports[#imports + 1] = "race" .. idx; return named("RaceTex" .. idx) end,
+            }))
+        end
+        T.truthy(type(battleNotify) == "function", "captured battle notification callback")
+        local onPlay = env.hooks["/Game/Bacchus/Gameplay/Character/Fam/BP_BT0000.BP_BT0000_C:OnPlayNewMovie"]
+        T.truthy(onPlay, "expected OnPlayNewMovie hook")
+
+        -- Native queue::drain jobs phase: notification callback syncs and imports PNG #1.
+        battleNotify(env.battle)
+        eq(#imports, 1, "pre-timer job direct sync imports one PNG")
+        eq(#env.spawned, 1, "first overlay visible immediately")
+
+        -- Same game tick timers::pump: 0 ms cooldown-clear + urgent pump run in this drain.
+        run(take(0))
+        eq(#imports, 1, "same-drain cooldown-clear + pump must not import a second PNG")
+        eq(#env.spawned, 1, "second overlay waits for the next tick")
+
+        -- Next tick: visible sync job, then that tick's timers clear cooldown and pump one PNG.
+        onPlay(env.battle, nil)
+        run(take(0))
+        eq(#imports, 2, "queued urgent PNG imports on the next tick")
+        eq(#env.spawned, 2, "urgent queued overlay becomes visible next tick")
+
+        -- Drain remaining ticks: one import per tick, no overlay dropped.
+        for _ = 1, 4 do
+            local before = #imports
+            run(take(0))
+            T.truthy(#imports - before <= 1, "at most one ImportTexture per tick")
+            if #imports >= 3 then break end
+        end
+        eq(#imports, 3, "all queued overlays imported")
+        run(take(100))
+        eq(#env.spawned, 3, "all overlays spawned without dropping any")
+        for _, a in ipairs(env.spawned) do eq(a.bHidden, false) end
+    end)
+    env.restore()
+    overlay._reset()
+    assets._reset()
+    if not ok then error(err, 0) end
+end)

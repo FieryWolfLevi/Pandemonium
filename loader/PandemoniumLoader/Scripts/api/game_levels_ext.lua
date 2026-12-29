@@ -305,7 +305,7 @@ end
 ---------------------------------------------------------------------------------------------------
 function M.forMod(m, api, Mod)
     local id = m.id
-    local alive = function() return m.enabled ~= false end
+    local alive = ownership.aliveFn(m)
 
     local levels = {}
     local player = {}

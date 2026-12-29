@@ -38,6 +38,9 @@ pub struct UninstallReport {
     pub override_changed: bool,
     /// The registry line left behind when `user.reg` could not be found.
     pub override_leftover: Option<String>,
+    /// Files whose bytes no longer match the install manifest (for example a
+    /// user-replaced proxy DLL); these are preserved untouched on uninstall.
+    pub preserved: Vec<String>,
 }
 
 type Progress<'a> = &'a mut dyn FnMut(&str, f32);
@@ -182,6 +185,11 @@ pub(crate) fn install_core(
             )?;
         }
     }
+
+    // Preserve unrelated/foreign files: never silently overwrite a target
+    // that exists, differs from this release and is not our previously
+    // installed file (matching the prior manifest SHA-256).
+    check_foreign_conflicts(&game.root, previous.as_ref(), &planned)?;
 
     // Write a provisional manifest before touching any payload file. If the
     // process dies or a write fails, the manifest still lists the files this
@@ -338,6 +346,41 @@ pub(crate) fn install_core(
     })
 }
 
+fn check_foreign_conflicts(
+    game_root: &Path,
+    previous: Option<&Manifest>,
+    planned: &[PlannedFile],
+) -> Result<()> {
+    for item in planned {
+        let dest = game_root.join(&item.rel);
+        if !dest.is_file() {
+            continue;
+        }
+        let current = std::fs::read(&dest)
+            .context(|| format!("Could not read {}", dest.display()))?;
+        if current == item.bytes {
+            continue;
+        }
+        let current_sha = sha256_hex(&current);
+        let rel = item.rel.to_string_lossy().replace('\\', "/");
+        let owned = previous.is_some_and(|manifest| {
+            manifest
+                .files
+                .iter()
+                .find(|file| file.path.eq_ignore_ascii_case(&rel))
+                .is_some_and(|file| file.sha256.eq_ignore_ascii_case(&current_sha))
+        });
+        if !owned {
+            return Err(Error::new(format!(
+                "Foreign file conflict at {rel}: an existing file that Pandemonium did not install \
+                 (or that was modified after install) would be overwritten. Move it or back it up \
+                 outside the game folder, then run install again; nothing was overwritten."
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn rollback_dir(game_root: &Path) -> PathBuf {
     let base = discovery::loader_dir(game_root);
     let stamp = std::time::SystemTime::now()
@@ -398,10 +441,19 @@ pub fn uninstall(
     let count = manifest.files.len().max(1) as f32;
     let mut removed = 0;
     let mut already_missing = 0;
+    let mut preserved: Vec<String> = Vec::new();
     for (index, file) in manifest.files.iter().enumerate() {
         let stage = format!("Removing {}", file.path);
         progress(&stage, 0.02 + 0.72 * (index as f32 / count));
         let path = manifest::safe_join(&game.root, &file.path)?;
+        if path.is_file() {
+            let current = std::fs::read(&path)
+                .context(|| format!("Could not read {}", path.display()))?;
+            if !sha256_hex(&current).eq_ignore_ascii_case(&file.sha256) {
+                preserved.push(file.path.clone());
+                continue;
+            }
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => {
                 removed += 1;
@@ -445,7 +497,7 @@ pub fn uninstall(
         },
         0.95,
     );
-    remove_runtime_dir(&discovery::loader_dir(&game.root), keep_config)?;
+    remove_runtime_dir(&game.root, &discovery::loader_dir(&game.root), keep_config, &preserved)?;
     // Mods/ and every user file in it are deliberately left alone.
     progress("Done", 1.0);
 
@@ -456,31 +508,70 @@ pub fn uninstall(
         override_removed,
         override_changed,
         override_leftover,
+        preserved,
     })
 }
 
 /// Remove `<Win64>/PandemoniumLoader` entirely.  With `keep_config`, the
-/// `config/` folder (state.json and any user settings) survives.
-fn remove_runtime_dir(loader_dir: &Path, keep_config: bool) -> Result<()> {
+/// `config/` folder (state.json and any user settings) survives.  Files whose
+/// bytes no longer match the install manifest (listed in `preserved`) are kept
+/// along with their parent folders instead of being deleted with the folder.
+fn remove_runtime_dir(
+    game_root: &Path,
+    loader_dir: &Path,
+    keep_config: bool,
+    preserved: &[String],
+) -> Result<()> {
     if !loader_dir.exists() {
         return Ok(());
     }
-    if !keep_config {
+    let kept: std::collections::HashSet<PathBuf> = preserved
+        .iter()
+        .filter_map(|rel| manifest::safe_join(game_root, rel).ok())
+        .filter(|path| path.starts_with(loader_dir))
+        .collect();
+    if !keep_config && kept.is_empty() {
         return std::fs::remove_dir_all(loader_dir)
             .context(|| format!("Could not remove {}", loader_dir.display()));
     }
-    for entry in std::fs::read_dir(loader_dir)
-        .context(|| format!("Could not read {}", loader_dir.display()))?
+    remove_dir_contents(loader_dir, loader_dir, keep_config, &kept)?;
+    Ok(())
+}
+
+fn remove_dir_contents(
+    root: &Path,
+    dir: &Path,
+    keep_config: bool,
+    kept: &std::collections::HashSet<PathBuf>,
+) -> Result<()> {
+    for entry in std::fs::read_dir(dir)
+        .context(|| format!("Could not read {}", dir.display()))?
     {
-        let entry = entry.context(|| format!("Could not read {}", loader_dir.display()))?;
-        if entry.file_name().eq_ignore_ascii_case("config") && entry.path().is_dir() {
-            continue;
-        }
+        let entry = entry.context(|| format!("Could not read {}", dir.display()))?;
         let path = entry.path();
-        if entry.path().is_dir() {
-            std::fs::remove_dir_all(&path)
-                .context(|| format!("Could not remove {}", path.display()))?;
+        if dir == root
+            && entry.file_name().eq_ignore_ascii_case("config")
+            && path.is_dir()
+        {
+            if keep_config {
+                continue;
+            }
+        }
+        if path.is_dir() {
+            let has_kept = kept.iter().any(|item| item.starts_with(&path));
+            if has_kept {
+                remove_dir_contents(root, &path, keep_config, kept)?;
+                if path != root {
+                    let _ = std::fs::remove_dir(&path);
+                }
+            } else {
+                std::fs::remove_dir_all(&path)
+                    .context(|| format!("Could not remove {}", path.display()))?;
+            }
         } else {
+            if kept.contains(&path) {
+                continue;
+            }
             std::fs::remove_file(&path)
                 .context(|| format!("Could not remove {}", path.display()))?;
         }
@@ -903,6 +994,136 @@ mod tests {
         assert!(!bin.join("PandemoniumLoader").exists());
         assert!(bin.join(GAME_EXE).is_file());
         assert!(game.root.join("Mods/MyMod/mod.json").is_file());
+    }
+
+    #[test]
+    fn foreign_proxy_conflict_refuses_without_overwriting() {
+        let temp = TempDir::new("foreign");
+        let game = fake_game(&temp);
+        let dist = temp.0.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        fake_release(&dist);
+        let loaded = crate::release::load_from_dir(&dist).unwrap();
+        let bin = game.root.join(PROJECT_DIR).join("Binaries/Win64");
+        let foreign = b"foreign third-party proxy bytes";
+        fs::write(bin.join("version.dll"), foreign).unwrap();
+        let err = install_core(&loaded, &game, None, &mut |_, _| {}).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("Foreign file conflict"), "{text}");
+        assert!(text.contains("version.dll"), "{text}");
+        assert_eq!(fs::read(bin.join("version.dll")).unwrap(), foreign);
+        assert!(!bin.join("PandemoniumLoader.dll").exists());
+        assert!(Manifest::load(&game.root).unwrap().is_none());
+    }
+
+    #[test]
+    fn update_refuses_replaced_proxy_and_uninstall_preserves_modified_foreign_bytes() {
+        let temp = TempDir::new("replaced");
+        let game = fake_game(&temp);
+        let dist = temp.0.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        fake_release(&dist);
+        let loaded = crate::release::load_from_dir(&dist).unwrap();
+        install_core(&loaded, &game, None, &mut |_, _| {}).unwrap();
+        let bin = game.root.join(PROJECT_DIR).join("Binaries/Win64");
+        let user_proxy = b"user replaced proxy after install";
+        fs::write(bin.join("version.dll"), user_proxy).unwrap();
+
+        // Update must not overwrite the user's replaced proxy.
+        let mut updated = loaded.clone();
+        updated.release.version = "1.3.0".into();
+        let err = install_core(&updated, &game, None, &mut |_, _| {}).unwrap_err();
+        assert!(err.to_string().contains("Foreign file conflict"), "{err}");
+        assert_eq!(fs::read(bin.join("version.dll")).unwrap(), user_proxy);
+        assert_eq!(Manifest::load(&game.root).unwrap().unwrap().loader_version, "1.2.3");
+
+        // Uninstall preserves the modified/foreign file and removes the rest.
+        let report = uninstall(&game, false, &mut |_, _| {}).unwrap();
+        assert_eq!(report.preserved, vec![format!("{PROJECT_DIR}/Binaries/Win64/version.dll")]);
+        assert_eq!(fs::read(bin.join("version.dll")).unwrap(), user_proxy);
+        assert!(!bin.join("PandemoniumLoader.dll").exists());
+        assert!(!discovery::loader_dir(&game.root).exists());
+    }
+
+    #[test]
+    fn uninstall_preserves_unrelated_native_files_and_round_trips_update() {
+        let temp = TempDir::new("unrelated");
+        let game = fake_game(&temp);
+        let dist = temp.0.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        fake_release(&dist);
+        let loaded = crate::release::load_from_dir(&dist).unwrap();
+        install_core(&loaded, &game, None, &mut |_, _| {}).unwrap();
+        let native = game.root.join("Mods/NativeFov");
+        fs::create_dir_all(&native).unwrap();
+        fs::write(native.join("version.dll"), b"original native fixture").unwrap();
+        fs::write(native.join("Fov.ini"), b"effect=1").unwrap();
+        let third_party = game.root.join(PROJECT_DIR).join("Binaries/Win64/third_party.dll");
+        fs::write(&third_party, b"third party bytes").unwrap();
+        let loader = discovery::loader_dir(&game.root);
+        fs::create_dir_all(loader.join("config")).unwrap();
+        fs::write(loader.join("config/state.json"), b"{\"nativeEnabled\":{\"NativeFov\":true}}").unwrap();
+
+        // Updating to a new loader release keeps Mods/, native files, config and unrelated Win64 files.
+        let mut updated = loaded.clone();
+        updated.release.version = "1.3.0".into();
+        let report = install_core(&updated, &game, None, &mut |_, _| {}).unwrap();
+        assert_eq!(report.version, "1.3.0");
+        assert_eq!(fs::read(native.join("version.dll")).unwrap(), b"original native fixture");
+        assert_eq!(fs::read(native.join("Fov.ini")).unwrap(), b"effect=1");
+        assert_eq!(fs::read(&third_party).unwrap(), b"third party bytes");
+        assert!(fs::read_to_string(loader.join("config/state.json")).unwrap().contains("NativeFov"));
+
+        let report = uninstall(&game, false, &mut |_, _| {}).unwrap();
+        assert!(report.preserved.is_empty());
+        assert_eq!(fs::read(native.join("version.dll")).unwrap(), b"original native fixture");
+        assert_eq!(fs::read(native.join("Fov.ini")).unwrap(), b"effect=1");
+        assert_eq!(fs::read(&third_party).unwrap(), b"third party bytes");
+    }
+
+    #[test]
+    fn failed_update_rolls_back_previous_owned_proxy_bytes() {
+        let temp = TempDir::new("update-rollback");
+        let game = fake_game(&temp);
+        let dist = temp.0.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        fake_release(&dist);
+        let loaded = crate::release::load_from_dir(&dist).unwrap();
+        install_core(&loaded, &game, None, &mut |_, _| {}).unwrap();
+        let bin = game.root.join(PROJECT_DIR).join("Binaries/Win64");
+        let old_proxy = fs::read(bin.join("version.dll")).unwrap();
+        // Make the zip extraction target impossible to replace.
+        let main_lua = bin.join("PandemoniumLoader/Scripts/main.lua");
+        fs::remove_file(&main_lua).unwrap();
+        fs::create_dir_all(&main_lua).unwrap();
+        let mut updated = loaded.clone();
+        updated.release.version = "1.3.0".into();
+        let err = install_core(&updated, &game, None, &mut |_, _| {}).unwrap_err();
+        assert!(!err.to_string().is_empty());
+        assert_eq!(fs::read(bin.join("version.dll")).unwrap(), old_proxy);
+        let manifest = Manifest::load(&game.root).unwrap().unwrap();
+        assert_eq!(manifest.loader_version, "1.2.3");
+    }
+
+    #[test]
+    fn uninstall_preserves_modified_loader_file_and_reports_it() {
+        let temp = TempDir::new("modified-loader");
+        let game = fake_game(&temp);
+        let dist = temp.0.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        fake_release(&dist);
+        let loaded = crate::release::load_from_dir(&dist).unwrap();
+        install_core(&loaded, &game, None, &mut |_, _| {}).unwrap();
+        let bin = game.root.join(PROJECT_DIR).join("Binaries/Win64");
+        let main_lua = bin.join("PandemoniumLoader/Scripts/main.lua");
+        fs::write(&main_lua, b"-- user modified loader script\n").unwrap();
+        let report = uninstall(&game, false, &mut |_, _| {}).unwrap();
+        assert_eq!(report.preserved, vec![format!("{PROJECT_DIR}/Binaries/Win64/PandemoniumLoader/Scripts/main.lua")]);
+        assert_eq!(fs::read(&main_lua).unwrap(), b"-- user modified loader script\n");
+        assert!(!bin.join("PandemoniumLoader/Scripts/core/version.lua").exists());
+        assert!(!bin.join("PandemoniumLoader/install.json").exists());
+        assert!(!bin.join("version.dll").exists());
+        assert!(!bin.join("PandemoniumLoader.dll").exists());
     }
 
     #[test]
