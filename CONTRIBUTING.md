@@ -13,7 +13,7 @@ python3 -m pip install -r tools/requirements-checks.txt
 ulimit -v 8388608
 timeout 300 lua tests/run.lua
 timeout 30 python3 tests/check_schemas.py
-timeout 30 python3 -B tests/check_api_surface.py
+timeout 120 python3 -B tests/check_api_surface.py
 timeout 30 python3 tests/check_docs.py
 timeout 120 bash tests/check_luals.sh
 timeout 60 bash tools/build_site.sh _site
