@@ -1,6 +1,6 @@
 # UI widgets: panels, subtitles and messages
 
-Runnable examples: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory).
+Runnable example: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
 
 `Mod.ui` can build small pieces of UI at runtime from the game's own UMG widgets. Widget availability depends on the active screen. A mod's panels, subtitles and messages are destroyed automatically when the mod is
 disabled.

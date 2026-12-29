@@ -1,7 +1,5 @@
 # Reflection dump and inspector (`Mod.debug`)
 
-Runnable example: [LoaderInspector](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LoaderInspector).
-
 `Mod.debug` is a developer tool. It reads the game's live reflection data and
 can write an offline mapping file (`.usmap`) for tools that parse unversioned
 assets. All reads happen on the game thread; a dump is bounded but may take a

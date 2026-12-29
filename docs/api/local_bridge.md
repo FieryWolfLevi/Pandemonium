@@ -1,7 +1,5 @@
 # Localhost Event Bridge (`Mod.bridge`)
 
-Runnable example: [LocalBridgeOverlay](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LocalBridgeOverlay).
-
 `Mod.bridge` is an **opt-in, localhost-only** event bridge for external overlays, stream tools and
 chat-integration helpers running on the same machine. The game broadcasts structured JSON events to
 connected local clients and delivers bounded JSON messages from those clients back to Lua on the game

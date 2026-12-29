@@ -1,7 +1,5 @@
 # Data, timers and utility functions
 
-Runnable example: [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker).
-
 ## Saving a mod’s data
 
 `Mod.data` persists values in the mod’s own unversioned `data.json`. Store only JSON-compatible values.

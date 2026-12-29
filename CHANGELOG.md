@@ -13,7 +13,7 @@
 ### Creating mods · API 1.5.0
 
 - **Check compatibility at runtime** with `Mod.hasFeature`, `Mod.requireFeature` and `Mod.features`. See the [compatibility guide](docs/api/compatibility.md) for minimum versions.
-- **Battle and storytelling tools.** Control battle pacing, inspect glass positions, modify selections and work with hand limits. New examples cover [battle speed](examples/BattleSpeed) and [glass interactions](examples/GlassTools). Expanded dialogue, cutscene and audio controls.
+- **Battle and storytelling tools.** Control battle pacing, inspect glass positions, modify selections and work with hand limits. Expanded dialogue, cutscene and audio controls.
 - **Mod authoring.** Create a drink mod from a starter, check a mod and build a shareable ZIP from the workspace. The installer can inspect a folder or archive without running its code.
 - **Optional compatibility.** Mods can opt into a documented subset of external 4.0-style Lua APIs. Standalone x64 DLL/ASI plugins require an explicit manifest and user approval. Native code runs inside the game without a sandbox; enable only plugins you trust.
 - **Local integrations.** The experimental [local event bridge](docs/api/local_bridge.md) is opt-in.

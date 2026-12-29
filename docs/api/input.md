@@ -1,7 +1,5 @@
 # Controller & Steam Deck input (`Mod.input`)
 
-Runnable example: [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls).
-
 `Mod.input` queries the game's live `CommonInputSubsystem` so mods can adapt prompts and behavior to
 keyboard, gamepad, touch, and Steam Deck environments.
 

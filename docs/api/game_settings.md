@@ -1,7 +1,5 @@
 # Native game settings (`Mod.game.settings`)
 
-Runnable example: [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls).
-
 `Mod.game.settings` reads the game's live native user settings and reports changes while you
 observe them. It wraps `BCS_GameUserSettings` (Special Effects, search FOV, search movement
 speed) and `BCS_UserSettingsSubsystem` (saved Master/BGM/SE/Voice volumes, language preference).

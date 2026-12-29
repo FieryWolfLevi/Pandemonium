@@ -2423,9 +2423,9 @@ def self_test(root: Path, lua: str):
         copy_for_self_test(root, copy)
         baseline = audit_coverage(copy, lua)
         # Remove one example file: at least one item must lose example evidence.
-        example = copy / "examples/BattleSpeed/main.lua"
+        example = copy / "examples/PirateSpeak/main.lua"
         if not example.is_file():
-            raise RuntimeError("negative control: examples/BattleSpeed/main.lua is missing")
+            raise RuntimeError("negative control: examples/PirateSpeak/main.lua is missing")
         removed_example = str(example.relative_to(copy))
         example_paths = [
             item for item, data in baseline["items"].items()

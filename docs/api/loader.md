@@ -1,7 +1,5 @@
 # Loader metadata, conflicts and save backups
 
-Runnable example: [LoaderInspector](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LoaderInspector).
-
 They are loader-level: mods declare facts in `mod.json`, and the loader reports problems in the **Mods** menu.
 No new `Mod.*` function is required to use them.
 
