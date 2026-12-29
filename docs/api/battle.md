@@ -1,7 +1,5 @@
 # Battle Controls (`Mod.battle`)
 
-Runnable examples: [BattleSpeed](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/BattleSpeed), [GlassTools](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/GlassTools), [TrickAIHand](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TrickAIHand), [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules).
-
 `Mod.battle` provides battle phase/cadence hooks, live glass inspection and modification, forced glass picks, explicit turn/selection/consumption skip controls, opponent Trick AI decisions, hand-limit/overflow controls, temporary hand tokens, `SelectTrickCard` phase-ending guards, and reversible battle animation pacing. Every subscription, guard, temporary card, hand-limit token and speed token is automatically cleaned up when the mod is disabled or reloaded.
 
 ## Phase & Cadence Hooks

@@ -1,7 +1,5 @@
 # Dialogue, voice and reactions
 
-Runnable examples: [TextPack](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TextPack), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory).
-
 `Mod.dialogue` plays the game's dialogue lines, adds your own localized lines, replaces or redirects existing
 lines, reacts to battle events, picks weighted lines and shows subtitle-only messages. The game's own dialogue
 widget is used for the text, so the subtitle uses the game font and language settings.

@@ -1,6 +1,6 @@
 # Extended drinks: dynamic ABV, pools, card odds and lineups
 
-Runnable examples: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules).
+Runnable example: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
 
 `Mod.addDrink` (alias of `Mod.game.drinks.add`), `Mod.nextDrinkModifier` (alias of `Mod.game.drinks.nextModifier`), `Mod.game.drinks`, and `Mod.game.rules` extend the basic drinks API. They are aimed at drinks whose ABV depends on the battle state, custom House Specials, per-drink card weights, consumption modifiers, and mods that need to see (or change) the three drinks picked for the next board.
 

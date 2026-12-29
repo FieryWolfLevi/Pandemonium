@@ -1,7 +1,5 @@
 # Controller focus and button guides (`Mod.ui.focus`, `Mod.ui.buttonGuide`)
 
-Runnable example: [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls).
-
 These helpers wrap the game's CommonUI/UINavigation focus stack and `BCS_ButtonGuideLibrary`
 so custom panels and injected menus can take focus, return it cleanly, and show the same
 controller/Steam Deck guide text as the game's own UI.

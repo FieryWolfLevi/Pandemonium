@@ -10,24 +10,16 @@ as the API reference.
 
 For project-relative exported asset names used by `Mod.assets`, see the [asset export guide](../ASSET_EXPORT.md).
 
-## Runnable example mods
+## Example mods
 
-Each major API group has a small runnable example under `examples/`. They use only documented APIs and rely on
-owner cleanup (A5) so disabling or reloading the mod removes their handlers, registrations and reversible changes.
-
-| API group | Example mods |
+| Mod | Focus |
 |---|---|
-| Battle, drinks, souls and rules | [BattleSpeed](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/BattleSpeed), [GlassTools](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/GlassTools), [TrickAIHand](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TrickAIHand), [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules) |
-| Text and dialogue | [TextPack](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/TextPack), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory) |
-| UI and overlays | [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls), [ChobiStory](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/ChobiStory) |
-| Input and settings | [SandboxControls](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SandboxControls) |
-| Effects and media | [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks), [MediaSwap](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/MediaSwap) |
-| Assets | [AssetSwap](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/AssetSwap), [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks) |
-| Game state and events | [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker), [LocalBridgeOverlay](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LocalBridgeOverlay) |
-| Loader, update and developer tools | [LoaderInspector](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/LoaderInspector), [Ultrawide](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/Ultrawide) |
-
-`MediaSwap`, `AssetSwap` and `LoaderInspector` also include live-only paths (audio/video playback, texture import,
-game tree lookups and profiler output); their offline mock coverage is in `tests/test_examples.lua`.
+| [MyMod](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/MyMod) | Starter mod |
+| [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks) | Custom drinks |
+| [PanelLab](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/PanelLab) | Panels and controls |
+| [PirateSpeak](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/PirateSpeak) | Localization and asset overlays |
+| [SkipIntro](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SkipIntro) | Skipping the intro |
+| [Ultrawide](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/Ultrawide) | Ultrawide display support |
 
 ## Handle types
 

@@ -1,6 +1,6 @@
 # Audio and video
 
-Runnable examples: [MediaSwap](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/MediaSwap), [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
+Runnable example: [NewDrinks](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/NewDrinks).
 
 `Mod.audio` plays sounds and voices; `Mod.media` redirects the game's video files to files shipped with your
 mod, and can skip the intro movie. Both APIs fail soft: engine problems are logged as `[media] ...` and the call

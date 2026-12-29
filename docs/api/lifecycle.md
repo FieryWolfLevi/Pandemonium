@@ -1,7 +1,5 @@
 # Run lifecycle
 
-Runnable example: [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker).
-
 PandemoniumAPI detects run boundaries once per game process and shares the result with `Mod.run`,
 `Mod.route` and `Mod.endings`. There is no `Mod.lifecycle` field to call: subscribe through those
 modules instead, so twenty mods still cause only one set of engine hooks.

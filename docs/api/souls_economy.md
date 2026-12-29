@@ -1,7 +1,5 @@
 # Souls, player stats, keys and per-run data
 
-Runnable examples: [SoulsAndRules](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/SoulsAndRules), [RunTracker](https://github.com/FieryWolfLevi/Pandemonium/tree/main/examples/RunTracker).
-
 These APIs are added by `api/game_souls.lua` and `api/run_state.lua`:
 
 * `Mod.addSoul` / `Mod.game.souls` - read, patch, register, slot-assign, and grant souls.
