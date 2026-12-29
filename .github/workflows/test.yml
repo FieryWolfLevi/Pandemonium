@@ -81,7 +81,8 @@ jobs:
       - name: Lua, examples, schemas and packaging
         run: |
           ulimit -v 4194304
-          PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 90 lua5.4 tests/run.lua
+          # File-backed reload tests can take over 90 seconds on hosted runners.
+          PNDM_TEST_TMP="$RUNNER_TEMP/pndm" timeout 300 lua5.4 tests/run.lua
           timeout 30 python3 tests/check_docs.py --lua lua5.4 --luac luac5.4
           timeout 30 python3 tests/check_schemas.py
           timeout 60 python3 tests/test_mod_quickstart.py

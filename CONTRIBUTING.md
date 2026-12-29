@@ -11,7 +11,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r tools/requirements-checks.txt
 ulimit -v 8388608
-timeout 90 lua tests/run.lua
+timeout 300 lua tests/run.lua
 timeout 30 python3 tests/check_schemas.py
 timeout 30 python3 -B tests/check_api_surface.py
 timeout 30 python3 tests/check_docs.py
